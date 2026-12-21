@@ -470,7 +470,7 @@ impl Machine {
     /// consecutivas sobre el mismo qubit se multiplican en una sola 2×2. En la
     /// QFT semiclásica eso convierte las k correcciones de fase del bit k
     /// (k barridas del estado completo) en UNA barrida.
-    fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
+    pub(crate) fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
         if self.noise.is_some() {
             return Ok(0); // con ruido, de a una compuerta (ver `set_noise`)
         }

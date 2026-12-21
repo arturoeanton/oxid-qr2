@@ -109,6 +109,13 @@ enum Command {
         #[serde(default)]
         budget: Option<f64>,
     },
+    /// Muchas corridas del programa compilado, de una sola vez: devuelve el
+    /// histograma de resultados clásicos (ver `qr2_engine::shots`).
+    Shots {
+        #[serde(default)]
+        id: Value,
+        count: u64,
+    },
     /// Función clásica genérica (`qr2_crypto::calls`), pedida por un panel `ui`.
     Call {
         #[serde(default)]
@@ -223,6 +230,8 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
 pub struct Session {
     tx: UnboundedSender<Outgoing>,
     machine: Option<Machine>,
+    /// Con qué se creó la máquina actual: lo necesita `shots` para crear más iguales.
+    shots_ctx: Option<(BackendKind, EngineConfig, Option<qr2_engine::NoiseModel>, u64)>,
     mode: Mode,
     state: u8,
     next_tick: Instant,
@@ -251,6 +260,7 @@ impl Session {
         Session {
             tx,
             machine: None,
+            shots_ctx: None,
             mode: Mode::Idle,
             state: STATE_IDLE,
             next_tick: now,
@@ -380,6 +390,29 @@ impl Session {
                     Err(d) => self.send(json!({"type": "estimated", "ok": false, "error": {"line": d.line, "col": d.col, "msg": d.msg}})),
                 }
             }
+            Command::Shots { id, count } => {
+                let (Some(m), Some((kind, config, noise, budget))) = (self.machine.as_ref(), self.shots_ctx) else {
+                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "no hay un programa compilado"}));
+                };
+                if count == 0 || count > 1_000_000 {
+                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "`shots` admite entre 1 y 1.000.000 corridas"}));
+                }
+                let program = Arc::clone(&m.program);
+                let t0 = Instant::now();
+                match qr2_engine::run_shots(&program, kind, &config, noise, self.rng.next_u64(), count, 0, budget) {
+                    Ok(r) => {
+                        let results: Vec<Value> = r.counts.iter().map(|(bits, n)| {
+                            let cregs: serde_json::Map<String, Value> = program.cregs.iter().map(|c| (c.name.clone(), json!(program.creg_value(&c.name, *bits)))).collect();
+                            json!({"cregs": cregs, "count": n})
+                        }).collect();
+                        self.send(json!({"type": "result", "id": id, "ok": true, "value": {
+                            "shots": count, "strategy": r.strategy, "threads": r.threads, "noise_events": r.noise_events,
+                            "elapsed_ms": t0.elapsed().as_secs_f64() * 1e3, "results": results,
+                        }}));
+                    }
+                    Err(e) => self.send(json!({"type": "result", "id": id, "ok": false, "error": e.to_string()})),
+                }
+            }
             Command::Call { id, name, args } => {
                 // El servidor no interpreta el pedido: lo despacha por nombre.
                 let rng = &mut self.rng;
@@ -453,6 +486,7 @@ impl Session {
                 self.send(ev);
                 self.perf_ops = machine.ops_done;
                 self.machine = Some(machine);
+                self.shots_ctx = Some((kind, config, noise_model(settings), guard.saturating_sub(estimate)));
                 self.state = STATE_IDLE;
                 self.frame();
                 self.perf();

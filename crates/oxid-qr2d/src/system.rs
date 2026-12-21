@@ -30,6 +30,7 @@ pub fn default_guard_bytes() -> u64 {
 
 pub fn info() -> Value {
     json!({
+        "version": env!("CARGO_PKG_VERSION"),
         "ram_bytes": ram_bytes(),
         "ram_guard_bytes": default_guard_bytes(),
         "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),

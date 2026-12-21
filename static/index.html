@@ -58,6 +58,7 @@
       <button data-mode="learn" class="active">Learn</button>
       <button data-mode="lab">Lab</button>
     </span>
+    <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
 </header>
@@ -224,6 +225,154 @@
       </fieldset>
   </div>
 </aside>
+
+<!-- Ayuda: primeros pasos, el lenguaje y «acerca de». -->
+<div class="palette help" id="help" hidden>
+  <div class="help-box" role="dialog" aria-label="Help">
+    <div class="help-head">
+      <span class="seg" id="help-tabs">
+        <button data-help="start" class="active">Getting started</button>
+        <button data-help="language">The language</button>
+        <button data-help="shortcuts">Controls</button>
+        <button data-help="about">About</button>
+      </span>
+      <button id="btn-help-close" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div class="help-body">
+      <section data-help-page="start">
+        <h3>Getting started</h3>
+        <p>oxid-qr2 simulates a quantum computer and shows you what happens inside it. You write a circuit, run it one step at a time, and watch the qubits change.</p>
+        <ol>
+          <li><b>Pick a lesson</b> in the selector at the top left. Start with lesson 1. The lesson texts are in Spanish; the interface is in English.</li>
+          <li><b>Press <kbd>⏩</kbd></b> to run to the next <code>breakpoint</code>. The banner above the qubits shows the message of that breakpoint.</li>
+          <li><b>Press <kbd>⏭</kbd></b> to execute one statement, and <b><kbd>⏮</kbd></b> to undo it. Going back is exact: a measurement keeps the outcome it had.</li>
+          <li><b>Click a qubit</b> to measure it by hand and see what it does to the qubits entangled with it.</li>
+          <li><b>Change the program</b> in the editor. It compiles as you type; an error shows the line and the reason.</li>
+        </ol>
+        <h4>Reading a qubit</h4>
+        <p>Each sphere is one qubit. The needle points up for <code>|0⟩</code> and down for <code>|1⟩</code>; on the equator it is an equal mix. The colour of the needle is the phase: red <code>+1</code>, green <code>+i</code>, cyan <code>−1</code>, violet <code>−i</code>. <code>P₁</code> is the probability of measuring 1. An orange ring means the qubit is entangled: its needle shrinks because the information is shared with other qubits.</p>
+        <h4>Reading the circuit</h4>
+        <p>Each horizontal line is a qubit and time runs from left to right. A box is a gate, a dot joined to <code>⊕</code> is a controlled-NOT, <code>M</code> is a measurement that writes into the classical line at the bottom, a dotted line is a breakpoint and violet brackets are run-time <code>while</code> / <code>if</code> blocks. Click any element to jump to its line.</p>
+        <h4>Two views</h4>
+        <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model.</p>
+        <p>A longer walk-through with screenshots is in <code>TUTORIAL.md</code>, in the project repository.</p>
+      </section>
+
+      <section data-help-page="language" hidden>
+        <h3>The .qr2 language</h3>
+        <p>A program declares its qubits and classical bits, and then lists what to do to them, one statement per line, each ending in <code>;</code>. Comments start with <code>//</code>. Qubit 0 is the least significant bit.</p>
+        <pre>qreg q[2];              // two qubits, both start in |0⟩
+creg c[2];              // two classical bits for the results
+
+h q[0];                 // superposition
+cnot q[0], q[1];        // entanglement
+breakpoint "A Bell pair.";
+measure q -> c;         // measure both qubits</pre>
+
+        <h4>Registers</h4>
+        <table>
+          <tr><td><code>qreg q[3];</code></td><td>Three qubits called <code>q[0]</code>, <code>q[1]</code>, <code>q[2]</code>.</td></tr>
+          <tr><td><code>creg c[3];</code></td><td>Three classical bits. As a number, <code>c[0]</code> is the lowest bit.</td></tr>
+          <tr><td><code>q</code>, <code>q[1]</code>, <code>q[0..2]</code></td><td>A whole register, one element, or a range. A one-qubit gate applied to a register acts on every qubit of it.</td></tr>
+        </table>
+
+        <h4>Gates</h4>
+        <table>
+          <tr><td><code>h x y z s sdg t tdg sx id</code></td><td>Fixed one-qubit gates. <code>h q[0];</code></td></tr>
+          <tr><td><code>rx(a) ry(a) rz(a) phase(a)</code></td><td>Rotations by an angle in radians. <code>rx(pi/2) q[0];</code></td></tr>
+          <tr><td><code>cnot cz cy cphase(a) swap</code></td><td>Two-qubit gates. <code>cnot control, target;</code></td></tr>
+          <tr><td><code>ccx</code> (or <code>toffoli</code>)</td><td>NOT controlled by two qubits.</td></tr>
+          <tr><td><code>qft iqft</code></td><td>Quantum Fourier transform of a register, and its inverse.</td></tr>
+          <tr><td><code>mod_mul(a, N)</code></td><td>Multiply a register by <code>a</code> modulo <code>N</code> (used by Shor's algorithm).</td></tr>
+        </table>
+
+        <h4>Modifiers</h4>
+        <table>
+          <tr><td><code>ctrl(q[0]) x q[1];</code><br><code>ctrl(a, b) { … }</code></td><td>Apply a gate or a whole block only when the control qubits are 1.</td></tr>
+          <tr><td><code>inv { … }</code></td><td>Apply the block backwards: it undoes what the block does.</td></tr>
+          <tr><td><code>compute { A } action { B } uncompute;</code></td><td>Do A, then B, then undo A. Under <code>ctrl</code> only B is controlled, which saves gates.</td></tr>
+        </table>
+
+        <h4>Measurement</h4>
+        <table>
+          <tr><td><code>measure q[0] -> c[0];</code></td><td>Measure a qubit into a bit. The qubit collapses to the value measured.</td></tr>
+          <tr><td><code>measure_reset q[0] -> c[0];</code></td><td>Measure and return the qubit to <code>|0⟩</code>, ready to be reused.</td></tr>
+        </table>
+
+        <h4>Values known when compiling</h4>
+        <table>
+          <tr><td><code>let n = 4;</code> <code>let xs = [1, 2, 3];</code></td><td>Constants and constant arrays. Expressions use <code>+ - * / % **</code>, comparisons, <code>pi</code>, and functions such as <code>sqrt sin cos floor log2 gcd pow_mod len</code>.</td></tr>
+          <tr><td><code>param theta = 0.5;</code></td><td>A constant that a form (or <code>--param</code> on the command line) can change without editing the program.</td></tr>
+          <tr><td><code>for i in 0..n { h q[i]; }</code></td><td>A loop that is expanded when compiling: it runs for <code>i = 0 … n−1</code>.</td></tr>
+          <tr><td><code>if (n > 2) { … } else { … }</code></td><td>With a constant condition, only one branch is compiled.</td></tr>
+        </table>
+
+        <h4>Decisions while running</h4>
+        <p>When a condition depends on a measurement, the program decides during the run. This is how error correction and repeat-until-success work.</p>
+        <table>
+          <tr><td><code>int k = 0;</code> <code>int a[4];</code></td><td>Integer variables and arrays that live while the program runs. Their values appear under the qubits.</td></tr>
+          <tr><td><code>k = k + 1;</code> <code>a[k] = c;</code> <code>c[0] = 1;</code></td><td>Assignment to a variable, an array element or a classical bit.</td></tr>
+          <tr><td><code>if (c[0] == 1) { x q[1]; } else { … }</code></td><td>Branch on a measured value.</td></tr>
+          <tr><td><code>while (c[0] == 0 &amp;&amp; k &lt; 8) { … }</code></td><td>Repeat while the condition holds. The number of turns is not known in advance.</td></tr>
+          <tr><td><code>switch (c) { case 0, 1 { … } default { … } }</code></td><td>Choose a block by value.</td></tr>
+          <tr><td><code>def pair(t) a, b { ry(t) a; cnot a, b; }</code><br><code>pair(0.3) q[0], q[1];</code></td><td>A subroutine: parameters in parentheses, qubits after them. It is expanded where it is called, so it cannot call itself and returns nothing.</td></tr>
+        </table>
+        <p>Run-time variables are integers. Run-time control flow cannot be placed inside <code>ctrl</code>, <code>inv</code> or <code>compute</code>.</p>
+
+        <h4>Debugging and forms</h4>
+        <table>
+          <tr><td><code>breakpoint "message";</code></td><td>Pause here and show the message. <code>\n</code> starts a new line.</td></tr>
+          <tr><td><code>ui panel = html "file.html";</code><br><code>ui panel = html """ … """;</code></td><td>Attach an HTML form to the program. Inside it, the <code>qr2</code> object can set parameters, compile, run, and ask for many runs at once with <code>qr2.shots(n)</code>.</td></tr>
+        </table>
+
+        <h4>OpenQASM</h4>
+        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Project ▾ → Export to OpenQASM</b> translates any program to standard OpenQASM 3 for Qiskit, Cirq or Braket.</p>
+      </section>
+
+      <section data-help-page="shortcuts" hidden>
+        <h3>Controls</h3>
+        <table>
+          <tr><td><kbd>▶</kbd></td><td>Run to the end</td></tr>
+          <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint</td></tr>
+          <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement</td></tr>
+          <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement</td></tr>
+          <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint</td></tr>
+          <tr><td><kbd>⏸</kbd></td><td>Pause a run</td></tr>
+          <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
+          <tr><td>Click on a qubit</td><td>Measure it by hand</td></tr>
+          <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
+          <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
+          <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
+          <tr><td><kbd>Esc</kbd></td><td>Close a dialog, the drawer or a maximized panel</td></tr>
+          <tr><td>Double-click a panel title</td><td>Maximize the panel</td></tr>
+        </table>
+        <h4>Project menu</h4>
+        <table>
+          <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored in this browser.</td></tr>
+          <tr><td>Archive / Delete</td><td>Hide a project, or remove it for good.</td></tr>
+          <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file.</td></tr>
+          <tr><td>Export to OpenQASM</td><td>Translate the program to OpenQASM 3.</td></tr>
+          <tr><td>Estimate resources</td><td>Count T gates and estimate the fault-tolerant machine the program would need.</td></tr>
+        </table>
+      </section>
+
+      <section data-help-page="about" hidden>
+        <h3>About oxid-qr2</h3>
+        <p class="about-version"><span class="logo">⟨q|r²⟩</span> oxid-qr2 <b id="about-version">–</b></p>
+        <p>A quantum-computing lab in a single Rust binary: a circuit language, several simulators and this IDE. It is made for learning quantum programming and post-quantum cryptography by seeing what happens.</p>
+        <table>
+          <tr><td>Version</td><td id="about-version-2">–</td></tr>
+          <tr><td>This machine</td><td id="about-system">–</td></tr>
+          <tr><td>Backends</td><td>CPU SoA, Metal (GPU), Block-FP16, Hybrid Oracle, MPS / CAMPS, Clifford tableau</td></tr>
+          <tr><td>Source code</td><td><a href="https://github.com/arturoeanton/oxid-qr2" target="_blank" rel="noopener noreferrer">github.com/arturoeanton/oxid-qr2</a></td></tr>
+          <tr><td>License</td><td>MIT</td></tr>
+        </table>
+        <p>It is a simulator: nothing here runs on real quantum hardware. The RSA lessons factor small keys as a teaching exercise; RSA-2048 is not broken, and lesson 10 explains what it would take.</p>
+        <p class="dim">Built with Claude Code.</p>
+      </section>
+    </div>
+  </div>
+</div>
 
 <!-- Paleta de comandos (Ctrl+K). -->
 <div class="palette" id="palette" hidden>

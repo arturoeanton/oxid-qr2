@@ -23,6 +23,7 @@ pub mod metal;
 pub mod mps;
 pub mod pauli;
 pub mod rng;
+pub mod shots;
 pub mod soa;
 pub mod telemetry;
 
@@ -33,6 +34,7 @@ pub use fp16::BlockFp16Backend;
 pub use metal::MetalZeroCopyBackend;
 pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};
 pub use mps::MpsSvdBackend;
+pub use shots::{run_shots, ShotsReport};
 pub use soa::{CpuSoaBackend, HybridOracleBackend};
 pub use telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 
@@ -92,5 +94,11 @@ pub trait StateBackend: Send {
     fn norm_sqr(&mut self) -> f64;
     /// Amplitud `<basis|ψ>` (para tests y verificación).
     fn amplitude(&mut self, basis: u64) -> C64;
+    /// Sortea estados de la base según `|amplitud|²`, uno por cada número de
+    /// `draws` (uniformes en [0, 1), **ordenados**). No modifica el estado.
+    /// `None` si este backend no puede hacerlo sin colapsar.
+    fn sample_basis(&mut self, _draws: &[f64]) -> Option<Vec<u64>> {
+        None
+    }
     fn memory_bytes(&self) -> usize;
 }

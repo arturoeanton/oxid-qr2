@@ -1159,3 +1159,60 @@ fn el_codigo_de_repeticion_protege_por_debajo_del_umbral() {
     // Sin ruido ninguno falla.
     assert_eq!(rate(0.0), (0.0, 0.0));
 }
+
+// ---------------------------------------------------------------------------
+// Muchas corridas baratas
+// ---------------------------------------------------------------------------
+
+fn shots_of(src: &str, kind: BackendKind, noise: Option<NoiseModel>, shots: u64, threads: usize) -> ShotsReport {
+    let options = if kind == BackendKind::Clifford { CompileOptions::clifford() } else if noise.is_some() { CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() } } else { CompileOptions::exact() };
+    let p = Arc::new(compile(src, &options).unwrap());
+    run_shots(&p, kind, &EngineConfig::default(), noise, 7, shots, threads, 1 << 30).unwrap()
+}
+
+#[test]
+fn muestrear_el_estado_final_da_la_misma_estadistica_que_repetir() {
+    // ry(1.0) → P(1) = sin²(0.5) ≈ 0.2298, entrelazado con un segundo qubit, y un tercero en 50/50.
+    let src = "qreg q[3]; creg c[3]; ry(1.0) q[0]; cnot q[0], q[1]; h q[2]; breakpoint \"x\"; measure q[0] -> c[2]; measure q[1] -> c[0]; measure q[2] -> c[1];";
+    let n = 40_000;
+    let fast = shots_of(src, BackendKind::ExactSoa, None, n, 0);
+    assert_eq!(fast.strategy, "sampled");
+    // El Clifford no sabe muestrear: mismo programa (sin la rotación) por trayectorias.
+    let slow = shots_of(src, BackendKind::Mps, None, n, 0);
+    assert_eq!(slow.strategy, "trajectories");
+    let p1 = 0.5f64.sin().powi(2);
+    // c[2] = q0, c[0] = q1 = q0, c[1] = q2.
+    for (bits, expected) in [(0b000u64, (1.0 - p1) / 2.0), (0b010, (1.0 - p1) / 2.0), (0b101, p1 / 2.0), (0b111, p1 / 2.0)] {
+        for report in [&fast, &slow] {
+            let got = *report.counts.get(&bits).unwrap_or(&0) as f64 / n as f64;
+            assert!((got - expected).abs() < 0.012, "{} bits {bits:03b}: {got} vs {expected}", report.strategy);
+        }
+    }
+    assert_eq!(fast.counts.values().sum::<u64>(), n);
+    assert_eq!(fast.counts.len(), 4);
+    // Una medición a mitad de camino, un `if` o un `while` obligan a simular cada corrida.
+    for src in ["qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[1]; measure q[1] -> c[1];", "qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) x q[0];", "qreg q[1]; creg c[1]; h q[0]; measure_reset q[0] -> c[0];"] {
+        assert_eq!(shots_of(src, BackendKind::ExactSoa, None, 50, 0).strategy, "trajectories", "{src}");
+    }
+}
+
+#[test]
+fn las_trayectorias_en_paralelo_no_cambian_la_estadistica() {
+    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.qr2");
+    let noise = Some(NoiseModel { p1: 0.04, p2: 0.0, readout: 0.0 });
+    let p = Arc::new(compile(src, &CompileOptions::clifford()).unwrap());
+    let rate = |r: &ShotsReport| {
+        let total: u64 = r.counts.values().sum();
+        let bad = |name: &str| r.counts.iter().filter(|(bits, _)| p.creg_value(name, **bits) != Some(1)).map(|(_, n)| n).sum::<u64>() as f64 / total as f64;
+        (bad("plano"), bad("logico"))
+    };
+    let one = shots_of(src, BackendKind::Clifford, noise, 6000, 1);
+    let many = shots_of(src, BackendKind::Clifford, noise, 6000, 0);
+    assert_eq!((one.threads, one.strategy), (1, "trajectories"));
+    assert_eq!(many.counts.values().sum::<u64>(), 6000);
+    let ((p1, c1), (p2, c2)) = (rate(&one), rate(&many));
+    assert!((p1 - p2).abs() < 0.02 && (c1 - c2).abs() < 0.015, "1 hilo {p1}/{c1}, varios {p2}/{c2}");
+    assert!(c2 < p2 / 2.0 && many.noise_events > 0);
+    // Misma semilla y mismos hilos → mismo resultado exacto.
+    assert_eq!(shots_of(src, BackendKind::Clifford, noise, 500, 2).counts, shots_of(src, BackendKind::Clifford, noise, 500, 2).counts);
+}

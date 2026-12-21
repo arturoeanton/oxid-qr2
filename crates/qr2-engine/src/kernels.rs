@@ -495,3 +495,36 @@ pub fn collapse(re: &mut [f32], im: &mut [f32], q: usize, outcome: u8, p: f64, p
         kill_i.fill(0.0);
     });
 }
+
+/// Sortea índices de la base con probabilidad `|ψ_i|²`, uno por cada número de
+/// `draws` (uniformes en [0, 1) y ordenados de menor a mayor).
+///
+/// Es la inversa de la distribución acumulada, hecha en dos niveles para no
+/// recorrer el estado en serie: primero se suma cada bloque en paralelo, y
+/// después cada sorteo sólo camina dentro del bloque que le toca. Como los
+/// sorteos vienen ordenados, todo es una única pasada hacia adelante.
+pub fn sample_sorted(re: &[f32], im: &[f32], draws: &[f64]) -> Vec<u64> {
+    const BLOCK: usize = 1 << 14;
+    let prob = |i: usize| (re[i] as f64).powi(2) + (im[i] as f64).powi(2);
+    let sums: Vec<f64> = re.par_chunks(BLOCK).zip(im.par_chunks(BLOCK)).map(|(r, i)| r.iter().zip(i).map(|(a, b)| (*a as f64).powi(2) + (*b as f64).powi(2)).sum()).collect();
+    let total: f64 = sums.iter().sum();
+    let mut out = Vec::with_capacity(draws.len());
+    // `before`: probabilidad acumulada antes del bloque; `inside`: dentro de él, antes de `at`.
+    let (mut block, mut before, mut at, mut inside) = (0usize, 0.0f64, 0usize, 0.0f64);
+    for &u in draws {
+        let target = u * total;
+        while block + 1 < sums.len() && before + sums[block] <= target {
+            before += sums[block];
+            block += 1;
+            at = 0;
+            inside = 0.0;
+        }
+        let (base, len) = (block * BLOCK, BLOCK.min(re.len() - block * BLOCK));
+        while at + 1 < len && before + inside + prob(base + at) <= target {
+            inside += prob(base + at);
+            at += 1;
+        }
+        out.push((base + at) as u64);
+    }
+    out
+}

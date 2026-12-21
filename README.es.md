@@ -16,7 +16,7 @@ Este proyecto fue hecho con [Claude Code](https://claude.com/claude-code).
 - **Control de flujo en ejecución** — `while`, `if / else` y `switch` que dependen del resultado de las mediciones, variables enteras y arreglos, asignación y subrutinas `def`.
 - **OpenQASM de entrada y de salida** — abre directamente archivos OpenQASM 2.0 y 3.x, y exporta cualquier programa a OpenQASM 3 estándar para llevarlo a Qiskit, Cirq o Braket.
 - **Siete backends de simulación** detrás de una misma interfaz, seleccionables en vivo desde el IDE.
-- **Un IDE web** con editor, esferas de Bloch en vivo, un diagrama del circuito que sigue la ejecución, espectro de amplitudes, histograma de mediciones y bitácora. La vista Learn muestra sólo lo esencial y la vista Lab muestra todo; los ajustes del motor están en un cajón lateral, y una paleta de comandos (Ctrl+K) llega a cualquier acción. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
+- **Un IDE web** con editor, esferas de Bloch en vivo, un diagrama del circuito que sigue la ejecución, espectro de amplitudes, histograma de mediciones y bitácora. La vista Learn muestra sólo lo esencial y la vista Lab muestra todo; los ajustes del motor están en un cajón lateral, una paleta de comandos (Ctrl+K) llega a cualquier acción, y una ayuda integrada (F1) explica los controles y el lenguaje. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
 - **Un depurador que va hacia atrás** — deshacer una sentencia o volver al breakpoint anterior, en todos los backends. Las mediciones conservan el resultado que tuvieron.
 - **Un modelo de ruido** — errores de despolarización después de las compuertas y errores de lectura, sorteados corrida por corrida, para ver por qué hace falta la corrección de errores.
 - **Un estimador de recursos** — cuántas compuertas T tiene un programa y, a grandes rasgos, qué máquina tolerante a fallos necesitaría.
@@ -90,6 +90,10 @@ oxid-qr2d run programa.qr2 --shots 1000
 # Ejecutarlo con ruido: 1 % por compuerta de un qubit, 2 % por compuerta de dos qubits, 0,5 % de lectura
 oxid-qr2d run programa.qr2 --shots 1000 --noise 0.01,0.02,0.005
 
+# 100.000 corridas cuestan una simulación si todas las mediciones están al final;
+# con ruido o mediciones intermedias se reparten entre todos los núcleos
+oxid-qr2d run programa.qr2 --shots 100000
+
 # Traducir un programa a OpenQASM 3
 oxid-qr2d export programa.qr2 > programa.qasm
 
@@ -97,7 +101,7 @@ oxid-qr2d export programa.qr2 > programa.qasm
 oxid-qr2d estimate programa.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,LECTURA`, `--error-rate P`, `--budget E`.
+Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,LECTURA`, `--timing`, `--error-rate P`, `--budget E`.
 
 ## Referencia del lenguaje en una página
 

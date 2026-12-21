@@ -567,6 +567,8 @@ function panelBridge() {
     run() { post('run'); return expect('finished'); },
     step() { post('step'); },
     reset() { post('reset'); },
+    /** Many runs in one go: resolves to { shots, strategy, results: [{ cregs, count }] }. */
+    shots(count) { const id = ++seq; post('shots', { id, count }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
     call(fn, ...args) { const id = ++seq; post('call', { id, fn, args }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
     log(text) { post('log', { text: String(text) }); },
   };
@@ -631,6 +633,9 @@ function onPanelMessage(ev) {
     }
     case 'compile': return send(compileCmd());
     case 'run': return exec({ cmd: 'run', delay_ms: 0 });
+    case 'shots':
+      if (!Number.isInteger(m.count) || m.count < 1) return;
+      return exec({ cmd: 'shots', id: [panel.key, m.id], count: m.count });
     case 'step': return exec({ cmd: 'step' });
     case 'reset': return exec({ cmd: 'reset' });
     case 'call':
@@ -1171,6 +1176,10 @@ function commands() {
     ['Open file from disk…', click('btn-open')],
     ['Export to OpenQASM 3', click('btn-export')],
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
+    ['Help: getting started', () => openHelp('start')],
+    ['Help: the .qr2 language', () => openHelp('language')],
+    ['Help: controls and shortcuts', () => openHelp('shortcuts')],
+    ['About oxid-qr2 (version)', () => openHelp('about')],
     ['Engine settings', () => toggleDrawer(true)],
     ['Noise model', () => toggleDrawer(true, 'eng-n1')],
     ['Animated run: toggle', () => { $('chk-anim').checked = !$('chk-anim').checked; }],
@@ -1220,7 +1229,17 @@ function openPalette() {
   box.onclick = (ev) => { if (ev.target === box) close(); };
   paint();
 }
+function openHelp(page = 'start') {
+  $('help').hidden = false;
+  document.querySelectorAll('[data-help]').forEach((b) => b.classList.toggle('active', b.dataset.help === page));
+  document.querySelectorAll('[data-help-page]').forEach((s) => (s.hidden = s.dataset.helpPage !== page));
+  $('help').querySelector('.help-body').scrollTop = 0;
+}
 function initChrome() {
+  $('btn-help').onclick = () => openHelp();
+  $('btn-help-close').onclick = () => { $('help').hidden = true; };
+  $('help').onclick = (ev) => { if (ev.target === $('help')) $('help').hidden = true; };
+  document.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => openHelp(b.dataset.help)));
   // Menú desplegable: se cierra al elegir o al hacer click afuera.
   const menu = $('menu-project'), btn = menu.querySelector('.menu-btn'), list = menu.querySelector('.menu-list');
   const setMenu = (open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
@@ -1235,7 +1254,8 @@ function initChrome() {
   document.querySelectorAll('[data-out]').forEach((b) => (b.onclick = () => showOutput(b.dataset.out)));
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
-    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else toggleDrawer(false); }
+    else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
+    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else toggleDrawer(false); }
   });
   let mode = 'learn';
   try { mode = localStorage.getItem('oxid-qr2.mode') || 'learn'; } catch { /* sin almacenamiento */ }
@@ -1637,6 +1657,8 @@ function init() {
 
   const system = fetch('/api/system').then((r) => r.json()).then((sys) => {
     app.system = sys;
+    $('about-version').textContent = $('about-version-2').textContent = sys.version ? `v${sys.version}` : '–';
+    $('about-system').textContent = `${sys.os}/${sys.arch} · ${sys.cores} cores · ${(sys.ram_bytes / 2 ** 30).toFixed(0)} GB RAM · Metal GPU: ${sys.metal ? 'yes' : 'no'}`;
     $('eng-ram').value = (sys.ram_guard_bytes / 2 ** 30).toFixed(1);
     $('eng-ram').max = (sys.ram_bytes / 2 ** 30).toFixed(1);
     $('eng-system').textContent = `${(sys.ram_bytes / 2 ** 30).toFixed(0)} GB RAM · ${sys.cores} cores · ${sys.os}/${sys.arch} · Metal GPU: ${sys.metal ? 'yes' : 'no'}`;

@@ -16,7 +16,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Control flow at run time** — `while`, `if / else` and `switch` that depend on measurement results, integer variables and arrays, assignment, and `def` subroutines.
 - **OpenQASM in and out** — it opens OpenQASM 2.0 and 3.x files directly, and exports any program to standard OpenQASM 3 so you can take it to Qiskit, Cirq or Braket.
 - **Seven simulation backends** behind one interface, selectable live from the IDE.
-- **A web IDE** with an editor, live Bloch spheres, a circuit diagram that follows the execution, an amplitude spectrum, a measurement histogram and a log. A Learn view shows only the essentials and a Lab view shows everything; engine settings live in a side drawer, and a command palette (Ctrl+K) reaches every action. Panels can be collapsed, moved, resized and maximized.
+- **A web IDE** with an editor, live Bloch spheres, a circuit diagram that follows the execution, an amplitude spectrum, a measurement histogram and a log. A Learn view shows only the essentials and a Lab view shows everything; engine settings live in a side drawer, a command palette (Ctrl+K) reaches every action, and a built-in help (F1) explains the controls and the language. Panels can be collapsed, moved, resized and maximized.
 - **A debugger that goes backwards** — step back one statement or jump to the previous breakpoint, on every backend. Measurements keep the outcome they had.
 - **A noise model** — depolarizing errors after gates and readout errors, sampled run by run, so you can see why error correction is needed.
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
@@ -90,6 +90,10 @@ oxid-qr2d run program.qr2 --shots 1000
 # Run it with noise: 1 % per one-qubit gate, 2 % per two-qubit gate, 0.5 % readout
 oxid-qr2d run program.qr2 --shots 1000 --noise 0.01,0.02,0.005
 
+# 100,000 runs cost one simulation when all measurements are at the end;
+# with noise or mid-circuit measurements the runs are spread over all cores
+oxid-qr2d run program.qr2 --shots 100000
+
 # Translate a program to OpenQASM 3
 oxid-qr2d export program.qr2 > program.qasm
 
@@ -97,7 +101,7 @@ oxid-qr2d export program.qr2 > program.qasm
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT`, `--error-rate P`, `--budget E`.
+All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT`, `--timing`, `--error-rate P`, `--budget E`.
 
 ## Language reference in one page
 

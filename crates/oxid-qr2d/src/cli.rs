@@ -30,6 +30,7 @@ opciones:
   --seed N                semilla de las mediciones (por defecto 1)
   --shots K               repite K veces y cuenta los resultados clásicos
   --amplitudes            incluye el vector de estado final (hasta 20 qubits)
+  --timing                run: agrega compile_ms y run_ms (tiempo de simulación) al resultado
   --noise P1,P2,PR        run: ruido por compuerta de 1 qubit, de 2+ y de lectura (p. ej. 0.01,0.02,0)
   --error-rate P          estimate: error por operación física (por defecto 1e-3)
   --budget E              estimate: probabilidad de fallo total tolerada (por defecto 1e-2)";
@@ -43,11 +44,12 @@ struct Args {
     amplitudes: bool,
     error_rate: Option<f64>,
     noise: Option<[f64; 3]>,
+    timing: bool,
     budget: Option<f64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` espera un valor"));
@@ -61,6 +63,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` espera un entero".to_string())?,
             "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` espera un entero".to_string())?),
             "--amplitudes" => out.amplitudes = true,
+            "--timing" => out.timing = true,
             "--noise" => {
                 let text = value("--noise")?;
                 let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -101,23 +104,25 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
         (settings.noise_1q, settings.noise_2q, settings.noise_readout) = (p1, p2, readout);
     }
     let kind = parse_backend(&args.backend).ok_or_else(|| format!("backend desconocido `{}`", args.backend))?;
+    let t_compile = std::time::Instant::now();
     let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
+    let compile_ms = t_compile.elapsed().as_secs_f64() * 1e3;
     let backend = create_backend(kind, program.n_qubits, &engine_config(&settings)).map_err(|e| e.to_string())?;
     let mut machine = Machine::new(Arc::clone(&program), backend, Some(args.seed));
     machine.set_noise(crate::session::noise_model(&settings));
     let cregs = |clbits: u64| -> Value { program.cregs.iter().map(|r| (r.name.clone(), json!(program.creg_value(&r.name, clbits)))).collect::<Map<_, _>>().into() };
 
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
+    let t_run = std::time::Instant::now();
     match args.shots {
         Some(shots) => {
             // Histograma: clave = bits clásicos como entero (bit 0 = primer bit declarado).
-            let mut counts = std::collections::BTreeMap::<u64, u64>::new();
-            for _ in 0..shots {
-                machine.reset();
-                machine.run_to_end().map_err(|e| e.to_string())?;
-                *counts.entry(machine.clbits).or_default() += 1;
-            }
+            let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, crate::system::default_guard_bytes())
+                .map_err(|e| e.to_string())?;
+            let counts = report.counts;
             result["shots"] = json!(shots);
+            result["strategy"] = json!(report.strategy);
+            result["threads"] = json!(report.threads);
             result["counts"] = counts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<_, _>>().into();
             result["layout"] = program.cregs.iter().map(|r| json!({"name": r.name, "start": r.start, "size": r.size})).collect();
         }
@@ -128,6 +133,10 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
                 result["vars"] = program.vars.iter().map(|v| (v.name.clone(), if v.array { json!(machine.vars[v.slot as usize..(v.slot + v.len) as usize]) } else { json!(machine.vars[v.slot as usize]) })).collect::<Map<_, _>>().into();
             }
         }
+    }
+    if args.timing {
+        result["compile_ms"] = json!(compile_ms);
+        result["run_ms"] = json!(t_run.elapsed().as_secs_f64() * 1e3);
     }
     if args.amplitudes {
         if program.n_qubits > 20 {

@@ -201,6 +201,9 @@ impl StateBackend for CpuSoaBackend {
     fn amplitude(&mut self, basis: u64) -> C64 {
         C64::new(self.re[basis as usize] as f64, self.im[basis as usize] as f64)
     }
+    fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        Some(crate::kernels::sample_sorted(&self.re, &self.im, draws))
+    }
     fn memory_bytes(&self) -> usize {
         (self.re.len() + self.im.len() + self.scratch_re.len() + self.scratch_im.len()) * 4
     }
@@ -265,6 +268,9 @@ impl StateBackend for HybridOracleBackend {
     }
     fn amplitude(&mut self, basis: u64) -> C64 {
         self.0.amplitude(basis)
+    }
+    fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        self.0.sample_basis(draws)
     }
     fn memory_bytes(&self) -> usize {
         self.0.memory_bytes()

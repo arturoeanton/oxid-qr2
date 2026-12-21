@@ -20,7 +20,8 @@ The lesson texts inside the IDE are written in Spanish. The interface itself is 
 12. [Learn view, Lab view and the command palette](#12-learn-view-lab-view-and-the-command-palette)
 13. [Backends and engine settings](#13-backends-and-engine-settings)
 14. [Arrange the panels](#14-arrange-the-panels)
-15. [Quick reference](#15-quick-reference)
+15. [Help inside the IDE](#15-help-inside-the-ide)
+16. [Quick reference](#16-quick-reference)
 
 ---
 
@@ -180,7 +181,7 @@ With every value at 0 the simulation is ideal. Lesson 14 turns the noise on for 
 
 ![Lesson 14: an unprotected qubit against three qubits with error correction](docs/img/08-noise.png)
 
-The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 400 times and counts how often each copy was ruined. In the screenshot the single qubit failed in 10.0 % of the runs and the protected one in 3.3 %. Your numbers will differ a little, because the errors are random.
+The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 20,000 times (it takes about a second: the runs are spread over all the processor cores) and counts how often each copy was ruined. In the screenshot the single qubit failed in 11.7 % of the runs and the protected one in 3.4 %. Your numbers will differ a little, because the errors are random.
 
 Then experiment:
 
@@ -277,7 +278,18 @@ Move the mouse over the title bar of a panel and three small buttons appear at i
 
 You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the Project menu, restores the original arrangement.
 
-## 15. Quick reference
+## 15. Help inside the IDE
+
+The `?` button at the right of the top bar (or `F1`) opens the built-in help. It has four tabs:
+
+- **Getting started**: the first steps, and how to read a qubit and the circuit.
+- **The language**: every construct of `.qr2` with a one-line explanation and an example.
+- **Controls**: the transport buttons, the keyboard shortcuts and the Project menu.
+- **About**: the version you are running and the details of your machine.
+
+![The language reference inside the IDE](docs/img/16-help.png)
+
+## 16. Quick reference
 
 | Control | What it does |
 |---|---|
@@ -291,6 +303,7 @@ You can also drag a panel by its title bar, and drag the borders between panels 
 | Click on a qubit | Measure it by hand |
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
 | `Ctrl+K` / `⌘K` | Command palette |
+| `?` or `F1` | Help, language reference and About |
 | **Learn / Lab** | Essentials only / everything |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
 | **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |

@@ -1,7 +1,7 @@
 //! titulo: 14 · Ruido y corrección de errores
 //! backend: exact
 //! ruido: 0.04 0 0
-//! tarjeta: Un qubit real se equivoca. Esta lección enciende un modelo de ruido (mirá «Noise model» en el panel Engine: 4 % por compuerta de 1 qubit) y compara un qubit desprotegido con uno codificado en tres, vigilado y corregido en cada ronda. Apretá «Comparar» en el panel.
+//! tarjeta: Un qubit real se equivoca. Esta lección enciende un modelo de ruido (mirá «Noise model» en los ajustes del motor, botón ⚙: 4 % por compuerta de 1 qubit) y compara un qubit desprotegido con uno codificado en tres, vigilado y corregido en cada ronda. Apretá «Comparar» en el panel.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 14 — Ruido y corrección de errores
 //  "Tres qubits malos pueden hacer un qubit bueno"
@@ -9,7 +9,7 @@
 //
 // Hasta ahora simulamos qubits perfectos. Los de verdad no lo son: cada
 // compuerta, y cada instante de espera, tiene una pequeña probabilidad de
-// arruinar el estado. El panel «Engine» tiene un modelo de ruido:
+// arruinar el estado. Los ajustes del motor (botón ⚙) tienen un modelo de ruido:
 //
 //   · 1-qubit error    tras cada compuerta de 1 qubit, con esa probabilidad
 //                      el qubit recibe un X, Y o Z al azar (despolarización)
@@ -93,7 +93,7 @@ ui comparar = html """
 <h3 style="margin:0 0 6px">¿Protege o no protege?</h3>
 <div class="row">
   <label>Rondas <input id="rondas" type="number" value="4" min="1" max="30"></label>
-  <label>Corridas <input id="n" type="number" value="400" min="20" max="5000"></label>
+  <label>Corridas <input id="n" type="number" value="20000" min="100" max="1000000"></label>
   <button id="go" class="primary">Comparar</button>
 </div>
 <table>
@@ -101,7 +101,7 @@ ui comparar = html """
   <tr><td>qubit solo</td><td id="e1">–</td><td class="tot">–</td><td id="r1">–</td></tr>
   <tr><td>3 qubits + corrección</td><td id="e3">–</td><td class="tot">–</td><td id="r3">–</td></tr>
 </table>
-<p id="nota" style="color:var(--dim)">El ruido se cambia en el panel «Engine» → «Noise model». Probá 1 %, 4 % y 20 %: la protección sólo ayuda si el error físico es chico.</p>
+<p id="nota" style="color:var(--dim)">El ruido se cambia con el botón ⚙ → «Noise model». Probá 1 %, 4 % y 20 %: la protección sólo ayuda si el error físico es chico.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 $('go').onclick = async () => {
@@ -110,18 +110,18 @@ $('go').onclick = async () => {
     qr2.setParams({ rondas: +$('rondas').value });
     await qr2.compile();
     const n = +$('n').value;
+    // `qr2.shots(n)` corre las n trayectorias de una vez, repartidas entre los
+    // núcleos, y devuelve cuántas veces salió cada combinación de registros.
+    const lote = await qr2.shots(n);
     let malSolo = 0, malCodigo = 0;
-    for (let i = 0; i < n; i++) {
-      const fin = await qr2.run();
-      if (fin.cregs.plano !== 1) malSolo++;
-      if (fin.cregs.logico !== 1) malCodigo++;
-      if (i % 25 === 24 || i === n - 1) {
-        $('e1').textContent = malSolo; $('e3').textContent = malCodigo;
-        document.querySelectorAll('.tot').forEach((td) => (td.textContent = i + 1));
-        $('r1').textContent = (100 * malSolo / (i + 1)).toFixed(1) + ' %';
-        $('r3').textContent = (100 * malCodigo / (i + 1)).toFixed(1) + ' %';
-      }
+    for (const r of lote.results) {
+      if (r.cregs.plano !== 1) malSolo += r.count;
+      if (r.cregs.logico !== 1) malCodigo += r.count;
     }
+    $('e1').textContent = malSolo; $('e3').textContent = malCodigo;
+    document.querySelectorAll('.tot').forEach((td) => (td.textContent = n));
+    $('r1').textContent = (100 * malSolo / n).toFixed(1) + ' %';
+    $('r3').textContent = (100 * malCodigo / n).toFixed(1) + ' %';
     $('nota').textContent = malCodigo < malSolo
       ? 'El código ganó: equivocarse dos veces en la misma ronda es mucho menos probable que una sola.'
       : 'El código NO ganó: con tanto ruido (o sin ruido) agregar qubits no ayuda. Hay un umbral.';
