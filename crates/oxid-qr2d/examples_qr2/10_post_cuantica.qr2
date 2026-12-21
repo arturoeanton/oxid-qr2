@@ -1,0 +1,38 @@
+//! titulo: 10 · Post-cuántica: ¿cuánto falta para RSA-2048?
+//! backend: exact
+//! tarjeta: Shor funciona porque a^x mod N es periódica y la QFT convierte ese período en picos. Acá medís cómo crece el circuito con el tamaño de la clave, lo extrapolás a RSA-2048 y lo comparás con ML-KEM (retículos), que no tiene ninguna periodicidad que la QFT pueda «escuchar».
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 10 — El costo de Shor y por qué los retículos resisten
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Shor resuelve el "problema del subgrupo oculto abeliano": factorización
+// (RSA), logaritmo discreto (DH) y curvas elípticas (ECDH) comparten una
+// estructura periódica exacta, y la QFT la revela.
+//
+// ML-KEM (Kyber, FIPS 203) se basa en Module-LWE: hallar s dado
+// b = A·s + e con un error chico e. Ese ruido destruye toda periodicidad
+// exacta. El mejor ataque cuántico conocido sólo da la mejora cuadrática de
+// Grover, que se compensa con parámetros apenas más grandes.
+//
+// Este programa es UNA multiplicación modular controlada de Shor, compilada
+// a compuertas puras (sumadores de Draper en el espacio de Fourier). El
+// panel cambia `bits`, recompila y lee del compilador cuántas compuertas
+// salen: así se ve el crecimiento O(n³) por multiplicación con datos reales.
+
+param bits = 4;                 // tamaño del módulo de prueba
+
+let N = 2**bits - 1;            // un módulo impar de `bits` bits
+qreg ctl[1];
+qreg work[bits];
+
+x work[0];
+h ctl[0];
+breakpoint "ETAPA 1 — Control en superposición, work = |1>.\nEs el arranque de cada vuelta de la estimación de fase de Shor.";
+
+ctrl(ctl[0]) mod_mul(2, N) work;
+breakpoint "ETAPA 2 — Una multiplicación modular controlada.\nCon «CPU SoA» se expandió a cientos o miles de compuertas elementales usando ancillas del compilador (mirá el contador de operaciones). Shor necesita 2n de estas.";
+
+h ctl[0];
+breakpoint "ETAPA 3 — Interferencia.\nEn el algoritmo completo acá iría la QFT inversa. Usá el «Panel del programa» para ver cómo escala todo esto hasta RSA-2048.";
+
+ui recursos = html "10_post_cuantica.html";

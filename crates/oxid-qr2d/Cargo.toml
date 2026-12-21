@@ -1,0 +1,22 @@
+[package]
+name = "oxid-qr2d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "oxid_qr2d"
+path = "src/lib.rs"
+
+[[bin]]
+name = "oxid-qr2d"
+path = "src/main.rs"
+
+[dependencies]
+qr2-lang.workspace = true
+qr2-engine.workspace = true
+qr2-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+axum.workspace = true

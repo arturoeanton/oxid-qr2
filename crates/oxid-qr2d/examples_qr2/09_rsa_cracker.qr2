@@ -1,0 +1,75 @@
+//! titulo: 9 · RSA Cracker Live (Shor semiclásico)
+//! backend: hybrid
+//! tarjeta: Cifrá un mensaje con una clave RSA real de 8, 12 o 16 bits y rompela con el algoritmo de Shor corriendo en el motor Rust. Todo el ataque se maneja desde el «Panel del programa»: el formulario inyecta N y la base `a` en este mismo código, lo corre, y hace el post-procesamiento clásico (fracciones continuas, gcd, clave privada). También podés correrlo a mano paso a paso con los valores por defecto (N = 15).
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 9 — Romper RSA: Shor con QFT semiclásica (Griffiths–Niu)
+// ═══════════════════════════════════════════════════════════════════════
+//
+// RSA es seguro mientras factorizar N = p·q sea difícil. Shor reduce la
+// factorización a hallar el PERÍODO r de  f(x) = a^x mod N:
+//
+//     a^r ≡ 1 (mod N),  r par  ⇒  (a^(r/2) − 1)(a^(r/2) + 1) ≡ 0 (mod N)
+//                              ⇒  gcd(a^(r/2) ± 1, N) son p y q.
+//
+// El período se obtiene por ESTIMACIÓN DE FASE del operador
+// U|x> = |a·x mod N>, cuyos autovalores son e^{2πi·s/r}.
+//
+// Truco semiclásico: en vez de un registro de 2n qubits de conteo se usa UN
+// solo qubit de control, que se mide y se recicla 2n veces. Los bits ya
+// medidos corrigen la fase del siguiente (control clásico con `if`).
+// Total: n + 1 qubits para un módulo de n bits.
+
+// ── Parámetros: el formulario los inyecta antes de compilar ──────────────
+param N = 15;            // módulo público (queremos p y q)
+param a = 7;             // base, coprima con N
+param didactico = 1;     // 1 = con breakpoints explicativos; el ataque automático usa 0
+
+let n = floor(log2(N)) + 1;   // bits de N
+let m = 2 * n;                // bits de fase: 2n garantiza |y/2^m − s/r| < 1/(2r²)
+
+qreg work[n];      // guarda a^x mod N
+qreg ctrl[1];      // UN solo qubit de control, reciclado m veces
+creg fase[m];      // los m bits medidos forman y ≈ s·2^m / r
+
+// |work> = |1>. El 1 es suma uniforme de TODOS los autovectores de U,
+// cada uno con autovalor e^{2πi·s/r}: la medición elegirá un s al azar.
+x work[0];
+if (didactico == 1) {
+  breakpoint "ETAPA 1 — Estado inicial |work> = |1>.\nEl registro de trabajo arranca en 1 = a^0. Vamos a estimar la fase de U|x> = |a·x mod N> un bit por vez, del menos al más significativo.";
+}
+
+for k in 0..m {
+  // (1) Superposición: el control queda en (|0> + |1>)/√2.
+  h ctrl[0];
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "ETAPA 1b — Superposición del qubit de control.\nH lo deja en el ecuador de la esfera de Bloch (pureza 1, aún separable).";
+  } }
+
+  // (2) Exponenciación modular controlada: U^(2^(m-1-k)).
+  //     Phase kickback: la fase e^{2πi·2^(m-1-k)·s/r} del autovector
+  //     "patea" hacia el qubit de control y lo entrelaza con work.
+  ctrl(ctrl[0]) mod_mul(pow_mod(a, 2**(m-1-k), N), N) work;
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "ETAPA 2 — Exponenciación modular controlada.\nwork quedó en superposición de a^x mod N y entrelazado con ctrl: mirá cómo cae la pureza y se enciende el halo. La periodicidad de a^x está codificada en las fases.";
+  } }
+
+  // (3) QFT inversa semiclásica: en vez de rotaciones controladas por
+  //     qubits, se usan los bits YA medidos (control clásico). Cada bit
+  //     previo j corrige la fase en −π/2^(k−j).
+  for j in 0..k {
+    if (fase[j] == 1) phase(-pi / 2**(k-j)) ctrl[0];
+  }
+  h ctrl[0];
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "ETAPA 3 — QFT inversa semiclásica.\nEl H final hace interferir las dos ramas: el bit k de la fase queda en la base computacional, listo para medirse.";
+  } }
+
+  // (4) Medir el bit k y reciclar el qubit a |0> para la próxima vuelta.
+  measure_reset ctrl[0] -> fase[k];
+}
+if (didactico == 1) {
+  breakpoint "ETAPA 4 — Medición completa.\nEl registro clásico `fase` contiene y ≈ s·2^m/r. Lo que sigue es trabajo clásico: fracciones continuas de y/2^m → período r → gcd(a^(r/2) ± 1, N) → p y q. El «Panel del programa» lo hace paso a paso.";
+}
+
+// ── La interfaz del ataque vive en un archivo HTML aparte ────────────────
+ui cracker = html "09_rsa_cracker.html";

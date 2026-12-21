@@ -1,0 +1,56 @@
+//! titulo: 6 · MPS: 60 qubits
+//! backend: mps
+//! tarjeta: 2^60 amplitudes serían ~9 exabytes. Con Matrix Product States un GHZ de 60 qubits ocupa unos KB. Mirá los puentes de entropía entre qubits vecinos, el espectro de valores singulares λ_i, y cómo χ crece con una evolución tipo Ising.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 6 — 60 qubits en milisegundos: Matrix Product States
+//  (seleccioná el backend "MPS Eigenvalue Compression")
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Un statevector de 60 qubits tiene 2^60 ≈ 1.15·10^18 amplitudes:
+// ~9 EXABYTES en f32. Imposible. Pero muchísimos estados interesantes
+// tienen POCO entrelazamiento, y eso se puede comprimir sin pérdida.
+//
+// Un MPS guarda un tensor chico por qubit, unidos por "enlaces" de
+// dimensión χ. Si cortás la cadena entre el qubit k y el k+1, los valores
+// singulares λ_i de ese corte (coeficientes de Schmidt) dicen cuánto
+// entrelazamiento lo cruza:
+//       S_k = −Σ λ_i² · log2(λ_i²)      (entropía de von Neumann, en bits)
+// χ es la cantidad de λ_i no nulos. Memoria total: O(n · χ²).
+//
+// Qué mirar: los PUENTES entre qubits vecinos (grosor = entropía S_k) y
+// el gráfico de valores singulares λ_i abajo a la derecha.
+
+let n = 60;
+qreg q[n];
+creg c[n];
+
+// ── PARTE A: GHZ gigante ───────────────────────────────────────────────
+// (|000…0> + |111…1>)/√2 : el "gato de Schrödinger" de 60 qubits.
+h q[0];
+for i in 0..n-1 {
+  cnot q[i], q[i+1];      // cada CNOT extiende el gato un qubit más
+}
+breakpoint "GHZ de 60 qubits.\nCada corte tiene exactamente 2 valores singulares iguales (λ = 1/√2): χ = 2 y S = 1 bit en los 59 enlaces. Todos los qubits tienen pureza 0.5 (halo encendido). Memoria: unos pocos KB en vez de 9 exabytes.\n\n👉 Hacé CLICK en cualquier qubit: los otros 59 colapsan con él y todos los puentes se apagan.";
+
+// ── PARTE B: cadena con entrelazamiento local creciente ────────────────
+// Reiniciamos y armamos un estado tipo "cluster": CZ entre vecinos.
+measure_reset q -> c;
+h q;
+for i in 0..n-1 {
+  cz q[i], q[i+1];
+}
+breakpoint "Estado cluster 1D: cada qubit entrelazado con sus dos vecinos.\nOtra vez χ = 2 y S = 1 bit por enlace, pero es un estado MUY distinto al GHZ: el entrelazamiento es local. (Colapsá un qubit: sólo cambian sus vecinos.)";
+
+// Ahora dinámica tipo Ising (Trotter): rotaciones locales + interacción
+// ZZ entre vecinos. Cada capa puede duplicar χ: mirá cómo aparecen más
+// valores singulares, cada vez más chicos.
+for capa in 0..3 {
+  rx(0.45) q;
+  for i in 0..n-1 {
+    // e^{-i·θ/2·Z⊗Z} = CNOT · Rz(θ) · CNOT
+    compute { cnot q[i], q[i+1]; }
+    action  { rz(0.6) q[i+1]; }
+    uncompute;
+  }
+  breakpoint "Una capa de evolución tipo Ising.\nEl espectro de valores singulares se ensancha (χ crece) y la entropía de los enlaces sube. Mientras los λ_i decaigan rápido, truncar los más chicos casi no cuesta fidelidad.\n\nMoraleja: MPS es eficiente cuando el entrelazamiento es acotado. La aritmética modular de Shor lo hace crecer exponencialmente: probá la lección 7 con este backend y χ explota.";
+}

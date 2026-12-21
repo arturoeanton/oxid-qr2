@@ -1,0 +1,40 @@
+//! titulo: 2 · Bell y colapso fantasmal
+//! backend: exact
+//! tarjeta: Entrelazamiento en 2 qubits. La pureza individual cae de 1.0 a 0.5 tras H + CNOT. Hacé click sobre un qubit del visor para colapsarlo a mano y mirá cómo el otro queda definido al instante.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 2 — Par de Bell (EPR) y colapso "fantasmal"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Dos qubits pueden estar en un estado que NO se puede escribir como
+// "estado de Alice" × "estado de Bob". Eso es entrelazamiento.
+//
+// Qué mirar en el visor: la PUREZA de cada qubit.
+//   · pureza 1.0  → el qubit tiene un estado propio (aguja larga).
+//   · pureza 0.5  → el qubit, mirado solo, es ruido puro: la aguja se
+//     encoge hasta el centro y se enciende el HALO pulsante. Toda la
+//     información vive en la correlación entre ambos.
+
+qreg alice[1];
+qreg bob[1];
+creg c[2];
+
+breakpoint "Estado |00>: dos qubits independientes, ambos puros (pureza 1.0).";
+
+// Paso 1: superposición en Alice.   (|0> + |1>)/√2 ⊗ |0>
+h alice[0];
+breakpoint "H sobre Alice: (|00> + |10>)/√2.\nAlice está en el ecuador pero AÚN es separable: pureza 1.0 en ambos. Bob no se enteró de nada.";
+
+// Paso 2: CNOT copia el *valor de base* de Alice a Bob (no el estado:
+// clonar estados cuánticos es imposible).
+//   |00> → |00>      |10> → |11>
+// Resultado: (|00> + |11>)/√2, el estado de Bell |Φ+>.
+cnot alice[0], bob[0];
+breakpoint "¡Par de Bell! |Φ+> = (|00> + |11>)/√2.\nLa pureza de CADA qubit cayó a 0.5 y las agujas desaparecieron: ninguno tiene estado propio. El histograma muestra sólo |00> y |11>: nunca |01> ni |10>.\n\n👉 Ahora hacé CLICK sobre el qubit alice[0] en el visor para medirlo a mano. Mirá qué le pasa a bob[0] en el mismo instante.";
+
+// Si colapsaste a Alice con un click, Bob ya quedó definido: esta
+// medición sólo va a confirmar que c[0] == c[1], SIEMPRE.
+// Importante: esto no transmite información. Alice no elige qué sale; sin
+// comparar notas por un canal clásico, Bob sólo ve bits al azar.
+measure alice[0] -> c[0];
+measure bob[0] -> c[1];
+breakpoint "Medición de ambos: los dos bits clásicos coinciden (00 ó 11).\nApretá ↺ Reset y repetí varias veces: el resultado individual es azar puro, la coincidencia es perfecta. Ésa es la no-localidad que incomodaba a Einstein (\"acción fantasmal a distancia\").";

@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = ["crates/qr2-lang", "crates/qr2-engine", "crates/qr2-crypto", "crates/oxid-qr2d"]
+default-members = ["crates/oxid-qr2d"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+qr2-lang = { path = "crates/qr2-lang" }
+qr2-engine = { path = "crates/qr2-engine" }
+qr2-crypto = { path = "crates/qr2-crypto" }
+rayon = "1"
+nalgebra = "0.35"
+half = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync"] }
+axum = { version = "0.8", features = ["ws"] }
+
+# El simulador es numérico puro: aun en `cargo test` queremos optimización,
+# si no un Shor RSA-16 tarda minutos en vez de milisegundos.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

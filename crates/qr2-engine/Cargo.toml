@@ -1,0 +1,17 @@
+[package]
+name = "qr2-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+qr2-lang.workspace = true
+rayon.workspace = true
+nalgebra.workspace = true
+half.workspace = true
+
+# GPU sólo en macOS: el resto de las plataformas compila sin este backend.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-metal = "0.3"

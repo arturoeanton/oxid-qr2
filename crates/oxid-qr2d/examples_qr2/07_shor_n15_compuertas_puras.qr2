@@ -1,0 +1,53 @@
+//! titulo: 7 · Shor N=15 (compuertas puras)
+//! backend: exact
+//! tarjeta: Factorización cuántica de 15 con registro de conteo completo, en 4 etapas: superposición, exponenciación modular, QFT inversa y medición. Con «CPU SoA» el multiplicador modular se descompone en ~800 compuertas elementales por llamada (18 qubits con ancillas); con «Hybrid Oracle» es un oráculo (12 qubits).
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 7a — Algoritmo de Shor: factorizar N = 15 con compuertas puras
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Factorizar N se reduce a hallar el PERÍODO r de la función
+//        f(x) = a^x mod N            (f(x + r) = f(x))
+// Con a = 7, N = 15:  7^0=1, 7^1=7, 7^2=4, 7^3=13, 7^4=1, …  →  r = 4.
+// Clásicamente hallar r cuesta tiempo exponencial en los bits de N.
+// Cuánticamente: superposición de todos los x + QFT (lección 5).
+//
+// BACKENDS:
+//  · "Exact SoA": mod_mul se descompone en ~800 compuertas elementales
+//    (sumadores de Draper/Beauregard). Aparece un registro `anc` de 6
+//    ancillas que el compilador agrega solo. 18 qubits en total.
+//  · "Hybrid Oracle": mod_mul se ejecuta como permutación exacta.
+//    12 qubits. Los tests del repo verifican que ambos dan EXACTAMENTE
+//    las mismas amplitudes y fases.
+
+let N = 15;       // el número a factorizar
+let a = 7;        // base coprima con N
+let n = 4;        // bits de N
+let m = 8;        // bits de precisión del registro de conteo (2n)
+
+qreg cnt[m];      // registro de conteo: guardará x en superposición
+qreg work[n];     // registro de trabajo: guardará a^x mod N
+creg y[m];
+
+// ── ETAPA 1: superposición uniforme ────────────────────────────────────
+h cnt;            // Σ_x |x>   (los 256 valores de x a la vez)
+x work[0];        // |work> = |1> = a^0
+breakpoint "ETAPA 1 — Superposición uniforme.\ncnt contiene los 256 valores de x a la vez (qubits en el ecuador); work = |1>. Todos los qubits son puros todavía: no hay entrelazamiento.";
+
+// ── ETAPA 2: exponenciación modular controlada ─────────────────────────
+// Queremos |x>|1> → |x>|a^x mod N>. Escribiendo x en binario,
+//    a^x = a^(x_0) · (a^2)^(x_1) · (a^4)^(x_2) · …
+// así que el bit k de x controla una multiplicación por a^(2^k) mod N.
+for k in 0..m {
+  ctrl(cnt[k]) mod_mul(pow_mod(a, 2**k, N), N) work;
+}
+breakpoint "ETAPA 2 — Exponenciación modular: Σ_x |x>|7^x mod 15>.\ncnt y work quedaron ENTRELAZADOS (halos encendidos en cnt[0], cnt[1] y work). work sólo toma los valores 1, 7, 4, 13, repitiéndose cada r = 4 valores de x: la periodicidad ya está, escondida en las correlaciones. (Los cnt[k] con k ≥ 2 siguen puros porque 7^4 = 1: multiplicar por 1 no entrelaza.)";
+
+// ── ETAPA 3: QFT inversa ───────────────────────────────────────────────
+// Igual que en la lección 5: una señal de período r se transforma en
+// picos en los múltiplos de 2^m / r = 256/4 = 64.
+iqft cnt;
+breakpoint "ETAPA 3 — QFT inversa: interferencia.\nEn el histograma, el registro cnt (los 8 bits bajos del índice) sólo tiene peso en 0, 64, 128 y 192: múltiplos de 2^m/r = 64. Todo lo demás se canceló por interferencia destructiva.";
+
+// ── ETAPA 4: medición + post-procesamiento clásico ─────────────────────
+measure cnt -> y;
+breakpoint "ETAPA 4 — Medición.\nSalió y ∈ {0, 64, 128, 192}. Fracciones continuas: y/256 = s/r.\n · y = 64  → 1/4 → r = 4 ✔\n · y = 192 → 3/4 → r = 4 ✔\n · y = 128 → 1/2 → r = 2 (falla, se prueba 2·2 = 4 ✔)\n · y = 0   → sin información, se repite.\nCon r = 4:  7^(r/2) = 49 ≡ 4 (mod 15)\n   gcd(4 − 1, 15) = 3     gcd(4 + 1, 15) = 5\n¡15 = 3 × 5! Para el ataque completo a una clave real, abrí la lección 9.";

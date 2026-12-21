@@ -1,0 +1,174 @@
+<!-- Panel de la lección 9. HTML + JS vanilla; habla con el IDE sólo por el
+     puente `qr2` (postMessage). No hay nada de esto en el código del IDE. -->
+<style>
+  .pasos { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .paso { border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; white-space: pre-wrap; word-break: break-word; }
+  .paso b.t { color: var(--accent-2); display: block; }
+  .paso.falla { opacity: .65; border-style: dashed; }
+  .paso.ok { border-color: var(--accent); }
+  .paso.fin { border-color: var(--ok); background: rgba(126, 231, 135, .06); }
+  .paso.err { border-color: var(--err); color: var(--err); }
+  .claro { font-size: 20px; color: var(--ok); font-weight: 700; letter-spacing: 1px; display: block; margin-top: 4px; }
+  .kv { white-space: pre-wrap; word-break: break-all; color: var(--soft); margin: 6px 0; }
+  .kv b { color: var(--warn); }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; padding: 8px; }
+  legend { color: var(--dim); padding: 0 4px; }
+</style>
+
+<fieldset>
+  <legend>A · Clave generada y mensaje cifrado</legend>
+  <div class="row">
+    <label>Mensaje <input id="msg" type="text" maxlength="24" value="HOLA"></label>
+    <label>Clave
+      <select id="bits">
+        <option value="8">RSA-8 bits</option>
+        <option value="12" selected>RSA-12 bits</option>
+        <option value="16">RSA-16 bits</option>
+      </select>
+    </label>
+    <button id="generar">Generar clave</button>
+  </div>
+  <div class="kv" id="clave">Generá una clave pública para empezar.</div>
+  <div class="kv" id="cifrado"></div>
+  <button id="romper" class="primary" disabled>⚛ Romper con Shor</button>
+</fieldset>
+
+<fieldset>
+  <legend>B · N y base propios</legend>
+  <div class="row">
+    <label>N (impar, compuesto) <input id="n-propio" type="number" min="15" max="1048575" value="15"></label>
+    <label>base a (vacío = al azar) <input id="a-propia" type="number" min="2" placeholder="al azar"></label>
+    <button id="factorizar">Factorizar</button>
+  </div>
+</fieldset>
+
+<div class="pasos" id="pasos"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let clave = null;      // { n, e, bits, cifrado }
+let ocupado = false;
+
+function paso(clase, titulo, texto) {
+  const d = document.createElement('div');
+  d.className = 'paso ' + clase;
+  const t = document.createElement('b'); t.className = 't'; t.textContent = titulo;
+  d.append(t, document.createTextNode(texto));
+  $('pasos').append(d);
+  d.scrollIntoView({ block: 'nearest' });
+  return d;
+}
+const fc = (q) => (q.length ? `[${q[0]}; ${q.slice(1).join(', ')}]` : '[]');
+const ms = (t) => (t < 1000 ? `${t.toFixed(0)} ms` : `${(t / 1000).toFixed(2)} s`);
+
+async function cifrar() {
+  if (!clave) return;
+  try {
+    clave.cifrado = await qr2.call('rsa_encrypt', clave.n, clave.e, $('msg').value);
+    $('cifrado').innerHTML = 'Texto cifrado  C = Mᵉ mod N (un bloque por byte):\n<b></b>';
+    $('cifrado').querySelector('b').textContent = clave.cifrado.join(' ');
+    $('romper').disabled = false;
+  } catch (e) {
+    clave.cifrado = null;
+    $('cifrado').textContent = '✗ ' + e.message;
+    $('romper').disabled = true;
+  }
+}
+
+$('generar').onclick = async () => {
+  const k = await qr2.call('rsa_keygen', +$('bits').value);
+  clave = { ...k, cifrado: null };
+  $('clave').innerHTML = `Clave pública (${k.bits} bits):  N = <b>${k.n}</b>   e = <b>${k.e}</b>\nLa clave privada quedó descartada en el servidor: sólo Shor puede recuperarla.`;
+  $('pasos').innerHTML = '';
+  await cifrar();
+};
+$('msg').onchange = cifrar;
+
+/** Factoriza N con Shor. Devuelve {p, q, a, r, mediciones, qubits} o lanza un error. */
+async function shor(N, aFija) {
+  if (!(N >= 15) || N % 2 === 0) throw new Error(`N = ${N} debe ser impar y ≥ 15 (un N par ya tiene al 2 como factor trivial).`);
+  if (await qr2.call('is_prime', N)) throw new Error(`N = ${N} es primo: no hay nada que factorizar.`);
+  let mediciones = 0;
+  for (let intento = 1; intento <= 12; intento++) {
+    // Paso clásico: elegir la base. Si gcd(a, N) > 1 ya sería un factor "de suerte".
+    const a = aFija || await qr2.call('random_coprime', N);
+    const g = await qr2.call('gcd', a, N);
+    if (a < 2 || a >= N || g !== 1) {
+      throw new Error(g > 1 && a < N ? `a = ${a} comparte el factor ${g} con N: suerte clásica, no hace falta el circuito. Elegí una base coprima.` : `la base debe cumplir 2 ≤ a < N.`);
+    }
+    // El circuito es el que está en el editor: sólo se inyectan sus `param`.
+    qr2.setParams({ N, a, didactico: 0 });
+    const prog = await qr2.compile();
+    const m = prog.cregs.find((c) => c.name === 'fase').size;
+    paso('', `1 · Base a = ${a}  (intento ${intento})`,
+      `Buscamos el período r de f(x) = ${a}ˣ mod ${N}.\nEl programa del editor quedó compilado con N = ${N}, a = ${a}: ${prog.n_qubits} qubits (${prog.n_qubits - 1} de trabajo + 1 de control reciclado), ${prog.ops} operaciones, ${m} bits de fase.`);
+
+    let otraBase = false;
+    for (let tiro = 0; tiro < 24 && !otraBase; tiro++) {
+      const y = (await qr2.run()).cregs.fase;
+      mediciones++;
+      const at = await qr2.call('period_from_phase', y, m, a, N);
+      let txt = `y = ${y}   →   y / 2^${m} = ${(y / 2 ** m).toFixed(8)}\nFracción continua: ${fc(at.quotients)}\nConvergentes (denominador < N): ${at.convergents.map(([s, r]) => `${s}/${r}`).join(' → ') || '—'}`;
+      if (!at.period) {
+        txt += y === 0 ? '\n✗ Falló: y = 0 (salió s = 0), no aporta información. Se mide de nuevo.'
+                       : '\n✗ Falló: ningún denominador r cumple aʳ ≡ 1 (mod N). Se mide de nuevo.';
+        paso('falla', `2 · Medición cuántica #${mediciones}`, txt);
+        continue;
+      }
+      const extra = at.hit.multiple > 1 ? `  (el convergente dio ${at.hit.r}; se probó ${at.hit.multiple}·${at.hit.r})` : '';
+      txt += `\n✔ s/r = ${at.hit.s}/${at.hit.r} → ${a}^${at.period} ≡ 1 (mod N): período r = ${at.period}${extra}`;
+      paso('ok', `2 · Medición cuántica #${mediciones}`, txt);
+
+      const f = await qr2.call('factors_from_period', a, at.period, N);
+      if (f.ok) {
+        paso('ok', '3 · Del período a los factores',
+          `r = ${at.period} es par  →  ${a}^(r/2) mod N = ${f.root}\ngcd(${f.root} − 1, N) = ${f.gcd_minus}\ngcd(${f.root} + 1, N) = ${f.gcd_plus}\n⇒ N = ${f.p} × ${f.q}`);
+        return { p: f.p, q: f.q, a, r: at.period, mediciones, qubits: prog.n_qubits };
+      }
+      const motivo = f.reason === 'odd_period'
+        ? `r = ${at.period} es impar: no existe a^(r/2).`
+        : `a^(r/2) ≡ −1 (mod N) con r = ${at.period}: los gcd sólo dan los factores triviales 1 y N.`;
+      paso('falla', `✗ Intento fallido con a = ${a}`, motivo + (aFija ? '' : ' Se elige otra base.'));
+      if (aFija) throw new Error(`la base a = ${a} no sirve para este N (${f.reason === 'odd_period' ? 'período impar' : 'raíz trivial'}). Probá otra o dejala al azar.`);
+      otraBase = true;
+    }
+  }
+  throw new Error('no se hallaron factores tras 12 bases (muy improbable): volvé a intentar.');
+}
+
+async function atacar(tarea) {
+  if (ocupado) return;
+  ocupado = true;
+  for (const id of ['romper', 'factorizar', 'generar']) $(id).disabled = true;
+  $('pasos').innerHTML = '';
+  const t0 = performance.now();
+  try {
+    await tarea(t0);
+  } catch (e) {
+    paso('err', 'error', e.message);
+  }
+  ocupado = false;
+  $('factorizar').disabled = $('generar').disabled = false;
+  $('romper').disabled = !(clave && clave.cifrado);
+}
+
+$('romper').onclick = () => atacar(async (t0) => {
+  paso('', '0 · Objetivo', `Sólo conocemos la clave pública (N = ${clave.n}, e = ${clave.e}) y el texto cifrado.\nHay que hallar p y q con N = p·q.`);
+  const s = await shor(clave.n, 0);
+  const priv = await qr2.call('rsa_private_key', s.p, s.q, clave.e);
+  paso('ok', '4 · Clave privada', `λ(N) = mcm(${s.p} − 1, ${s.q} − 1) = ${priv.lambda}\nd = e⁻¹ mod λ(N) = ${priv.d}`);
+  const claro = await qr2.call('rsa_decrypt', clave.n, priv.d, clave.cifrado);
+  const fin = paso('fin', '5 · Mensaje descifrado  M = Cᵈ mod N', `${s.mediciones} mediciones cuánticas · ${s.qubits} qubits · ${ms(performance.now() - t0)}`);
+  const span = document.createElement('span'); span.className = 'claro'; span.textContent = `“${claro}”`;
+  fin.append(span);
+  const rec = await qr2.call('shor_resources', clave.bits);
+  paso('', 'Recursos para esta clave', `Simulador con oráculo: ${rec.simulator_qubits_oracle} qubits.\nCircuito 100% compuertas (Beauregard, 2n+3): ${rec.logical_qubits_gates} qubits lógicos, ≈ ${Math.round(rec.gates).toLocaleString('es')} compuertas.`);
+});
+
+$('factorizar').onclick = () => atacar(async (t0) => {
+  const N = Math.floor(+$('n-propio').value), a = Math.floor(+$('a-propia').value || 0);
+  paso('', '0 · Objetivo', `Factorizar N = ${N}${a ? ` usando la base a = ${a}` : ' con bases al azar'}.`);
+  const s = await shor(N, a);
+  paso('fin', `N = ${s.p} × ${s.q}`, `base a = ${s.a} · período r = ${s.r} · ${s.mediciones} mediciones · ${s.qubits} qubits · ${ms(performance.now() - t0)}`);
+});
+</script>

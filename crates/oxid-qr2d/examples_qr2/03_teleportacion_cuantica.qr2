@@ -1,0 +1,57 @@
+//! titulo: 3 · Teleportación cuántica
+//! backend: exact
+//! tarjeta: Un estado con ángulo y fase arbitrarios se destruye en msg[0] y reaparece intacto en bob[0] usando un par de Bell y dos bits clásicos (control clásico con `if`). Ilustra el teorema de no-clonación.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 3 — Teleportación cuántica y teorema de no-clonación
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Objetivo: mover un estado DESCONOCIDO |ψ> del qubit `msg` al qubit `bob`
+// usando sólo un par de Bell compartido y 2 bits clásicos.
+//
+// No-clonación: no existe una unitaria que haga |ψ>|0> → |ψ>|ψ> para todo
+// |ψ>. Por eso la teleportación DESTRUYE el original: al final hay una
+// sola copia, en Bob. (El compilador de .qr2 aplica la misma idea: probá
+// escribir `ctrl(msg[0]) x msg[0];` y mirá el error.)
+
+let theta = 1.1;     // ángulo polar del estado a teleportar
+let phi   = 0.7;     // fase ecuatorial (el color de la aguja)
+
+qreg msg[1];         // el estado que Alice quiere enviar
+qreg alice[1];       // mitad de Alice del par de Bell
+qreg bob[1];         // mitad de Bob
+creg mz[1];          // bit clásico 1 que viaja de Alice a Bob
+creg mx[1];          // bit clásico 2
+
+// Preparamos |ψ> = cos(θ/2)|0> + e^{iφ} sin(θ/2)|1> en `msg`.
+ry(theta) msg[0];
+phase(phi) msg[0];
+breakpoint "Estado a teleportar en msg[0].\nMemorizá su aguja: inclinación (θ = 1.1 rad) y color (φ = 0.7 rad ≈ 40°, amarillo). Ése es el estado que tiene que aparecer en bob[0].";
+
+// Par de Bell compartido entre Alice y Bob (como en la lección 2).
+h alice[0];
+cnot alice[0], bob[0];
+breakpoint "Canal cuántico listo: alice[0] y bob[0] están entrelazados (pureza 0.5). msg[0] todavía es independiente.";
+
+// Medición de Bell de Alice sobre (msg, alice): CNOT + H rotan la base de
+// Bell a la base computacional.
+cnot msg[0], alice[0];
+h msg[0];
+breakpoint "Antes de medir: los TRES qubits están entrelazados.\nEl estado de msg ya no está en ningún qubit en particular: está repartido en las correlaciones.";
+
+measure msg[0] -> mz[0];
+measure alice[0] -> mx[0];
+breakpoint "Alice midió sus dos qubits: el original fue DESTRUIDO (no-clonación).\nBob ya tiene un estado puro, pero es una de 4 variantes de |ψ>: I, X, Z ó XZ aplicadas a |ψ>, según qué bits salieron.";
+
+// Corrección de Bob con control CLÁSICO: los 2 bits viajan por un canal
+// normal (nada va más rápido que la luz).
+if (mx[0] == 1) x bob[0];
+if (mz[0] == 1) z bob[0];
+breakpoint "Tras las correcciones: bob[0] tiene exactamente |ψ>.\nCompará la aguja de Bob con la que memorizaste: misma inclinación, mismo color. Sólo viajaron 2 bits clásicos, pero se transfirió un estado con infinitos decimales.";
+
+// Verificación: deshacemos la preparación SOBRE BOB. Si de verdad es |ψ>,
+// tiene que volver a |0> con probabilidad 1.
+inv {
+  ry(theta) bob[0];
+  phase(phi) bob[0];
+}
+breakpoint "Prueba final: aplicamos la inversa de la preparación sobre Bob y vuelve a |0> con certeza (P(1) = 0). La teleportación fue perfecta.";

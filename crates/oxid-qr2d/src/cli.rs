@@ -1,0 +1,120 @@
+//! Modo línea de comandos: el mismo compilador y los mismos motores, sin IDE.
+//!
+//! ```text
+//! oxid-qr2d export programa.qr2 > programa.qasm      # → OpenQASM 3 estándar
+//! oxid-qr2d run programa.qasm --shots 1000           # histograma de mediciones
+//! oxid-qr2d run programa.qr2 --amplitudes --seed 7   # estado final (JSON)
+//! ```
+//!
+//! Sirve para automatizar, y sobre todo para **contrastar** resultados con
+//! otros simuladores (ver `tools/validar_con_qiskit.py`).
+
+use crate::session::{compile_options, engine_config, parse_backend, EngineSettings};
+use qr2_engine::{create_backend, Machine};
+use qr2_lang::{compile_with, export_qasm, CompileEnv};
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+
+pub const USAGE: &str = "\
+uso:
+  oxid-qr2d [--port N]                       abre el IDE en http://localhost:9000
+  oxid-qr2d export <archivo> [opciones]      escribe el programa como OpenQASM 3
+  oxid-qr2d run <archivo> [opciones]         ejecuta e imprime el resultado en JSON
+
+<archivo> puede ser .qr2 u OpenQASM (2.0 / 3.x).
+
+opciones:
+  --param nombre=valor    inyecta un `param` / `input` (repetible)
+  --backend nombre        exact (por defecto), metal, fp16, hybrid, mps, camps, clifford
+  --seed N                semilla de las mediciones (por defecto 1)
+  --shots K               repite K veces y cuenta los resultados clásicos
+  --amplitudes            incluye el vector de estado final (hasta 20 qubits)";
+
+struct Args {
+    file: String,
+    params: Vec<(String, f64)>,
+    backend: String,
+    seed: u64,
+    shots: Option<u64>,
+    amplitudes: bool,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false };
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` espera un valor"));
+        match arg.as_str() {
+            "--param" => {
+                let pair = value("--param")?;
+                let parsed = pair.split_once('=').and_then(|(k, v)| Some((k.trim().to_string(), v.trim().parse::<f64>().ok()?)));
+                out.params.push(parsed.ok_or_else(|| format!("`--param {pair}`: se esperaba nombre=número"))?);
+            }
+            "--backend" => out.backend = value("--backend")?,
+            "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` espera un entero".to_string())?,
+            "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` espera un entero".to_string())?),
+            "--amplitudes" => out.amplitudes = true,
+            flag if flag.starts_with("--") => return Err(format!("opción desconocida `{flag}`")),
+            file if out.file.is_empty() => out.file = file.to_string(),
+            extra => return Err(format!("argumento de más: `{extra}`")),
+        }
+    }
+    if out.file.is_empty() {
+        return Err("falta el archivo del programa".into());
+    }
+    Ok(out)
+}
+
+/// Ejecuta `export` o `run`. Devuelve lo que va a la salida estándar.
+pub fn run(command: &str, args: &[String]) -> Result<String, String> {
+    let args = parse(args)?;
+    let source = std::fs::read_to_string(&args.file).map_err(|e| format!("no se pudo leer `{}`: {e}", args.file))?;
+    // Los paneles `ui` se buscan junto al programa.
+    let dir = std::path::Path::new(&args.file).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let assets = |path: &str| std::fs::read_to_string(dir.join(path)).ok().or_else(|| crate::examples::panel_asset(path));
+    let env = CompileEnv { params: &args.params, assets: Some(&assets) };
+    let located = |d: qr2_lang::Diag| format!("{}:{}:{}: {}", args.file, d.line, d.col, d.msg);
+
+    if command == "export" {
+        return export_qasm(&source, env).map_err(located);
+    }
+    let settings = EngineSettings::default();
+    let kind = parse_backend(&args.backend).ok_or_else(|| format!("backend desconocido `{}`", args.backend))?;
+    let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
+    let backend = create_backend(kind, program.n_qubits, &engine_config(&settings)).map_err(|e| e.to_string())?;
+    let mut machine = Machine::new(Arc::clone(&program), backend, Some(args.seed));
+    let cregs = |clbits: u64| -> Value { program.cregs.iter().map(|r| (r.name.clone(), json!(program.creg_value(&r.name, clbits)))).collect::<Map<_, _>>().into() };
+
+    let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
+    match args.shots {
+        Some(shots) => {
+            // Histograma: clave = bits clásicos como entero (bit 0 = primer bit declarado).
+            let mut counts = std::collections::BTreeMap::<u64, u64>::new();
+            for _ in 0..shots {
+                machine.reset();
+                machine.run_to_end().map_err(|e| e.to_string())?;
+                *counts.entry(machine.clbits).or_default() += 1;
+            }
+            result["shots"] = json!(shots);
+            result["counts"] = counts.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<Map<_, _>>().into();
+            result["layout"] = program.cregs.iter().map(|r| json!({"name": r.name, "start": r.start, "size": r.size})).collect();
+        }
+        None => {
+            machine.run_to_end().map_err(|e| e.to_string())?;
+            result["cregs"] = cregs(machine.clbits);
+        }
+    }
+    if args.amplitudes {
+        if program.n_qubits > 20 {
+            return Err(format!("`--amplitudes` admite hasta 20 qubits (el programa tiene {})", program.n_qubits));
+        }
+        // Índice de base: el qubit 0 (el primero declarado) es el bit menos significativo.
+        result["amplitudes"] = (0..1u64 << program.n_qubits)
+            .map(|i| {
+                let a = machine.backend.amplitude(i);
+                json!([a.re, a.im])
+            })
+            .collect();
+    }
+    Ok(result.to_string())
+}
