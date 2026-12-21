@@ -22,6 +22,8 @@ pub struct Example {
     pub title: String,
     /// Backend recomendado (uno de los nombres que acepta `parse_backend`).
     pub backend: String,
+    /// Ruido sugerido por la lección (`//! ruido: p1 p2 lectura`), si lo pide.
+    pub noise: Option<[f64; 3]>,
     /// Tarjeta explicativa que se muestra en la bitácora.
     pub card: String,
     pub source: String,
@@ -45,6 +47,10 @@ pub fn all() -> Vec<Example> {
                 file: name.to_string(),
                 title: header(source, "titulo").unwrap_or_else(|| id.to_string()),
                 backend: header(source, "backend").unwrap_or_else(|| "exact".into()),
+                noise: header(source, "ruido").and_then(|text| {
+                    let v: Vec<f64> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                    <[f64; 3]>::try_from(v).ok()
+                }),
                 card: header(source, "tarjeta").unwrap_or_default(),
                 source: source.to_string(),
             })

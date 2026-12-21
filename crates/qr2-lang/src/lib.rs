@@ -19,9 +19,10 @@ pub mod lower;
 pub mod math;
 pub mod parser;
 pub mod qasm;
+pub mod resources;
 
 pub use dag::Fusion;
-pub use ir::{Cond, Op, OpKind, Param, Program, Reg, Stats, UiPanel};
+pub use ir::{CExpr, Cond, Dest, Flow, Op, OpKind, Param, Program, Reg, Stats, UiPanel, Var};
 pub use lower::ModMulMode;
 
 /// Diagnóstico de compilación con posición en el fuente (1-based).
@@ -107,6 +108,16 @@ pub fn export_qasm(src: &str, env: CompileEnv) -> Result<String, Diag> {
     qasm::export(&program).map_err(|msg| Diag { line: 1, col: 1, msg })
 }
 
+/// Estima qué computadora tolerante a fallos haría falta para el programa
+/// (ver [`resources`]). Igual que al exportar, se compila aparte: bajado a
+/// compuertas elementales y sin fusión, que es lo que se puede contar.
+pub fn estimate_resources(src: &str, env: CompileEnv, assumptions: resources::Assumptions) -> Result<resources::Estimate, Diag> {
+    let opts = CompileOptions { modmul: ModMulMode::Gates, arity2: false, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 4096 };
+    let program = compile_with(src, &opts, env)?;
+    let census = resources::census(&program).map_err(|msg| Diag { line: 1, col: 1, msg })?;
+    Ok(resources::estimate(census, assumptions))
+}
+
 /// Como [`compile`], con parámetros inyectados y acceso a archivos de panel.
 pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result<Program, Diag> {
     // Dos idiomas de entrada, un solo pipeline: OpenQASM se traduce al mismo AST.
@@ -117,6 +128,7 @@ pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result
         return Err(Diag { line: 1, col: 1, msg: "el programa no declara ningún `qreg`".into() });
     }
     let hir_ops = hir.len();
+    let circuit = ir::circuit_of(&hir, &el.cregs, &el.vars);
 
     let lowered = lower::lower(hir, opts.modmul, opts.arity2, el.nq)?;
     let mut qregs = el.qregs;
@@ -150,7 +162,9 @@ pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result
         depth: dag.depth(),
         final_ops: dag.nodes.len(),
     };
-    Ok(Program { n_qubits, n_clbits: el.nc as usize, qregs, cregs: el.cregs, ops: dag.into_ops(), stats, params: el.params, ui: el.ui })
+    let mut ops = dag.into_ops();
+    ir::resolve_flow(&mut ops);
+    Ok(Program { circuit, n_qubits, n_clbits: el.nc as usize, qregs, cregs: el.cregs, ops, stats, params: el.params, ui: el.ui, vars: el.vars, n_slots: el.n_slots as usize })
 }
 
 #[cfg(test)]
@@ -393,6 +407,93 @@ mod tests {
         assert_eq!(names, ["sxdg", "sx"]);
     }
 
+    #[test]
+    fn el_diagrama_muestra_lo_que_escribio_el_usuario() {
+        // Un `qft` es UNA caja aunque después se expanda y se fusione.
+        let p = ok("qreg q[3]; creg c[3];\nh q[0];\nctrl(q[0]) x q[1];\nqft q;\nbreakpoint \"alto\";\nmeasure q[0] -> c[0];\nif (c[0] == 1) z q[2];");
+        let kinds: Vec<(&str, &str)> = p.circuit.iter().map(|i| (i.kind, i.label.as_str())).collect();
+        assert_eq!(kinds, [("gate", "h"), ("gate", "x"), ("block", "QFT"), ("breakpoint", "alto"), ("measure", "measure"), ("gate", "z")]);
+        assert_eq!((p.circuit[1].controls.clone(), p.circuit[1].targets.clone(), p.circuit[1].line), (vec![0], vec![1], 3));
+        assert_eq!(p.circuit[2].targets, [0, 1, 2]);
+        assert_eq!(p.circuit[4].clbit, Some(0));
+        assert_eq!(p.circuit[5].cond.as_deref(), Some("c[0] == 1"));
+        // Cada elemento apunta a una sentencia que existe en el bytecode ejecutable.
+        let groups: std::collections::BTreeSet<u32> = p.ops.iter().map(|o| o.group).collect();
+        assert!(p.circuit.iter().all(|i| groups.contains(&i.group)), "{:?} vs {groups:?}", p.circuit);
+    }
+
+    #[test]
+    fn censo_de_recursos_de_un_programa() {
+        // toffoli = 1 Toffoli (7 T) · t = 1 T · cnot y h son Clifford · rz(0.3) hay que sintetizarla.
+        let src = "qreg q[3]; creg c[1];\nh q[0]; cnot q[0], q[1];\nctrl(q[0], q[1]) x q[2];\nt q[2];\nrz(0.3) q[1];\nmeasure q[0] -> c[0];";
+        let e = estimate_resources(src, CompileEnv::default(), resources::Assumptions::default()).unwrap();
+        let c = &e.census;
+        assert_eq!((c.logical_qubits, c.clifford_1q, c.clifford_2q, c.toffolis, c.t_gates, c.rotations, c.measurements), (3, 1, 1, 1, 1, 1, 1));
+        assert_eq!(e.t_count, 1 + 7 + e.t_per_rotation);
+        assert!(e.t_per_rotation > 10 && e.feasible && e.physical_qubits > 1000.0);
+        // Un mod_mul se cuenta expandido, con sus ancillas.
+        let shor = estimate_resources("qreg w[4]; x w[0]; mod_mul(7, 15) w;", CompileEnv::default(), resources::Assumptions::default()).unwrap();
+        assert!(shor.census.logical_qubits > 4 && shor.t_count > 100);
+    }
+
+    #[test]
+    fn control_de_flujo_en_ejecucion() {
+        let off = CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() };
+        let p = compile("qreg q[1]; creg c[1]; int n = 0;\nwhile (n < 3 && c[0] == 0) {\n  h q[0];\n  measure q[0] -> c[0];\n  n = n + 1;\n}\nif (c[0] == 1) { x q[0]; } else { z q[0]; }", &off).unwrap();
+        // Las marcas quedan emparejadas: cada una sabe a dónde salta.
+        let flow: Vec<(Flow, u32)> = p.ops.iter().filter_map(|o| if let OpKind::Flow { kind, target, .. } = &o.kind { Some((*kind, *target)) } else { None }).collect();
+        assert_eq!(flow, [(Flow::While, 5), (Flow::EndWhile, 1), (Flow::If, 8), (Flow::Else, 10), (Flow::EndIf, 0)]);
+        assert_eq!((p.vars.len(), p.n_slots), (1, 1));
+        // El diagrama las muestra con su condición legible.
+        let labels: Vec<&str> = p.circuit.iter().filter(|i| i.kind == "flow" || i.kind == "assign").map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["n = 0", "while ((n < 3) && (c == 0))", "n = n + 1", "end while", "if (c == 1)", "else", "end if"]);
+        // Un `if` simple sobre un bit medido sigue siendo una condición pegada a la compuerta (sin saltos).
+        let p = compile("qreg q[1]; creg c[1]; measure q[0] -> c[0]; if (c[0] == 1) x q[0];", &off).unwrap();
+        assert!(p.ops.iter().all(|o| !o.is_classical()) && p.ops[1].cond.is_some());
+        // Lo que se conoce al compilar se resuelve al compilar, con `else` incluido.
+        let p = compile("qreg q[1]; let k = 2; if (k > 5) { x q[0]; } else { h q[0]; }", &off).unwrap();
+        assert!(matches!(&p.ops[..], [Op { kind: OpKind::Gate { name: "h", .. }, .. }]));
+    }
+
+    #[test]
+    fn subrutinas_arreglos_y_errores_de_las_construcciones_nuevas() {
+        let off = CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() };
+        let p = compile("qreg q[4]; let giros = [0.1, 0.2];\ndef par(theta) a, b { ry(theta) a; cnot a, b; }\nfor i in 0..len(giros) { par(giros[i]) q[2 * i], q[2 * i + 1]; }", &off).unwrap();
+        let touched: Vec<Vec<u32>> = p.ops.iter().map(|o| o.qubits()).collect();
+        assert_eq!(touched, [vec![0], vec![0, 1], vec![2], vec![2, 3]]);
+        for (src, needle) in [
+            ("qreg q[1]; def f() a { f() a; } f() q[0];", "se llama a sí misma"),
+            ("qreg q[2]; def f() a { x a; } f() q[0], q[1];", "espera 0 parámetro(s) y 1 operando(s)"),
+            ("qreg q[1]; let k = 1; k = 2;", "es una constante"),
+            ("qreg q[1]; z = 2;", "no está declarada"),
+            ("qreg q[1]; int n = 0; while (1 == 1) { x q[0]; }", "bucle infinito"),
+            ("qreg q[2]; int n = 0; ctrl(q[0]) { n = 1; }", "no pueden estar dentro de `ctrl`"),
+            ("qreg q[1]; int n = 0; inv { while (n < 1) { n = 1; } }", "no se puede invertir"),
+            ("qreg q[1]; int n = 0; rx(n) q[0];", "sólo se conoce en ejecución"),
+            ("qreg q[1]; int n = 0; n = 0.5;", "sólo hay enteros"),
+            ("qreg q[1]; else { x q[0]; }", "`else` suelto"),
+        ] {
+            let e = compile(src, &off).expect_err(src);
+            assert!(e.msg.contains(needle), "{src}\n  → {}", e.msg);
+        }
+    }
+
+    #[test]
+    fn qasm_con_control_de_flujo_subrutinas_y_tiempos() {
+        let off = CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() };
+        let src = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q; bit[2] c;\nint[32] n = 0;\narray[int[32], 2] veces = {0, 0};\nconst float[64] giro = pi / 2;\nduration espera = 100ns;\ndefcalgrammar \"openpulse\";\ndefcal x $0 { play(drive($0), gaussian(1.0, 160dt, 40dt)); }\ndef par(qubit a, qubit b, float theta) { ry(theta) a; cx a, b; }\nwhile (n < 3) {\n  par(q[0], q[1], giro);\n  delay[espera] q[0];\n  c[0] = measure q[0];\n  if (c[0]) { veces[1] += 1; } else { veces[0]++; }\n  n += 1;\n}\nswitch (n) { case 3 { x q[1]; } default { z q[1]; } }\nbox { h q[0]; }";
+        let p = compile(src, &off).unwrap();
+        assert_eq!(p.vars.iter().map(|v| (v.name.as_str(), v.len)).collect::<Vec<_>>(), [("n", 1), ("veces", 2)]);
+        let whiles = p.ops.iter().filter(|o| matches!(o.kind, OpKind::Flow { kind: Flow::While, .. })).count();
+        assert_eq!(whiles, 1);
+        // Ida y vuelta: lo exportado se vuelve a importar con la misma estructura.
+        let text = export_qasm(src, CompileEnv::default()).unwrap();
+        assert!(text.contains("while (n < 3) {") && text.contains("} else {") && text.contains("veces[1] = veces[1] + 1;") && text.contains("int[64] n;"), "{text}");
+        let again = compile(&text, &off).unwrap();
+        let shape = |p: &Program| p.ops.iter().map(|o| std::mem::discriminant(&o.kind)).collect::<Vec<_>>();
+        assert_eq!(shape(&p), shape(&again), "{text}");
+    }
+
     // ── OpenQASM ──────────────────────────────────────────────────────────
 
     #[test]
@@ -436,9 +537,9 @@ if (c[0] == 1) { z q[1]; } else { x q[1]; }
         // El breakpoint conserva su texto y la línea del archivo OpenQASM.
         let bp = p.ops.iter().find_map(|o| if let OpKind::Breakpoint { msg } = &o.kind { Some((msg.as_str(), o.line)) } else { None });
         assert_eq!(bp, Some(("listo\nsegunda línea", 11)));
-        // `if … else` sobre un bit medido: dos condiciones complementarias.
-        let conds: Vec<u64> = p.ops.iter().filter_map(|o| o.cond.as_ref().map(|c| c.value)).collect();
-        assert_eq!(conds, [1, 0]);
+        // `if … else` sobre un bit medido: un salto en ejecución con sus dos ramas.
+        let marks: Vec<Flow> = p.ops.iter().filter_map(|o| if let OpKind::Flow { kind, .. } = &o.kind { Some(*kind) } else { None }).collect();
+        assert_eq!(marks, [Flow::If, Flow::Else, Flow::EndIf]);
         // El `ctrl @` externo controla las tres compuertas del cuerpo, invertidas.
         let controlled = p.ops.iter().filter(|o| matches!(&o.kind, OpKind::Gate { controls, .. } if controls.contains(&2))).count();
         assert_eq!(controlled, 3);
@@ -449,12 +550,14 @@ if (c[0] == 1) { z q[1]; } else { x q[1]; }
 
     #[test]
     fn qasm_fuera_del_subconjunto_da_linea_y_columna() {
-        let casos: [(&str, (u32, u32), &str); 9] = [
-            ("OPENQASM 3.0;\nqubit q;\nwhile (true) { x q; }", (3, 1), "`while`"),
-            ("OPENQASM 3.0;\nqubit q;\ndelay[10ns] q;", (3, 7), "tiempos"),
-            ("OPENQASM 3.0;\nqubit q;\nbox { x q; }", (3, 1), "tiempos"),
+        let casos: [(&str, (u32, u32), &str); 11] = [
+            ("OPENQASM 3.0;\nqubit q;\nwhile (true) { x q; }", (3, 1), "bucle infinito"),
+            ("OPENQASM 3.0;\nqubit q;\ndelay[10im] q;", (3, 7), "no es una unidad de tiempo"),
+            ("OPENQASM 3.0;\nqubit q;\ndef f(qubit a) -> bit { x a; }", (3, 1), "devuelve un valor"),
+            ("OPENQASM 3.0;\nqubit q;\nint n;\nwhile (n < 2) { break; }", (4, 17), "`break`"),
+            ("OPENQASM 3.0;\nqubit q;\nfloat x = 1.0;\nx = 2.0;", (3, 1), "sólo hay enteros"),
+            ("OPENQASM 3.0;\nqubit q;\narray[int[8], 2, 2] m;", (3, 1), "más de una dimensión"),
             ("OPENQASM 3.0;\nqubit q;\n  foo q;", (3, 3), "`foo` no definida"),
-            ("OPENQASM 3.0;\nqubit q;\nint x = 1;\nx = 2;", (4, 1), "asignar"),
             ("OPENQASM 3.0;\nqubit q;\nmeasure q;", (3, 1), "sin destino"),
             ("OPENQASM 3.0;\nqubit[2] q;\ngate g a { h b; }", (3, 14), "`b` no es uno de ellos"),
             ("OPENQASM 3.0;\nqubit[2] q;\nctrl(2) @ x q[0], q[1];", (3, 1), "control"),

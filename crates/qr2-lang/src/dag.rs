@@ -143,7 +143,10 @@ impl Dag {
         let mut last: Vec<Option<usize>> = vec![None; n_qubits];
 
         for op in ops {
-            if matches!(op.kind, OpKind::Breakpoint { .. }) {
+            // Las marcas de control de flujo y las asignaciones también son
+            // barreras: lo que está de un lado de un salto no se puede fundir
+            // con lo del otro, porque no siempre se ejecutan juntos.
+            if matches!(op.kind, OpKind::Breakpoint { .. }) || op.is_classical() {
                 // Barrera total: en un breakpoint el estado debe ser exactamente
                 // el que el usuario espera ver, nada puede "cruzar" la pausa.
                 last.iter_mut().for_each(|l| *l = None);
@@ -235,7 +238,7 @@ impl Dag {
                 let op = &self.nodes[i].op;
                 (op.qubits(), op.cond.as_ref().map(|c| c.bits.clone()).unwrap_or_default())
             };
-            let is_bp = matches!(self.nodes[i].op.kind, OpKind::Breakpoint { .. });
+            let is_bp = matches!(self.nodes[i].op.kind, OpKind::Breakpoint { .. }) || self.nodes[i].op.is_classical();
             if let OpKind::Measure { c, .. } = self.nodes[i].op.kind {
                 cs.push(c);
             }

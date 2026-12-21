@@ -31,7 +31,7 @@ pub use clifford::CliffordTableauBackend;
 pub use fp16::BlockFp16Backend;
 #[cfg(target_os = "macos")]
 pub use metal::MetalZeroCopyBackend;
-pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine};
+pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};
 pub use mps::MpsSvdBackend;
 pub use soa::{CpuSoaBackend, HybridOracleBackend};
 pub use telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};

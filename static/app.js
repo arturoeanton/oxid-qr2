@@ -24,6 +24,8 @@ const app = {
   frame: null,           // último frame decodificado
   disp: [],              // valores interpolados que realmente se dibujan
   activeLine: 0,
+  vars: [],              // variables `int` de ejecución (último valor conocido)
+  circ: null,            // diagrama de circuito ya acomodado en columnas
   errorLine: 0,
   lineEls: [],
   specMode: 'state',
@@ -94,6 +96,9 @@ function engineSettings() {
     svd_cutoff: 10 ** -$('eng-cut').value,
     camps: $('eng-camps').checked,
     ram_guard_gb: +$('eng-ram').value || 0,
+    noise_1q: (+$('eng-n1').value || 0) / 100,
+    noise_2q: (+$('eng-n2').value || 0) / 100,
+    noise_readout: (+$('eng-nr').value || 0) / 100,
   };
 }
 /** HTML de panel que el servidor no tiene: los del proyecto y los retocados en el editor. */
@@ -126,7 +131,8 @@ function onEvent(ev) {
       toPanels('finished', { cregs: ev.cregs || {}, elapsed_ms: ev.elapsed_ms, ops: ev.ops });
       const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
       const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
-      return logRun(`${fmtMs(ev.elapsed_ms)}${rate}${regs ? '\n' + regs : ''}`);
+      const noise = ev.noise_events != null ? ` · ${ev.noise_events} noise error${ev.noise_events === 1 ? '' : 's'}` : '';
+      return logRun(`${fmtMs(ev.elapsed_ms)}${rate}${noise}${regs ? '\n' + regs : ''}`);
     }
     case 'perf': return onPerf(ev);
     case 'result': {
@@ -145,6 +151,26 @@ function onEvent(ev) {
       showDoc(app.docs.length - 1);
       return log('ok', 'exported to OpenQASM 3', `${ev.text.split('\n').length} lines in the “${name}” tab. It is the circuit lowered to elementary gates: Qiskit, Cirq or Braket can open it.`);
     }
+    case 'vars': app.vars = ev.vars; return renderCregs();
+    case 'estimated': {
+      if (!ev.ok) return log('err', 'resources', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
+      const e = ev.estimate, c = e.census, big = (v) => (v >= 1e6 ? v.toExponential(2).replace('e+', '·10^') : Math.round(v).toLocaleString('en'));
+      const time = (s) => (s < 1e-3 ? `${(s * 1e6).toFixed(0)} µs` : s < 1 ? `${(s * 1e3).toFixed(1)} ms` : s < 120 ? `${s.toFixed(1)} s` : s < 7200 ? `${(s / 60).toFixed(1)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} hours` : s < 6.3e7 ? `${(s / 86400).toFixed(1)} days` : `${big(s / 3.156e7)} years`);
+      const lines = [
+        c.dynamic ? `What ONE pass through the program contains (it has run-time loops or branches, so each body is counted once):` : `What the program contains (exact count, lowered to elementary gates):`,
+        `  logical qubits   ${c.logical_qubits}${c.multi_control_ancillas ? ` + ${c.multi_control_ancillas} for multi-controlled gates` : ''}`,
+        `  Clifford gates   ${big(c.clifford_1q)} one-qubit · ${big(c.clifford_2q)} two-qubit (cheap)`,
+        `  T gates ${big(c.t_gates)} · Toffolis ${big(c.toffolis)} · arbitrary rotations ${big(c.rotations)} · measurements ${big(c.measurements)}`,
+        `  T count          ${big(e.t_count)}  (7 per Toffoli${c.rotations ? `, ${e.t_per_rotation} per synthesized rotation` : ''})`,
+        ``,
+        e.feasible
+          ? `What machine that needs (rough textbook model):\n  code distance    ${e.code_distance}\n  physical qubits  ${big(e.physical_qubits)}  (${big(e.physical_qubits_data)} data + ${big(e.physical_qubits_factory)} T factory)\n  run time         ${time(e.runtime_seconds)}`
+          : `No machine estimate: a physical error rate of ${e.assumptions.physical_error_rate} is not below the surface-code threshold (1e-2).`,
+        ``,
+        `Assumptions: surface code, error rate ${e.assumptions.physical_error_rate} per operation, ${e.assumptions.cycle_seconds * 1e6} µs cycle, ${e.assumptions.error_budget * 100}% total failure budget, ${e.distillation_levels || 'no'} level(s) of 15-to-1 distillation, one T factory. Good for orders of magnitude, not for exact figures.`,
+      ];
+      return log('info', 'resource estimate', lines.join('\n'));
+    }
     case 'collapsed': return log('info', 'manual collapse', `${app.compiled?.qubits[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
     case 'error':
       toPanels('error', { msg: ev.msg });
@@ -156,13 +182,15 @@ function onCompiled(ev) {
   const info = $('compile-info');
   renderRam(ev.ram);
   if (!ev.ok) {
-    app.compiled = null; app.pending = null; app.errorLine = ev.error.line; app.activeLine = 0;
+    app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.pending = null; app.errorLine = ev.error.line; app.activeLine = 0;
     info.className = 'compile-info err';
     info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
     markLines(true);
     toPanels('compiled', { ok: false, error: ev.error });
     return;
   }
+  layoutCircuit(ev);
+  app.vars = [];
   app.compiled = ev; app.dirty = false; app.errorLine = 0; app.activeLine = 0; app.disp = []; app.shots = []; app.lastClbits = null;
   const s = ev.stats;
   const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
@@ -178,6 +206,10 @@ function onCompiled(ev) {
   $('eng-fusion-info').innerHTML = s.fused_blocks
     ? `<b>${s.fused_inputs}</b> gates → <b>${s.fused_blocks}</b> fused blocks\n${s.cancelled} cancelled · fusion ${level}${e.fusion_global ? ' (global)' : ''}`
     : `no fused blocks · fusion ${level}${e.kind === 'Camps' || e.kind === 'Clifford' ? ' (this backend needs to see every gate)' : ''}`;
+  const pct = (v) => `${+(v * 100).toFixed(3)} %`;
+  $('eng-noise-info').textContent = e.noise
+    ? `noisy run: 1q ${pct(e.noise.p1)} · 2q ${pct(e.noise.p2)} · readout ${pct(e.noise.readout)}\nerrors are sampled per run (quantum trajectories); gate fusion is off`
+    : 'ideal: no errors';
   renderParams(ev.params);
   syncDocs(ev.ui);
   mountPanels(ev.ui);
@@ -263,7 +295,7 @@ function recompile() { app.dirty = true; syncBackendUi(); send(compileCmd()); }
 // ─────────────────────────────────────────────────────────────────────────
 // Editor: textarea transparente sobre líneas coloreadas (un <div> por línea)
 // ─────────────────────────────────────────────────────────────────────────
-const KW = new Set(['qreg', 'creg', 'let', 'param', 'ui', 'html', 'for', 'in', 'if', 'ctrl', 'inv', 'compute', 'action', 'uncompute',
+const KW = new Set(['qreg', 'creg', 'let', 'param', 'ui', 'html', 'for', 'in', 'if', 'while', 'switch', 'case', 'default', 'def', 'array', 'delay', 'box', 'duration', 'ctrl', 'inv', 'compute', 'action', 'uncompute',
   // OpenQASM
   'OPENQASM', 'include', 'qubit', 'bit', 'gate', 'input', 'output', 'const', 'int', 'uint', 'float', 'angle', 'bool', 'else', 'negctrl', 'pow', 'pragma', 'true', 'false']);
 const GATES = new Set(['U', 'u', 'u1', 'u2', 'u3', 'sx', 'sxdg', 'id', 'gphase', 'ch', 'crx', 'cry', 'crz', 'cu', 'cswap', 'rzz', 'rxx', 'h', 'x', 'y', 'z', 's', 'sdg', 't', 'tdg', 'rx', 'ry', 'rz', 'phase', 'p', 'cnot', 'cx', 'cz', 'cy', 'cphase', 'cp', 'ccx', 'toffoli', 'swap', 'qft', 'iqft', 'aqft', 'mod_mul']);
@@ -852,18 +884,201 @@ function cregValues(clbits) {
   for (const r of app.compiled?.cregs || []) out[r.name] = Number((clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n));
   return out;
 }
-function renderCregs(f) {
+function renderCregs(f = app.frame) {
   const el = $('creg-line');
-  const regs = app.compiled?.cregs || [];
-  if (!regs.length) { el.textContent = ''; return; }
-  el.innerHTML = 'creg: ' + regs.map((r) => {
-    const v = (f.clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
-    const bits = r.size <= 16 ? ` (${v.toString(2).padStart(r.size, '0')})` : '';
-    return `${esc(r.name)} = <b>${v}</b>${bits}`;
-  }).join(' · ');
+  const regs = (app.compiled?.cregs || []).filter((r) => r.name !== '_reset');
+  const parts = [];
+  if (regs.length && f) {
+    parts.push('creg: ' + regs.map((r) => {
+      const v = (f.clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
+      const bits = r.size <= 16 ? ` (${v.toString(2).padStart(r.size, '0')})` : '';
+      return `${esc(r.name)} = <b>${v}</b>${bits}`;
+    }).join(' · '));
+  }
+  // Variables `int` de ejecución (los arreglos largos se recortan).
+  if (app.vars.length) {
+    parts.push('int: ' + app.vars.map((v) => `${esc(v.name)} = <b>${v.values ? `[${v.values.slice(0, 12).join(', ')}${v.values.length > 12 ? ', …' : ''}]` : v.value}</b>`).join(' · '));
+  }
+  el.innerHTML = parts.join('   ');
+  el.title = el.textContent;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Diagrama de circuito
+// ─────────────────────────────────────────────────────────────────────────
+//
+// El servidor manda el programa tal como se escribió (un `qft` es una caja).
+// Acá sólo se acomoda en columnas y se pinta: lo ya ejecutado, la sentencia
+// actual y lo que falta. El enlace con la ejecución es el `group` (sentencia)
+// de cada operación del bytecode, que llega comprimido por rachas.
+const CIRC = { colW: 46, rowH: 30, gutter: 78, top: 10 };
+
+function layoutCircuit(ev) {
+  const src = ev.circuit;
+  const n = ev.qubits.length;
+  const next = new Array(n + 1).fill(0);   // próxima columna libre por cable (el último es el riel clásico)
+  const items = src.items.map((it) => {
+    const wires = [...it.c, ...it.t];
+    let lo = 0, hi = n;
+    const full = it.k === 'breakpoint' || it.k === 'flow' || it.k === 'assign';   // cruzan todos los cables
+    if (!full) { lo = Math.min(...wires); hi = it.k === 'measure' ? n : Math.max(...wires); }
+    let col = 0;
+    for (let w = lo; w <= hi; w++) col = Math.max(col, next[w]);
+    for (let w = lo; w <= hi; w++) next[w] = col + 1;
+    return { ...it, col, lo, hi };
+  });
+  // Rachas [grupo, cuántas] → comienzos acumulados, para buscar el grupo de un pc.
+  const starts = [], groups = [];
+  for (let i = 0, pc = 0; i < src.groups.length; i += 2) { starts.push(pc); groups.push(src.groups[i]); pc += src.groups[i + 1]; }
+  app.circ = { items, n, cols: Math.max(1, ...next), starts, groups, total: src.total, shown: -2 };
+  $('circ-space').style.width = `${CIRC.gutter + app.circ.cols * CIRC.colW + 24}px`;
+  $('circ-space').style.height = `${CIRC.top + (n + 1) * CIRC.rowH + 12}px`;
+  $('circ-scroll').scrollLeft = 0;
+  $('circ-info').textContent = src.total > items.length ? `first ${items.length} of ${src.total} operations` : `${items.length} operations · ${app.circ.cols} columns`;
+}
+/** Sentencia que está por ejecutarse (Infinity si el programa terminó). */
+function currentGroup() {
+  const c = app.circ, f = app.frame;
+  if (!c || !f) return -1;
+  if (f.pc >= f.total) return Infinity;
+  let lo = 0, hi = c.starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (c.starts[mid] <= f.pc) lo = mid; else hi = mid - 1; }
+  return c.groups[lo] ?? -1;
+}
+function drawCircuit() {
+  const fit = fitCanvas($('cv-circ'));
+  if (!fit) return;
+  const { ctx, w, h } = fit;
+  ctx.clearRect(0, 0, w, h);
+  const c = app.circ;
+  const mono = 'ui-monospace, Menlo, monospace';
+  if (!c || !app.compiled) {
+    ctx.fillStyle = '#45505e'; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
+    ctx.fillText('Compile a program to see its circuit', w / 2, h / 2);
+    return;
+  }
+  const sc = $('circ-scroll'), { colW, rowH, gutter, top } = CIRC;
+  const cur = currentGroup();
+  // Seguir la ejecución: traer a la vista la primera caja de la sentencia actual.
+  if (cur !== c.shown) {
+    c.shown = cur;
+    const it = c.items.find((i) => i.g === cur);
+    if (it && $('chk-circ-follow').checked) {
+      const x = it.col * colW;
+      if (x < sc.scrollLeft || x + colW > sc.scrollLeft + sc.clientWidth - gutter) sc.scrollLeft = Math.max(0, x - (sc.clientWidth - gutter) / 3);
+    }
+  }
+  const sx = sc.scrollLeft, sy = sc.scrollTop;
+  const X = (col) => gutter + col * colW + colW / 2 - sx, Y = (wire) => top + wire * rowH + rowH / 2 - sy;
+  const labels = app.compiled.qubits;
+
+  // Cables: uno por qubit y, abajo, el riel clásico (doble línea).
+  ctx.lineWidth = 1;
+  for (let q = 0; q <= c.n; q++) {
+    const y = Math.round(Y(q)) + 0.5;
+    if (y < -rowH || y > h + rowH) continue;
+    ctx.strokeStyle = q === c.n ? '#3a4757' : '#263242';
+    ctx.beginPath(); ctx.moveTo(gutter, y); ctx.lineTo(w, y);
+    if (q === c.n) { ctx.moveTo(gutter, y + 3); ctx.lineTo(w, y + 3); }
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(gutter, 0, w - gutter, h); ctx.clip();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const it of c.items) {
+    const x = X(it.col);
+    if (x < gutter - colW || x > w + colW) continue;
+    const done = it.g < cur, now = it.g === cur;
+    const ink = now ? '#37e0c8' : done ? '#b9c6d6' : '#566579';
+    const fill = now ? '#123a37' : done ? '#1b2533' : '#121923';
+    ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineWidth = now ? 1.6 : 1;
+    if (it.k === 'breakpoint') {
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? '#ffb454' : done ? '#8a6a3a' : '#4a3f2c';
+      ctx.beginPath(); ctx.moveTo(x, Y(0) - rowH / 2 + 2); ctx.lineTo(x, Y(c.n) + 6); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = ctx.strokeStyle; ctx.font = `10px ${mono}`; ctx.fillText('⏸', x, Y(0) - rowH / 2 + 6);
+      continue;
+    }
+    if (it.k === 'flow' || it.k === 'assign') {
+      // Control de flujo: una línea de lado a lado con su texto en vertical.
+      // Asignación: lo mismo, apoyada sobre el riel clásico.
+      const flow = it.k === 'flow', tone = flow ? (now ? '#b48cff' : done ? '#8f74c9' : '#4b3f6b') : (now ? '#ffb454' : done ? '#b08a52' : '#5a4a30');
+      ctx.strokeStyle = tone; ctx.fillStyle = tone; ctx.lineWidth = flow ? 2 : 1;
+      const y0 = Y(0) - rowH / 2 + 2, y1 = Y(c.n) + 6;
+      ctx.beginPath(); ctx.moveTo(x - 9, y0); ctx.lineTo(x - 9, y1);
+      if (flow) { const tip = it.l.startsWith('end') ? -5 : 5; ctx.moveTo(x - 9, y0); ctx.lineTo(x - 9 + tip, y0); ctx.moveTo(x - 9, y1); ctx.lineTo(x - 9 + tip, y1); }
+      ctx.stroke();
+      ctx.save(); ctx.translate(x + 3, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); ctx.font = `10px ${mono}`;
+      ctx.fillText(it.l, 0, 0, y1 - y0 - 4); ctx.restore();
+      continue;
+    }
+    // Línea vertical que une controles y targets (o el qubit medido con el riel clásico).
+    if (it.hi > it.lo) {
+      ctx.beginPath(); ctx.moveTo(x, Y(it.lo)); ctx.lineTo(x, Y(it.hi)); ctx.stroke();
+      if (it.k === 'measure') { ctx.beginPath(); ctx.moveTo(x + 3, Y(it.lo)); ctx.lineTo(x + 3, Y(it.hi)); ctx.stroke(); }
+    }
+    for (const q of it.c) { ctx.beginPath(); ctx.arc(x, Y(q), 3.5, 0, 7); ctx.fill(); }
+    const box = (y0, y1, text, vertical) => {
+      const bw = colW - 12, bh = y1 - y0;
+      ctx.fillStyle = fill; ctx.fillRect(x - bw / 2, y0, bw, bh); ctx.strokeRect(x - bw / 2 + 0.5, y0 + 0.5, bw - 1, bh - 1);
+      ctx.fillStyle = ink;
+      ctx.font = `${text.length > 3 ? 9 : 11}px ${mono}`;
+      if (vertical) { ctx.save(); ctx.translate(x, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(text, 0, 0, bh - 6); ctx.restore(); }
+      else ctx.fillText(text, x, (y0 + y1) / 2 + 0.5, bw - 4);
+    };
+    if (it.k === 'swap') {
+      for (const q of it.t) { const y = Y(q); ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke(); }
+    } else if (it.k === 'measure') {
+      box(Y(it.t[0]) - 10, Y(it.t[0]) + 10, 'M');
+      ctx.beginPath(); ctx.moveTo(x - 4, Y(c.n) - 6); ctx.lineTo(x + 1.5, Y(c.n)); ctx.lineTo(x + 7, Y(c.n) - 6); ctx.stroke();
+    } else if (it.k === 'block') {
+      const y0 = Y(Math.min(...it.t)) - 11, y1 = Y(Math.max(...it.t)) + 11;
+      box(y0, y1, it.l, y1 - y0 > 60 && it.l.length > 4);
+    } else if (it.l === 'x' && it.c.length) {
+      const y = Y(it.t[0]);                 // CNOT / Toffoli: el clásico ⊕
+      ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8); ctx.stroke();
+    } else {
+      box(Y(it.t[0]) - 10, Y(it.t[0]) + 10, it.l.toUpperCase());
+    }
+    if (it.if) { ctx.fillStyle = '#ffb454'; ctx.font = `9px ${mono}`; ctx.fillText('if', x, Y(it.lo) - 15); }
+  }
+  ctx.restore();
+
+  // Margen con los nombres de los qubits: fijo aunque se desplace el diagrama.
+  ctx.fillStyle = '#0e131b'; ctx.fillRect(0, 0, gutter - 2, h);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.font = `10px ${mono}`;
+  for (let q = 0; q <= c.n; q++) {
+    const y = Y(q);
+    if (y < -rowH || y > h + rowH) continue;
+    ctx.fillStyle = q === c.n ? '#ffb454' : '#8a97a8';
+    ctx.fillText(q === c.n ? 'classical' : labels[q] || `q${q}`, gutter - 8, y, gutter - 12);
+  }
+}
+/** Elemento del diagrama bajo el mouse (coordenadas relativas al panel). */
+function circuitItemAt(x, y) {
+  const c = app.circ;
+  if (!c || !app.compiled || x < CIRC.gutter) return null;
+  const sc = $('circ-scroll');
+  const col = Math.floor((x - CIRC.gutter + sc.scrollLeft) / CIRC.colW);
+  const wire = Math.floor((y - CIRC.top + sc.scrollTop) / CIRC.rowH);
+  return c.items.find((it) => it.col === col && wire >= it.lo && wire <= it.hi) || null;
+}
+/** Lleva el editor a una línea del programa y la resalta un momento. */
+function revealLine(line) {
+  if (app.doc !== 0) showDoc(0);
+  const el = app.lineEls[line - 1];
+  if (!el) return;
+  if (Dock.isCollapsed('editor')) Dock.collapse('editor', false);
+  const box = $('editor').getBoundingClientRect(), r = el.getBoundingClientRect();
+  $('editor').scrollTop += r.top - box.top - box.height / 2;
+  el.classList.add('peek');
+  setTimeout(() => el.classList.remove('peek'), 1400);
 }
 
 function tick(time) {
+  if (!Dock.isCollapsed('circuit')) drawCircuit();
   if (!Dock.isCollapsed('qubits')) drawQubits(time);
   if (!Dock.isCollapsed('spectrum')) drawSpectrum();
   requestAnimationFrame(tick);
@@ -1141,6 +1356,9 @@ function loadExample(id) {
   $('sel-backend').value = ex.backend === 'camps' ? 'mps' : ex.backend;
   if (ex.backend === 'camps' || ex.backend === 'mps') $('eng-camps').checked = ex.backend === 'camps';
   if ($('sel-backend').selectedOptions[0]?.disabled) $('sel-backend').value = 'exact';
+  // Una lección puede pedir ruido (`//! ruido: …`); las demás vuelven al caso ideal.
+  const noise = ex.noise || [0, 0, 0];
+  ['eng-n1', 'eng-n2', 'eng-nr'].forEach((id, i) => { $(id).value = +(noise[i] * 100).toFixed(4); });
   app.params = {};
   const card = $('lesson-card');
   card.innerHTML = '';
@@ -1179,6 +1397,22 @@ function bindTooltip(canvasId, tipId, pick) {
 }
 
 function init() {
+  // Diagrama: la capa de scroll recibe el mouse (el canvas queda debajo).
+  {
+    const sc = $('circ-scroll'), tip = $('tip3');
+    const at = (ev) => { const r = sc.getBoundingClientRect(); return [circuitItemAt(ev.clientX - r.left, ev.clientY - r.top), r]; };
+    sc.addEventListener('mousemove', (ev) => {
+      const [it, r] = at(ev);
+      tip.hidden = !it;
+      if (!it) return;
+      const where = it.k === 'breakpoint' || it.k === 'flow' || it.k === 'assign' ? '' : `\n${[...it.c.map((q) => `● ${app.compiled.qubits[q]}`), ...it.t.map((q) => app.compiled.qubits[q])].join('  ')}`;
+      tip.textContent = `${it.k === 'breakpoint' ? `breakpoint: ${it.l}` : it.l}${where}${it.if ? `\nif (${it.if})` : ''}\nline ${it.ln} · click to go there`;
+      tip.style.left = `${Math.max(2, Math.min(r.width - tip.offsetWidth - 4, ev.clientX - r.left + 14))}px`;
+      tip.style.top = `${Math.max(2, Math.min(r.height - tip.offsetHeight - 4, ev.clientY - r.top + 12))}px`;
+    });
+    sc.addEventListener('mouseleave', () => { tip.hidden = true; });
+    sc.addEventListener('click', (ev) => { const [it] = at(ev); if (it) revealLine(it.ln); });
+  }
   app.docs = [{ kind: 'qr2', name: 'programa.qr2', text: '' }];
   Dock.init({ root: $('dock'), store: $('panel-store'), storageKey: 'oxid-qr2.layout.v1', narrowOpen: ['editor'] });
   $('btn-layout-reset').onclick = () => Dock.reset();
@@ -1205,6 +1439,8 @@ function init() {
   $('btn-compile').onclick = () => send(compileCmd());
   $('btn-run').onclick = () => exec({ cmd: 'run', delay_ms: $('chk-anim').checked ? 90 : 0 });
   $('btn-step').onclick = () => exec({ cmd: 'step' });
+  $('btn-back').onclick = () => send({ cmd: 'step_back' });
+  $('btn-prev').onclick = () => send({ cmd: 'prev_breakpoint' });
   $('btn-next').onclick = () => exec({ cmd: 'next_breakpoint' });
   $('btn-pause').onclick = () => send({ cmd: 'pause' });
   $('btn-reset').onclick = () => exec({ cmd: 'reset' });
@@ -1216,6 +1452,7 @@ function init() {
   $('btn-delete').onclick = deleteProject;
   $('sel-backend').addEventListener('change', scheduleSave);
   window.addEventListener('beforeunload', saveProject);
+  $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   $('btn-export').onclick = () => {
     send({ cmd: 'export', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   };
@@ -1238,7 +1475,7 @@ function init() {
   };
 
   // Cualquier cambio de motor recompila en caliente: no hay que reiniciar nada.
-  for (const id of ['sel-backend', 'eng-fusion', 'eng-global', 'eng-tile', 'eng-chi', 'eng-cut', 'eng-camps', 'eng-ram']) $(id).addEventListener('change', recompile);
+  for (const id of ['sel-backend', 'eng-fusion', 'eng-global', 'eng-tile', 'eng-chi', 'eng-cut', 'eng-camps', 'eng-ram', 'eng-n1', 'eng-n2', 'eng-nr']) $(id).addEventListener('change', recompile);
   $('eng-chi').addEventListener('input', () => { $('eng-chi-val').textContent = $('eng-chi').value; });
   $('eng-cut').addEventListener('input', () => { $('eng-cut-val').textContent = `1e-${$('eng-cut').value}`; });
   syncBackendUi();

@@ -195,6 +195,10 @@ button.mini { padding: 0 7px; font-size: 11px; }
 .canvas-wrap { position: relative; flex: 1; min-height: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #cv-qubits { cursor: crosshair; }
+/* El diagrama se dibuja en un canvas fijo; esta capa transparente pone las barras de scroll y recibe el mouse. */
+.circ-scroll { position: absolute; inset: 0; overflow: auto; z-index: 2; cursor: pointer; }
+#circ-space { pointer-events: none; }
+.hl .ln.peek { background: rgba(180, 140, 255, .22); }
 .tooltip {
   position: absolute; z-index: 5; pointer-events: none; background: rgba(8, 11, 16, .95);
   border: 1px solid var(--accent); border-radius: 5px; padding: 5px 8px; font-size: 11px; white-space: pre; color: var(--text);

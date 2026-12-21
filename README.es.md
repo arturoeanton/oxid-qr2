@@ -1,6 +1,8 @@
 # oxid-qr2
 
-> 🇬🇧 [Read in English](README.md)
+> 🇬🇧 [Read in English](README.md) · 📘 [Tutorial del IDE paso a paso (en inglés)](TUTORIAL.md)
+
+![El IDE de oxid-qr2 en pausa en medio de la lección de teleportación](docs/img/03-step-back.png)
 
 **oxid-qr2** es un laboratorio de computación cuántica en un solo binario de Rust: un lenguaje de circuitos pequeño, varios backends de simulación y un IDE web que muestra los qubits en vivo mientras corre tu programa. Está pensado para aprender y experimentar: escribís un circuito, lo recorrés paso a paso y ves ocurrir la superposición, el entrelazamiento y la medición.
 
@@ -10,13 +12,17 @@ Este proyecto fue hecho con [Claude Code](https://claude.com/claude-code).
 
 ## Qué hace
 
-- **Un lenguaje propio, `.qr2`** — registros, compuertas, modificadores `ctrl` / `inv`, bloques `compute … action … uncompute`, bucles resueltos al compilar, parámetros, breakpoints con mensaje y aritmética modular para el algoritmo de Shor.
+- **Un lenguaje propio, `.qr2`** — registros, compuertas, modificadores `ctrl` / `inv`, bloques `compute … action … uncompute`, parámetros, breakpoints con mensaje y aritmética modular para el algoritmo de Shor.
+- **Control de flujo en ejecución** — `while`, `if / else` y `switch` que dependen del resultado de las mediciones, variables enteras y arreglos, asignación y subrutinas `def`.
 - **OpenQASM de entrada y de salida** — abre directamente archivos OpenQASM 2.0 y 3.x, y exporta cualquier programa a OpenQASM 3 estándar para llevarlo a Qiskit, Cirq o Braket.
 - **Siete backends de simulación** detrás de una misma interfaz, seleccionables en vivo desde el IDE.
-- **Un IDE web** con editor, esferas de Bloch en vivo, espectro de amplitudes, histograma de mediciones, bitácora y un panel de ajuste del motor. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
+- **Un IDE web** con editor, esferas de Bloch en vivo, un diagrama del circuito que sigue la ejecución, espectro de amplitudes, histograma de mediciones, bitácora y un panel de ajuste del motor. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
+- **Un depurador que va hacia atrás** — deshacer una sentencia o volver al breakpoint anterior, en todos los backends. Las mediciones conservan el resultado que tuvieron.
+- **Un modelo de ruido** — errores de despolarización después de las compuertas y errores de lectura, sorteados corrida por corrida, para ver por qué hace falta la corrección de errores.
+- **Un estimador de recursos** — cuántas compuertas T tiene un programa y, a grandes rasgos, qué máquina tolerante a fallos necesitaría.
 - **Formularios declarados por el programa** — un `.qr2` puede traer su propio panel HTML, que corre aislado en un iframe con sandbox y habla con el IDE por un pequeño puente de mensajes.
 - **Tus propios proyectos** — crear, copiar, archivar y eliminar proyectos (un programa más sus formularios) desde el IDE. Se guardan en el navegador.
-- **Trece lecciones guiadas**, desde un solo qubit hasta el algoritmo de Shor y la criptografía post-cuántica.
+- **Quince lecciones guiadas**, desde un solo qubit hasta el algoritmo de Shor, la criptografía post-cuántica y la corrección de errores.
 
 ## Inicio rápido
 
@@ -28,6 +34,8 @@ cargo build --release
 ```
 
 Después abrí <http://localhost:9000>. Con `--port N` se elige otro puerto.
+
+¿Primera vez en el IDE? El [tutorial](TUTORIAL.md) lo recorre con capturas de pantalla (está en inglés).
 
 Se desarrolla y se prueba en macOS con Apple Silicon. El backend Metal sólo existe en macOS; los demás backends son Rust portable.
 
@@ -44,6 +52,20 @@ measure q -> c;
 ```
 
 El qubit 0 es el bit menos significativo.
+
+Un programa también puede decidir qué hacer mientras corre. Éste repite hasta que una medición da 1 y cuenta los intentos:
+
+```
+qreg q[1];
+creg c[1];
+int attempts = 0;
+
+while (c[0] == 0) {
+  h q[0];
+  measure_reset q[0] -> c[0];
+  attempts = attempts + 1;
+}
+```
 
 ## Backends
 
@@ -65,15 +87,53 @@ El compilador fusiona compuertas en bloques de hasta cuatro qubits y las aplica 
 # Ejecutar un programa e imprimir el resultado en JSON
 oxid-qr2d run programa.qr2 --shots 1000
 
+# Ejecutarlo con ruido: 1 % por compuerta de un qubit, 2 % por compuerta de dos qubits, 0,5 % de lectura
+oxid-qr2d run programa.qr2 --shots 1000 --noise 0.01,0.02,0.005
+
 # Traducir un programa a OpenQASM 3
 oxid-qr2d export programa.qr2 > programa.qasm
+
+# Estimar la máquina tolerante a fallos que necesitaría el programa
+oxid-qr2d estimate programa.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-Los dos comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`.
+Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,LECTURA`, `--error-rate P`, `--budget E`.
+
+## Referencia del lenguaje en una página
+
+| Construcción | Ejemplo |
+|---|---|
+| Registros | `qreg q[3];` `creg c[3];` |
+| Compuertas | `h q[0];` `rx(pi/4) q[1];` `cnot q[0], q[1];` `id q[0];` |
+| Modificadores | `ctrl(q[0]) x q[1];` `inv { … }` `compute { … } action { … } uncompute;` |
+| Medición | `measure q -> c;` `measure_reset q[0] -> c[0];` |
+| Constantes y parámetros | `let n = 4;` `let xs = [1, 2, 3];` `param theta = 0.5;` |
+| Bucle resuelto al compilar | `for i in 0..n { h q[i]; }` |
+| Variables de ejecución | `int k = 0;` `int a[4];` `k = k + 1;` `a[k] = c;` |
+| Control de flujo en ejecución | `while (cond) { … }` `if (cond) { … } else { … }` `switch (x) { case 0, 1 { … } default { … } }` |
+| Subrutinas | `def pair(theta) a, b { ry(theta) a; cnot a, b; }` y después `pair(0.3) q[0], q[1];` |
+| Depuración | `breakpoint "mensaje";` |
+| Formularios | `ui panel = html "panel.html";` |
+
+Una condición que se conoce al compilar se resuelve al compilar. Una condición que depende de una medición o de un `int` se convierte en un salto en ejecución. Las variables de ejecución son enteros de 64 bits. Las subrutinas se expanden donde se las llama, así que no pueden ser recursivas ni devuelven valores. El control de flujo en ejecución no puede aparecer dentro de `ctrl`, `inv` ni `compute`.
+
+## Depurar, también hacia atrás
+
+`Step` ejecuta una sentencia y `Breakpoint` corre hasta el próximo breakpoint. `Back` deshace la última sentencia y `⏪` vuelve al breakpoint anterior. Ir hacia atrás funciona repitiendo la corrida desde el comienzo con los mismos resultados de medición, así que es exacto en todos los backends, incluidos los aproximados, y no cuesta memoria. Un click sobre un qubit lo mide a mano; ese colapso también se recuerda.
+
+## Ruido
+
+El recuadro `Noise model` del panel Engine tiene tres números: la probabilidad de error después de una compuerta de un qubit, después de una compuerta de dos o más qubits, y al leer una medición. Un error de compuerta aplica un X, Y o Z al azar sobre el qubit (ruido de despolarización). El simulador no guarda una matriz de densidad: sortea los errores, un conjunto distinto en cada corrida, así que los resultados tienen sentido como promedio de muchas corridas. La fusión de compuertas se apaga mientras hay ruido, para que cada compuerta que escribiste sea un lugar donde puede ocurrir un error. El amortiguamiento de amplitud todavía no se modela.
+
+## Estimación de recursos
+
+`estimate` (o el botón `resources` del editor) cuenta exactamente lo que contiene el programa una vez bajado a compuertas elementales: qubits lógicos, compuertas Clifford, compuertas T, Toffolis, rotaciones arbitrarias y mediciones. A partir de ese conteo deriva una estimación aproximada de código de superficie: distancia del código, qubits físicos y tiempo de ejecución. La segunda parte es un modelo de libro de texto con supuestos fijos, útil para órdenes de magnitud y no para ingeniería. En un programa con bucles en ejecución, el cuerpo de cada bucle se cuenta una sola vez.
 
 ## Compatibilidad con OpenQASM
 
-Soportado al importar: `qubit` / `bit` / `qreg` / `creg`, la biblioteca estándar de compuertas (`stdgates.inc` y `qelib1.inc`), `gate`s definidas por el usuario, los modificadores `ctrl`, `negctrl`, `inv` y `pow`, bucles `for`, `if` sobre bits medidos, `measure`, `reset`, `barrier`, parámetros `input` y expresiones constantes.
+Soportado al importar: `qubit` / `bit` / `qreg` / `creg`, la biblioteca estándar de compuertas (`stdgates.inc` y `qelib1.inc`), `gate`s definidas por el usuario, los modificadores `ctrl`, `negctrl`, `inv` y `pow`, bucles `for`, `while`, `if / else`, `switch`, subrutinas `def` con argumentos de qubits y clásicos, variables enteras, `array`s de una dimensión, asignación (`=`, `+=`, `-=`, `*=`, `/=`, `++`), `measure`, `reset`, `barrier`, parámetros `input` y expresiones constantes.
+
+Las sentencias de tiempos y calibración (`delay`, `duration`, `stretch`, `defcal`, `cal`, `defcalgrammar`) se aceptan y se saltean, porque no cambian el estado en este simulador; un `box` ejecuta su contenido.
 
 Las extensiones del IDE se escriben como comentarios, así que las demás herramientas las saltean:
 
@@ -83,9 +143,9 @@ Las extensiones del IDE se escriben como comentarios, así que las demás herram
 // @qr2 default theta 1.5
 ```
 
-Todavía no soportado: `while`, `def`, `defcal`, `delay`, `switch`, arrays y asignación clásica en tiempo de ejecución. Dan un error claro con línea y columna. El motivo es que hoy el circuito entero se resuelve al compilar; ver la hoja de ruta.
+No soportado: subrutinas que devuelven un valor (`def … -> tipo`, `return`, `extern`), `break`, `continue`, `end`, variables `float` o `angle` en ejecución, arreglos de más de una dimensión y números complejos. Dan un error claro con línea y columna.
 
-La interoperabilidad se comprueba contra Qiskit: los programas exportados dan el mismo estado en Qiskit, y los circuitos generados por Qiskit dan el mismo estado acá. El script es `tools/validar_con_qiskit.py` y necesita `qiskit`, `qiskit-aer` y `qiskit-qasm3-import`.
+La interoperabilidad se comprueba contra Qiskit para los circuitos sin control de flujo en ejecución: los programas exportados dan el mismo estado en Qiskit, y los circuitos generados por Qiskit dan el mismo estado acá. El script es `tools/validar_con_qiskit.py` y necesita `qiskit`, `qiskit-aer` y `qiskit-qasm3-import`.
 
 ## Lecciones
 
@@ -101,6 +161,8 @@ La interoperabilidad se comprueba contra Qiskit: los programas exportados dan el
 10. Criptografía post-cuántica: qué haría falta de verdad para romper RSA-2048
 11. La bóveda: factorizar claves RSA de hasta 26 bits
 12. OpenQASM como idioma común
+13. Decidir sobre la marcha: `while`, `if / else`, `switch`, `def` e `int`
+14. Ruido y corrección de errores con un código de tres qubits
 
 Los textos de las lecciones y los comentarios del código fuente están en español. El IDE está en inglés.
 
@@ -112,12 +174,13 @@ Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejer
 
 | Ruta | Contenido |
 |---|---|
-| `crates/qr2-lang` | Lexer, parser, elaboración, lowering, fusión de compuertas, importación y exportación de OpenQASM |
-| `crates/qr2-engine` | Los backends de simulación y la máquina virtual |
+| `crates/qr2-lang` | Lexer, parser, elaboración, lowering, fusión de compuertas, censo de recursos, importación y exportación de OpenQASM |
+| `crates/qr2-engine` | Los backends de simulación y la máquina virtual (control de flujo, ruido, viaje en el tiempo) |
 | `crates/qr2-crypto` | Post-procesamiento de Shor, utilidades de RSA y estimaciones de recursos |
 | `crates/oxid-qr2d` | El servidor, la línea de comandos y las lecciones |
 | `static/` | El IDE web |
 | `tools/` | Validación cruzada contra Qiskit |
+| `docs/img/` | Capturas de pantalla que usa el tutorial |
 
 ## Tests
 
@@ -127,9 +190,11 @@ cargo test --workspace
 
 ## Hoja de ruta
 
-**Próxima fase — un lenguaje más grande.** Soportar las construcciones que hoy se rechazan: `while`, `def`, `defcal`, `delay`, `switch`, arrays y asignación clásica en tiempo de ejecución. Implica pasar de un circuito resuelto por completo al compilar a uno con control de flujo real en tiempo de ejecución.
+**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás y el estimador de recursos.
 
-**Después — modelos de ruido.** Errores de despolarización, de amortiguamiento de amplitud y de lectura, para que las simulaciones se parezcan a los dispositivos reales.
+**Próxima fase — ruido más realista.** Amortiguamiento de amplitud y desfasaje con tiempos T1 / T2, ruido por qubit y por compuerta, y perfiles de dispositivos.
+
+**Después — un lenguaje más rico.** Subrutinas que devuelven valores, `break` y `continue`, y variables `float` en ejecución.
 
 **Mucho más adelante — hardware real.** Enviar programas a computadoras cuánticas de verdad. Hasta entonces, el puente es la exportación a OpenQASM.
 

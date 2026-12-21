@@ -44,6 +44,18 @@ pub struct EngineSettings {
     pub camps: bool,
     /// Tope de RAM en GB (0 = 75 % de la RAM física).
     pub ram_guard_gb: f64,
+    /// Ruido: probabilidad de error tras una compuerta de 1 qubit, tras una
+    /// de 2 o más, y al leer una medición (0 = ideal).
+    pub noise_1q: f64,
+    pub noise_2q: f64,
+    pub noise_readout: f64,
+}
+
+/// El modelo de ruido pedido, o `None` si la simulación es ideal.
+pub fn noise_model(settings: &EngineSettings) -> Option<qr2_engine::NoiseModel> {
+    let p = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let n = qr2_engine::NoiseModel { p1: p(settings.noise_1q), p2: p(settings.noise_2q), readout: p(settings.noise_readout) };
+    (!n.is_ideal()).then_some(n)
 }
 
 #[derive(Deserialize)]
@@ -67,6 +79,10 @@ enum Command {
         delay_ms: u64,
     },
     Step,
+    /// Depurador hacia atrás: deshace la última sentencia.
+    StepBack,
+    /// Depurador hacia atrás: vuelve al breakpoint anterior.
+    PrevBreakpoint,
     NextBreakpoint,
     Pause,
     Reset,
@@ -80,6 +96,18 @@ enum Command {
         params: BTreeMap<String, f64>,
         #[serde(default)]
         assets: BTreeMap<String, String>,
+    },
+    /// Estima la computadora tolerante a fallos que haría falta (no toca la máquina en curso).
+    Estimate {
+        source: String,
+        #[serde(default)]
+        params: BTreeMap<String, f64>,
+        #[serde(default)]
+        assets: BTreeMap<String, String>,
+        #[serde(default)]
+        error_rate: Option<f64>,
+        #[serde(default)]
+        budget: Option<f64>,
     },
     /// Función clásica genérica (`qr2_crypto::calls`), pedida por un panel `ui`.
     Call {
@@ -149,6 +177,13 @@ pub fn compile_options(kind: BackendKind, settings: &EngineSettings) -> CompileO
     };
     // Tableau y CAMPS necesitan ver cada compuerta sin fusionar para reconocer Cliffords.
     if matches!(kind, BackendKind::Camps | BackendKind::Clifford) {
+        return o;
+    }
+    // Con ruido cada compuerta escrita es una compuerta física: si se
+    // fusionaran (o cancelaran), desaparecerían lugares donde hay errores.
+    if noise_model(settings).is_some() {
+        o.fuse_max_qubits = 0;
+        o.fusion = Fusion::Off;
         return o;
     }
     let cap = if kind == BackendKind::Mps { 2 } else { 4 };
@@ -295,6 +330,8 @@ impl Session {
                     Err(e) => self.error(e.to_string()),
                 }
             }
+            Command::StepBack => self.rewind(false),
+            Command::PrevBreakpoint => self.rewind(true),
             Command::Pause => {
                 if self.mode != Mode::Idle {
                     self.mode = Mode::Idle;
@@ -332,6 +369,15 @@ impl Session {
                 match qr2_lang::export_qasm(&source, CompileEnv { params: &params, assets: Some(&load) }) {
                     Ok(text) => self.send(json!({"type": "exported", "ok": true, "format": "qasm3", "text": text})),
                     Err(d) => self.send(json!({"type": "exported", "ok": false, "error": {"line": d.line, "col": d.col, "msg": d.msg}})),
+                }
+            }
+            Command::Estimate { source, params, assets, error_rate, budget } => {
+                let params: Vec<(String, f64)> = params.into_iter().collect();
+                let load = |path: &str| assets.get(path).cloned().or_else(|| crate::examples::panel_asset(path));
+                let assumptions = assumptions(error_rate, budget);
+                match qr2_lang::estimate_resources(&source, CompileEnv { params: &params, assets: Some(&load) }, assumptions) {
+                    Ok(e) => self.send(json!({"type": "estimated", "ok": true, "estimate": estimate_json(&e)})),
+                    Err(d) => self.send(json!({"type": "estimated", "ok": false, "error": {"line": d.line, "col": d.col, "msg": d.msg}})),
                 }
             }
             Command::Call { id, name, args } => {
@@ -391,7 +437,8 @@ impl Session {
         match create_backend(kind, program.n_qubits, &config) {
             Ok(b) => {
                 let seed = self.rng.next_u64();
-                let machine = Machine::new(program, b, Some(seed));
+                let mut machine = Machine::new(program, b, Some(seed));
+                machine.set_noise(noise_model(settings));
                 let mut ev = compiled_event(&machine.program, backend, machine.backend.memory_bytes(), compile_ms);
                 ev["ram"] = ram;
                 ev["engine"] = json!({
@@ -401,6 +448,7 @@ impl Session {
                     "tile_bits": config.tile_bits,
                     "chi_max": config.chi_max,
                     "svd_cutoff": config.svd_cutoff,
+                    "noise": noise_model(settings).map(|n| json!({"p1": n.p1, "p2": n.p2, "readout": n.readout})),
                 });
                 self.send(ev);
                 self.perf_ops = machine.ops_done;
@@ -411,6 +459,27 @@ impl Session {
             }
             Err(e) => self.send(fail(1, 1, e.to_string(), json!({"ram": ram}))),
         }
+    }
+
+    /// Retrocede una sentencia, o hasta el breakpoint anterior.
+    fn rewind(&mut self, to_breakpoint: bool) {
+        self.mode = Mode::Idle;
+        let Some(m) = self.machine.as_mut() else { return self.error("primero compilá un programa") };
+        let target = if to_breakpoint { m.prev_breakpoint() } else { m.prev_statement() };
+        if let Err(e) = m.rewind_to(target) {
+            return self.error(e.to_string());
+        }
+        self.state = if m.ticks == 0 { STATE_IDLE } else { STATE_PAUSED };
+        // Si se aterrizó justo después de un breakpoint, su mensaje vuelve a valer.
+        let landed = m.pc.checked_sub(1).filter(|_| to_breakpoint && target > 0).and_then(|i| m.program.ops.get(i)).and_then(|op| match &op.kind {
+            qr2_lang::OpKind::Breakpoint { msg } => Some(Event::Breakpoint { msg: msg.clone(), line: op.line }),
+            _ => None,
+        });
+        if let Some(ev) = landed {
+            self.report(ev);
+        }
+        self.frame();
+        self.perf();
     }
 
     fn start(&mut self, stop_at_breakpoints: bool, delay: Duration) {
@@ -487,6 +556,7 @@ impl Session {
                     "elapsed_ms": self.run_started.elapsed().as_secs_f64() * 1e3,
                     "cregs": cregs,
                     "ops": ops,
+                    "noise_events": m.noise().map(|_| m.noise_events),
                     "gates_per_s": rate(ops, self.run_busy),
                 }));
             }
@@ -515,6 +585,14 @@ impl Session {
         }
         let _ = self.tx.send(Outgoing::Frame(bytes));
         self.last_frame = Instant::now();
+        // Las variables `int` no viajan en el frame binario: van aparte, y sólo si hay.
+        if let Some(m) = self.machine.as_ref().filter(|m| !m.program.vars.is_empty()) {
+            let values: Vec<Value> = m.program.vars.iter().map(|v| {
+                let cells = &m.vars[v.slot as usize..(v.slot + v.len) as usize];
+                if v.array { json!({"name": v.name, "values": cells}) } else { json!({"name": v.name, "value": cells[0]}) }
+            }).collect();
+            self.send(json!({"type": "vars", "vars": values}));
+        }
     }
 
     /// Telemetría física del motor: memoria real, compuertas/s y ancho de
@@ -545,8 +623,65 @@ fn rate(ops: u64, busy: Duration) -> Option<f64> {
     (ops > 0 && busy > Duration::from_micros(20)).then(|| ops as f64 / busy.as_secs_f64())
 }
 
+/// Supuestos del estimador: los pedidos, o los de la literatura si faltan.
+pub fn assumptions(error_rate: Option<f64>, budget: Option<f64>) -> qr2_lang::resources::Assumptions {
+    let base = qr2_lang::resources::Assumptions::default();
+    qr2_lang::resources::Assumptions {
+        physical_error_rate: error_rate.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(base.physical_error_rate),
+        error_budget: budget.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(base.error_budget),
+        ..base
+    }
+}
+
+/// La estimación de recursos como JSON (lo usan el IDE y la línea de comandos).
+pub fn estimate_json(e: &qr2_lang::resources::Estimate) -> Value {
+    let c = &e.census;
+    json!({
+        "census": {
+            "logical_qubits": c.logical_qubits, "multi_control_ancillas": c.multi_control_ancillas,
+            "clifford_1q": c.clifford_1q, "clifford_2q": c.clifford_2q, "t_gates": c.t_gates,
+            "toffolis": c.toffolis, "rotations": c.rotations, "measurements": c.measurements, "depth": c.depth, "dynamic": c.dynamic,
+        },
+        "assumptions": {
+            "physical_error_rate": e.assumptions.physical_error_rate, "error_budget": e.assumptions.error_budget,
+            "cycle_seconds": e.assumptions.cycle_seconds, "code": "surface code, 15-to-1 distillation, one factory",
+        },
+        "t_per_rotation": e.t_per_rotation,
+        "t_count": e.t_count,
+        "feasible": e.feasible,
+        "code_distance": e.code_distance,
+        "distillation_levels": e.distillation_levels,
+        "physical_qubits_data": e.physical_qubits_data,
+        "physical_qubits_factory": e.physical_qubits_factory,
+        "physical_qubits": e.physical_qubits,
+        "runtime_seconds": e.runtime_seconds,
+    })
+}
+
+/// Sentencia (`group`) de cada operación del bytecode, comprimida por rachas
+/// `[grupo, cuántas, grupo, cuántas, …]`: con eso el IDE sabe qué parte del
+/// diagrama corresponde al contador de programa.
+fn group_runs(p: &Program) -> Vec<u32> {
+    let mut runs: Vec<u32> = Vec::new();
+    for op in &p.ops {
+        match runs.len() {
+            n if n >= 2 && runs[n - 2] == op.group => runs[n - 1] += 1,
+            _ => runs.extend([op.group, 1]),
+        }
+    }
+    runs
+}
+
 fn compiled_event(p: &Program, backend: &str, memory_bytes: usize, compile_ms: f64) -> Value {
     json!({
+        "circuit": {
+            "total": p.stats.hir_ops,
+            "dynamic": p.ops.iter().any(|o| o.is_classical()),
+            "items": p.circuit.iter().map(|i| json!({
+                "k": i.kind, "l": i.label, "t": i.targets, "c": i.controls, "m": i.clbit, "if": i.cond, "ln": i.line, "g": i.group,
+            })).collect::<Vec<_>>(),
+            "groups": group_runs(p),
+        },
         "type": "compiled",
         "ok": true,
         "backend": backend,

@@ -7,7 +7,13 @@
 //!     'qreg' ID '[' expr ']' ';'            | 'creg' ID '[' expr ']' ';'
 //!   | 'let' ID '=' expr ';'
 //!   | 'for' ID 'in' expr '..' expr bloque
-//!   | 'if' '(' expr ')' cuerpo              // estático si no menciona un creg; clásico-condicional si `creg == valor`
+//!   | 'let' ID '=' '[' exprs ']' ';'        // arreglo constante
+//!   | 'int' ID ['[' expr ']'] ['=' expr] ';' // variable (o arreglo) de EJECUCIÓN
+//!   | ID ['[' expr ']'] '=' expr ';'        // asignación en ejecución
+//!   | 'if' '(' expr ')' cuerpo ['else' cuerpo]   // estático si la condición se conoce al compilar; si no, en ejecución
+//!   | 'while' '(' expr ')' bloque           // siempre en ejecución
+//!   | 'switch' '(' expr ')' '{' ('case' exprs bloque)* ['default' bloque] '}'
+//!   | 'def' ID ['(' ids ')'] ids bloque     // subrutina: parámetros numéricos y operandos cuánticos
 //!   | 'ctrl' '(' qargs ')' cuerpo           // modificador: agrega controles
 //!   | 'inv' cuerpo                          // modificador: adjunta (inversa)
 //!   | 'compute' bloque 'action' bloque 'uncompute' ';'
@@ -28,6 +34,8 @@ pub enum Expr {
     /// `nombre[expr]` — sólo tiene sentido como bit clásico dentro de un `if`.
     Index(String, Box<Expr>, Pos),
     Neg(Box<Expr>),
+    /// `!expr`: negación lógica.
+    Not(Box<Expr>),
     Bin(Box<Expr>, &'static str, Box<Expr>, Pos),
     Call(String, Vec<Expr>, Pos),
 }
@@ -63,7 +71,17 @@ pub enum StmtKind {
     /// `ui panel = html "archivo.html";` o `ui panel = html """…""";`
     Ui { name: String, source: UiSource, source_pos: Pos },
     For { var: String, lo: Expr, hi: Expr, body: Vec<Stmt> },
-    If { cond: Expr, body: Vec<Stmt> },
+    /// `let xs = [1, 2, 3];` — arreglo constante (se indexa con `xs[i]`).
+    LetArray { name: String, items: Vec<Expr> },
+    /// `int i = 0;` / `int a[4];` — memoria clásica que vive en ejecución.
+    Int { name: String, size: Option<Expr>, init: Option<Expr> },
+    /// `i = i + 1;`, `a[k] = 0;`, `c = 5;` — asignación en ejecución.
+    Assign { name: String, index: Option<Expr>, value: Expr },
+    If { cond: Expr, body: Vec<Stmt>, otherwise: Option<Vec<Stmt>> },
+    While { cond: Expr, body: Vec<Stmt> },
+    Switch { value: Expr, cases: Vec<(Vec<Expr>, Vec<Stmt>)>, default: Option<Vec<Stmt>> },
+    /// `def nombre(p1, p2) a, b { … }` — subrutina que se expande en cada llamada.
+    Def { name: String, params: Vec<String>, qargs: Vec<String>, body: Vec<Stmt> },
     Ctrl { controls: Vec<QArg>, body: Vec<Stmt> },
     Inv { body: Vec<Stmt> },
     Compute { compute: Vec<Stmt>, action: Vec<Stmt> },
@@ -203,9 +221,84 @@ impl Parser {
             "let" => {
                 let var = self.ident("el nombre de la constante")?;
                 self.expect_sym("=")?;
-                let value = self.expr()?;
+                if self.eat_sym("[") {
+                    let mut items = Vec::new();
+                    while !self.is_sym("]") {
+                        items.push(self.expr()?);
+                        if !self.eat_sym(",") {
+                            break;
+                        }
+                    }
+                    self.expect_sym("]")?;
+                    self.expect_sym(";")?;
+                    StmtKind::LetArray { name: var, items }
+                } else {
+                    let value = self.expr()?;
+                    self.expect_sym(";")?;
+                    StmtKind::Let { name: var, value }
+                }
+            }
+            "int" => {
+                let var = self.ident("el nombre de la variable")?;
+                let size = if self.eat_sym("[") {
+                    let size = self.expr()?;
+                    self.expect_sym("]")?;
+                    Some(size)
+                } else {
+                    None
+                };
+                let init = if self.eat_sym("=") { Some(self.expr()?) } else { None };
                 self.expect_sym(";")?;
-                StmtKind::Let { name: var, value }
+                StmtKind::Int { name: var, size, init }
+            }
+            "while" => {
+                self.expect_sym("(")?;
+                let cond = self.expr()?;
+                self.expect_sym(")")?;
+                StmtKind::While { cond, body: self.block()? }
+            }
+            "switch" => {
+                self.expect_sym("(")?;
+                let value = self.expr()?;
+                self.expect_sym(")")?;
+                self.expect_sym("{")?;
+                let (mut cases, mut default) = (Vec::new(), None);
+                while !self.eat_sym("}") {
+                    let at = self.pos();
+                    match self.ident("`case` o `default`")?.as_str() {
+                        "case" => {
+                            let mut values = vec![self.expr()?];
+                            while self.eat_sym(",") {
+                                values.push(self.expr()?);
+                            }
+                            cases.push((values, self.block()?));
+                        }
+                        "default" if default.is_none() => default = Some(self.block()?),
+                        other => return Err(Diag::new(at, format!("dentro de `switch` se esperaba `case` o un único `default`, no `{other}`"))),
+                    }
+                }
+                StmtKind::Switch { value, cases, default }
+            }
+            "def" => {
+                let def = self.ident("el nombre de la subrutina")?;
+                let mut params = Vec::new();
+                if self.eat_sym("(") {
+                    while !self.is_sym(")") {
+                        params.push(self.ident("el nombre de un parámetro")?);
+                        if !self.eat_sym(",") {
+                            break;
+                        }
+                    }
+                    self.expect_sym(")")?;
+                }
+                let mut qargs = Vec::new();
+                while !self.is_sym("{") {
+                    qargs.push(self.ident("el nombre de un operando cuántico")?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                StmtKind::Def { name: def, params, qargs, body: self.block()? }
             }
             "param" => {
                 let var = self.ident("el nombre del parámetro")?;
@@ -246,7 +339,13 @@ impl Parser {
                 let cond = self.expr()?;
                 self.expect_sym(")")?;
                 let body = self.body()?;
-                StmtKind::If { cond, body }
+                let otherwise = if self.is_kw("else") {
+                    self.bump();
+                    Some(self.body()?)
+                } else {
+                    None
+                };
+                StmtKind::If { cond, body, otherwise }
             }
             "ctrl" => {
                 self.expect_sym("(")?;
@@ -284,6 +383,23 @@ impl Parser {
             }
             "action" | "uncompute" => {
                 return Err(Diag::new(pos, format!("`{name}` sólo puede aparecer después de un bloque `compute {{ ... }}`")));
+            }
+            "else" | "case" | "default" => {
+                return Err(Diag::new(pos, format!("`{name}` suelto: sólo puede aparecer como parte de un `if` o de un `switch`")));
+            }
+            // `i = …;` o `a[k] = …;`: asignación (una compuerta nunca sigue con `=` ni con `[`).
+            _ if self.is_sym("=") || self.is_sym("[") => {
+                let index = if self.eat_sym("[") {
+                    let index = self.expr()?;
+                    self.expect_sym("]")?;
+                    Some(index)
+                } else {
+                    None
+                };
+                self.expect_sym("=")?;
+                let value = self.expr()?;
+                self.expect_sym(";")?;
+                StmtKind::Assign { name, index, value }
             }
             _ => {
                 let mut params = Vec::new();
@@ -329,15 +445,22 @@ impl Parser {
     }
 
     // --- Expresiones clásicas (se evalúan 100% en compilación) -------------
-    // Precedencia, de menor a mayor: comparación, &, << >>, + -, * / %, unario -, **
+    // (o en ejecución, si mencionan un `creg` o una variable `int`).
+    // Precedencia, de menor a mayor: ||, &&, comparación, | ^, &, << >>, + -, * / %, unario - !, **
 
     pub fn expr(&mut self) -> PResult<Expr> {
-        let lhs = self.bitand()?;
+        self.binary_level(&["||"], Self::logic_and)
+    }
+    fn logic_and(&mut self) -> PResult<Expr> {
+        self.binary_level(&["&&"], Self::comparison)
+    }
+    fn comparison(&mut self) -> PResult<Expr> {
+        let lhs = self.bitor()?;
         for op in ["==", "!=", "<=", ">=", "<", ">"] {
             if self.is_sym(op) {
                 let pos = self.pos();
                 self.bump();
-                let rhs = self.bitand()?;
+                let rhs = self.bitor()?;
                 return Ok(Expr::Bin(Box::new(lhs), op, Box::new(rhs), pos));
             }
         }
@@ -359,6 +482,9 @@ impl Parser {
             return Ok(lhs);
         }
     }
+    fn bitor(&mut self) -> PResult<Expr> {
+        self.binary_level(&["|", "^"], Self::bitand)
+    }
     fn bitand(&mut self) -> PResult<Expr> {
         self.binary_level(&["&"], Self::shift)
     }
@@ -374,6 +500,9 @@ impl Parser {
     fn unary(&mut self) -> PResult<Expr> {
         if self.eat_sym("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        if self.eat_sym("!") {
+            return Ok(Expr::Not(Box::new(self.unary()?)));
         }
         self.power()
     }

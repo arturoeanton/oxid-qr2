@@ -6,7 +6,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     // Subcomandos sin IDE: `export` (→ OpenQASM 3) y `run` (resultado en JSON).
     match args.get(1).map(String::as_str) {
-        Some(command @ ("export" | "run")) => match oxid_qr2d::cli::run(command, &args[2..]) {
+        Some(command @ ("export" | "run" | "estimate")) => match oxid_qr2d::cli::run(command, &args[2..]) {
             Ok(text) => return println!("{text}"),
             Err(msg) => {
                 eprintln!("error: {msg}");

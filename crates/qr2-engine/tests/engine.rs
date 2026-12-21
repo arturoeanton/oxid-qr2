@@ -875,3 +875,287 @@ fn exportar_e_importar_qasm_conserva_el_circuito() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Depurador hacia atrás
+// ---------------------------------------------------------------------------
+
+/// Programa con todo lo que complica retroceder: mediciones a mitad de camino,
+/// control clásico, reset y breakpoints.
+const VIAJE: &str = "qreg q[4]; creg c[3];
+h q[0]; cnot q[0], q[1]; ry(0.7) q[2];
+breakpoint \"uno\";
+measure q[0] -> c[0];
+if (c[0] == 1) x q[3];
+h q[2]; cnot q[2], q[3]; t q[3];
+breakpoint \"dos\";
+measure_reset q[2] -> c[1];
+ry(1.1) q[2]; cnot q[2], q[1];
+measure q[1] -> c[2];
+h q[3];";
+
+fn amplitudes(m: &mut Machine) -> Vec<C64> {
+    (0..1u64 << m.program.n_qubits).map(|b| m.backend.amplitude(b)).collect()
+}
+
+#[test]
+fn retroceder_devuelve_exactamente_el_estado_de_ese_momento() {
+    for kind in [BackendKind::ExactSoa, BackendKind::Mps, BackendKind::BlockFp16] {
+        for seed in 1..6 {
+            // Corrida de referencia: se anota el estado en cada punto.
+            let mut m = machine(VIAJE, kind, seed);
+            let total = m.program.ops.len();
+            let mut history = vec![(amplitudes(&mut m), m.clbits)];
+            while !m.finished() {
+                m.exec_next().unwrap();
+                history.push((amplitudes(&mut m), m.clbits));
+            }
+            // Desde el final, saltar hacia atrás a cada punto y comparar.
+            for target in (0..total).rev() {
+                m.rewind_to(target as u64).unwrap();
+                assert_eq!((m.pc, m.clbits), (target, history[target].1), "{kind:?} semilla {seed}");
+                let now = amplitudes(&mut m);
+                let diff = now.iter().zip(&history[target].0).map(|(a, b)| (*a - *b).norm_sqr()).sum::<f64>();
+                // FP16 comprime con pérdida: repetir en lotes distintos redondea distinto.
+                let tolerance = if kind == BackendKind::BlockFp16 { 1e-5 } else { 1e-9 };
+                assert!(diff < tolerance, "{kind:?} semilla {seed} pc {target}: diferencia {diff}");
+            }
+            // Y desde el principio, volver a correr da el mismo final: misma línea de tiempo.
+            m.run_to_end().unwrap();
+            assert_eq!(m.clbits, history[total].1, "{kind:?} semilla {seed}");
+        }
+    }
+}
+
+#[test]
+fn retroceder_recuerda_los_colapsos_manuales_y_navega_por_sentencias() {
+    let mut m = machine("qreg q[2]; creg c[2];\nh q[0]; h q[1];\nbreakpoint \"a\";\ncz q[0], q[1];\nbreakpoint \"b\";\nmeasure q -> c;", BackendKind::ExactSoa, 9);
+    while m.pc < 3 {
+        m.exec_next().unwrap(); // hasta después del breakpoint "a"
+    }
+    let outcome = m.measure(0, false).unwrap(); // click del usuario sobre q[0]
+    m.run_to_end().unwrap();
+    assert_eq!(m.clbits & 1, outcome as u64);
+    let end = m.clbits;
+    // Breakpoint anterior desde el final: el "b". Uno más atrás: el "a".
+    assert_eq!(m.prev_breakpoint(), 5);
+    m.rewind_to(5).unwrap();
+    assert_eq!(m.prev_breakpoint(), 3);
+    // El colapso manual ocurrió estando en pc = 3: al volver a pc = 5 sigue hecho.
+    assert!((m.backend.prob_one(0) - outcome as f64).abs() < 1e-6);
+    // Paso atrás: deshace la sentencia `cz` (pc 3) y queda antes de ella.
+    assert_eq!(m.prev_statement(), 4);
+    m.rewind_to(4).unwrap();
+    assert_eq!(m.prev_statement(), 3);
+    m.run_to_end().unwrap();
+    assert_eq!(m.clbits, end);
+}
+
+// ---------------------------------------------------------------------------
+// Control de flujo en ejecución
+// ---------------------------------------------------------------------------
+
+#[test]
+fn while_repite_hasta_medir_un_uno() {
+    // "Repetir hasta que salga": el número de vueltas depende de las mediciones.
+    let src = "qreg q[1]; creg c[1]; int vueltas = 0;
+while (c[0] == 0) {
+  h q[0];
+  measure_reset q[0] -> c[0];
+  vueltas = vueltas + 1;
+}";
+    let mut distintas = std::collections::BTreeSet::new();
+    for seed in 1..40 {
+        let mut m = machine(src, BackendKind::ExactSoa, seed);
+        m.run_to_end().unwrap();
+        assert_eq!(m.clbits, 1, "semilla {seed}");
+        assert!(m.vars[0] >= 1);
+        // Cada vuelta son 5 operaciones (while, h, measure, asignación, fin) y la salida, 1 más.
+        assert_eq!(m.ticks, 1 + 5 * m.vars[0] as u64 + 1, "semilla {seed}");
+        distintas.insert(m.vars[0]);
+    }
+    assert!(distintas.len() >= 3, "el número de vueltas debería variar: {distintas:?}");
+}
+
+#[test]
+fn if_else_switch_def_y_arreglos_en_ejecucion() {
+    let src = "qreg q[3]; creg c[3]; creg r[2];
+let angulos = [0, pi, pi];
+int a[3]; int i = 0; int suma = 0;
+def preparar(theta) t { ry(theta) t; }
+for k in 0..3 { preparar(angulos[k]) q[k]; }
+measure q -> c;
+while (i < 3) {
+  a[i] = (c >> i) & 1;
+  suma = suma + a[i];
+  i = i + 1;
+}
+if (suma == 2 && a[0] == 0) { r[0] = 1; } else { r[0] = 0; }
+switch (c) {
+  case 0, 1 { r[1] = 0; }
+  case 6 { r[1] = 1; }
+  default { r[1] = 0; }
+}";
+    for kind in [BackendKind::ExactSoa, BackendKind::Mps, BackendKind::Clifford] {
+        let mut m = machine(src, kind, 3);
+        m.run_to_end().unwrap();
+        // q = |0 1 1> → c = 6; a = [0, 1, 1]; suma = 2.
+        assert_eq!(m.creg("c"), Some(6), "{kind:?}");
+        assert_eq!((m.vars[0..3].to_vec(), m.vars[3], m.vars[4]), (vec![0, 1, 1], 3, 2), "{kind:?}");
+        assert_eq!(m.creg("r"), Some(3), "{kind:?}");
+    }
+}
+
+#[test]
+fn la_fusion_no_cruza_los_saltos_y_los_errores_de_ejecucion_se_informan() {
+    // Con y sin fusión el resultado es el mismo aunque el cuerpo se repita.
+    let src = "qreg q[2]; creg c[2]; int n = 0;
+h q[0]; t q[0];
+while (n < 5) { h q[0]; t q[0]; cnot q[0], q[1]; h q[1]; n = n + 1; }
+h q[0];";
+    let with = |fusion: Fusion| {
+        let p = Arc::new(compile(src, &CompileOptions { fusion, ..CompileOptions::exact() }).unwrap());
+        let b = create_backend(BackendKind::ExactSoa, p.n_qubits, &EngineConfig::default()).unwrap();
+        let mut m = Machine::new(p, b, Some(1));
+        m.run_to_end().unwrap();
+        m
+    };
+    let (mut fused, mut plain) = (with(Fusion::Global), with(Fusion::Off));
+    for basis in 0..4 {
+        assert!((fused.backend.amplitude(basis) - plain.backend.amplitude(basis)).norm_sqr() < 1e-10);
+    }
+    assert!(fused.program.ops.len() < plain.program.ops.len(), "la fusión debería actuar dentro del cuerpo");
+    // Índice fuera de rango y división por cero: error con la línea, no un pánico.
+    let mut m = machine("qreg q[1]; int a[2]; int i = 5;\na[i] = 1;", BackendKind::ExactSoa, 1);
+    assert!(m.run_to_end().unwrap_err().to_string().contains("línea 2"));
+    let mut m = machine("qreg q[1]; int z = 0; int w = 0;\nw = 7 / z;", BackendKind::ExactSoa, 1);
+    assert!(m.run_to_end().unwrap_err().to_string().contains("división por cero"));
+}
+
+#[test]
+fn retroceder_dentro_de_un_bucle() {
+    let src = "qreg q[1]; creg c[1]; int n = 0;
+while (n < 4) {
+  h q[0];
+  measure q[0] -> c[0];
+  breakpoint \"vuelta\";
+  n = n + 1;
+}";
+    let mut m = machine(src, BackendKind::ExactSoa, 11);
+    let mut history = vec![(m.pc, m.clbits, m.vars.clone())];
+    while !m.finished() {
+        m.exec_next().unwrap();
+        history.push((m.pc, m.clbits, m.vars.clone()));
+    }
+    let total = m.ticks;
+    assert_eq!(total as usize + 1, history.len());
+    // Sólo se puede ir hacia atrás: los momentos se visitan de mayor a menor.
+    for target in (0..total).rev().step_by(3) {
+        m.rewind_to(target).unwrap();
+        assert_eq!((m.pc, m.clbits, m.vars.clone()), history[target as usize], "momento {target}");
+    }
+    m.run_to_end().unwrap();
+    assert_eq!((m.ticks, m.clbits), (total, history[total as usize].1));
+    // El breakpoint anterior, desde el final, es el de la cuarta vuelta (n todavía vale 3).
+    let stop = m.prev_breakpoint();
+    m.rewind_to(stop).unwrap();
+    assert_eq!((m.vars[0], m.clbits), (3, history[total as usize].1));
+    // Y el anterior a ése, el de la tercera.
+    let stop = m.prev_breakpoint();
+    m.rewind_to(stop).unwrap();
+    assert_eq!(m.vars[0], 2);
+}
+
+// ---------------------------------------------------------------------------
+// Ruido
+// ---------------------------------------------------------------------------
+
+fn noisy(src: &str, kind: BackendKind, seed: u64, noise: NoiseModel) -> Machine {
+    let options = if kind == BackendKind::Clifford { CompileOptions::clifford() } else { CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() } };
+    let p = Arc::new(compile(src, &options).unwrap());
+    let b = create_backend(kind, p.n_qubits, &EngineConfig::default()).unwrap();
+    let mut m = Machine::new(p, b, Some(seed));
+    m.set_noise(Some(noise));
+    m
+}
+
+#[test]
+fn el_ruido_tiene_la_estadistica_esperada() {
+    // Un X/Y/Z al azar con probabilidad p: X e Y dan vuelta el bit → 2p/3.
+    let src = "qreg q[1]; creg c[1]; id q[0]; measure q[0] -> c[0];";
+    for kind in [BackendKind::ExactSoa, BackendKind::Clifford] {
+        let flips = (0..3000).filter(|&s| {
+            let mut m = noisy(src, kind, s, NoiseModel { p1: 0.3, p2: 0.0, readout: 0.0 });
+            m.run_to_end().unwrap();
+            m.clbits == 1
+        }).count() as f64 / 3000.0;
+        assert!((flips - 0.2).abs() < 0.03, "{kind:?}: {flips}");
+    }
+    // El error de lectura no toca el estado: sólo el bit anotado.
+    let wrong = (0..3000).filter(|&s| {
+        let mut m = noisy(src, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.1 });
+        m.run_to_end().unwrap();
+        assert!(m.backend.prob_one(0) < 1e-12);
+        m.clbits == 1
+    }).count() as f64 / 3000.0;
+    assert!((wrong - 0.1).abs() < 0.025, "{wrong}");
+    // Las compuertas de 2 qubits usan su propia tasa, por qubit.
+    let pair = "qreg q[2]; creg c[2]; cnot q[0], q[1]; measure q -> c;";
+    let hit = (0..3000).filter(|&s| {
+        let mut m = noisy(pair, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.3, readout: 0.0 });
+        m.run_to_end().unwrap();
+        m.clbits != 0
+    }).count() as f64 / 3000.0;
+    assert!((hit - (1.0 - 0.8 * 0.8)).abs() < 0.03, "{hit}");
+    // Sin ruido (o con todo en cero) la máquina es la de siempre.
+    let mut m = noisy(src, BackendKind::ExactSoa, 1, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0 });
+    assert!(m.noise().is_none());
+    m.run_to_end().unwrap();
+    assert_eq!((m.clbits, m.noise_events), (0, 0));
+}
+
+#[test]
+fn retroceder_con_ruido_repite_los_mismos_errores() {
+    let src = "qreg q[3]; creg c[3]; for i in 0..6 { h q; cnot q[0], q[1]; cnot q[1], q[2]; measure q[i % 3] -> c[i % 3]; }";
+    let noise = NoiseModel { p1: 0.2, p2: 0.2, readout: 0.2 };
+    for seed in 1..6 {
+        let mut m = noisy(src, BackendKind::ExactSoa, seed, noise);
+        let mut history = Vec::new();
+        while !m.finished() {
+            history.push((m.clbits, m.noise_events, (0..8).map(|b| m.backend.amplitude(b)).collect::<Vec<_>>()));
+            m.exec_next().unwrap();
+        }
+        assert!(m.noise_events > 0);
+        let (end_bits, end_events) = (m.clbits, m.noise_events);
+        for target in (0..history.len()).rev().step_by(4) {
+            m.rewind_to(target as u64).unwrap();
+            let (bits, events, amps) = &history[target];
+            assert_eq!((m.clbits, m.noise_events), (*bits, *events), "semilla {seed}, momento {target}");
+            for (b, a) in amps.iter().enumerate() {
+                assert!((m.backend.amplitude(b as u64) - *a).norm_sqr() < 1e-18);
+            }
+        }
+        // Y hacia adelante otra vez, la misma trayectoria.
+        m.run_to_end().unwrap();
+        assert_eq!((m.clbits, m.noise_events), (end_bits, end_events), "semilla {seed}");
+    }
+}
+
+#[test]
+fn el_codigo_de_repeticion_protege_por_debajo_del_umbral() {
+    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.qr2");
+    let rate = |p1: f64| {
+        let (mut plain, mut coded) = (0, 0);
+        for seed in 0..1500 {
+            let mut m = noisy(src, BackendKind::Clifford, seed, NoiseModel { p1, p2: 0.0, readout: 0.0 });
+            m.run_to_end().unwrap();
+            plain += (m.creg("plano") != Some(1)) as u32;
+            coded += (m.creg("logico") != Some(1)) as u32;
+        }
+        (plain as f64 / 1500.0, coded as f64 / 1500.0)
+    };
+    let (plain, coded) = rate(0.04);
+    assert!(plain > 0.06 && coded < plain / 2.0, "con 4 %: solo {plain}, codificado {coded}");
+    // Sin ruido ninguno falla.
+    assert_eq!(rate(0.0), (0.0, 0.0));
+}

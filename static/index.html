@@ -28,6 +28,8 @@
   <div class="bar-group transport">
     <button id="btn-compile" title="Compile (Ctrl+Enter)">Compile</button>
     <button id="btn-run" class="primary" title="Run to the end">▶ Run</button>
+    <button id="btn-prev" title="Back to the previous breakpoint">⏪</button>
+    <button id="btn-back" title="Step back: undo the last statement (measurements keep their outcome)">⏮ Back</button>
     <button id="btn-step" title="Execute one statement">⏭ Step</button>
     <button id="btn-next" title="Run to the next breakpoint">⏩ Breakpoint</button>
     <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
@@ -59,6 +61,7 @@
     <div class="panel-tools">
       <button id="btn-open" class="mini" title="Open a .qr2 or OpenQASM (.qasm) program from your disk">open…</button>
       <button id="btn-export" class="mini" title="Translate the program to standard OpenQASM 3 (elementary gates), for another tool or real hardware">export QASM</button>
+      <button id="btn-estimate" class="mini" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">resources</button>
       <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" hidden>
       <label class="check" title="Wrap long lines instead of scrolling horizontally"><input type="checkbox" id="chk-wrap"> wrap lines</label>
     </div>
@@ -88,6 +91,20 @@
     <div class="panel-body">
       <div class="canvas-wrap"><canvas id="cv-qubits"></canvas><div class="tooltip" id="tip" hidden></div></div>
       <div class="creg-line" id="creg-line"></div>
+    </div>
+  </section>
+
+  <section data-panel="circuit" data-title="Circuit" data-zone="center" data-weight="0.55">
+    <div class="panel-tools">
+      <span class="readout dim" id="circ-info"></span>
+      <label class="check" title="Keep the statement being executed in view"><input type="checkbox" id="chk-circ-follow" checked> follow</label>
+    </div>
+    <div class="panel-body">
+      <div class="canvas-wrap">
+        <canvas id="cv-circ"></canvas>
+        <div class="circ-scroll" id="circ-scroll"><div id="circ-space"></div></div>
+        <div class="tooltip" id="tip3" hidden></div>
+      </div>
     </div>
   </section>
 
@@ -160,6 +177,20 @@
         </label>
         <div class="meter" id="eng-meter" data-level="idle" title="2^N × bytes per amplitude, computed before allocating"><i></i></div>
         <div class="readout" id="eng-ram-info">—</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Noise model</legend>
+        <label title="After each one-qubit gate, the qubit gets a random X, Y or Z with this probability (depolarizing error)">1-qubit error (%)
+          <input id="eng-n1" type="number" min="0" max="100" step="0.1" value="0">
+        </label>
+        <label title="Same, for every qubit of a gate on two or more qubits">2-qubit error (%)
+          <input id="eng-n2" type="number" min="0" max="100" step="0.1" value="0">
+        </label>
+        <label title="Probability of recording the opposite bit when measuring">readout error (%)
+          <input id="eng-nr" type="number" min="0" max="100" step="0.1" value="0">
+        </label>
+        <div class="readout" id="eng-noise-info">ideal: no errors</div>
       </fieldset>
 
       <fieldset>

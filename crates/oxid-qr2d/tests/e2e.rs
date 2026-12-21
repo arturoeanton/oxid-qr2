@@ -275,6 +275,11 @@ fn linea_de_comandos_exporta_y_ejecuta() {
     assert!(counts.keys().all(|k| k == "0" || k == "7") && counts.len() == 2, "{out}");
     let out: Value = serde_json::from_str(&oxid_qr2d::cli::run("run", &args(&["--amplitudes"])).unwrap()).unwrap();
     assert_eq!(out["amplitudes"].as_array().unwrap().len(), 8);
+    // Recursos: un GHZ es Clifford puro, no necesita ni una T.
+    let est: Value = serde_json::from_str(&oxid_qr2d::cli::run("estimate", &args(&["--error-rate", "1e-4"])).unwrap()).unwrap();
+    assert_eq!((est["t_count"].clone(), est["census"]["clifford_2q"].clone(), est["census"]["logical_qubits"].clone()), (json!(0), json!(2), json!(3)));
+    assert_eq!(est["assumptions"]["physical_error_rate"], json!(1e-4));
+    assert!(est["physical_qubits"].as_f64().unwrap() > 50.0 && est["feasible"] == json!(true));
     // Errores: con archivo, línea y columna.
     std::fs::write(&file, "qreg q[1];\n  zz q[0];").unwrap();
     let err = oxid_qr2d::cli::run("run", &args(&[])).unwrap_err();
@@ -475,4 +480,41 @@ fn entradas_invalidas_se_rechazan_con_mensaje() {
     let env = CompileEnv { params: &[], assets: Some(&examples::panel_asset) };
     let err = compile_with("qreg q[1];\nui x = html \"fantasma.html\";", &compile_options(BackendKind::ExactSoa, &EngineSettings::default()), env).unwrap_err();
     assert_eq!((err.line, err.col), (2, 13));
+}
+
+#[test]
+fn sesion_entrega_el_diagrama_y_viaja_hacia_atras() {
+    let mut c = Client::new();
+    let source = "qreg q[2]; creg c[2];\nh q[0];\nbreakpoint \"primero\";\ncnot q[0], q[1];\nbreakpoint \"segundo\";\nmeasure q -> c;";
+    c.send(json!({"cmd": "compile", "source": source, "backend": "exact"}));
+    let compiled = c.wait("compiled");
+    // El diagrama: lo que escribió el usuario, con su línea y su sentencia.
+    let items = compiled["circuit"]["items"].as_array().unwrap();
+    let labels: Vec<&str> = items.iter().map(|i| i["l"].as_str().unwrap()).collect();
+    assert_eq!(labels, ["h", "primero", "x", "segundo", "measure", "measure"]);
+    assert_eq!((items[2]["c"].clone(), items[2]["t"].clone(), items[2]["ln"].clone()), (json!([0]), json!([1]), json!(4)));
+    // Las rachas cubren todo el bytecode.
+    let runs = compiled["circuit"]["groups"].as_array().unwrap();
+    let covered: u64 = runs.iter().skip(1).step_by(2).map(|n| n.as_u64().unwrap()).sum();
+    assert_eq!(covered, compiled["stats"]["final_ops"].as_u64().unwrap());
+
+    c.send(json!({"cmd": "next_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("primero"));
+    c.send(json!({"cmd": "next_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("segundo"));
+    c.send(json!({"cmd": "run"}));
+    let end = c.wait("finished")["cregs"]["c"].clone();
+    // Hacia atrás: del final al segundo breakpoint, y de ahí al primero.
+    c.send(json!({"cmd": "prev_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("segundo"));
+    c.send(json!({"cmd": "prev_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("primero"));
+    c.send(json!({"cmd": "step_back"}));
+    // Y de nuevo hacia adelante: la misma línea de tiempo, el mismo resultado.
+    c.send(json!({"cmd": "next_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("primero"));
+    c.send(json!({"cmd": "next_breakpoint"}));
+    assert_eq!(c.wait("breakpoint")["msg"], json!("segundo"));
+    c.send(json!({"cmd": "next_breakpoint"}));
+    assert_eq!(c.wait("finished")["cregs"]["c"], end);
 }

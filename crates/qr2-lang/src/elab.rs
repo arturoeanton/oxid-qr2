@@ -20,7 +20,7 @@
 //! con el control apagado `C · C† = I`. Las ops de `C` y `C†` se marcan con
 //! `conj = true` y `ctrl` las saltea: menos compuertas multi-controladas.
 
-use crate::ir::{Cond, Op, OpKind, Param, Reg, UiPanel};
+use crate::ir::{CExpr, Cond, Dest, Flow, Op, OpKind, Param, Reg, UiPanel, Var};
 use crate::lexer::Pos;
 use crate::math::*;
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
@@ -40,19 +40,44 @@ pub struct Elab<'a> {
     pub params: Vec<Param>,
     pub ui: Vec<UiPanel>,
     env: CompileEnv<'a>,
+    /// Variables de ejecución (`int`) y memoria clásica que ocupan.
+    pub vars: Vec<Var>,
+    pub n_slots: u32,
+    /// Arreglos constantes (`let xs = [...]`).
+    arrays: Vec<(String, Vec<f64>)>,
+    /// Subrutinas `def`, por nombre.
+    defs: Vec<(String, Def)>,
+    /// Operandos cuánticos de la subrutina en curso: nombre formal → qubits reales.
+    aliases: Vec<Reg>,
+    /// Subrutinas que se están expandiendo (para rechazar la recursión).
+    calls: Vec<String>,
+    /// Cuántas constantes son globales (las ve el cuerpo de un `def`).
+    global_consts: usize,
+    flow_ids: u32,
 }
+
+#[derive(Clone)]
+struct Def {
+    params: Vec<String>,
+    qargs: Vec<String>,
+    body: Vec<Stmt>,
+}
+
+/// Memoria clásica máxima de un programa, en enteros de 64 bits.
+const MAX_SLOTS: u64 = 1 << 16;
 
 type EResult<T> = Result<T, Diag>;
 
 impl<'a> Elab<'a> {
     pub fn new(env: CompileEnv<'a>) -> Self {
-        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env }
+        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env, vars: vec![], n_slots: 0, arrays: vec![], defs: vec![], aliases: vec![], calls: vec![], global_consts: 0, flow_ids: 0 }
     }
 
     pub fn program(&mut self, stmts: &[Stmt]) -> EResult<Vec<Op>> {
         let mut out = Vec::new();
         for s in stmts {
             self.stmt(s, &mut out)?;
+            self.global_consts = self.consts.len();
         }
         if let Some((name, _)) = self.env.params.iter().find(|(n, _)| !self.params.iter().any(|p| p.name == *n)) {
             return Err(Diag { line: 1, col: 1, msg: format!("se intentó inyectar `{name}`, pero el programa no declara `param {name}`") });
@@ -66,7 +91,86 @@ impl<'a> Elab<'a> {
         self.consts.iter().rev().find(|(n, _)| n == name).map(|(_, v)| *v)
     }
     fn qreg(&self, name: &str) -> Option<&Reg> {
-        self.qregs.iter().find(|r| r.name == name)
+        // Dentro de un `def`, sus operandos formales tapan a los registros globales.
+        self.aliases.iter().rev().find(|r| r.name == name).or_else(|| self.qregs.iter().find(|r| r.name == name))
+    }
+    fn var(&self, name: &str) -> Option<&Var> {
+        self.vars.iter().find(|v| v.name == name)
+    }
+    fn array(&self, name: &str) -> Option<&Vec<f64>> {
+        self.arrays.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+    fn name_in_use(&self, name: &str) -> bool {
+        self.qregs.iter().any(|r| r.name == name) || self.creg(name).is_some() || self.lookup(name).is_some() || self.var(name).is_some() || self.array(name).is_some() || self.defs.iter().any(|(n, _)| n == name)
+    }
+
+    /// ¿La expresión depende de algo que sólo existe en ejecución (un `creg`
+    /// medido o una variable `int`)? Si no, se resuelve entera al compilar.
+    fn is_runtime(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Num(_) => false,
+            Expr::Ident(name, _) => self.lookup(name).is_none() && (self.var(name).is_some() || self.creg(name).is_some()),
+            Expr::Index(name, idx, _) => self.var(name).is_some() || self.creg(name).is_some() || self.is_runtime(idx),
+            Expr::Neg(a) | Expr::Not(a) => self.is_runtime(a),
+            Expr::Bin(a, _, b, _) => self.is_runtime(a) || self.is_runtime(b),
+            // `len(reg)` es constante aunque `reg` sea un creg.
+            Expr::Call(name, args, _) => name != "len" && args.iter().any(|a| self.is_runtime(a)),
+        }
+    }
+
+    /// Traduce una expresión a su forma de ejecución. Las partes constantes se
+    /// calculan ya; en ejecución sólo hay enteros.
+    fn cexpr(&self, e: &Expr, pos: Pos) -> EResult<CExpr> {
+        if !self.is_runtime(e) {
+            let v = self.eval(e)?;
+            if !v.is_finite() || (v - v.round()).abs() > 1e-9 || v.abs() > 9.0e15 {
+                return Err(Diag::new(pos, format!("en ejecución sólo hay enteros, y esta parte de la expresión vale {v}")));
+            }
+            return Ok(CExpr::Const(v.round() as i64));
+        }
+        Ok(match e {
+            Expr::Ident(name, _) => match (self.var(name), self.creg(name)) {
+                (Some(v), _) if v.array => return Err(Diag::new(pos, format!("`{name}` es un arreglo: hay que indexarlo (`{name}[i]`)"))),
+                (Some(v), _) => CExpr::Var(v.slot),
+                (None, Some(r)) => CExpr::Bits { start: r.start, size: r.size },
+                (None, None) => unreachable!("is_runtime ya lo verificó"),
+            },
+            Expr::Index(name, idx, ipos) => {
+                if let Some(v) = self.var(name) {
+                    if !v.array {
+                        return Err(Diag::new(*ipos, format!("`{name}` no es un arreglo")));
+                    }
+                    CExpr::Elem { base: v.slot, len: v.len, index: Box::new(self.cexpr(idx, *ipos)?) }
+                } else if let Some(r) = self.creg(name) {
+                    if self.is_runtime(idx) {
+                        return Err(Diag::new(*ipos, format!("el índice de `{name}[…]` debe conocerse al compilar")));
+                    }
+                    let i = self.to_int(self.eval(idx)?, *ipos, "el índice")?;
+                    if i >= r.size as u64 {
+                        return Err(Diag::new(*ipos, format!("índice {i} fuera de rango en `{name}`")));
+                    }
+                    CExpr::Bits { start: r.start + i as u32, size: 1 }
+                } else {
+                    return Err(Diag::new(*ipos, format!("un arreglo constante (`{name}`) no se puede indexar con un valor de ejecución; declaralo con `int {name}[n];`")));
+                }
+            }
+            Expr::Neg(a) => CExpr::Neg(Box::new(self.cexpr(a, pos)?)),
+            Expr::Not(a) => CExpr::Not(Box::new(self.cexpr(a, pos)?)),
+            Expr::Bin(a, op, b, bpos) => {
+                if *op == "**" {
+                    return Err(Diag::new(*bpos, "`**` no está disponible sobre valores de ejecución"));
+                }
+                CExpr::Bin(op, Box::new(self.cexpr(a, *bpos)?), Box::new(self.cexpr(b, *bpos)?))
+            }
+            Expr::Call(name, _, cpos) => return Err(Diag::new(*cpos, format!("`{name}(…)` no se puede aplicar a valores de ejecución"))),
+            Expr::Num(_) => unreachable!("una constante no es de ejecución"),
+        })
+    }
+
+    /// Emite una marca de control de flujo (cada una es su propia sentencia).
+    fn flow(&mut self, out: &mut Vec<Op>, kind: Flow, id: u32, cond: Option<CExpr>, pos: Pos) -> EResult<()> {
+        self.group += 1;
+        self.push(out, OpKind::Flow { kind, id, cond, target: 0 }, pos)
     }
     fn creg(&self, name: &str) -> Option<&Reg> {
         self.cregs.iter().find(|r| r.name == name)
@@ -95,19 +199,26 @@ impl<'a> Elab<'a> {
                     v
                 } else if name == "pi" {
                     std::f64::consts::PI
-                } else if self.creg(name).is_some() {
+                } else if self.creg(name).is_some() || self.var(name).is_some() {
                     return Err(Diag::new(
                         *pos,
-                        format!("el registro clásico `{name}` sólo se conoce en ejecución: usalo como `if ({name} == valor) ...`"),
+                        format!("`{name}` sólo se conoce en ejecución: acá hace falta un valor fijo al compilar (sí se puede usar en `if`, `while`, `switch` y asignaciones)"),
                     ));
+                } else if self.array(name).is_some() {
+                    return Err(Diag::new(*pos, format!("`{name}` es un arreglo: hay que indexarlo (`{name}[i]`)")));
                 } else {
                     return Err(Diag::new(*pos, format!("constante `{name}` no definida (¿falta un `let {name} = ...;`?)")));
                 }
             }
-            Expr::Index(name, _, pos) => {
-                return Err(Diag::new(*pos, format!("`{name}[...]` no es una expresión constante")));
+            Expr::Index(name, idx, pos) => {
+                let Some(items) = self.array(name) else {
+                    return Err(Diag::new(*pos, format!("`{name}[...]` no es una expresión constante")));
+                };
+                let i = self.to_int(self.eval(idx)?, *pos, "el índice")?;
+                *items.get(i as usize).ok_or_else(|| Diag::new(*pos, format!("índice {i} fuera de rango: `{name}` tiene {} elemento(s)", items.len())))?
             }
             Expr::Neg(a) => -self.eval(a)?,
+            Expr::Not(a) => (self.eval(a)? == 0.0) as u8 as f64,
             Expr::Bin(a, op, b, pos) => {
                 let (x, y) = (self.eval(a)?, self.eval(b)?);
                 let b2f = |c: bool| if c { 1.0 } else { 0.0 };
@@ -131,6 +242,10 @@ impl<'a> Elab<'a> {
                     "<<" => (self.to_int(x, *pos, "el operando de `<<`")? << self.to_int(y, *pos, "el desplazamiento")?.min(63)) as f64,
                     ">>" => (self.to_int(x, *pos, "el operando de `>>`")? >> self.to_int(y, *pos, "el desplazamiento")?.min(63)) as f64,
                     "&" => (self.to_int(x, *pos, "el operando de `&`")? & self.to_int(y, *pos, "el operando de `&`")?) as f64,
+                    "|" => (self.to_int(x, *pos, "el operando de `|`")? | self.to_int(y, *pos, "el operando de `|`")?) as f64,
+                    "^" => (self.to_int(x, *pos, "el operando de `^`")? ^ self.to_int(y, *pos, "el operando de `^`")?) as f64,
+                    "&&" => b2f(x != 0.0 && y != 0.0),
+                    "||" => b2f(x != 0.0 || y != 0.0),
                     "==" => b2f((x - y).abs() < 1e-12),
                     "!=" => b2f((x - y).abs() >= 1e-12),
                     "<" => b2f(x < y),
@@ -147,8 +262,14 @@ impl<'a> Elab<'a> {
                         if let Some(reg) = self.qreg(r).or_else(|| self.creg(r)) {
                             return Ok(reg.size as f64);
                         }
+                        if let Some(items) = self.array(r) {
+                            return Ok(items.len() as f64);
+                        }
+                        if let Some(v) = self.var(r).filter(|v| v.array) {
+                            return Ok(v.len as f64);
+                        }
                     }
-                    return Err(Diag::new(*pos, "`len(reg)` espera el nombre de un registro"));
+                    return Err(Diag::new(*pos, "`len(x)` espera el nombre de un registro o de un arreglo"));
                 }
                 let vals: Vec<f64> = args.iter().map(|a| self.eval(a)).collect::<EResult<_>>()?;
                 let arity = |n: usize| -> EResult<()> {
@@ -300,7 +421,7 @@ impl<'a> Elab<'a> {
                 if self.nesting > 0 {
                     return Err(Diag::new(pos, "los registros sólo pueden declararse en el nivel superior del programa"));
                 }
-                if self.qreg(name).is_some() || self.creg(name).is_some() || self.lookup(name).is_some() {
+                if self.name_in_use(name) {
                     return Err(Diag::new(pos, format!("el nombre `{name}` ya está en uso")));
                 }
                 let size = self.to_int(self.eval(size)?, pos, "el tamaño del registro")?;
@@ -319,8 +440,8 @@ impl<'a> Elab<'a> {
                 }
             }
             StmtKind::Let { name, value } => {
-                if self.qreg(name).is_some() || self.creg(name).is_some() {
-                    return Err(Diag::new(pos, format!("`{name}` ya es un registro")));
+                if self.qreg(name).is_some() || self.creg(name).is_some() || self.var(name).is_some() {
+                    return Err(Diag::new(pos, format!("`{name}` ya es un registro o una variable")));
                 }
                 let v = self.eval(value)?;
                 self.consts.push((name.clone(), v));
@@ -332,7 +453,7 @@ impl<'a> Elab<'a> {
                 if self.params.iter().any(|p| p.name == *name) {
                     return Err(Diag::new(pos, format!("`param {name}` duplicado: cada parámetro se declara una sola vez")));
                 }
-                if self.qreg(name).is_some() || self.creg(name).is_some() || self.lookup(name).is_some() {
+                if self.name_in_use(name) {
                     return Err(Diag::new(pos, format!("el nombre `{name}` ya está en uso")));
                 }
                 // El default siempre se evalúa (así un error en él no queda oculto por una inyección).
@@ -382,10 +503,86 @@ impl<'a> Elab<'a> {
                     out.extend(r?);
                 }
             }
-            StmtKind::If { cond, body } => {
-                if let Some(c) = self.runtime_cond(cond)? {
-                    // Condición sobre bits medidos: se resuelve en ejecución.
-                    let mut ops = self.block(body)?;
+            StmtKind::LetArray { name, items } => {
+                if self.qreg(name).is_some() || self.creg(name).is_some() || self.var(name).is_some() || self.lookup(name).is_some() {
+                    return Err(Diag::new(pos, format!("el nombre `{name}` ya está en uso")));
+                }
+                let values = items.iter().map(|e| self.eval(e)).collect::<EResult<Vec<f64>>>()?;
+                if self.nesting > 0 {
+                    return Err(Diag::new(pos, "los arreglos constantes se declaran en el nivel superior del programa"));
+                }
+                self.arrays.push((name.clone(), values));
+            }
+            StmtKind::Int { name, size, init } => {
+                if self.name_in_use(name) {
+                    return Err(Diag::new(pos, format!("el nombre `{name}` ya está en uso (una variable `int` se declara una sola vez: si está dentro de un `for` o de un `def`, sacala afuera)")));
+                }
+                let len = match size {
+                    None => 1,
+                    Some(e) => self.to_int(self.eval(e)?, pos, "el tamaño del arreglo")?,
+                };
+                if len == 0 || self.n_slots as u64 + len > MAX_SLOTS {
+                    return Err(Diag::new(pos, format!("tamaño inválido para `{name}`: {len} (la memoria clásica admite {MAX_SLOTS} enteros en total)")));
+                }
+                let slot = self.n_slots;
+                self.n_slots += len as u32;
+                self.vars.push(Var { name: name.clone(), slot, len: len as u32, array: size.is_some() });
+                if let Some(init) = init {
+                    if size.is_some() {
+                        return Err(Diag::new(pos, "un arreglo `int` arranca en ceros; asigná sus elementos uno por uno"));
+                    }
+                    let value = self.cexpr(init, pos)?;
+                    self.group += 1;
+                    self.push(out, OpKind::Assign { dest: Dest::Var(slot), value }, pos)?;
+                }
+            }
+            StmtKind::Assign { name, index, value } => {
+                let dest = if let Some(v) = self.var(name).cloned() {
+                    match index {
+                        None if v.array => return Err(Diag::new(pos, format!("`{name}` es un arreglo: asigná un elemento (`{name}[i] = …`)"))),
+                        None => Dest::Var(v.slot),
+                        Some(_) if !v.array => return Err(Diag::new(pos, format!("`{name}` no es un arreglo"))),
+                        Some(i) => Dest::Elem { base: v.slot, len: v.len, index: self.cexpr(i, pos)? },
+                    }
+                } else if let Some(r) = self.creg(name).cloned() {
+                    match index {
+                        None => Dest::Bits { start: r.start, size: r.size },
+                        Some(i) => {
+                            if self.is_runtime(i) {
+                                return Err(Diag::new(pos, format!("el índice de `{name}[…]` debe conocerse al compilar")));
+                            }
+                            let i = self.to_int(self.eval(i)?, pos, "el índice")?;
+                            if i >= r.size as u64 {
+                                return Err(Diag::new(pos, format!("índice {i} fuera de rango en `{name}`")));
+                            }
+                            Dest::Bits { start: r.start + i as u32, size: 1 }
+                        }
+                    }
+                } else if self.lookup(name).is_some() || self.array(name).is_some() {
+                    return Err(Diag::new(pos, format!("`{name}` es una constante (`let` / `param`): para poder cambiarla en ejecución declarala con `int {name} = …;`")));
+                } else {
+                    return Err(Diag::new(pos, format!("`{name}` no está declarada: una variable de ejecución se declara con `int {name} = …;`")));
+                };
+                let value = self.cexpr(value, pos)?;
+                self.group += 1;
+                self.push(out, OpKind::Assign { dest, value }, pos)?;
+            }
+            StmtKind::If { cond, body, otherwise } => {
+                if !self.is_runtime(cond) {
+                    // Condición conocida al compilar: sólo existe la rama elegida.
+                    if self.eval(cond)? != 0.0 {
+                        out.extend(self.block(body)?);
+                    } else if let Some(otherwise) = otherwise {
+                        out.extend(self.block(otherwise)?);
+                    }
+                    return Ok(());
+                }
+                let mut ops = self.block(body)?;
+                // Caso simple y frecuente, `if (creg == v) compuertas`: la
+                // condición viaja pegada a cada compuerta (sin saltos), y así
+                // sigue funcionando dentro de `ctrl` / `inv`.
+                let simple = if otherwise.is_none() && !ops.iter().any(|o| o.is_classical()) { self.runtime_cond(cond)? } else { None };
+                if let Some(c) = simple {
                     for op in &mut ops {
                         op.cond = Some(match op.cond.take() {
                             None => c.clone(),
@@ -402,9 +599,77 @@ impl<'a> Elab<'a> {
                         });
                     }
                     out.extend(ops);
-                } else if self.eval(cond)? != 0.0 {
-                    out.extend(self.block(body)?);
+                    return Ok(());
                 }
+                // Caso general: salto condicional en ejecución.
+                let test = self.cexpr(cond, pos)?;
+                let else_ops = match otherwise {
+                    Some(otherwise) => Some(self.block(otherwise)?),
+                    None => None,
+                };
+                self.flow_ids += 1;
+                let id = self.flow_ids;
+                let mut head = Vec::new();
+                self.flow(&mut head, Flow::If, id, Some(test), pos)?;
+                // La cabeza va antes del cuerpo aunque se haya elaborado después.
+                out.extend(head);
+                out.extend(ops);
+                if let Some(else_ops) = else_ops {
+                    self.flow(out, Flow::Else, id, None, pos)?;
+                    out.extend(else_ops);
+                }
+                self.flow(out, Flow::EndIf, id, None, pos)?;
+            }
+            StmtKind::While { cond, body } => {
+                if !self.is_runtime(cond) {
+                    if self.eval(cond)? == 0.0 {
+                        return Ok(());
+                    }
+                    return Err(Diag::new(pos, "la condición del `while` es constante y verdadera: sería un bucle infinito (¿querías un `for`?)"));
+                }
+                let test = self.cexpr(cond, pos)?;
+                self.flow_ids += 1;
+                let id = self.flow_ids;
+                self.flow(out, Flow::While, id, Some(test), pos)?;
+                // El cuerpo se elabora UNA vez: el bucle ocurre en ejecución.
+                let ops = self.block(body)?;
+                out.extend(ops);
+                self.flow(out, Flow::EndWhile, id, None, pos)?;
+            }
+            StmtKind::Switch { value, cases, default } => {
+                // Azúcar sintáctico: una cadena de `if … else if … else`.
+                let mut chain: Option<Vec<Stmt>> = default.clone();
+                for (values, body) in cases.iter().rev() {
+                    let mut cond: Option<Expr> = None;
+                    for v in values {
+                        let eq = Expr::Bin(Box::new(value.clone()), "==", Box::new(v.clone()), pos);
+                        cond = Some(match cond {
+                            None => eq,
+                            Some(c) => Expr::Bin(Box::new(c), "||", Box::new(eq), pos),
+                        });
+                    }
+                    let cond = cond.expect("el parser exige al menos un valor por `case`");
+                    chain = Some(vec![Stmt { kind: StmtKind::If { cond, body: body.clone(), otherwise: chain }, pos }]);
+                }
+                if let Some(stmts) = chain {
+                    out.extend(self.block(&stmts)?);
+                }
+            }
+            StmtKind::Def { name, params, qargs, body } => {
+                if self.nesting > 0 {
+                    return Err(Diag::new(pos, "`def` sólo puede declararse en el nivel superior del programa"));
+                }
+                if self.name_in_use(name) {
+                    return Err(Diag::new(pos, format!("el nombre `{name}` ya está en uso")));
+                }
+                let mut seen: Vec<&String> = Vec::new();
+                for n in params.iter().chain(qargs) {
+                    if seen.contains(&n) {
+                        return Err(Diag::new(pos, format!("`def {name}`: el nombre `{n}` está repetido")));
+                    }
+                    seen.push(n);
+                }
+                self.defs.push((name.clone(), Def { params: params.clone(), qargs: qargs.clone(), body: body.clone() }));
             }
             StmtKind::Ctrl { controls, body } => {
                 let ctrls = self.resolve_many(controls)?;
@@ -447,6 +712,12 @@ impl<'a> Elab<'a> {
                                 "una medición no puede estar dentro de `ctrl`: medir no es unitario (usá `if (c == 1) ...` para control clásico)",
                             ));
                         }
+                        OpKind::Flow { .. } | OpKind::Assign { .. } => {
+                            return Err(Diag::new(
+                                Pos { line: op.line, col: pos.col },
+                                "`while`, `if` en ejecución y las asignaciones no pueden estar dentro de `ctrl`: no son operaciones unitarias",
+                            ));
+                        }
                         OpKind::Breakpoint { .. } => {}
                     }
                     self.check_alias(op, Pos { line: op.line, col: pos.col })?;
@@ -461,7 +732,7 @@ impl<'a> Elab<'a> {
                 let mut c = self.block(compute)?;
                 for op in &mut c {
                     if !op.is_unitary() && !matches!(op.kind, OpKind::Breakpoint { .. }) {
-                        return Err(Diag::new(pos, "el bloque `compute` debe ser unitario (sin mediciones) para poder des-computarlo"));
+                        return Err(Diag::new(pos, "el bloque `compute` debe ser unitario (sin mediciones ni control de flujo en ejecución) para poder des-computarlo"));
                     }
                     op.conj = true;
                 }
@@ -561,6 +832,9 @@ impl<'a> Elab<'a> {
                 OpKind::Measure { .. } => {
                     return Err(Diag::new(pos, "no se puede invertir una medición: el colapso es irreversible"));
                 }
+                OpKind::Flow { .. } | OpKind::Assign { .. } => {
+                    return Err(Diag::new(pos, "no se puede invertir un bloque con `while`, `if` en ejecución o asignaciones: no es unitario"));
+                }
                 OpKind::Breakpoint { .. } => {}
             }
             out.push(op);
@@ -570,7 +844,43 @@ impl<'a> Elab<'a> {
 
     // ------------------------------------------------------------ compuertas
 
+    /// Llamada a una subrutina `def`: se expande en el lugar, con sus
+    /// parámetros como constantes y sus operandos como alias de qubits reales.
+    fn call(&mut self, name: &str, def: Def, params: &[Expr], args: &[QArg], pos: Pos, out: &mut Vec<Op>) -> EResult<()> {
+        if params.len() != def.params.len() || args.len() != def.qargs.len() {
+            return Err(Diag::new(pos, format!(
+                "`{name}` espera {} parámetro(s) y {} operando(s) cuántico(s); recibió {} y {}",
+                def.params.len(), def.qargs.len(), params.len(), args.len()
+            )));
+        }
+        if self.calls.iter().any(|c| c == name) {
+            return Err(Diag::new(pos, format!("`{name}` se llama a sí misma: la recursión no está soportada (las subrutinas se expanden al compilar)")));
+        }
+        let values = params.iter().map(|e| self.eval(e)).collect::<EResult<Vec<f64>>>()?;
+        let mut aliases = Vec::new();
+        for (formal, actual) in def.qargs.iter().zip(args) {
+            let qubits = self.resolve(actual, false)?;
+            // Toda selección (`q`, `q[i]`, `q[a..b]`) es un tramo contiguo.
+            aliases.push(Reg { name: formal.clone(), start: qubits[0], size: qubits.len() as u32, ancilla: false });
+        }
+        // El cuerpo ve las constantes globales y sus propios nombres, no los del que llama.
+        let hidden = self.consts.split_off(self.global_consts.min(self.consts.len()));
+        let outer = std::mem::replace(&mut self.aliases, aliases);
+        self.consts.extend(def.params.iter().cloned().zip(values));
+        self.calls.push(name.to_string());
+        let result = self.block(&def.body);
+        self.calls.pop();
+        self.aliases = outer;
+        self.consts.truncate(self.global_consts.min(self.consts.len()));
+        self.consts.extend(hidden);
+        out.extend(result?);
+        Ok(())
+    }
+
     fn gate(&mut self, name: &str, params: &[Expr], args: &[QArg], pos: Pos, out: &mut Vec<Op>) -> EResult<()> {
+        if let Some(def) = self.defs.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone()) {
+            return self.call(name, def, params, args, pos, out);
+        }
         let p: Vec<f64> = params.iter().map(|e| self.eval(e)).collect::<EResult<_>>()?;
         let want_params = |n: usize| -> EResult<()> {
             if p.len() != n {
@@ -589,6 +899,9 @@ impl<'a> Elab<'a> {
 
         // --- 1 qubit (con broadcast: `h q;` aplica H a todo el registro) ---
         let one: Option<(&'static str, Mat2)> = match name {
+            // Identidad: no hace nada… salvo dejar pasar el tiempo. Con ruido es
+            // un lugar más donde puede ocurrir un error (un qubit "esperando").
+            "id" => Some(("id", mat2_identity())),
             "h" => Some(("h", gate_h())),
             "x" => Some(("x", gate_x())),
             "y" => Some(("y", gate_y())),
@@ -699,7 +1012,7 @@ impl<'a> Elab<'a> {
             _ => {
                 return Err(Diag::new(
                     pos,
-                    format!("compuerta o sentencia desconocida `{name}` (disponibles: h x y z s sdg t tdg sx rx ry rz phase u cnot cz cphase ccx swap qft iqft aqft mod_mul)"),
+                    format!("compuerta, subrutina o sentencia desconocida `{name}` (compuertas: h x y z s sdg t tdg sx rx ry rz phase u cnot cz cphase ccx swap qft iqft aqft mod_mul; subrutinas: se declaran con `def`)"),
                 ));
             }
         }

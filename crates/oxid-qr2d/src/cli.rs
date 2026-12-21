@@ -20,6 +20,7 @@ uso:
   oxid-qr2d [--port N]                       abre el IDE en http://localhost:9000
   oxid-qr2d export <archivo> [opciones]      escribe el programa como OpenQASM 3
   oxid-qr2d run <archivo> [opciones]         ejecuta e imprime el resultado en JSON
+  oxid-qr2d estimate <archivo> [opciones]    estima los recursos tolerantes a fallos (JSON)
 
 <archivo> puede ser .qr2 u OpenQASM (2.0 / 3.x).
 
@@ -28,7 +29,10 @@ opciones:
   --backend nombre        exact (por defecto), metal, fp16, hybrid, mps, camps, clifford
   --seed N                semilla de las mediciones (por defecto 1)
   --shots K               repite K veces y cuenta los resultados clásicos
-  --amplitudes            incluye el vector de estado final (hasta 20 qubits)";
+  --amplitudes            incluye el vector de estado final (hasta 20 qubits)
+  --noise P1,P2,PR        run: ruido por compuerta de 1 qubit, de 2+ y de lectura (p. ej. 0.01,0.02,0)
+  --error-rate P          estimate: error por operación física (por defecto 1e-3)
+  --budget E              estimate: probabilidad de fallo total tolerada (por defecto 1e-2)";
 
 struct Args {
     file: String,
@@ -37,10 +41,13 @@ struct Args {
     seed: u64,
     shots: Option<u64>,
     amplitudes: bool,
+    error_rate: Option<f64>,
+    noise: Option<[f64; 3]>,
+    budget: Option<f64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` espera un valor"));
@@ -54,6 +61,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` espera un entero".to_string())?,
             "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` espera un entero".to_string())?),
             "--amplitudes" => out.amplitudes = true,
+            "--noise" => {
+                let text = value("--noise")?;
+                let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                out.noise = Some(<[f64; 3]>::try_from(v).map_err(|_| format!("`--noise {text}`: se esperaban tres números separados por comas"))?);
+            }
+            "--error-rate" => out.error_rate = Some(value("--error-rate")?.parse().map_err(|_| "`--error-rate` espera un número".to_string())?),
+            "--budget" => out.budget = Some(value("--budget")?.parse().map_err(|_| "`--budget` espera un número".to_string())?),
             flag if flag.starts_with("--") => return Err(format!("opción desconocida `{flag}`")),
             file if out.file.is_empty() => out.file = file.to_string(),
             extra => return Err(format!("argumento de más: `{extra}`")),
@@ -65,7 +79,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-/// Ejecuta `export` o `run`. Devuelve lo que va a la salida estándar.
+/// Ejecuta `export`, `estimate` o `run`. Devuelve lo que va a la salida estándar.
 pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let args = parse(args)?;
     let source = std::fs::read_to_string(&args.file).map_err(|e| format!("no se pudo leer `{}`: {e}", args.file))?;
@@ -78,11 +92,19 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     if command == "export" {
         return export_qasm(&source, env).map_err(located);
     }
-    let settings = EngineSettings::default();
+    if command == "estimate" {
+        let e = qr2_lang::estimate_resources(&source, env, crate::session::assumptions(args.error_rate, args.budget)).map_err(located)?;
+        return Ok(crate::session::estimate_json(&e).to_string());
+    }
+    let mut settings = EngineSettings::default();
+    if let Some([p1, p2, readout]) = args.noise {
+        (settings.noise_1q, settings.noise_2q, settings.noise_readout) = (p1, p2, readout);
+    }
     let kind = parse_backend(&args.backend).ok_or_else(|| format!("backend desconocido `{}`", args.backend))?;
     let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
     let backend = create_backend(kind, program.n_qubits, &engine_config(&settings)).map_err(|e| e.to_string())?;
     let mut machine = Machine::new(Arc::clone(&program), backend, Some(args.seed));
+    machine.set_noise(crate::session::noise_model(&settings));
     let cregs = |clbits: u64| -> Value { program.cregs.iter().map(|r| (r.name.clone(), json!(program.creg_value(&r.name, clbits)))).collect::<Map<_, _>>().into() };
 
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
@@ -102,6 +124,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
         None => {
             machine.run_to_end().map_err(|e| e.to_string())?;
             result["cregs"] = cregs(machine.clbits);
+            if !program.vars.is_empty() {
+                result["vars"] = program.vars.iter().map(|v| (v.name.clone(), if v.array { json!(machine.vars[v.slot as usize..(v.slot + v.len) as usize]) } else { json!(machine.vars[v.slot as usize]) })).collect::<Map<_, _>>().into();
+            }
         }
     }
     if args.amplitudes {

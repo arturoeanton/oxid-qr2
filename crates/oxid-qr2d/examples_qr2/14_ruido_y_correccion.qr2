@@ -1,0 +1,134 @@
+//! titulo: 14 · Ruido y corrección de errores
+//! backend: exact
+//! ruido: 0.04 0 0
+//! tarjeta: Un qubit real se equivoca. Esta lección enciende un modelo de ruido (mirá «Noise model» en el panel Engine: 4 % por compuerta de 1 qubit) y compara un qubit desprotegido con uno codificado en tres, vigilado y corregido en cada ronda. Apretá «Comparar» en el panel.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 14 — Ruido y corrección de errores
+//  "Tres qubits malos pueden hacer un qubit bueno"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Hasta ahora simulamos qubits perfectos. Los de verdad no lo son: cada
+// compuerta, y cada instante de espera, tiene una pequeña probabilidad de
+// arruinar el estado. El panel «Engine» tiene un modelo de ruido:
+//
+//   · 1-qubit error    tras cada compuerta de 1 qubit, con esa probabilidad
+//                      el qubit recibe un X, Y o Z al azar (despolarización)
+//   · 2-qubit error    lo mismo para cada qubit de una compuerta de 2+
+//   · readout error    se anota el bit contrario al que se midió
+//
+// El simulador no guarda una matriz de densidad: SORTEA los errores, uno
+// por corrida ("trayectorias cuánticas"). Por eso hay que correr muchas
+// veces y mirar el promedio.
+//
+// EL EXPERIMENTO. Guardamos un 1 de dos maneras durante varias rondas:
+//
+//   solo      un qubit en |1>, sin protección
+//   d[0..3]   el mismo 1 repartido en tres qubits: |111>  (código de repetición)
+//
+// La compuerta `id` (identidad) es "esperar": no hace nada, pero con ruido
+// es un lugar donde puede ocurrir un error.
+//
+// En cada ronda se mide el SÍNDROME: dos qubits auxiliares preguntan
+// "¿d[0] y d[1] son iguales?" y "¿d[1] y d[2] son iguales?". Eso NO mide el
+// dato (no lo destruye): sólo revela si alguno se dio vuelta, y cuál.
+//
+//   síndrome 00 → todo bien          01 → se dio vuelta d[0]
+//   síndrome 11 → se dio vuelta d[1] 10 → se dio vuelta d[2]
+//
+// Y se corrige en el momento, con un `switch` en ejecución (lección 13).
+// El código falla sólo si DOS qubits se equivocan en la misma ronda: si un
+// error solo tiene probabilidad p, dos juntos tienen ~p². Ésa es la idea
+// detrás del millón de qubits físicos de la lección 10.
+
+param rondas = 4;        // cuántas rondas de espera + corrección
+
+qreg d[3];               // el dato protegido
+qreg s[2];               // auxiliares para el síndrome
+qreg solo[1];            // el dato sin proteger
+creg syn[2];             // síndrome de la ronda
+creg out[3];             // lectura final de los tres qubits
+creg plano[1];           // lectura final del qubit solo
+creg logico[1];          // el dato protegido, decidido por mayoría
+int unos = 0;
+int corregidos = 0;      // cuántas veces hubo que corregir
+
+// Codificar: |1> → |111>. (Con ruido 2q = 0 estas compuertas son perfectas:
+// así se ve limpio el efecto de la espera.)
+x d[0];
+cnot d[0], d[1];
+cnot d[0], d[2];
+x solo[0];
+breakpoint "Codificado: d = |111> y solo = |1>. Ahora vienen las rondas de espera con ruido.";
+
+for r in 0..rondas {
+  // Esperar: acá es donde el ruido golpea.
+  id d;
+  id solo;
+
+  // Síndrome: paridad de (d0, d1) en s[0] y de (d1, d2) en s[1].
+  cnot d[0], s[0];
+  cnot d[1], s[0];
+  cnot d[1], s[1];
+  cnot d[2], s[1];
+  measure_reset s -> syn;
+
+  // Corregir según el síndrome.
+  switch (syn) {
+    case 1 { x d[0]; corregidos = corregidos + 1; }
+    case 3 { x d[1]; corregidos = corregidos + 1; }
+    case 2 { x d[2]; corregidos = corregidos + 1; }
+  }
+}
+breakpoint "Fin de las rondas. `corregidos` (abajo, en `int:`) cuenta los errores que el código detectó y arregló.";
+
+measure d -> out;
+measure solo -> plano;
+
+// Decisión por mayoría: el dato lógico es lo que digan 2 de 3.
+unos = (out & 1) + ((out >> 1) & 1) + ((out >> 2) & 1);
+if (unos >= 2) { logico[0] = 1; } else { logico[0] = 0; }
+breakpoint "Lectura final. Lo correcto era 1 en los dos casos: comparalos corriendo muchas veces desde el panel.";
+
+ui comparar = html """
+<h3 style="margin:0 0 6px">¿Protege o no protege?</h3>
+<div class="row">
+  <label>Rondas <input id="rondas" type="number" value="4" min="1" max="30"></label>
+  <label>Corridas <input id="n" type="number" value="400" min="20" max="5000"></label>
+  <button id="go" class="primary">Comparar</button>
+</div>
+<table>
+  <tr><th></th><th>se arruinó</th><th>de</th><th>tasa de error</th></tr>
+  <tr><td>qubit solo</td><td id="e1">–</td><td class="tot">–</td><td id="r1">–</td></tr>
+  <tr><td>3 qubits + corrección</td><td id="e3">–</td><td class="tot">–</td><td id="r3">–</td></tr>
+</table>
+<p id="nota" style="color:var(--dim)">El ruido se cambia en el panel «Engine» → «Noise model». Probá 1 %, 4 % y 20 %: la protección sólo ayuda si el error físico es chico.</p>
+<script>
+const $ = (id) => document.getElementById(id);
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    qr2.setParams({ rondas: +$('rondas').value });
+    await qr2.compile();
+    const n = +$('n').value;
+    let malSolo = 0, malCodigo = 0;
+    for (let i = 0; i < n; i++) {
+      const fin = await qr2.run();
+      if (fin.cregs.plano !== 1) malSolo++;
+      if (fin.cregs.logico !== 1) malCodigo++;
+      if (i % 25 === 24 || i === n - 1) {
+        $('e1').textContent = malSolo; $('e3').textContent = malCodigo;
+        document.querySelectorAll('.tot').forEach((td) => (td.textContent = i + 1));
+        $('r1').textContent = (100 * malSolo / (i + 1)).toFixed(1) + ' %';
+        $('r3').textContent = (100 * malCodigo / (i + 1)).toFixed(1) + ' %';
+      }
+    }
+    $('nota').textContent = malCodigo < malSolo
+      ? 'El código ganó: equivocarse dos veces en la misma ronda es mucho menos probable que una sola.'
+      : 'El código NO ganó: con tanto ruido (o sin ruido) agregar qubits no ayuda. Hay un umbral.';
+  } catch (e) {
+    $('nota').textContent = 'Error: ' + e.message;
+  }
+  $('go').disabled = false;
+};
+</script>
+""";

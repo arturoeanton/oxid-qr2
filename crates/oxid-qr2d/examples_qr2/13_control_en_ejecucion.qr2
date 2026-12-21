@@ -1,0 +1,74 @@
+//! titulo: 13 · Decidir sobre la marcha
+//! backend: exact
+//! tarjeta: Control de flujo en ejecución. Un `for` se desenrolla al compilar; un `while` no: da tantas vueltas como digan las mediciones. Acá se "repite hasta que salga" un estado difícil de preparar, contando los intentos en una variable `int`. Usá «Step» y «Back» y mirá el panel Circuit.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 13 — Decidir sobre la marcha: while, if/else, switch, def, int
+//  "El programa mira lo que midió y recién ahí elige qué hacer"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Hasta acá todo circuito era una lista fija de compuertas: el compilador
+// la conocía entera antes de correr. Eso alcanza para Grover o Shor, pero
+// no para lo que hace una computadora cuántica real con corrección de
+// errores: MEDIR, MIRAR el resultado y DECIDIR el próximo paso.
+//
+// Las herramientas:
+//   int n = 0;            variable entera que vive en ejecución
+//   n = n + 1;            asignación
+//   while (cond) { … }    repetir mientras se cumpla (¡depende de mediciones!)
+//   if (cond) { … } else { … }
+//   switch (x) { case 0 { … } default { … } }
+//   def nombre(p) a, b { … }   subrutina reutilizable
+//   let xs = [1, 2, 3];   arreglo constante      int a[4];  arreglo de ejecución
+//
+// EL EXPERIMENTO: "repetir hasta que salga" (repeat-until-success).
+// Queremos el estado |11> en `par`, pero nuestra receta es probabilística:
+// cada intento acierta sólo 1 de cada 4 veces. Un qubit testigo nos dice si
+// salió bien. Si no, se limpia todo y se intenta otra vez.
+
+qreg par[2];      // donde queremos |11>
+qreg testigo[1];  // se pone en 1 sólo si el intento funcionó
+creg ok[1];       // lo que dijo el testigo
+creg final[2];    // medición final de comprobación
+
+int intentos = 0;         // cuántas veces hubo que probar
+int historial[8];         // qué dijo el testigo en cada intento (0 ó 1)
+let tope = 8;             // por las dudas: nunca más de 8 intentos
+
+// Una subrutina: prepara los dos qubits en superposición y marca al testigo
+// (con una Toffoli) sólo en la rama |11>.
+def intentar() a, b, t {
+  h a;
+  h b;
+  ccx a, b, t;
+}
+
+breakpoint "Todo en |0>. Ahora empieza el bucle: mirá en el panel Circuit las marcas violetas `while` … `end while`.\nA diferencia de un `for`, el cuerpo está UNA sola vez: las vueltas ocurren al ejecutar.";
+
+while (ok[0] == 0 && intentos < tope) {
+  intentar() par[0], par[1], testigo[0];
+  breakpoint "Intento hecho: `par` está en superposición de 00, 01, 10 y 11, y el testigo quedó entrelazado con la rama 11 (su aguja está a 1/4 de camino).";
+
+  // Medir al testigo colapsa también a `par`: si sale 1, `par` ES |11>.
+  measure_reset testigo[0] -> ok[0];
+  historial[intentos] = ok[0];
+  intentos = intentos + 1;
+
+  if (ok[0] == 0) {
+    // Falló: `par` quedó en una mezcla de 00, 01 y 10. Se limpia y se repite.
+    measure_reset par[0] -> final[0];
+    measure_reset par[1] -> final[1];
+    breakpoint "Falló este intento: se limpiaron los qubits. Abajo, en `int:`, mirá cómo crece `intentos`.\nProbá «Back» para deshacer el paso, y «Step» para rehacerlo: la medición sale igual.";
+  } else {
+    breakpoint "¡Salió! El testigo dio 1, así que `par` colapsó exactamente a |11>.";
+  }
+}
+
+// Un `switch` sobre un valor de ejecución: qué tan afortunados fuimos.
+switch (intentos) {
+  case 1 { breakpoint "A la primera: pasa 1 de cada 4 veces."; }
+  case 2, 3, 4 { breakpoint "En pocos intentos: lo típico (en promedio hacen falta 4)."; }
+  default { breakpoint "Costó: la suerte no acompañó esta vez. Con «Run» varias veces vas a ver cuánto varía."; }
+}
+
+measure par -> final;
+breakpoint "Comprobación: `final` vale 3 (binario 11) siempre que `ok` sea 1.\nEl número de vueltas NO estaba escrito en el programa: lo decidieron las mediciones.";

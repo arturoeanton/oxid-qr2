@@ -34,7 +34,7 @@
 
 use crate::ir::{Cond, Op, OpKind, Program};
 use crate::lexer::Pos;
-use crate::math::{gate_h, gate_phase, gate_rx, gate_ry, gate_rz, gate_sx, gate_u, gate_x, gate_y, gate_z, mat2_dagger, Mat2, C64};
+use crate::math::{gate_h, gate_phase, gate_rx, gate_ry, gate_rz, gate_sx, gate_u, gate_x, gate_y, gate_z, mat2_dagger, mat2_identity, Mat2, C64};
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
 use crate::Diag;
 use std::collections::HashMap;
@@ -149,9 +149,21 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                     }
                 }
                 if i < c.len() && (c[i].is_alphabetic() || c[i] == '_') {
-                    return Err(Diag::new(pos, "literal no soportado: los tiempos (`10ns`) y los imaginarios (`2im`) están fuera del subconjunto"));
-                }
+                    // Sufijo de unidad: un tiempo (`10ns`, `2.5us`, `40dt`). Se acepta
+                    // como número; sólo aparece en `delay` / `duration`, que no
+                    // cambian el estado en una simulación sin ruido.
+                    let unit_at = i;
+                    while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
+                        adv!();
+                    }
+                    let unit: String = c[unit_at..i].iter().collect();
+                    if !matches!(unit.as_str(), "ns" | "us" | "µs" | "μs" | "ms" | "s" | "dt") {
+                        return Err(Diag::new(pos, format!("literal no soportado: `{unit}` no es una unidad de tiempo (los imaginarios como `2im` están fuera del subconjunto)")));
+                    }
+                    c[start..unit_at].iter().filter(|d| **d != '_').collect::<String>().parse::<f64>().ok()
+                } else {
                 c[start..i].iter().filter(|d| **d != '_').collect::<String>().parse::<f64>().ok()
+                }
             };
             let Some(value) = value else { return Err(Diag::new(pos, "número mal formado")) };
             out.push((T::Num(value), pos));
@@ -236,6 +248,11 @@ struct Importer {
     uniq: usize,
     /// `reset q;` se traduce a medir-y-reciclar sobre un bit descartable.
     needs_reset_bit: bool,
+    /// Variables clásicas a las que el programa les asigna después de
+    /// declararlas: ésas viven en ejecución (`int`), el resto son constantes.
+    mutable: std::collections::HashSet<String>,
+    /// Subrutinas `def`: por cada argumento, si es un qubit.
+    defs: HashMap<String, Vec<bool>>,
 }
 
 /// Bit clásico descartable que absorbe las mediciones de `reset`.
@@ -253,7 +270,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false }
+        Importer { toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), defs: HashMap::new() }
     }
 }
 
@@ -265,6 +282,12 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     }
     let mut p = Importer::new(lex(src)?);
     p.gates = prelude.gates;
+    // Pasada previa: ¿a qué nombres se les asigna al comienzo de una sentencia?
+    for w in p.toks.windows(3) {
+        if let (T::Sym(";" | "{" | "}") | T::Pragma(_), T::Id(name), T::Sym("=" | "+=" | "-=" | "*=" | "/=" | "++" | "[")) = (&w[0].0, &w[1].0, &w[2].0) {
+            p.mutable.insert(name.clone());
+        }
+    }
     let start = p.pos();
     p.expect_id("OPENQASM")?;
     match p.bump() {
@@ -359,7 +382,7 @@ impl Importer {
         format!("__{prefix}{}", self.uniq)
     }
     fn unsupported<R>(&self, pos: Pos, what: &str) -> PResult<R> {
-        Err(Diag::new(pos, format!("{what} está fuera del subconjunto de OpenQASM soportado (el circuito se resuelve entero al compilar)")))
+        Err(Diag::new(pos, format!("{what} está fuera del subconjunto de OpenQASM soportado")))
     }
 
     // ------------------------------------------------------------ expresiones
@@ -367,9 +390,9 @@ impl Importer {
         self.binary(0)
     }
 
-    /// Precedencia creciente: comparación < desplazamiento < suma < producto.
+    /// Precedencia creciente: || < && < comparación < bits < desplazamiento < suma < producto.
     fn binary(&mut self, level: usize) -> PResult<Expr> {
-        const LEVELS: &[&[&str]] = &[&["==", "!="], &["<", ">", "<=", ">="], &["&"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
+        const LEVELS: &[&[&str]] = &[&["||"], &["&&"], &["==", "!="], &["<", ">", "<=", ">="], &["|", "^"], &["&"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
         if level == LEVELS.len() {
             return self.unary();
         }
@@ -379,9 +402,6 @@ impl Importer {
             let Some(op) = LEVELS[level].iter().find(|op| self.is(op)).copied() else { break };
             self.bump();
             lhs = bin(lhs, op, self.binary(level + 1)?, pos);
-        }
-        if self.is("|") || self.is("^") || self.is("||") {
-            return self.unsupported(self.pos(), "este operador");
         }
         Ok(lhs)
     }
@@ -395,7 +415,8 @@ impl Importer {
             return self.unary();
         }
         if self.eat("!") {
-            return Ok(bin(self.unary()?, "==", num(0.0), pos));
+            let _ = pos;
+            return Ok(Expr::Not(Box::new(self.unary()?)));
         }
         let base = self.primary()?;
         if self.is("**") {
@@ -619,13 +640,51 @@ impl Importer {
                     self.expr()?;
                     self.expect("]")?;
                 }
-                let name = self.ident("el nombre de la constante")?;
-                if !self.eat("=") {
-                    return self.unsupported(pos, "una variable clásica sin valor inicial");
-                }
-                let value = self.expr()?;
+                let name = self.ident("el nombre de la variable")?;
+                let init = if self.eat("=") { Some(self.expr()?) } else { None };
                 self.expect(";")?;
-                push(out, StmtKind::Let { name, value });
+                // ¿Se le asigna más adelante? Entonces vive en ejecución.
+                let runtime = word != "const" && (init.is_none() || self.mutable.contains(&name));
+                match (runtime, init) {
+                    (false, Some(value)) => push(out, StmtKind::Let { name, value }),
+                    (_, init) if matches!(word.as_str(), "float" | "angle") => {
+                        let _ = init;
+                        return self.unsupported(pos, &format!("una variable `{word}` que cambia en ejecución (en ejecución sólo hay enteros)"));
+                    }
+                    (_, init) => push(out, StmtKind::Int { name, size: None, init }),
+                }
+            }
+            "array" => {
+                // `array[int[32], n] nombre;` o `… = {1, 2, 3};`
+                self.bump();
+                self.expect("[")?;
+                self.ident("el tipo de los elementos")?;
+                if self.eat("[") {
+                    self.expr()?;
+                    self.expect("]")?;
+                }
+                self.expect(",")?;
+                let size = self.expr()?;
+                if self.is(",") {
+                    return self.unsupported(pos, "un arreglo de más de una dimensión");
+                }
+                self.expect("]")?;
+                let name = self.ident("el nombre del arreglo")?;
+                push(out, StmtKind::Int { name: name.clone(), size: Some(size), init: None });
+                if self.eat("=") {
+                    self.expect("{")?;
+                    let mut k = 0.0;
+                    while !self.is("}") {
+                        let value = self.expr()?;
+                        push(out, StmtKind::Assign { name: name.clone(), index: Some(num(k)), value });
+                        k += 1.0;
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect("}")?;
+                }
+                self.expect(";")?;
             }
             "input" => {
                 self.bump();
@@ -685,24 +744,140 @@ impl Importer {
             }
             "if" => self.if_stmt(out)?,
             "for" => self.for_stmt(out)?,
-            "while" => return self.unsupported(pos, "`while`"),
-            "def" | "defcal" | "cal" | "defcalgrammar" | "extern" | "return" => return self.unsupported(pos, &format!("`{word}` (subrutinas y calibraciones)")),
-            "delay" | "box" | "duration" | "stretch" => return self.unsupported(pos, &format!("`{word}` (control de tiempos)")),
-            "switch" | "break" | "continue" | "end" | "array" | "let" | "opaque" | "complex" => return self.unsupported(pos, &format!("`{word}`")),
+            "while" => {
+                self.bump();
+                self.expect("(")?;
+                let cond = self.cond_term()?;
+                self.expect(")")?;
+                let body = self.body()?;
+                push(out, StmtKind::While { cond, body });
+            }
+            "switch" => {
+                self.bump();
+                self.expect("(")?;
+                let value = self.expr()?;
+                self.expect(")")?;
+                self.expect("{")?;
+                let (mut cases, mut default) = (Vec::new(), None);
+                while !self.eat("}") {
+                    let at = self.pos();
+                    match self.ident("`case` o `default`")?.as_str() {
+                        "case" => {
+                            let mut values = vec![self.expr()?];
+                            while self.eat(",") {
+                                values.push(self.expr()?);
+                            }
+                            cases.push((values, self.body()?));
+                        }
+                        "default" if default.is_none() => default = Some(self.body()?),
+                        other => return Err(Diag::new(at, format!("dentro de `switch` se esperaba `case` o un único `default`, no `{other}`"))),
+                    }
+                }
+                push(out, StmtKind::Switch { value, cases, default });
+            }
+            "def" => self.def_definition(out)?,
+            // Tiempos y calibraciones: describen CÓMO se ejecuta en un chip, no
+            // QUÉ hace el circuito. En una simulación sin ruido no cambian el
+            // estado, así que se aceptan y se saltean.
+            "delay" | "duration" | "stretch" | "defcalgrammar" => {
+                while !self.is(";") && *self.peek() != T::Eof {
+                    self.bump();
+                }
+                self.expect(";")?;
+            }
+            "defcal" | "cal" => {
+                while !self.is("{") && *self.peek() != T::Eof {
+                    self.bump();
+                }
+                self.expect("{")?;
+                let mut depth = 1;
+                while depth > 0 {
+                    match self.bump() {
+                        T::Sym("{") => depth += 1,
+                        T::Sym("}") => depth -= 1,
+                        T::Eof => return Err(Diag::new(pos, format!("falta `}}` para cerrar el bloque `{word}`"))),
+                        _ => {}
+                    }
+                }
+            }
+            "box" => {
+                // Una caja sólo agrupa para el planificador de tiempos: vale su contenido.
+                self.bump();
+                if self.eat("[") {
+                    self.expr()?;
+                    self.expect("]")?;
+                }
+                let body = self.body()?;
+                out.extend(body);
+            }
+            "extern" | "return" => return self.unsupported(pos, &format!("`{word}` (las subrutinas no devuelven valores)")),
+            "break" | "continue" | "end" | "let" | "opaque" | "complex" => return self.unsupported(pos, &format!("`{word}`")),
+            _ if self.defs.contains_key(&word) => {
+                // Llamada a una subrutina: `nombre(arg, arg, …);`, clásicos y qubits mezclados.
+                self.bump();
+                let signature = self.defs[&word].clone();
+                self.expect("(")?;
+                let (mut params, mut args) = (Vec::new(), Vec::new());
+                for (k, is_qubit) in signature.iter().enumerate() {
+                    if k > 0 {
+                        self.expect(",")?;
+                    }
+                    if *is_qubit {
+                        args.push(self.qarg()?);
+                    } else {
+                        params.push(self.expr()?);
+                    }
+                }
+                self.expect(")")?;
+                self.expect(";")?;
+                push(out, StmtKind::Gate { name: word, params, args });
+            }
             _ if self.cregs.contains_key(&word) && self.formals.is_none() => {
                 // `c = measure q;` o `c[i] = measure q[j];`
                 let c = self.carg()?;
                 self.expect("=")?;
                 if !self.is_id("measure") {
-                    return self.unsupported(pos, "asignar a un bit clásico algo que no sea `measure`");
+                    // `c = 5;` / `c[0] = 1;`: asignación clásica en ejecución.
+                    let index = match &c.sel {
+                        Sel::All => None,
+                        Sel::Index(i) => Some(i.clone()),
+                        Sel::Range(..) => return self.unsupported(pos, "asignar a un rango de bits"),
+                    };
+                    let value = self.expr()?;
+                    self.expect(";")?;
+                    push(out, StmtKind::Assign { name: c.name, index, value });
+                    return Ok(());
                 }
                 self.bump();
                 let q = self.qarg()?;
                 self.expect(";")?;
                 push(out, StmtKind::Measure { q, c, reset: false });
             }
-            _ if matches!(self.peek_at(1), T::Sym("=" | "+=" | "-=" | "*=" | "/=" | "++")) => {
-                return self.unsupported(pos, "asignar a una variable clásica en ejecución");
+            _ if self.mutable.contains(&word) && matches!(self.peek_at(1), T::Sym("=" | "+=" | "-=" | "*=" | "/=" | "++" | "[")) => {
+                // `i = i + 1;`, `i += 2;`, `i++;`, `a[k] = 0;`
+                self.bump();
+                let index = if self.eat("[") {
+                    let index = self.expr()?;
+                    self.expect("]")?;
+                    Some(index)
+                } else {
+                    None
+                };
+                let current = match &index {
+                    Some(i) => Expr::Index(word.clone(), Box::new(i.clone()), pos),
+                    None => Expr::Ident(word.clone(), pos),
+                };
+                let value = match self.bump() {
+                    T::Sym("=") => self.expr()?,
+                    T::Sym("++") => bin(current, "+", num(1.0), pos),
+                    T::Sym(op @ ("+=" | "-=" | "*=" | "/=")) => {
+                        let rhs = self.expr()?;
+                        bin(current, &op[..1], rhs, pos)
+                    }
+                    _ => return Err(Diag::new(pos, format!("después de `{word}` se esperaba una asignación"))),
+                };
+                self.expect(";")?;
+                push(out, StmtKind::Assign { name: word, index, value });
             }
             _ => self.gate_call(out)?,
         }
@@ -759,65 +934,75 @@ impl Importer {
         let pos = self.pos();
         self.bump();
         self.expect("(")?;
-        // `a && b` son dos `if` anidados: sirve tanto para bits medidos como para constantes.
-        let mut terms = vec![self.cond_term()?];
-        while self.eat("&&") {
-            terms.push(self.cond_term()?);
-        }
+        let cond = self.cond_term()?;
         self.expect(")")?;
-        let then = self.body()?;
+        let body = self.body()?;
         let otherwise = if self.is_id("else") {
             self.bump();
             Some(self.body()?)
         } else {
             None
         };
-        // Limitación conocida: `then` y `else` son dos condiciones independientes
-        // sobre el mismo bit; si el `then` vuelve a medir ESE bit, el `else`
-        // vería el valor nuevo.
-        let negated = match &otherwise {
-            Some(_) if terms.len() > 1 => return self.unsupported(pos, "un `else` después de una condición con `&&`"),
-            Some(_) => Some(self.negate(&terms[0], pos)?),
-            None => None,
-        };
-        let mut stmt = then;
-        for cond in terms.into_iter().rev() {
-            stmt = vec![Stmt { kind: StmtKind::If { cond, body: stmt }, pos }];
-        }
-        out.extend(stmt);
-        if let (Some(cond), Some(body)) = (negated, otherwise) {
-            out.push(Stmt { kind: StmtKind::If { cond, body }, pos });
-        }
+        // El elaborador decide: si la condición se conoce al compilar elige una
+        // rama; si depende de una medición, es un salto en ejecución.
+        out.push(Stmt { kind: StmtKind::If { cond, body, otherwise }, pos });
         Ok(())
     }
 
-    /// Un término de condición: un bit suelto (`c[0]`) equivale a `c[0] == 1`.
+    /// Una condición: un bit suelto (`c[0]`) equivale a `c[0] == 1`.
     fn cond_term(&mut self) -> PResult<Expr> {
         let pos = self.pos();
         let e = self.expr()?;
-        Ok(if self.classical_ref(&e).is_some() { bin(e, "==", num(1.0), pos) } else { e })
+        Ok(if self.classical_ref(&e) { bin(e, "==", num(1.0), pos) } else { e })
     }
 
-    /// ¿`e` nombra un bit o registro clásico? Devuelve si es un único bit.
-    fn classical_ref(&self, e: &Expr) -> Option<bool> {
+    /// ¿`e` nombra un bit o registro clásico?
+    fn classical_ref(&self, e: &Expr) -> bool {
         match e {
-            Expr::Ident(name, _) => self.cregs.get(name).map(|size| size.is_none()),
-            Expr::Index(name, _, _) => self.cregs.contains_key(name).then_some(true),
-            _ => None,
+            Expr::Ident(name, _) | Expr::Index(name, _, _) => self.cregs.contains_key(name),
+            _ => false,
         }
     }
 
-    fn negate(&self, cond: &Expr, pos: Pos) -> PResult<Expr> {
-        if let Expr::Bin(lhs, op @ ("==" | "!="), rhs, p) = cond {
-            if let Some(single_bit) = self.classical_ref(lhs) {
-                // Sobre bits medidos sólo existe `==`: negar es comparar con el otro valor.
-                return match (&**rhs, single_bit, *op) {
-                    (Expr::Num(v), true, "==") => Ok(bin((**lhs).clone(), "==", num(1.0 - v), *p)),
-                    _ => self.unsupported(pos, "un `else` sobre un registro clásico completo (usá un bit: `if (c[0] == 1) … else …`)"),
-                };
+    /// `def nombre(qubit a, qubit[n] r, int k) { … }`
+    fn def_definition(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
+        let pos = self.pos();
+        self.bump();
+        let name = self.ident("el nombre de la subrutina")?;
+        self.expect("(")?;
+        let (mut params, mut qargs, mut signature) = (Vec::new(), Vec::new(), Vec::new());
+        while !self.is(")") {
+            let kind = self.ident("el tipo del argumento")?;
+            if self.eat("[") {
+                self.expr()?;
+                self.expect("]")?;
+            }
+            let arg = self.ident("el nombre del argumento")?;
+            match kind.as_str() {
+                "qubit" => {
+                    qargs.push(arg);
+                    signature.push(true);
+                }
+                "int" | "uint" | "float" | "angle" | "bool" | "const" => {
+                    params.push(arg);
+                    signature.push(false);
+                }
+                other => return self.unsupported(pos, &format!("un argumento de tipo `{other}` en un `def`")),
+            }
+            if !self.eat(",") {
+                break;
             }
         }
-        Ok(bin(cond.clone(), "==", num(0.0), pos))
+        self.expect(")")?;
+        if self.is("->") {
+            return self.unsupported(pos, "un `def` que devuelve un valor");
+        }
+        // Se registra antes de leer el cuerpo: así el error por recursión lo da
+        // el compilador, con un mensaje claro.
+        self.defs.insert(name.clone(), signature);
+        let body = self.body()?;
+        out.push(Stmt { kind: StmtKind::Def { name, params, qargs, body }, pos });
+        Ok(())
     }
 
     fn for_stmt(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
@@ -847,7 +1032,7 @@ impl Importer {
             for value in values {
                 let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var.clone(), value }, pos }];
                 scoped.extend(body.iter().cloned());
-                out.push(Stmt { kind: StmtKind::If { cond: num(1.0), body: scoped }, pos });
+                out.push(Stmt { kind: StmtKind::If { cond: num(1.0), body: scoped, otherwise: None }, pos });
             }
             return Ok(());
         }
@@ -1142,7 +1327,7 @@ fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>
         StmtKind::Ctrl { controls, body } => StmtKind::Ctrl { controls: controls.iter().map(q).collect(), body: block(body) },
         StmtKind::Inv { body } => StmtKind::Inv { body: block(body) },
         StmtKind::For { var, lo, hi, body } => StmtKind::For { var: var.clone(), lo: e(lo), hi: e(hi), body: block(body) },
-        StmtKind::If { cond, body } => StmtKind::If { cond: e(cond), body: block(body) },
+        StmtKind::If { cond, body, otherwise } => StmtKind::If { cond: e(cond), body: block(body), otherwise: otherwise.as_deref().map(block) },
         StmtKind::Let { name, value } => StmtKind::Let { name: name.clone(), value: e(value) },
         other => other.clone(),
     };
@@ -1156,6 +1341,7 @@ fn subst_expr(x: &Expr, pmap: &HashMap<&str, &Expr>) -> Expr {
         Expr::Ident(name, _) => pmap.get(name.as_str()).map_or_else(|| x.clone(), |actual| (*actual).clone()),
         Expr::Index(name, i, p) => Expr::Index(name.clone(), e(i), *p),
         Expr::Neg(a) => Expr::Neg(e(a)),
+        Expr::Not(a) => Expr::Not(e(a)),
         Expr::Bin(a, op, b, p) => Expr::Bin(e(a), op, e(b), *p),
         Expr::Call(name, args, p) => Expr::Call(name.clone(), args.iter().map(|a| subst_expr(a, pmap)).collect(), *p),
         Expr::Num(_) => x.clone(),
@@ -1203,7 +1389,8 @@ fn close(a: &Mat2, b: &Mat2) -> bool {
 /// si es la identidad salvo fase) y la fase global `γ` que quedó afuera, que
 /// sólo importa si la compuerta está controlada.
 fn gate_text(m: &Mat2) -> (Option<String>, f64) {
-    let named: [(&str, Mat2); 10] = [
+    let named: [(&str, Mat2); 11] = [
+        ("id", mat2_identity()),
         ("h", gate_h()),
         ("x", gate_x()),
         ("y", gate_y()),
@@ -1273,7 +1460,15 @@ pub fn export(program: &Program) -> Result<String, String> {
     for r in &program.cregs {
         out += &format!("bit[{}] {};\n", r.size, rename(&r.name));
     }
+    for v in &program.vars {
+        out += &if v.array { format!("array[int[64], {}] {};\n", v.len, rename(&v.name)) } else { format!("int[64] {};\n", rename(&v.name)) };
+    }
     out.push('\n');
+    // Las expresiones de ejecución se escriben con los nombres ya saneados.
+    let vars: Vec<crate::ir::Var> = program.vars.iter().map(|v| crate::ir::Var { name: rename(&v.name), ..v.clone() }).collect();
+    let cregs: Vec<crate::ir::Reg> = program.cregs.iter().map(|r| crate::ir::Reg { name: rename(&r.name), ..r.clone() }).collect();
+    // Sangría de los bloques `while` / `if` abiertos.
+    let mut nest = 0usize;
 
     // Condición clásica → una o más comparaciones (`if` anidados).
     let conditions = |c: &Cond| -> Vec<String> {
@@ -1290,18 +1485,18 @@ pub fn export(program: &Program) -> Result<String, String> {
     for Op { kind, cond, .. } in &program.ops {
         if cond.as_ref() != open {
             for d in (0..depth).rev() {
-                out += &format!("{}}}\n", "  ".repeat(d));
+                out += &format!("{}}}\n", "  ".repeat(nest + d));
             }
             depth = 0;
             if let Some(c) = cond {
                 for text in conditions(c) {
-                    out += &format!("{}if ({text}) {{\n", "  ".repeat(depth));
+                    out += &format!("{}if ({text}) {{\n", "  ".repeat(nest + depth));
                     depth += 1;
                 }
             }
             open = cond.as_ref();
         }
-        let pad = "  ".repeat(depth);
+        let pad = "  ".repeat(nest + depth);
         // `ctrl @` / `ctrl(k) @` según la cantidad de controles.
         let ctrl = |k: usize| match k {
             0 => String::new(),
@@ -1350,13 +1545,31 @@ pub fn export(program: &Program) -> Result<String, String> {
                 let escaped = msg.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
                 out += &format!("{pad}// @qr2 breakpoint \"{escaped}\"\n");
             }
+            OpKind::Flow { kind, cond, .. } => {
+                let test = cond.as_ref().map(|c| c.text(&vars, &cregs)).unwrap_or_default();
+                let outer = "  ".repeat(nest.saturating_sub(1));
+                match kind {
+                    crate::ir::Flow::While => out += &format!("{pad}while ({test}) {{\n"),
+                    crate::ir::Flow::If => out += &format!("{pad}if ({test}) {{\n"),
+                    crate::ir::Flow::Else => out += &format!("{outer}}} else {{\n"),
+                    crate::ir::Flow::EndWhile | crate::ir::Flow::EndIf => out += &format!("{outer}}}\n"),
+                }
+                match kind {
+                    crate::ir::Flow::While | crate::ir::Flow::If => nest += 1,
+                    crate::ir::Flow::EndWhile | crate::ir::Flow::EndIf => nest = nest.saturating_sub(1),
+                    crate::ir::Flow::Else => {}
+                }
+            }
+            OpKind::Assign { dest, value } => {
+                out += &format!("{pad}{} = {};\n", crate::ir::dest_text(dest, &vars, &cregs), value.text(&vars, &cregs));
+            }
             OpKind::Gate2 { .. } | OpKind::GateK { .. } | OpKind::Qft { .. } | OpKind::ModMul { .. } => {
                 return Err("el programa a exportar debe estar sin fusionar y bajado a compuertas elementales".into());
             }
         }
     }
     for d in (0..depth).rev() {
-        out += &format!("{}}}\n", "  ".repeat(d));
+        out += &format!("{}}}\n", "  ".repeat(nest + d));
     }
     Ok(out)
 }
