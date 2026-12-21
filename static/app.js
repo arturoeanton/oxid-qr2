@@ -29,6 +29,8 @@ const app = {
   errorLine: 0,
   lineEls: [],
   specMode: 'state',
+  out: 'log',            // pestaña visible del panel Output
+  mode: 'learn',         // vista: learn (lo esencial) o lab (todo)
   shots: [],             // valores de los creg al terminar cada corrida
   hover: -1,
   panels: [],            // paneles `ui` montados: {name, html, iframe}
@@ -124,6 +126,7 @@ function onEvent(ev) {
     case 'breakpoint':
       document.querySelectorAll('.entry.current').forEach((e) => e.classList.remove('current'));
       toPanels('log', { kind: 'breakpoint', line: ev.line, text: ev.msg });
+      say(`Breakpoint · line ${ev.line}`, ev.msg);
       return log('bp current', `breakpoint · line ${ev.line}`, ev.msg);
     case 'finished': {
       app.shots.push(ev.cregs || {});
@@ -132,6 +135,7 @@ function onEvent(ev) {
       const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
       const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
       const noise = ev.noise_events != null ? ` · ${ev.noise_events} noise error${ev.noise_events === 1 ? '' : 's'}` : '';
+      say('Run finished', `${regs}${noise}`);
       return logRun(`${fmtMs(ev.elapsed_ms)}${rate}${noise}${regs ? '\n' + regs : ''}`);
     }
     case 'perf': return onPerf(ev);
@@ -169,7 +173,8 @@ function onEvent(ev) {
         ``,
         `Assumptions: surface code, error rate ${e.assumptions.physical_error_rate} per operation, ${e.assumptions.cycle_seconds * 1e6} µs cycle, ${e.assumptions.error_budget * 100}% total failure budget, ${e.distillation_levels || 'no'} level(s) of 15-to-1 distillation, one T factory. Good for orders of magnitude, not for exact figures.`,
       ];
-      return log('info', 'resource estimate', lines.join('\n'));
+      showOutput('log', true);
+      return log('info mono', 'resource estimate', lines.join('\n'));
     }
     case 'collapsed': return log('info', 'manual collapse', `${app.compiled?.qubits[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
     case 'error':
@@ -210,6 +215,9 @@ function onCompiled(ev) {
   $('eng-noise-info').textContent = e.noise
     ? `noisy run: 1q ${pct(e.noise.p1)} · 2q ${pct(e.noise.p2)} · readout ${pct(e.noise.readout)}\nerrors are sampled per run (quantum trajectories); gate fusion is off`
     : 'ideal: no errors';
+  const chip = $('st-noise');
+  chip.hidden = !e.noise;
+  if (e.noise) chip.textContent = `noise ${pct(Math.max(e.noise.p1, e.noise.p2, e.noise.readout))}`;
   renderParams(ev.params);
   syncDocs(ev.ui);
   mountPanels(ev.ui);
@@ -582,7 +590,6 @@ function mountPanels(list) {
     $('ui-host').append(iframe);
     return { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
   });
-  $('ui-empty').hidden = list.length > 0;
   const tabs = $('ui-tabs');
   tabs.innerHTML = '';
   if (list.length > 1) {
@@ -595,6 +602,8 @@ function mountPanels(list) {
   }
   showPanel(0);
   Dock.setTitle('ui', list.length === 1 ? `Program panel · ${list[0].name}` : 'Program panel');
+  // Sin formulario el panel no existe: no hay nada que mostrar.
+  Dock.setHidden('ui', list.length === 0);
   if (list.length) Dock.collapse('ui', false);
 }
 function showPanel(index) {
@@ -869,7 +878,7 @@ function drawShots(ctx, w, h, mono) {
   const bw = Math.max(3, Math.min(40, plotW / M - 2));
   for (const [y, c] of counts) {
     const x = xOf(y), bh = (c / maxC) * plotH;
-    ctx.fillStyle = '#ffb454'; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
+    ctx.fillStyle = '#37e0c8'; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
     specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.name} = ${y}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}\n${c} of ${app.shots.length} runs (${(c / app.shots.length * 100).toFixed(1)}%)` });
     if (M <= 16) { ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'center'; ctx.fillText(String(y), x, h - 14); }
   }
@@ -994,7 +1003,7 @@ function drawCircuit() {
     const fill = now ? '#123a37' : done ? '#1b2533' : '#121923';
     ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineWidth = now ? 1.6 : 1;
     if (it.k === 'breakpoint') {
-      ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? '#ffb454' : done ? '#8a6a3a' : '#4a3f2c';
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? '#37e0c8' : done ? '#2a8f82' : '#24504b';
       ctx.beginPath(); ctx.moveTo(x, Y(0) - rowH / 2 + 2); ctx.lineTo(x, Y(c.n) + 6); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = ctx.strokeStyle; ctx.font = `10px ${mono}`; ctx.fillText('⏸', x, Y(0) - rowH / 2 + 6);
@@ -1003,7 +1012,7 @@ function drawCircuit() {
     if (it.k === 'flow' || it.k === 'assign') {
       // Control de flujo: una línea de lado a lado con su texto en vertical.
       // Asignación: lo mismo, apoyada sobre el riel clásico.
-      const flow = it.k === 'flow', tone = flow ? (now ? '#b48cff' : done ? '#8f74c9' : '#4b3f6b') : (now ? '#ffb454' : done ? '#b08a52' : '#5a4a30');
+      const flow = it.k === 'flow', tone = flow ? (now ? '#b48cff' : done ? '#8f74c9' : '#4b3f6b') : (now ? '#d7dee8' : done ? '#8a97a8' : '#4a5361');
       ctx.strokeStyle = tone; ctx.fillStyle = tone; ctx.lineWidth = flow ? 2 : 1;
       const y0 = Y(0) - rowH / 2 + 2, y1 = Y(c.n) + 6;
       ctx.beginPath(); ctx.moveTo(x - 9, y0); ctx.lineTo(x - 9, y1);
@@ -1042,7 +1051,7 @@ function drawCircuit() {
     } else {
       box(Y(it.t[0]) - 10, Y(it.t[0]) + 10, it.l.toUpperCase());
     }
-    if (it.if) { ctx.fillStyle = '#ffb454'; ctx.font = `9px ${mono}`; ctx.fillText('if', x, Y(it.lo) - 15); }
+    if (it.if) { ctx.fillStyle = '#b48cff'; ctx.font = `9px ${mono}`; ctx.fillText('if', x, Y(it.lo) - 15); }
   }
   ctx.restore();
 
@@ -1052,7 +1061,7 @@ function drawCircuit() {
   for (let q = 0; q <= c.n; q++) {
     const y = Y(q);
     if (y < -rowH || y > h + rowH) continue;
-    ctx.fillStyle = q === c.n ? '#ffb454' : '#8a97a8';
+    ctx.fillStyle = q === c.n ? '#5f6b7a' : '#8a97a8';
     ctx.fillText(q === c.n ? 'classical' : labels[q] || `q${q}`, gutter - 8, y, gutter - 12);
   }
 }
@@ -1080,7 +1089,7 @@ function revealLine(line) {
 function tick(time) {
   if (!Dock.isCollapsed('circuit')) drawCircuit();
   if (!Dock.isCollapsed('qubits')) drawQubits(time);
-  if (!Dock.isCollapsed('spectrum')) drawSpectrum();
+  if (app.out === 'spectrum' && !Dock.isHidden('output') && !Dock.isCollapsed('output')) drawSpectrum();
   requestAnimationFrame(tick);
 }
 
@@ -1094,6 +1103,8 @@ function log(cls, tag, text) {
   const t = document.createElement('span'); t.className = 'tag'; t.textContent = tag;
   e.append(t, document.createTextNode(text));
   box.append(e);
+  // En la vista Learn la bitácora no está a la vista: los errores van también al cartel.
+  if (cls.startsWith('err')) say(`Error · ${tag}`, text);
   while (box.children.length > 400) box.firstElementChild.remove();
   e.scrollIntoView({ block: 'nearest' });
   return e;
@@ -1109,6 +1120,129 @@ function logRun(text) {
   }
   log('ok', 'run finished', text).dataset.runs = 1;
 }
+/** El mensaje que acompaña al programa: la tarjeta de la lección o el último breakpoint. */
+function say(title, text) {
+  const el = $('say');
+  el.hidden = !title && !text;
+  el.innerHTML = '';
+  const b = document.createElement('b'); b.textContent = title;
+  el.append(b, document.createTextNode(text ? ` ${text}` : ''));
+}
+/** Elige la pestaña del panel Output; con `reveal` lo trae a la vista (pasa a Lab si hace falta). */
+function showOutput(tab, reveal = false) {
+  app.out = tab;
+  document.querySelectorAll('[data-out]').forEach((b) => b.classList.toggle('active', b.dataset.out === tab));
+  $('out-log').hidden = tab !== 'log';
+  $('out-spectrum').hidden = tab !== 'spectrum';
+  $('spec-modes').hidden = tab !== 'spectrum';
+  $('btn-log-clear').hidden = tab !== 'log';
+  if (reveal) { if (app.mode !== 'lab') setMode('lab'); Dock.collapse('output', false); }
+}
+function setMode(mode) {
+  app.mode = mode === 'lab' ? 'lab' : 'learn';
+  document.body.dataset.mode = app.mode;
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === app.mode));
+  Dock.setHidden('output', app.mode === 'learn');
+  try { localStorage.setItem('oxid-qr2.mode', app.mode); } catch { /* sin almacenamiento */ }
+}
+function toggleDrawer(open = $('drawer').hidden, focus = null) {
+  $('drawer').hidden = !open;
+  $('btn-engine').setAttribute('aria-expanded', String(open));
+  $('btn-engine').classList.toggle('active', open);
+  if (open && focus) $(focus).focus();
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// Menú «Project», cajón del motor, modos de vista y paleta de comandos
+// ─────────────────────────────────────────────────────────────────────────
+function commands() {
+  const click = (id) => () => $(id).click();
+  const list = [
+    ['Run to the end', click('btn-run')],
+    ['Step: execute one statement', click('btn-step')],
+    ['Step back: undo the last statement', click('btn-back')],
+    ['Run to the next breakpoint', click('btn-next')],
+    ['Back to the previous breakpoint', click('btn-prev')],
+    ['Pause', click('btn-pause')],
+    ['Reset the qubits', click('btn-reset')],
+    ['Compile now', () => send(compileCmd())],
+    ['New project…', click('btn-new')],
+    ['Save a copy as my project…', click('btn-copy')],
+    ['Open file from disk…', click('btn-open')],
+    ['Export to OpenQASM 3', click('btn-export')],
+    ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
+    ['Engine settings', () => toggleDrawer(true)],
+    ['Noise model', () => toggleDrawer(true, 'eng-n1')],
+    ['Animated run: toggle', () => { $('chk-anim').checked = !$('chk-anim').checked; }],
+    ['View: Learn (only the essentials)', () => setMode('learn')],
+    ['View: Lab (log, spectrum and every tool)', () => setMode('lab')],
+    ['Show the log', () => showOutput('log', true)],
+    ['Show the spectrum (amplitudes)', () => { setSpecMode('state'); showOutput('spectrum', true); }],
+    ['Show the measurement histogram', () => { setSpecMode('shots'); showOutput('spectrum', true); }],
+    ['Clear the log', click('btn-log-clear')],
+    ['Wrap long lines: toggle', () => $('chk-wrap').click()],
+    ['Reset layout', click('btn-layout-reset')],
+  ];
+  if (!$('btn-archive').hidden) list.push([`${$('btn-archive').textContent} this project`, click('btn-archive')], ['Delete this project', click('btn-delete')]);
+  for (const o of $('sel-backend').options) if (!o.disabled) list.push([`Backend: ${o.textContent}`, () => { $('sel-backend').value = o.value; $('sel-backend').dispatchEvent(new Event('change')); }]);
+  for (const o of $('sel-example').options) list.push([`Open: ${o.textContent}`, () => openEntry(o.value)]);
+  return list;
+}
+function openPalette() {
+  const box = $('palette'), input = $('palette-input'), out = $('palette-list');
+  const all = commands();
+  let shown = [], cur = 0;
+  const paint = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = all.filter(([name]) => words.every((w) => name.toLowerCase().includes(w))).slice(0, 60);
+    cur = Math.min(cur, Math.max(0, shown.length - 1));
+    out.innerHTML = '';
+    shown.forEach(([name], i) => {
+      const b = document.createElement('button');
+      b.textContent = name; b.setAttribute('role', 'option');
+      b.classList.toggle('active', i === cur);
+      b.onclick = () => run(i);
+      out.append(b);
+    });
+    if (!shown.length) out.textContent = 'Nothing matches.';
+    out.children[cur]?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const close = () => { box.hidden = true; input.onkeydown = input.oninput = box.onclick = null; };
+  const run = (i) => { const c = shown[i]; close(); if (c) c[1](); };
+  input.value = ''; box.hidden = false; input.focus();
+  input.oninput = () => { cur = 0; paint(); };
+  input.onkeydown = (ev) => {
+    if (ev.key === 'ArrowDown') { cur = Math.min(shown.length - 1, cur + 1); paint(); ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp') { cur = Math.max(0, cur - 1); paint(); ev.preventDefault(); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); run(cur); }
+    else if (ev.key === 'Escape') { ev.stopPropagation(); close(); }
+  };
+  box.onclick = (ev) => { if (ev.target === box) close(); };
+  paint();
+}
+function initChrome() {
+  // Menú desplegable: se cierra al elegir o al hacer click afuera.
+  const menu = $('menu-project'), btn = menu.querySelector('.menu-btn'), list = menu.querySelector('.menu-list');
+  const setMenu = (open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); };
+  list.addEventListener('click', () => setMenu(false));
+  document.addEventListener('click', (ev) => { if (!menu.contains(ev.target)) setMenu(false); });
+  $('btn-palette').onclick = () => setTimeout(openPalette, 0);
+  $('btn-engine').onclick = () => toggleDrawer();
+  $('btn-drawer-close').onclick = () => toggleDrawer(false);
+  $('st-noise').onclick = () => toggleDrawer(true, 'eng-n1');
+  document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  document.querySelectorAll('[data-out]').forEach((b) => (b.onclick = () => showOutput(b.dataset.out)));
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
+    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else toggleDrawer(false); }
+  });
+  let mode = 'learn';
+  try { mode = localStorage.getItem('oxid-qr2.mode') || 'learn'; } catch { /* sin almacenamiento */ }
+  setMode(mode);
+  showOutput('log');
+}
+
 function setSpecMode(mode) {
   app.specMode = mode;
   document.querySelectorAll('[data-spec]').forEach((b) => b.classList.toggle('active', b.dataset.spec === mode));
@@ -1182,7 +1316,7 @@ function refreshSelector(selected) {
   if (selected) sel.value = selected;
   const p = app.project && all[app.project];
   $('btn-archive').hidden = $('btn-delete').hidden = !p;
-  if (p) $('btn-archive').textContent = p.archived ? 'restore' : 'archive';
+  if (p) $('btn-archive').textContent = p.archived ? 'Restore' : 'Archive';
 }
 
 /** Abre lo elegido en el selector: `p:<nombre>` es un proyecto, el resto lecciones. */
@@ -1208,6 +1342,7 @@ function openProject(name) {
   card.innerHTML = '';
   const h = document.createElement('h4'); h.textContent = `Project · ${name}`;
   card.append(h, document.createTextNode(`${Object.keys(p.files).length} file(s). It saves itself in this browser as you type. “＋ form” adds an HTML panel; “export QASM” takes it to other tools.${p.archived ? ' It is archived: “restore” puts it back in the main list.' : ''}`));
+  say(`Project · ${name}`, 'Your own program. It saves itself in this browser as you type.');
   $('log').innerHTML = '';
   setSpecMode('state');
   refreshSelector(`p:${name}`);
@@ -1364,6 +1499,7 @@ function loadExample(id) {
   card.innerHTML = '';
   const h = document.createElement('h4'); h.textContent = ex.title;
   card.append(h, document.createTextNode(ex.card));
+  say(ex.title, ex.card);
   $('log').innerHTML = '';
   setSpecMode('state');
   recompile();
@@ -1414,7 +1550,9 @@ function init() {
     sc.addEventListener('click', (ev) => { const [it] = at(ev); if (it) revealLine(it.ln); });
   }
   app.docs = [{ kind: 'qr2', name: 'programa.qr2', text: '' }];
-  Dock.init({ root: $('dock'), store: $('panel-store'), storageKey: 'oxid-qr2.layout.v1', narrowOpen: ['editor'] });
+  Dock.init({ root: $('dock'), store: $('panel-store'), storageKey: 'oxid-qr2.layout.v2', narrowOpen: ['editor', 'qubits'] });
+  Dock.setHidden('ui', true);
+  initChrome();
   $('btn-layout-reset').onclick = () => Dock.reset();
 
   const src = $('src');
@@ -1436,7 +1574,6 @@ function init() {
   setWrap(wrap);
   $('chk-wrap').onchange = (ev) => setWrap(ev.target.checked);
 
-  $('btn-compile').onclick = () => send(compileCmd());
   $('btn-run').onclick = () => exec({ cmd: 'run', delay_ms: $('chk-anim').checked ? 90 : 0 });
   $('btn-step').onclick = () => exec({ cmd: 'step' });
   $('btn-back').onclick = () => send({ cmd: 'step_back' });
@@ -1470,6 +1607,7 @@ function init() {
     app.params = {};
     $('lesson-card').innerHTML = '';
     $('log').innerHTML = '';
+    say(file.name, 'Opened from your disk.');
     log('info', 'file opened', `${file.name} · compiled with the selected backend`);
     recompile();
   };

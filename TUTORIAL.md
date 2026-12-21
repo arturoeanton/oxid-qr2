@@ -17,9 +17,10 @@ The lesson texts inside the IDE are written in Spanish. The interface itself is 
 9. [Turn on noise](#9-turn-on-noise)
 10. [Estimate the machine a program would need](#10-estimate-the-machine-a-program-would-need)
 11. [Take a program to another tool with OpenQASM](#11-take-a-program-to-another-tool-with-openqasm)
-12. [Backends and engine tuning](#12-backends-and-engine-tuning)
-13. [Arrange the panels](#13-arrange-the-panels)
-14. [Quick reference](#14-quick-reference)
+12. [Learn view, Lab view and the command palette](#12-learn-view-lab-view-and-the-command-palette)
+13. [Backends and engine settings](#13-backends-and-engine-settings)
+14. [Arrange the panels](#14-arrange-the-panels)
+15. [Quick reference](#15-quick-reference)
 
 ---
 
@@ -38,60 +39,57 @@ Open <http://localhost:9000> in your browser. If the port is taken, start it wit
 
 ![The IDE just after opening, with lesson 1 loaded](docs/img/01-overview.png)
 
-The top bar has three groups, from left to right:
+The IDE opens in the **Learn** view, which shows only what you need to follow a program. The top bar has three groups:
 
-- **The program selector.** It lists the guided lessons and, below them, your own projects. Next to it are `+ project` and `save a copy`.
-- **The backend selector.** It chooses which simulator runs the program. Leave it on `CPU SoA (f32)` for now.
-- **The run controls:** `Compile`, `Run`, `⏪`, `Back`, `Step`, `Breakpoint`, pause and `Reset`.
+- **Left: what is open.** The program selector lists the guided lessons and your own projects. The **Project ▾** menu next to it holds everything else you can do with a program: create, copy, open, export.
+- **Centre: the transport.** Seven buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
+- **Right: how it runs.** The backend selector chooses the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch changes the view, and the gear `⚙` opens the engine settings.
 
-Under the top bar, a status line shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits, how many operations have run, and the memory in use.
+There is no Compile button: the program is compiled automatically while you type.
 
-The rest of the window is made of panels:
+Below the bar there are three panels:
 
 | Panel | What it shows |
 |---|---|
-| **Editor** | The source of the program. It recompiles as you type. |
-| **Live qubits** | One Bloch sphere per qubit, updated while the program runs. |
+| **Editor** | The source of the program. |
+| **Live qubits** | One Bloch sphere per qubit, updated while the program runs. The banner at the top carries the message of the lesson or of the last breakpoint. |
 | **Circuit** | The program drawn as a circuit diagram. |
-| **Spectrum** | The probability of each basis state, or a histogram of measurements. |
-| **Program panel** | The form that a program can bring with it (empty for most lessons). |
-| **Log** | Breakpoint messages, results and errors. |
-| **Engine · live tuning** | Simulator settings, including the noise model. |
+
+A fourth panel, **Program panel**, appears on the right only when the program brings its own form (see [step 6](#6-programs-with-their-own-form)). The log and the spectrum live in the Lab view (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
 
 **How to read a Bloch sphere.** The needle points up for `|0⟩` and down for `|1⟩`. On the equator the qubit is an equal mix of both, and the colour of the needle tells the phase (red `+1`, green `+i`, cyan `−1`, violet `−i`). The number under the sphere, `P₁`, is the probability of measuring 1. When a qubit is entangled with another one its needle shrinks towards the centre and an orange ring appears around the sphere.
 
 ## 3. Run a program and stop at breakpoints
 
 1. In the program selector choose **2 · Bell y colapso fantasmal**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
-2. Click **Breakpoint**. The program runs until its first `breakpoint` statement and pauses.
-3. Click **Breakpoint** again.
+2. Click `⏩` (**next breakpoint**). The program runs until its first `breakpoint` statement and pauses.
+3. Click `⏩` again.
 
 ![Lesson 2 paused at its second breakpoint](docs/img/02-breakpoint.png)
 
 What you should see:
 
-- The status line says `PAUSED` and `op 3/8`: three of eight operations have run.
+- The status says `PAUSED` and `op 3/8`: three of eight operations have run.
 - In the editor, the line where the program stopped is highlighted.
-- In the Log, each breakpoint prints the message written in the program.
+- The banner above the qubits shows the message written in that `breakpoint`.
 - In **Live qubits**, `alice[0]` has moved to the equator (`P₁ 50%`) because a Hadamard gate was applied to it. `bob[0]` has not been touched yet.
 
-The other run controls:
+The other transport buttons:
 
-- **Run** executes the program to the end without pausing. Breakpoint messages still go to the Log.
-- **Pause** (the `⏸` button) interrupts a long run.
-- **Reset** returns every qubit to `|0⟩` so you can start again.
-- The **animated** checkbox slows `Run` down so that you can watch the qubits move.
+- `▶` (**run**) executes the program to the end without pausing.
+- `⏸` (**pause**) interrupts a long run.
+- `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
 
 ## 4. Step forward, step back, and read the circuit
 
 1. Choose **3 · Teleportación cuántica**. This lesson moves the state of one qubit onto another using an entangled pair and two classical bits.
-2. Click **Breakpoint** three times.
-3. Click **Step** twice. Each click executes exactly one statement.
-4. Click **Back** once. The last statement is undone.
+2. Click `⏩` three times.
+3. Click `⏭` (**step**) twice. Each click executes exactly one statement.
+4. Click `⏮` (**step back**) once. The last statement is undone.
 
 ![The teleportation lesson after stepping forward and then back](docs/img/03-step-back.png)
 
-**Going back is exact.** `Back` undoes one statement and `⏪` returns to the previous breakpoint. A measurement that you step back over and then repeat gives the same outcome as the first time, so you can move back and forth around an interesting moment without changing the story. This works on every backend.
+**Going back is exact.** `⏮` undoes one statement and `⏪` returns to the previous breakpoint. A measurement that you step back over and then repeat gives the same outcome as the first time, so you can move back and forth around an interesting moment without changing the story. This works on every backend.
 
 **The Circuit panel** draws the program the way it appears in textbooks:
 
@@ -100,7 +98,7 @@ The other run controls:
 - Each horizontal line is a qubit. The bottom line, `classical`, carries the measured bits.
 - A box is a gate on one qubit. A dot joined to a `⊕` is a controlled-NOT.
 - A box with an `M` and an arrow down to the classical line is a measurement.
-- A dotted vertical line is a breakpoint.
+- A dotted vertical line is a breakpoint. Violet brackets are run-time `while` and `if` blocks.
 - Operations that already ran are bright, the ones still to come are dim, and the next one is highlighted.
 - Move the mouse over an element to see what it is. Click it to jump to its line in the editor.
 - With **follow** ticked, the diagram scrolls so that the current position stays visible.
@@ -108,16 +106,16 @@ The other run controls:
 ## 5. Measure a qubit by hand
 
 1. Go back to lesson **2 · Bell y colapso fantasmal**.
-2. Click **Breakpoint** three times. Both qubits are now entangled: both needles have shrunk and both spheres have an orange ring.
+2. Click `⏩` three times. Both qubits are now entangled: both needles have shrunk and both spheres have an orange ring.
 3. Click on the sphere of `alice[0]`.
 
 ![A manual measurement of one half of a Bell pair](docs/img/11-collapse.png)
 
-The click performs a real measurement. The Log reports the outcome (`alice[0] → |0⟩` or `|1⟩`), and `bob[0]` jumps to the same value at the same instant, although nothing was done to it. That is the correlation the lesson is about. Click **Back** and the manual measurement is undone like any other step.
+The click performs a real measurement. `alice[0]` falls to `|0⟩` or `|1⟩`, and `bob[0]` jumps to the same value at the same instant, although nothing was done to it. That is the correlation the lesson is about. Click `⏮` and the manual measurement is undone like any other step. (In the Lab view the log also records the outcome.)
 
 ## 6. Programs with their own form
 
-A `.qr2` program can declare an HTML panel with the `ui` statement. The IDE shows it in the **Program panel**, isolated in a sandboxed iframe.
+A `.qr2` program can declare an HTML panel with the `ui` statement. When it does, a **Program panel** appears on the right, with the form isolated in a sandboxed iframe. Programs without a form do not show that panel at all.
 
 1. Choose **8 · Hola formulario**.
 2. In the Program panel, move the slider to change the angle.
@@ -131,8 +129,12 @@ Lessons 9, 10, 11 and 14 use the same mechanism for larger panels.
 
 ## 7. Create your own project
 
-1. Click **+ project** and type a name, for example `my_first_project`. The editor opens a small starting program.
-2. Click **+ form** in the tab bar of the editor and type a name, for example `controls`. A new tab opens with the HTML of the form, and the program gets a `ui` line that declares it.
+Everything about projects and files is in the **Project ▾** menu:
+
+![The Project menu](docs/img/12-project-menu.png)
+
+1. Open **Project ▾** and choose **New project…**. Type a name, for example `my_first_project`. The editor opens a small starting program.
+2. Click **+ form** in the tab bar of the editor and type a name, for example `controls`. A new tab opens with the HTML of the form, the program gets a `ui` line that declares it, and the Program panel appears.
 
 ![A new project with a form called "controls"](docs/img/10-project.png)
 
@@ -140,17 +142,17 @@ Things to know about projects:
 
 - A project is one program plus its forms. Each one is a tab in the editor.
 - Everything is saved automatically **in this browser** as you type. Nothing is sent to a server. Use **download** in the tab bar if you want a file.
-- **save a copy** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
-- **archive** hides a project from the main list without deleting it; it can be restored later. **delete** removes it permanently.
-- **remove form** deletes the form of the current tab together with its `ui` line.
-- **open…** loads a `.qr2` or OpenQASM file from your disk.
+- **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
+- **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.
+- **remove form**, in the tab bar, deletes the form of the current tab together with its `ui` line.
+- **Open file…** loads a `.qr2` or OpenQASM file from your disk.
 
 ## 8. Programs that decide while they run
 
 A `for` loop is expanded when the program is compiled. A `while` loop is different: how many times it runs depends on what the measurements give.
 
 1. Choose **13 · Decidir sobre la marcha**. It keeps trying to prepare a state until a "witness" qubit confirms that the attempt worked, and counts the attempts.
-2. Click **Breakpoint** several times and watch the line under the qubits.
+2. Click `⏩` several times and watch the line under the qubits.
 
 ![Lesson 13 paused inside the program, with its integer variables shown](docs/img/07-control-flow.png)
 
@@ -158,14 +160,14 @@ What to look at:
 
 - Under the spheres, next to the classical registers (`creg:`), there is a new group, `int:`. It shows the run-time variables of the program: here `intentos` (the number of attempts) and the array `historial`.
 - In the Circuit panel, the violet brackets are the `while` and `if` blocks, with their condition written vertically. The body of the loop appears once in the diagram, however many times it runs.
-- Click **Run** a few times. The number of attempts changes from run to run, because it is decided by the measurements.
-- **Back** and `⏪` work inside loops too.
+- Click `▶` a few times. The number of attempts changes from run to run, because it is decided by the measurements.
+- `⏮` and `⏪` work inside loops too.
 
 The run-time constructs are `int` variables and arrays, assignment, `while`, `if / else`, `switch` and `def` subroutines. The README has a one-page reference.
 
 ## 9. Turn on noise
 
-Real qubits make mistakes. The **Noise model** box in the Engine panel has three settings, in percent:
+Real qubits make mistakes. Click the gear `⚙` to open the engine settings; the **Noise model** box has three settings, in percent:
 
 - **1-qubit error**: after each one-qubit gate, the qubit receives a random X, Y or Z with this probability.
 - **2-qubit error**: the same, for each qubit of a gate that acts on two or more qubits.
@@ -173,25 +175,25 @@ Real qubits make mistakes. The **Noise model** box in the Engine panel has three
 
 With every value at 0 the simulation is ideal. Lesson 14 turns the noise on for you:
 
-1. Choose **14 · Ruido y corrección de errores**. The 1-qubit error is set to 4 %.
+1. Choose **14 · Ruido y corrección de errores**. The 1-qubit error is set to 4 %, and a `noise 4 %` chip appears in the status as a reminder. Clicking the chip opens the noise settings.
 2. In the Program panel click **Comparar** ("compare").
 
 ![Lesson 14: an unprotected qubit against three qubits with error correction](docs/img/08-noise.png)
 
-The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 400 times and counts how often each copy was ruined. In the screenshot the single qubit failed in 9.8 % of the runs and the protected one in 3.8 %. Your numbers will differ a little, because the errors are random.
+The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 400 times and counts how often each copy was ruined. In the screenshot the single qubit failed in 10.0 % of the runs and the protected one in 3.3 %. Your numbers will differ a little, because the errors are random.
 
 Then experiment:
 
 - Set the 1-qubit error to 1 % and compare again. The advantage of the code grows.
 - Set it to 20 %. The code stops helping: error correction only works when the physical error rate is low enough.
 
-Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The Log shows how many errors were injected in each run. Second, while noise is on, gate fusion is switched off, so the simulation is slower.
+Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The banner shows how many errors were injected in the last run. Second, while noise is on, gate fusion is switched off, so the simulation is slower.
 
 ## 10. Estimate the machine a program would need
 
 1. Choose **7 · Shor N=15 (compuertas puras)**.
-2. Click **resources** in the editor toolbar.
-3. Double-click the title bar of the Log panel to maximize it (press `Esc` to go back).
+2. Open **Project ▾** and choose **Estimate resources**. The IDE switches to the Lab view and writes the report in the log.
+3. Double-click the title bar of the Output panel to maximize it (press `Esc` to go back).
 
 ![The resource estimate for Shor's algorithm on N = 15](docs/img/05-resources.png)
 
@@ -211,15 +213,35 @@ The same report is available from the command line:
 ## 11. Take a program to another tool with OpenQASM
 
 1. Open any lesson, for example **2 · Bell y colapso fantasmal**.
-2. Click **export QASM** in the editor toolbar.
+2. Open **Project ▾** and choose **Export to OpenQASM**.
 
 ![The Bell lesson translated to OpenQASM 3 in a new tab](docs/img/09-export-qasm.png)
 
 A new tab opens with the program translated to standard OpenQASM 3, lowered to elementary gates. Use **download** to save it and open it in Qiskit, Cirq or Braket. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore.
 
-The opposite direction works as well: **open…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: el idioma común** is itself an OpenQASM file that runs with breakpoints and all the panels.
+The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: el idioma común** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
-## 12. Backends and engine tuning
+## 12. Learn view, Lab view and the command palette
+
+The **Learn / Lab** switch at the right of the top bar changes how much is on screen. The IDE remembers your choice.
+
+- **Learn** shows the editor, the qubits, the circuit and the message of the program. It is the view used in the steps above.
+- **Lab** adds the **Output** panel at the bottom, with two tabs.
+
+![The Lab view with the spectrum tab open](docs/img/14-lab.png)
+
+The tabs of the Output panel:
+
+- **Log** keeps every breakpoint message, result and error of the session. **clear** empties it.
+- **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase. **Measurements** draws a histogram of the results of the runs so far.
+
+Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
+
+![The command palette filtered by the word "show"](docs/img/13-palette.png)
+
+The palette lists every action of the IDE (run, step, export, resources, noise, reset layout, the view modes, the backends) and every lesson and project, so you can also use it to jump to a lesson by typing part of its name.
+
+## 13. Backends and engine settings
 
 The backend selector in the top bar changes the simulator without touching the program:
 
@@ -232,45 +254,51 @@ The backend selector in the top bar changes the simulator without touching the p
 | MPS | Many qubits with little entanglement (lesson 6 uses 60) |
 | Clifford | Hundreds of qubits, if the circuit uses only Clifford gates (lesson 6b uses 200) |
 
-The **Engine** panel changes how the simulator works while you use it:
+The gear `⚙` opens the **Engine** drawer, with the settings an expert would want to touch. `Esc` or `✕` closes it.
+
+![The engine drawer](docs/img/15-engine.png)
 
 - **Gate Fusion** merges neighbouring gates into bigger blocks. It makes long programs faster. The line below it tells how many gates were merged.
 - **Cache tile** controls how the state is split to fit the processor cache.
 - **Max RAM Guard** is a memory limit. A program that would need more is refused instead of freezing the machine.
 - **Noise model** is described in [step 9](#9-turn-on-noise).
-- **Physical telemetry** shows memory in use, speed and numerical drift.
+- **Playback** has the **animated run** option, which slows `▶` down so that you can watch the qubits move.
+- **Physical telemetry** shows memory in use, speed, numerical drift and fidelity.
 
 Every change recompiles the program immediately.
 
-## 13. Arrange the panels
+## 14. Arrange the panels
 
-Each panel has three small buttons at the right of its title bar:
+Move the mouse over the title bar of a panel and three small buttons appear at its right:
 
 - `⇄` moves the panel to another zone of the window.
 - `▾` collapses it to its title bar, and expands it again.
 - `⤢` maximizes it. Double-clicking the title bar does the same, and `Esc` goes back.
 
-Drag the borders between panels to resize them. **Reset layout**, at the right of the status line, restores the original arrangement.
+You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the Project menu, restores the original arrangement.
 
-## 14. Quick reference
+## 15. Quick reference
 
 | Control | What it does |
 |---|---|
-| `Compile` (Ctrl+Enter) | Compile the program now |
-| `Run` | Run to the end |
-| `Breakpoint` | Run to the next breakpoint |
-| `Step` | Execute one statement |
-| `Back` | Undo the last statement |
+| `▶` | Run to the end |
+| `⏩` | Run to the next breakpoint |
+| `⏭` | Step: execute one statement |
+| `⏮` | Step back: undo the last statement |
 | `⏪` | Go back to the previous breakpoint |
 | `⏸` | Pause a run |
-| `Reset` | Return to `|00…0⟩` |
+| `↺` | Reset to `|00…0⟩` |
 | Click on a qubit | Measure it by hand |
-| `+ project` / `save a copy` | Create a project / copy what is open into one |
-| `archive` / `delete` | Hide a project / remove it permanently |
-| `+ form` / `remove form` | Add / remove an HTML form |
-| `open…` | Load a `.qr2` or OpenQASM file |
-| `export QASM` | Translate to OpenQASM 3 |
-| `resources` | Estimate the fault-tolerant machine the program would need |
+| `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
+| `Ctrl+K` / `⌘K` | Command palette |
+| **Learn / Lab** | Essentials only / everything |
+| `⚙` | Engine settings: fusion, memory, noise, telemetry |
+| **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
+| **Project ▾ → Archive / Delete** | Hide a project / remove it permanently |
+| **Project ▾ → Open file…** | Load a `.qr2` or OpenQASM file |
+| **Project ▾ → Export to OpenQASM** | Translate to OpenQASM 3 |
+| **Project ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
+| `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |
 
 A link of the form `http://localhost:9000/#03_teleportacion_cuantica` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension.
 

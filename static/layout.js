@@ -13,7 +13,7 @@
   const ZONE_LABEL = { left: 'Left', center: 'Center', right: 'Right', bottom: 'Bottom' };
   const narrow = window.matchMedia('(max-width: 900px)');
 
-  const dock = { root: null, key: '', panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null };
+  const dock = { root: null, key: '', panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null, hidden: {} };
 
   // ── Estado ────────────────────────────────────────────────────────────
   function defaults() {
@@ -24,7 +24,7 @@
       // En pantallas angostas todo arranca colapsado salvo lo esencial.
       if (!dock.narrowOpen.includes(id)) collapsedNarrow[id] = true;
     }
-    return { v: 1, zones, weight, size: { left: 0.31, right: 0.27, bottom: 200 }, collapsed: {}, collapsedNarrow };
+    return { v: 1, zones, weight, size: { left: 0.31, right: 0.27, bottom: 230 }, collapsed: {}, collapsedNarrow };
   }
 
   function load() {
@@ -124,13 +124,17 @@
     };
     row.append(dock.zones.left, split('left', 'v'), dock.zones.center, split('right', 'v'), dock.zones.right);
     dock.root.append(row, split('bottom', 'h'), dock.zones.bottom);
+    dock.limbo = el('div');
+    dock.limbo.hidden = true;
+    dock.root.append(dock.limbo);
   }
 
   // ── Render ────────────────────────────────────────────────────────────
   function render() {
     const st = dock.state;
     for (const z of ZONES) {
-      const zone = dock.zones[z], ids = st.zones[z];
+      // Los paneles ocultos (sin contenido, o fuera del modo de vista) no ocupan lugar.
+      const zone = dock.zones[z], ids = st.zones[z].filter((id) => !dock.hidden[id]);
       const column = z !== 'bottom';
       // Lista deseada: paneles con un divisor entre cada par de vecinos expandidos.
       const wanted = [];
@@ -152,6 +156,9 @@
       });
       // Sincronizar sin re-insertar los paneles que ya están en su lugar: mover
       // un <iframe> en el DOM lo recarga, y eso reiniciaría el panel del programa.
+      // Los ocultos siguen en el documento (en un depósito invisible): el resto de la
+      // aplicación los sigue encontrando por id.
+      for (const id of st.zones[z]) if (dock.hidden[id] && dock.panels[id].el.parentElement !== dock.limbo) dock.limbo.append(dock.panels[id].el);
       for (const child of [...zone.children]) if (!ids.some((id) => dock.panels[id].el === child)) child.remove();
       wanted.forEach((node, i) => { if (zone.children[i] !== node) zone.insertBefore(node, zone.children[i] || null); });
 
@@ -325,6 +332,14 @@
     },
     collapse: setCollapsed,
     isCollapsed,
+    /** Saca (o devuelve) un panel de la vista sin tocar la disposición guardada. */
+    setHidden(id, value) {
+      if (!dock.panels[id] || !!dock.hidden[id] === !!value) return;
+      dock.hidden[id] = !!value;
+      if (value) dock.panels[id].el.classList.remove('maximized');
+      render();
+    },
+    isHidden: (id) => !!dock.hidden[id],
     setTitle(id, text) { if (dock.panels[id]) dock.panels[id].title.textContent = text; },
   };
 })();

@@ -9,13 +9,43 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
   <div class="bar-group">
+    <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
     <select id="sel-example" title="Project or lesson" aria-label="Project or lesson"></select>
-    <button id="btn-new" title="Create a new project (stored in this browser)">＋ project</button>
-    <button id="btn-copy" title="Save what is open as a project of your own, so you can modify it">save a copy</button>
-    <button id="btn-archive" title="Archive the project: it leaves the main list but can be restored" hidden>archive</button>
-    <button id="btn-delete" title="Delete the project permanently" hidden>delete</button>
+    <div class="menu" id="menu-project">
+      <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
+      <div class="menu-list" role="menu" hidden>
+        <button id="btn-new" role="menuitem" title="Create a new project (stored in this browser)">New project…</button>
+        <button id="btn-copy" role="menuitem" title="Save what is open as a project of your own, so you can modify it">Save a copy…</button>
+        <button id="btn-archive" role="menuitem" title="Archive the project: it leaves the main list but can be restored" hidden>Archive</button>
+        <button id="btn-delete" role="menuitem" title="Delete the project permanently" hidden>Delete</button>
+        <hr>
+        <button id="btn-open" role="menuitem" title="Open a .qr2 or OpenQASM (.qasm) program from your disk">Open file…</button>
+        <button id="btn-export" role="menuitem" title="Translate the program to standard OpenQASM 3 (elementary gates), for another tool or real hardware">Export to OpenQASM</button>
+        <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
+        <hr>
+        <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
+        <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
+      </div>
+      <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" hidden>
+    </div>
+  </div>
+  <div class="bar-group transport" role="toolbar" aria-label="Execution">
+    <button id="btn-prev" title="Back to the previous breakpoint" aria-label="Previous breakpoint">⏪</button>
+    <button id="btn-back" title="Step back: undo the last statement (measurements keep their outcome)" aria-label="Step back">⏮</button>
+    <button id="btn-run" class="primary" title="Run to the end" aria-label="Run">▶</button>
+    <button id="btn-step" title="Step: execute one statement" aria-label="Step">⏭</button>
+    <button id="btn-next" title="Run to the next breakpoint" aria-label="Next breakpoint">⏩</button>
+    <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
+    <button id="btn-reset" title="Reset: back to |00…0⟩" aria-label="Reset">↺</button>
+  </div>
+  <div class="metrics" id="hud">
+    <span class="pill" id="st-state" data-state="off">disconnected</span>
+    <span class="metric"><b id="m-qubits">–</b> qubits</span>
+    <span class="metric">op <b id="m-pc">–</b></span>
+    <button class="chip-btn" id="st-noise" title="A noise model is active: click to change it" hidden></button>
+  </div>
+  <div class="bar-group right">
     <select id="sel-backend" title="Simulation backend" aria-label="Backend">
       <option value="exact">CPU SoA (f32)</option>
       <option value="metal">Metal Zero-Copy (GPU)</option>
@@ -24,31 +54,11 @@
       <option value="mps">MPS / CAMPS</option>
       <option value="clifford">Clifford Tableau</option>
     </select>
-  </div>
-  <div class="bar-group transport">
-    <button id="btn-compile" title="Compile (Ctrl+Enter)">Compile</button>
-    <button id="btn-run" class="primary" title="Run to the end">▶ Run</button>
-    <button id="btn-prev" title="Back to the previous breakpoint">⏪</button>
-    <button id="btn-back" title="Step back: undo the last statement (measurements keep their outcome)">⏮ Back</button>
-    <button id="btn-step" title="Execute one statement">⏭ Step</button>
-    <button id="btn-next" title="Run to the next breakpoint">⏩ Breakpoint</button>
-    <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
-    <button id="btn-reset" title="Back to |00…0⟩">↺ Reset</button>
-    <label class="check"><input type="checkbox" id="chk-anim"> animated</label>
-  </div>
-  <div class="metrics" id="hud">
-    <span class="pill" id="st-state" data-state="off">disconnected</span>
-    <span class="metric"><b id="m-qubits">–</b> qubits</span>
-    <span class="metric">op <b id="m-pc">–</b></span>
-    <span class="metric" title="Memory actually allocated by the backend">RAM <b id="m-ram">–</b></span>
-    <span class="metric" title="Bytecode operations per second of compute"><b id="m-gps">–</b> gates/s</span>
-    <span class="metric" title="Effective bandwidth: bytes of state swept per second"><b id="m-bw">–</b> GB/s</span>
-    <span class="metric" title="Norm drift |1 − ‖ψ‖²|: accumulated numerical error">drift <b id="m-norm">–</b></span>
-    <span class="metric" title="Fidelity retained after truncation / compression">F <b id="m-fid">–</b></span>
-    <span class="metric" id="m-chi-wrap" hidden>χ <b id="m-chi">–</b></span>
-  </div>
-  <div class="bar-group">
-    <button id="btn-layout-reset" title="Back to the original panel arrangement">Reset layout</button>
+    <span class="seg" id="mode-switch" title="Learn shows only what you need to follow a program. Lab adds the log, the spectrum and every tool.">
+      <button data-mode="learn" class="active">Learn</button>
+      <button data-mode="lab">Lab</button>
+    </span>
+    <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
 </header>
 
@@ -59,10 +69,6 @@
 
   <section data-panel="editor" data-title="Editor" data-zone="left">
     <div class="panel-tools">
-      <button id="btn-open" class="mini" title="Open a .qr2 or OpenQASM (.qasm) program from your disk">open…</button>
-      <button id="btn-export" class="mini" title="Translate the program to standard OpenQASM 3 (elementary gates), for another tool or real hardware">export QASM</button>
-      <button id="btn-estimate" class="mini" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">resources</button>
-      <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" hidden>
       <label class="check" title="Wrap long lines instead of scrolling horizontally"><input type="checkbox" id="chk-wrap"> wrap lines</label>
     </div>
     <div class="panel-body editor-body">
@@ -89,6 +95,7 @@
       </span>
     </div>
     <div class="panel-body">
+      <div class="say" id="say" hidden></div>
       <div class="canvas-wrap"><canvas id="cv-qubits"></canvas><div class="tooltip" id="tip" hidden></div></div>
       <div class="creg-line" id="creg-line"></div>
     </div>
@@ -108,35 +115,39 @@
     </div>
   </section>
 
-  <section data-panel="spectrum" data-title="Spectrum" data-zone="center" data-weight="0.45">
+  <section data-panel="ui" data-title="Program panel" data-zone="right">
+    <div class="panel-tools"><span class="seg" id="ui-tabs"></span></div>
+    <div class="panel-body" id="ui-host"></div>
+  </section>
+
+  <section data-panel="output" data-title="Output" data-zone="bottom">
     <div class="panel-tools">
-      <span class="seg">
+      <span class="seg" id="out-tabs">
+        <button data-out="log" class="active">Log</button>
+        <button data-out="spectrum">Spectrum</button>
+      </span>
+      <span class="seg" id="spec-modes" hidden>
         <button data-spec="state" class="active">Amplitudes</button>
         <button data-spec="shots">Measurements</button>
       </span>
+      <button id="btn-log-clear" class="mini" title="Clear the log">clear</button>
     </div>
     <div class="panel-body">
-      <div class="canvas-wrap"><canvas id="cv-spec"></canvas><div class="tooltip" id="tip2" hidden></div></div>
+      <div class="out-page scroll" id="out-log">
+        <div class="card" id="lesson-card"></div>
+        <div class="log" id="log"></div>
+      </div>
+      <div class="out-page" id="out-spectrum" hidden>
+        <div class="canvas-wrap"><canvas id="cv-spec"></canvas><div class="tooltip" id="tip2" hidden></div></div>
+      </div>
     </div>
   </section>
+</div>
 
-  <section data-panel="ui" data-title="Program panel" data-zone="right">
-    <div class="panel-tools"><span class="seg" id="ui-tabs"></span></div>
-    <div class="panel-body" id="ui-host">
-      <div class="empty" id="ui-empty">This program declares no panel.<br>A <code>.qr2</code> can bring its own interface with <code>ui name = html "file.html";</code> — see lesson 8 (the hello-form lesson), or use “＋ form”.</div>
-    </div>
-  </section>
-
-  <section data-panel="log" data-title="Log" data-zone="right" data-weight="0.8">
-    <div class="panel-tools"><button id="btn-log-clear" class="mini" title="Clear the log">clear</button></div>
-    <div class="panel-body scroll">
-      <div class="card" id="lesson-card"></div>
-      <div class="log" id="log"></div>
-    </div>
-  </section>
-
-  <section data-panel="engine" data-title="Engine · live tuning" data-zone="bottom">
-    <div class="panel-body scroll engine">
+<!-- Ajustes de experto: un cajón lateral que se abre con ⚙. -->
+<aside class="drawer" id="drawer" aria-label="Engine settings" hidden>
+  <div class="drawer-head"><b>Engine</b><span class="dim">live tuning</span><button id="btn-drawer-close" title="Close (Esc)" aria-label="Close">✕</button></div>
+  <div class="drawer-body engine">
       <fieldset>
         <legend>DAG optimizer</legend>
         <label>Gate Fusion
@@ -194,12 +205,32 @@
       </fieldset>
 
       <fieldset>
+        <legend>Playback</legend>
+        <label class="check" title="Slow Run down so you can watch the qubits move"><input type="checkbox" id="chk-anim"> animated run</label>
+      </fieldset>
+
+      <fieldset>
         <legend>Physical telemetry</legend>
         <div class="readout" id="eng-telemetry">—</div>
+        <div class="metrics">
+          <span class="metric" title="Memory actually allocated by the backend">RAM <b id="m-ram">–</b></span>
+          <span class="metric" title="Bytecode operations per second of compute"><b id="m-gps">–</b> gates/s</span>
+          <span class="metric" title="Effective bandwidth: bytes of state swept per second"><b id="m-bw">–</b> GB/s</span>
+          <span class="metric" title="Norm drift |1 − ‖ψ‖²|: accumulated numerical error">drift <b id="m-norm">–</b></span>
+          <span class="metric" title="Fidelity retained after truncation / compression">F <b id="m-fid">–</b></span>
+          <span class="metric" id="m-chi-wrap" hidden>χ <b id="m-chi">–</b></span>
+        </div>
         <div class="readout dim" id="eng-system">—</div>
       </fieldset>
-    </div>
-  </section>
+  </div>
+</aside>
+
+<!-- Paleta de comandos (Ctrl+K). -->
+<div class="palette" id="palette" hidden>
+  <div class="palette-box" role="dialog" aria-label="Command palette">
+    <input id="palette-input" type="text" placeholder="Type a command or a lesson…" autocomplete="off" spellcheck="false" aria-label="Command">
+    <div class="palette-list" id="palette-list" role="listbox"></div>
+  </div>
 </div>
 
 <script src="/layout.js"></script>

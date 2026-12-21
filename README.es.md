@@ -16,7 +16,7 @@ Este proyecto fue hecho con [Claude Code](https://claude.com/claude-code).
 - **Control de flujo en ejecución** — `while`, `if / else` y `switch` que dependen del resultado de las mediciones, variables enteras y arreglos, asignación y subrutinas `def`.
 - **OpenQASM de entrada y de salida** — abre directamente archivos OpenQASM 2.0 y 3.x, y exporta cualquier programa a OpenQASM 3 estándar para llevarlo a Qiskit, Cirq o Braket.
 - **Siete backends de simulación** detrás de una misma interfaz, seleccionables en vivo desde el IDE.
-- **Un IDE web** con editor, esferas de Bloch en vivo, un diagrama del circuito que sigue la ejecución, espectro de amplitudes, histograma de mediciones, bitácora y un panel de ajuste del motor. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
+- **Un IDE web** con editor, esferas de Bloch en vivo, un diagrama del circuito que sigue la ejecución, espectro de amplitudes, histograma de mediciones y bitácora. La vista Learn muestra sólo lo esencial y la vista Lab muestra todo; los ajustes del motor están en un cajón lateral, y una paleta de comandos (Ctrl+K) llega a cualquier acción. Los paneles se pueden colapsar, mover, redimensionar y maximizar.
 - **Un depurador que va hacia atrás** — deshacer una sentencia o volver al breakpoint anterior, en todos los backends. Las mediciones conservan el resultado que tuvieron.
 - **Un modelo de ruido** — errores de despolarización después de las compuertas y errores de lectura, sorteados corrida por corrida, para ver por qué hace falta la corrección de errores.
 - **Un estimador de recursos** — cuántas compuertas T tiene un programa y, a grandes rasgos, qué máquina tolerante a fallos necesitaría.
@@ -119,15 +119,15 @@ Una condición que se conoce al compilar se resuelve al compilar. Una condición
 
 ## Depurar, también hacia atrás
 
-`Step` ejecuta una sentencia y `Breakpoint` corre hasta el próximo breakpoint. `Back` deshace la última sentencia y `⏪` vuelve al breakpoint anterior. Ir hacia atrás funciona repitiendo la corrida desde el comienzo con los mismos resultados de medición, así que es exacto en todos los backends, incluidos los aproximados, y no cuesta memoria. Un click sobre un qubit lo mide a mano; ese colapso también se recuerda.
+`⏭` ejecuta una sentencia y `⏩` corre hasta el próximo breakpoint. `⏮` deshace la última sentencia y `⏪` vuelve al breakpoint anterior. Ir hacia atrás funciona repitiendo la corrida desde el comienzo con los mismos resultados de medición, así que es exacto en todos los backends, incluidos los aproximados, y no cuesta memoria. Un click sobre un qubit lo mide a mano; ese colapso también se recuerda.
 
 ## Ruido
 
-El recuadro `Noise model` del panel Engine tiene tres números: la probabilidad de error después de una compuerta de un qubit, después de una compuerta de dos o más qubits, y al leer una medición. Un error de compuerta aplica un X, Y o Z al azar sobre el qubit (ruido de despolarización). El simulador no guarda una matriz de densidad: sortea los errores, un conjunto distinto en cada corrida, así que los resultados tienen sentido como promedio de muchas corridas. La fusión de compuertas se apaga mientras hay ruido, para que cada compuerta que escribiste sea un lugar donde puede ocurrir un error. El amortiguamiento de amplitud todavía no se modela.
+El recuadro `Noise model` de los ajustes del motor (el botón `⚙`) tiene tres números: la probabilidad de error después de una compuerta de un qubit, después de una compuerta de dos o más qubits, y al leer una medición. Un error de compuerta aplica un X, Y o Z al azar sobre el qubit (ruido de despolarización). El simulador no guarda una matriz de densidad: sortea los errores, un conjunto distinto en cada corrida, así que los resultados tienen sentido como promedio de muchas corridas. La fusión de compuertas se apaga mientras hay ruido, para que cada compuerta que escribiste sea un lugar donde puede ocurrir un error. El amortiguamiento de amplitud todavía no se modela.
 
 ## Estimación de recursos
 
-`estimate` (o el botón `resources` del editor) cuenta exactamente lo que contiene el programa una vez bajado a compuertas elementales: qubits lógicos, compuertas Clifford, compuertas T, Toffolis, rotaciones arbitrarias y mediciones. A partir de ese conteo deriva una estimación aproximada de código de superficie: distancia del código, qubits físicos y tiempo de ejecución. La segunda parte es un modelo de libro de texto con supuestos fijos, útil para órdenes de magnitud y no para ingeniería. En un programa con bucles en ejecución, el cuerpo de cada bucle se cuenta una sola vez.
+`estimate` (o `Project ▾ → Estimate resources` en el IDE) cuenta exactamente lo que contiene el programa una vez bajado a compuertas elementales: qubits lógicos, compuertas Clifford, compuertas T, Toffolis, rotaciones arbitrarias y mediciones. A partir de ese conteo deriva una estimación aproximada de código de superficie: distancia del código, qubits físicos y tiempo de ejecución. La segunda parte es un modelo de libro de texto con supuestos fijos, útil para órdenes de magnitud y no para ingeniería. En un programa con bucles en ejecución, el cuerpo de cada bucle se cuenta una sola vez.
 
 ## Compatibilidad con OpenQASM
 

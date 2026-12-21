@@ -16,7 +16,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Control flow at run time** — `while`, `if / else` and `switch` that depend on measurement results, integer variables and arrays, assignment, and `def` subroutines.
 - **OpenQASM in and out** — it opens OpenQASM 2.0 and 3.x files directly, and exports any program to standard OpenQASM 3 so you can take it to Qiskit, Cirq or Braket.
 - **Seven simulation backends** behind one interface, selectable live from the IDE.
-- **A web IDE** with an editor, live Bloch spheres, a circuit diagram that follows the execution, an amplitude spectrum, a measurement histogram, a log and an engine-tuning panel. Panels can be collapsed, moved, resized and maximized.
+- **A web IDE** with an editor, live Bloch spheres, a circuit diagram that follows the execution, an amplitude spectrum, a measurement histogram and a log. A Learn view shows only the essentials and a Lab view shows everything; engine settings live in a side drawer, and a command palette (Ctrl+K) reaches every action. Panels can be collapsed, moved, resized and maximized.
 - **A debugger that goes backwards** — step back one statement or jump to the previous breakpoint, on every backend. Measurements keep the outcome they had.
 - **A noise model** — depolarizing errors after gates and readout errors, sampled run by run, so you can see why error correction is needed.
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
@@ -119,15 +119,15 @@ A condition known at compile time is resolved at compile time. A condition that 
 
 ## Debugging, backwards too
 
-`Step` executes one statement and `Breakpoint` runs to the next breakpoint. `Back` undoes the last statement and `⏪` returns to the previous breakpoint. Going back works by replaying the run from the start with the same measurement outcomes, so it is exact on every backend, including the approximate ones, and it costs no memory. Clicking a qubit measures it by hand; that collapse is remembered too.
+`⏭` executes one statement and `⏩` runs to the next breakpoint. `⏮` undoes the last statement and `⏪` returns to the previous breakpoint. Going back works by replaying the run from the start with the same measurement outcomes, so it is exact on every backend, including the approximate ones, and it costs no memory. Clicking a qubit measures it by hand; that collapse is remembered too.
 
 ## Noise
 
-The `Noise model` box in the Engine panel has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Gate fusion is turned off while noise is on, so that every gate you wrote is a place where an error can happen. Amplitude damping is not modelled yet.
+The `Noise model` box in the engine settings (the `⚙` button) has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Gate fusion is turned off while noise is on, so that every gate you wrote is a place where an error can happen. Amplitude damping is not modelled yet.
 
 ## Resource estimates
 
-`estimate` (or the `resources` button in the editor) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once.
+`estimate` (or `Project ▾ → Estimate resources` in the IDE) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once.
 
 ## OpenQASM compatibility
 
