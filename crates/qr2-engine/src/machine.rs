@@ -213,6 +213,16 @@ impl NoiseModel {
     }
 }
 
+/// Error number `which` (0 = X, 1 = Y, 2 = Z) on qubit `q`.
+fn pauli_gate(q: u32, which: u8) -> OpKind {
+    let (name, m) = match which {
+        0 => ("x", gate_x()),
+        1 => ("y", qr2_lang::math::gate_y()),
+        _ => ("z", qr2_lang::math::gate_z()),
+    };
+    OpKind::Gate { name, m, target: q, controls: vec![] }
+}
+
 /// A collapse that already happened: a program measurement or a user click.
 #[derive(Clone, Copy, Debug)]
 struct Recorded {
@@ -290,12 +300,7 @@ impl Machine {
 
     fn apply_errors(&mut self, errors: &[(u32, u8)]) -> Result<(), EngineError> {
         for &(q, pauli) in errors {
-            let (name, m) = match pauli {
-                0 => ("x", gate_x()),
-                1 => ("y", qr2_lang::math::gate_y()),
-                _ => ("z", qr2_lang::math::gate_z()),
-            };
-            self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
+            self.backend.apply(&pauli_gate(q, pauli))?;
             self.noise_events += 1;
         }
         Ok(())
@@ -554,15 +559,14 @@ impl Machine {
     /// state) into ONE sweep.
     ///
     /// With noise: after each gate in the batch its errors are drawn, just as when
-    /// executing one at a time. The batch is cut at the first gate that was hit by
-    /// an error, which is applied right away. Since almost all gates come out
-    /// clean, almost everything runs in batches. Amplitude damping acts after
-    /// every gate and depends on the state, so with it each batch is one gate.
+    /// executing one at a time. An error is one more gate, a Pauli, and joins the
+    /// batch. Amplitude damping acts after every gate and depends on the state, so
+    /// with it each batch is one gate.
     pub(crate) fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
         let noisy = self.noise.is_some();
         let damped = self.noise.is_some_and(|n| n.damping > 0.0);
         let mut touched: Vec<u32> = Vec::new();
-        let mut errors: Vec<(u32, u8)> = Vec::new();
+        let mut events = 0;
         let program = Arc::clone(&self.program);
         let ops = &program.ops;
         let mut end = self.pc;
@@ -576,12 +580,18 @@ impl Machine {
             if !self.cond_holds(&op.cond) {
                 continue;
             }
-            if noisy {
-                errors = self.draw_errors(&op.noise_qubits());
-            }
+            let mut errors = if noisy { self.draw_errors(&op.noise_qubits()) } else { Vec::new() };
+            events += errors.len() as u64;
+            let mut add_errors = |order: &mut Vec<Result<usize, usize>>, merged: &mut Vec<OpKind>| {
+                for (q, pauli) in errors.drain(..) {
+                    order.push(Err(merged.len()));
+                    merged.push(pauli_gate(q, pauli));
+                }
+            };
             if damped {
                 touched = op.noise_qubits();
                 order.push(Ok(end - 1));
+                add_errors(&mut order, &mut merged);
                 break;
             }
             let free_1q = |kind: &OpKind| match kind {
@@ -604,16 +614,12 @@ impl Machine {
                         }
                         None => unreachable!("`previous` comes from the last entry"),
                     }
-                    if !errors.is_empty() {
-                        break;
-                    }
+                    add_errors(&mut order, &mut merged);
                     continue;
                 }
             }
             order.push(Ok(end - 1));
-            if !errors.is_empty() {
-                break;
-            }
+            add_errors(&mut order, &mut merged);
         }
         let count = end - self.pc;
         if count > 0 {
@@ -621,8 +627,8 @@ impl Machine {
                 Ok(i) => &ops[*i].kind,
                 Err(i) => &merged[*i],
             }).collect();
-            // The dense backends pay one sweep of the state per gate: the clean
-            // stretch of a noisy run is worth fusing (the others need to see every gate).
+            // Noisy programs are compiled without fusion, because every gate can fail:
+            // once the errors are drawn, the dense backends are better off fusing.
             let dense = matches!(self.backend.kind(), BackendKind::ExactSoa | BackendKind::HybridOracle | BackendKind::Metal | BackendKind::BlockFp16);
             if noisy && dense && batch.len() > 1 && self.program.n_qubits >= crate::pairs::MIN_QUBITS {
                 let fused = crate::pairs::fuse(&batch, self.program.n_qubits);
@@ -634,7 +640,7 @@ impl Machine {
             self.ticks += count as u64;
             self.last_line = ops[end - 1].line;
             self.pc = end;
-            self.apply_errors(&errors)?;
+            self.noise_events += events;
             self.damp(&touched)?;
         }
         Ok(count)
