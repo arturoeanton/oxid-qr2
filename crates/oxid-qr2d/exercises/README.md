@@ -26,7 +26,8 @@ cnot q[0], q[1];
 | `check: unitary` | The answer must do the same as the solution to every basis state and to entangled inputs |
 | `check: outputs` | Every `case` must hold, with 16 different measurement seeds |
 | `forbid: swap, cswap` | Words the answer cannot use |
-| `given: secret` | Parameters the answer cannot use more often than the starting code does |
+| `given: secret` | Parameters the answer cannot use more often than the starting code does. The starting code must stay as it is, too |
+| `keep: yes` | The starting code must stay as it is; new code goes at the lines that say `Your code here` |
 | `case: label \| …` | One situation for `outputs`, with the parts below separated by ` \| ` |
 
 | Part of a case | Meaning |

@@ -5,6 +5,7 @@
 //! hint: Bob reads `low` from the sign of the pair and `high` from whether the digits differ.
 //! hint: `if (high == 1) { … }` works with a `param`. Which gate changes the sign, and which one the digit?
 //! check: outputs
+//! keep: yes
 //! case: the message 00 | param high=0 low=0 | expect c=0
 //! case: the message 01 | param high=0 low=1 | expect c=1
 //! case: the message 10 | param high=1 low=0 | expect c=2

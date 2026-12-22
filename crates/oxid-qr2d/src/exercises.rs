@@ -12,6 +12,7 @@
 //! //! check: state | unitary | outputs
 //! //! forbid: swap, cswap                 (optional: words the answer cannot use)
 //! //! given: secret                       (optional: params that are not for the answer)
+//! //! keep: yes                           (optional: the starting code must stay as it is; implied by `given`)
 //! //! case: label | param b=1 | start x q[0]; | expect c=1 | moved q -> q | zero q[0]
 //! //! why: What was learnt, shown once it is solved.
 //! ```
@@ -26,7 +27,6 @@
 
 use crate::examples::header;
 use qr2_engine::{create_backend, BackendKind, EngineConfig, Machine};
-use qr2_lang::lexer::{lex, Tok};
 use qr2_lang::math::C64;
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, OpKind, Program};
 use serde_json::{json, Value};
@@ -58,6 +58,7 @@ pub struct Exercise {
     check: String,
     forbid: Vec<String>,
     given: Vec<String>,
+    keep: bool,
     cases: Vec<Case>,
 }
 
@@ -129,6 +130,7 @@ pub fn all() -> Vec<Exercise> {
                 check: one("check"),
                 forbid: words(header(first, "forbid")),
                 given: words(header(first, "given")),
+                keep: header(first, "given").or(header(first, "keep")).is_some(),
                 cases: headers(first, "case").iter().map(|c| case(c).unwrap_or_else(|| panic!("{name}: wrong case `{c}`"))).collect(),
             }
         })
@@ -271,12 +273,72 @@ fn scramble(names: &[String], seed: u64) -> String {
     out
 }
 
-/// How many times each word appears in the code (comments do not count).
+/// The words and symbols of a program, each with its line, without comments.
+/// It also reads what the compiler of QR2 cannot (OpenQASM, or a half-written
+/// program), so there is no way around the rules of an exercise.
+fn tokens(source: &str) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = vec![];
+    let (mut rest, mut line) = (source, 1);
+    while let Some(c) = rest.chars().next() {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let (end, code) = if rest.starts_with("//") {
+            (rest.find('\n').unwrap_or(rest.len()), false)
+        } else if rest.starts_with("/*") {
+            (rest[2..].find("*/").map_or(rest.len(), |i| i + 4), false)
+        } else if c == '"' {
+            (rest[1..].find('"').map_or(rest.len(), |i| i + 2), true)
+        } else if word(c) {
+            (rest.find(|c| !word(c)).unwrap_or(rest.len()), true)
+        } else {
+            (c.len_utf8(), !c.is_whitespace())
+        };
+        if code {
+            out.push((rest[..end].into(), line));
+        }
+        line += rest[..end].matches('\n').count() as u32;
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// How many times `word` appears in the code, and the line of the last one.
 fn uses(source: &str, word: &str) -> (usize, u32) {
-    let tokens = lex(source).unwrap_or_default();
-    let mut found = tokens.iter().filter(|t| matches!(&t.tok, Tok::Ident(w) if w == word));
-    let last = found.clone().last().map_or(0, |t| t.pos.line);
-    (found.by_ref().count(), last)
+    let found: Vec<u32> = tokens(source).into_iter().filter(|(w, _)| w == word).map(|(_, line)| line).collect();
+    (found.len(), found.last().copied().unwrap_or(0))
+}
+
+/// Is all the code of `starter` still in `source`, in the same order and
+/// outside any block? New code goes where a comment says so. The value of a
+/// `param` may change: the grader tries its own.
+fn keeps(starter: &str, source: &str) -> bool {
+    const HERE: &str = "Your code here";
+    let text = |t: &str| tokens(t).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+    let mut answer = text(source);
+    let mut parts: Vec<Vec<String>> = vec![vec![]];
+    for line in starter.lines() {
+        match line.contains(HERE) {
+            true => parts.push(vec![]),
+            false => parts.last_mut().unwrap().extend(text(line)),
+        }
+    }
+    let without_value = |code: &mut Vec<String>, name: &str| {
+        if let Some(i) = code.windows(3).position(|w| w[0] == "param" && w[1] == name && w[2] == "=") {
+            let end = code[i..].iter().position(|w| w == ";").map_or(code.len(), |k| i + k);
+            code.drain(i + 3..end);
+        }
+    };
+    let names: Vec<String> = parts[0].windows(2).filter(|w| w[0] == "param").map(|w| w[1].clone()).collect();
+    for name in &names {
+        without_value(&mut parts[0], name);
+        without_value(&mut answer, name);
+    }
+    let mut from = 0;
+    parts.iter().filter(|p| !p.is_empty()).all(|part| {
+        let depth = |i: usize| answer[..i].iter().fold(0i32, |d, w| d + i32::from(w == "{") - i32::from(w == "}"));
+        let found = (from..answer.len()).find(|&i| answer[i..].starts_with(part) && depth(i) == 0);
+        from = found.map_or(from, |i| i + part.len());
+        found.is_some()
+    })
 }
 
 impl Exercise {
@@ -294,6 +356,9 @@ impl Exercise {
             if n > uses(&self.starter, word).0 {
                 return Err(Verdict { line: Some(line), ..Verdict::fail(format!("Your code cannot use `{word}`: finding it out is the exercise."), vec![]) });
             }
+        }
+        if self.keep && !keeps(&self.starter, source) {
+            return Err(Verdict::fail("Keep the code that was already written as it was, and add yours where the comments say.", vec![]));
         }
         // An exercise without cases has one: from |0…0>, with nothing injected.
         let single = [Case::default()];
@@ -493,5 +558,31 @@ mod tests {
         assert!(!verdict("303_parity", "qreg q[2]; qreg helper[1]; creg c[1]; creg d[2]; measure q -> d; if (d == 1) { x helper[0]; } if (d == 2) { x helper[0]; } measure helper[0] -> c[0];").passed);
         let v = verdict("304_clean_up", "qreg q[1]; creg c[1]; while (c[0] == 0) { x q[0]; x q[0]; }");
         assert!(v.message.contains("did not finish"), "{}", v.message);
+    }
+    /// The code that comes with an exercise is part of the question.
+    #[test]
+    fn the_given_code_cannot_be_removed_or_disabled() {
+        let edited = |id: &str, from: &str, to: &str| {
+            let solution = find(id).unwrap().solution;
+            assert!(solution.contains(from), "{id}: `{from}`");
+            verdict(id, &solution.replacen(from, to, 1))
+        };
+        assert!(edited("601_bit_flip", "{ x q[i]; }", "{ }").message.contains("Keep the code"));
+        assert!(edited("601_bit_flip", "for i in 0..3 {", "/* for i in 0..3 {").message.contains("Keep the code"));
+        assert!(edited("505_grover", "param marked = 2;", "param marked = 2; param mine = marked;").message.contains("cannot use"));
+        let oracle = "if (f == 1) { cnot q[0], out[0]; }";
+        assert!(edited("502_deutsch", oracle, &format!("if (0 == 1) {{ {oracle}")).message.contains("Keep the code"));
+        assert!(!edited("401_superdense", "measure bob[0] -> c[1];", "").passed);
+        // Another value of the parameter, other spaces and comments: all the same.
+        assert!(edited("601_bit_flip", "param error = 0;", "param  error=2 ; // mine").passed);
+    }
+
+    /// The rules hold for OpenQASM too, where the lexer of QR2 stops at `@`.
+    #[test]
+    fn rules_apply_to_openqasm() {
+        let v = verdict("206_swap", "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nqubit[1] a;\nctrl @ x a[0], q[0];\nswap q[0], q[1];");
+        assert!(v.message.contains("not allowed"), "{}", v.message);
+        assert_eq!(v.line, Some(6));
+        assert_eq!(uses("a /* a\na */ a // a\n\"a\" a_ a", "a"), (3, 3));
     }
 }
