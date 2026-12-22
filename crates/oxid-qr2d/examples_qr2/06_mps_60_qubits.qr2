@@ -1,0 +1,57 @@
+//! title: 6 · MPS: 60 qubits
+//! backend: mps
+//! card: 2^60 amplitudes would be ~9 exabytes. With Matrix Product States a 60-qubit GHZ takes a few KB. Watch the entropy bridges between neighbouring qubits, the spectrum of singular values λ_i, and how χ grows under an Ising-like evolution.
+//! next: Another way to go far: if the circuit only uses H, S and CNOT, hundreds of qubits can be simulated without storing amplitudes.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 6 — 60 qubits in milliseconds: Matrix Product States
+//  (select the "MPS / CAMPS" backend)
+// ═══════════════════════════════════════════════════════════════════════
+//
+// A 60-qubit statevector has 2^60 ≈ 1.15·10^18 amplitudes:
+// ~9 EXABYTES in f32. Impossible. But a great many interesting states
+// have LITTLE entanglement, and that can be compressed without loss.
+//
+// An MPS stores one small tensor per qubit, joined by "bonds" of
+// dimension χ. If you cut the chain between qubit k and qubit k+1, the
+// singular values λ_i of that cut (Schmidt coefficients) tell you how
+// much entanglement crosses it:
+//       S_k = −Σ λ_i² · log2(λ_i²)      (von Neumann entropy, in bits)
+// χ is the number of non-zero λ_i. Total memory: O(n · χ²).
+//
+// What to watch: the BRIDGES between neighbouring qubits (thickness =
+// entropy S_k) and the chart of singular values λ_i at the bottom right.
+
+let n = 60;
+qreg q[n];
+creg c[n];
+
+// ── PART A: giant GHZ ──────────────────────────────────────────────────
+// (|000…0> + |111…1>)/√2 : the 60-qubit "Schrödinger's cat".
+h q[0];
+for i in 0..n-1 {
+  cnot q[i], q[i+1];      // each CNOT extends the cat by one more qubit
+}
+breakpoint "60-qubit GHZ.\nEach cut has exactly 2 equal singular values (λ = 1/√2): χ = 2 and S = 1 bit on all 59 bonds. Every qubit has purity 0.5 (halo lit). Memory: a few KB instead of 9 exabytes.\n\n👉 CLICK any qubit: the other 59 collapse with it and all the bridges go out.";
+
+// ── PART B: chain with growing local entanglement ──────────────────────
+// We reset and build a "cluster"-type state: CZ between neighbours.
+measure_reset q -> c;
+h q;
+for i in 0..n-1 {
+  cz q[i], q[i+1];
+}
+breakpoint "1D cluster state: each qubit entangled with its two neighbours.\nAgain χ = 2 and S = 1 bit per bond, but it is a VERY different state from the GHZ: the entanglement is local. (Collapse a qubit: only its neighbours change.)";
+
+// Now Ising-like dynamics (Trotter): local rotations + a ZZ interaction
+// between neighbours. Each layer can double χ: watch more singular values
+// appear, smaller and smaller.
+for capa in 0..3 {
+  rx(0.45) q;
+  for i in 0..n-1 {
+    // e^{-i·θ/2·Z⊗Z} = CNOT · Rz(θ) · CNOT
+    compute { cnot q[i], q[i+1]; }
+    action  { rz(0.6) q[i+1]; }
+    uncompute;
+  }
+  breakpoint "One layer of Ising-like evolution.\nThe spectrum of singular values widens (χ grows) and the entropy of the bonds rises. As long as the λ_i decay quickly, truncating the smallest ones costs almost no fidelity.\n\nThe moral: MPS is efficient when entanglement is bounded. Shor's modular arithmetic makes it grow exponentially: try lesson 7 with this backend and χ explodes.";
+}

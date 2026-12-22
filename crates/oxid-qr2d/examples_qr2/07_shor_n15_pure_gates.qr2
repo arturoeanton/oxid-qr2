@@ -1,0 +1,54 @@
+//! title: 7 · Shor N=15 (pure gates)
+//! backend: exact
+//! card: Quantum factoring of 15 with a full counting register, in 4 stages: superposition, modular exponentiation, inverse QFT and measurement. With "CPU SoA (f32)" the modular multiplier is decomposed into ~800 elementary gates per call (18 qubits with ancillas); with "Hybrid Oracle" it is an oracle (12 qubits).
+//! next: Before attacking bigger keys, a practical break: how to give a program its own form for changing values without touching the code.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 7a — Shor's algorithm: factoring N = 15 with pure gates
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Factoring N reduces to finding the PERIOD r of the function
+//        f(x) = a^x mod N            (f(x + r) = f(x))
+// With a = 7, N = 15:  7^0=1, 7^1=7, 7^2=4, 7^3=13, 7^4=1, …  →  r = 4.
+// Classically, finding r takes time exponential in the bits of N.
+// Quantumly: a superposition of every x + the QFT (lesson 5).
+//
+// BACKENDS:
+//  · "CPU SoA (f32)": mod_mul is decomposed into ~800 elementary gates
+//    (Draper/Beauregard adders). A register `anc` of 6 ancillas appears,
+//    added by the compiler on its own. 18 qubits in total.
+//  · "Hybrid Oracle": mod_mul runs as an exact permutation.
+//    12 qubits. The tests in the repo check that both give EXACTLY the
+//    same amplitudes and phases.
+
+let N = 15;       // the number to factor
+let a = 7;        // base coprime with N
+let n = 4;        // bits of N
+let m = 8;        // bits of precision of the counting register (2n)
+
+qreg cnt[m];      // counting register: it will hold x in superposition
+qreg work[n];     // work register: it will hold a^x mod N
+creg y[m];
+
+// ── STAGE 1: uniform superposition ─────────────────────────────────────
+h cnt;            // Σ_x |x>   (all 256 values of x at once)
+x work[0];        // |work> = |1> = a^0
+breakpoint "STAGE 1 — Uniform superposition.\ncnt holds all 256 values of x at once (qubits on the equator); work = |1>. Every qubit is still pure: there is no entanglement.";
+
+// ── STAGE 2: controlled modular exponentiation ─────────────────────────
+// We want |x>|1> → |x>|a^x mod N>. Writing x in binary,
+//    a^x = a^(x_0) · (a^2)^(x_1) · (a^4)^(x_2) · …
+// so bit k of x controls a multiplication by a^(2^k) mod N.
+for k in 0..m {
+  ctrl(cnt[k]) mod_mul(pow_mod(a, 2**k, N), N) work;
+}
+breakpoint "STAGE 2 — Modular exponentiation: Σ_x |x>|7^x mod 15>.\ncnt and work are now ENTANGLED (halos lit on cnt[0], cnt[1] and work). work only takes the values 1, 7, 4, 13, repeating every r = 4 values of x: the periodicity is already there, hidden in the correlations. (The cnt[k] with k ≥ 2 are still pure because 7^4 = 1: multiplying by 1 does not entangle.)";
+
+// ── STAGE 3: inverse QFT ───────────────────────────────────────────────
+// Just as in lesson 5: a signal of period r is transformed into peaks at
+// the multiples of 2^m / r = 256/4 = 64.
+iqft cnt;
+breakpoint "STAGE 3 — Inverse QFT: interference.\nIn the histogram, the register cnt (the 8 low bits of the index) only has weight at 0, 64, 128 and 192: multiples of 2^m/r = 64. Everything else cancelled out by destructive interference.";
+
+// ── STAGE 4: measurement + classical post-processing ───────────────────
+measure cnt -> y;
+breakpoint "STAGE 4 — Measurement.\nWe got y ∈ {0, 64, 128, 192}. Continued fractions: y/256 = s/r.\n · y = 64  → 1/4 → r = 4 ✔\n · y = 192 → 3/4 → r = 4 ✔\n · y = 128 → 1/2 → r = 2 (fails, so try 2·2 = 4 ✔)\n · y = 0   → no information, repeat.\nWith r = 4:  7^(r/2) = 49 ≡ 4 (mod 15)\n   gcd(4 − 1, 15) = 3     gcd(4 + 1, 15) = 5\nAnd 15 = 3 × 5. For the full attack on a real key, open lesson 9.";

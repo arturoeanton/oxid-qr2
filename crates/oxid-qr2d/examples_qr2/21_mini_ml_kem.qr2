@@ -1,0 +1,53 @@
+//! title: 21 · Post-quantum: ML-KEM (Kyber) in miniature
+//! backend: exact
+//! card: The standard that is already replacing RSA and elliptic curves for key agreement (FIPS 203), cut down to 8 coefficients so that it fits on screen. The circuit only tosses 8 quantum coins: that is the secret to be shared. Follow the three buttons in the panel, in order.
+//! next: Agreeing on a key is not enough: you also need to sign. The signatures that follow rest on nothing but a hash function.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 21 — ML-KEM step by step
+//  "LWE, but with polynomials so that it is small and fast"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// WHAT A KEM IS. A "key encapsulation mechanism": Alice wants herself and
+// Bob to end up with the same secret number, talking over a channel that
+// everyone is listening to. It is what happens every time you open an
+// https page.
+//
+//   Bob     generates (public key, private key) and publishes the first.
+//   Alice   picks a secret m, ENCAPSULATES it with the public key and
+//           sends the result (the "ciphertext").
+//   Bob     DECAPSULATES it with the private key and recovers m.
+//
+// FROM LWE TO ML-KEM. In lesson 20 each number in the matrix was an
+// integer modulo q. Here each cell is a POLYNOMIAL with n coefficients,
+// and you multiply with the rule  xⁿ = −1. Same hard problem, much
+// smaller keys. Everything else is identical:
+//
+//   keys         t = A·s + e                    (s, e small and secret)
+//   encapsulate  u = Aᵀ·r + e1                  (r, e1, e2 small, Alice's)
+//                v = tᵀ·r + e2 + (q/2)·m
+//   decapsulate    v − sᵀ·u  =  (q/2)·m + small noise   →  round
+//
+// Why does it work? In the subtraction the big terms (sᵀ·Aᵀ·r) cancel
+// and all that is left is the message plus a sum of products of small
+// things.
+//
+// WHAT THIS MINIATURE LACKS: n = 256 instead of 8, fast multiplication
+// (NTT), compression, and the Fujisaki-Okamoto transform that protects
+// it against an attacker who sends rigged ciphertexts. With n = 8 this
+// breaks by trial and error: it is for SEEING the arithmetic, not for
+// use.
+//
+// AND THE QUANTUM PART: all this circuit does is generate the secret m
+// with true randomness. H and measure is a perfect coin; eight coins,
+// eight bits. (Real ML-KEM uses 256.)
+
+qreg moneda[8];
+creg m[8];
+
+h moneda;
+breakpoint "Eight coins in the air: each qubit is in 0 and 1 at once, 50 % each.";
+
+measure moneda -> m;
+breakpoint "They have landed. `m` is the secret Alice is going to encapsulate. Nobody could have predicted it: there is no seed, it is quantum randomness.";
+
+ui kem = html "21_mini_ml_kem.html";

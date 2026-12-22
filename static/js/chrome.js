@@ -2,7 +2,7 @@
 import { $, app } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
-import { lessonThread, openEntry, setLessonLanguage } from './projects.js';
+import { lessonThread, openEntry } from './projects.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Menú «Project», cajón del motor, modos de vista y paleta de comandos
@@ -18,8 +18,6 @@ function commands() {
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
     ['Compile now', () => send(compileCmd())],
-    ['Lessons in English', () => setLessonLanguage('en')],
-    ['Lecciones en español (lessons in Spanish)', () => setLessonLanguage('es')],
     ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
     ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
     // Lo mismo que hacer click sobre un qubit del visor.

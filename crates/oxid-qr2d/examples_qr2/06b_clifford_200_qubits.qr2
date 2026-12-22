@@ -1,0 +1,42 @@
+//! title: 6b · Clifford: 200 qubits in a tableau
+//! backend: clifford
+//! card: The Gottesman–Knill theorem: a circuit of H, S and CNOT is simulated by tracking 2n Pauli operators instead of 2^n amplitudes. A 200-qubit GHZ takes ~25 KB. Try adding a `t` gate: the tableau rejects it; switch to "MPS / CAMPS" with "Absorb Cliffords (CAMPS)" and it runs again.
+//! next: With interference, entanglement and the QFT in hand, you can now build the complete Shor algorithm and factor 15.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 6b — Stabilisers: when entanglement comes for free
+// ═══════════════════════════════════════════════════════════════════════
+//
+// An MPS pays for entanglement with χ. A stabiliser TABLEAU never pays
+// for it… as long as the circuit is Clifford (H, S, CNOT and whatever is
+// built from them: X, Y, Z, CZ, SWAP).
+//
+// The idea: |00…0> is the only state that satisfies  Z_k|ψ> = |ψ>  for
+// every k. Those n operators Z_k are its "stabilisers". A Clifford gate U
+// sends Paulis to Paulis (S → U·S·U†), so it is enough to update a table
+// of 2n rows × 2n bits. Cost per gate: O(n). Memory: O(n²) bits.
+
+let n = 200;
+qreg q[n];
+creg extremos[2];
+
+// (1) H turns the stabiliser Z_0 into X_0.
+h q[0];
+breakpoint "STAGE 1 — One qubit in superposition.\nThe stabiliser Z_0 became X_0: q[0] is in |+>, on the equator of the Bloch sphere. The other 199 are still stabilised by their Z_k (north pole).";
+
+// (2) Each CNOT "spreads" it: X_0 → X_0·X_1 → X_0·X_1·X_2 → …
+for i in 0..n-1 {
+  cnot q[i], q[i+1];
+}
+breakpoint "STAGE 2 — 200-qubit GHZ.\n(|00…0> + |11…1>)/√2. The stabilisers are now X_0·X_1·…·X_199 and the pairs Z_k·Z_{k+1}. Each qubit on its own is a perfect coin (purity 0.5, violet halo), but the tableau still takes ~25 KB: a statevector would need 2^200 amplitudes.";
+
+// (3) More Cliffords: none of this makes the table grow.
+for i in 0..n {
+  if (i % 2 == 0) { s q[i]; }
+}
+cz q[0], q[n-1];
+breakpoint "STAGE 3 — More Cliffords, same cost.\nS phases and a CZ between the two ends: only signs and bits of the table change. An amplitude simulator could not even start.";
+
+// (4) Measuring one end decides all 200 qubits at once.
+measure q[0] -> extremos[0];
+measure q[n-1] -> extremos[1];
+breakpoint "STAGE 4 — One coin, 200 results.\nThe first measurement was random (Z_0 anticommutes with the stabiliser X…X); the second was already determined: `extremos` is always 0 (00) or 3 (11). Click any qubit: they have all collapsed.";

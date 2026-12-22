@@ -90,9 +90,9 @@ fn asset(mime: &'static str, body: &'static str) -> Response {
 }
 
 async fn examples() -> Json<Value> {
-    let list: Vec<Value> = crate::examples::every()
+    let list: Vec<Value> = crate::examples::all()
         .into_iter()
-        .map(|e| json!({"id": e.id, "file": e.file, "lang": e.lang, "title": e.title, "backend": e.backend, "noise": e.noise, "card": e.card, "next": e.next, "source": e.source}))
+        .map(|e| json!({"id": e.id, "file": e.file, "title": e.title, "backend": e.backend, "noise": e.noise, "card": e.card, "next": e.next, "source": e.source}))
         .collect();
     Json(json!(list))
 }

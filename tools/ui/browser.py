@@ -161,16 +161,13 @@ class Ide(Socket):
     def resize(self, width, height):
         self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
 
-    def open(self, lesson, mode="learn", lang="es"):
-        """Loads a lesson from scratch, in the given language, and waits until it is compiled."""
+    def open(self, lesson, mode="learn"):
+        """Loads a lesson from scratch and waits until it is compiled."""
         self.collect_errors()
         self.call("Page.navigate", url=f"{self.base}/?t={time.time()}#{lesson}")
         self.wait("document.readyState === 'complete' && !!window.qr2ide", what="the page")
         self.js(f"localStorage.setItem('oxid-qr2.mode', '{mode}')")
         self.wait(f"document.getElementById('sel-example').value === '{lesson}' && !!window.qr2ide.app.compiled", what=f"lesson {lesson}")
-        if self.js("window.qr2ide.app.lang") != lang:
-            self.js(f"(() => {{ const s = document.getElementById('sel-lang'); s.value = '{lang}'; s.dispatchEvent(new Event('change')); }})()")
-            self.wait(f"window.qr2ide.app.lang === '{lang}' && !!window.qr2ide.app.compiled && !window.qr2ide.app.dirty", what=f"lesson {lesson} in {lang}")
         if self.js("document.body.dataset.mode") != mode:
             self.js(f"document.querySelector('[data-mode={mode}]').click()")
 

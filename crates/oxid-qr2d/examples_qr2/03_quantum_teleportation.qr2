@@ -1,0 +1,58 @@
+//! title: 3 · Quantum teleportation
+//! backend: exact
+//! card: A state with an arbitrary angle and phase is destroyed in msg[0] and reappears intact in bob[0], using a Bell pair and two classical bits (classical control with `if`). It illustrates the no-cloning theorem.
+//! next: So far, separate pieces. Now the first algorithm: finding a needle in a haystack with far fewer questions than a classical computer.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 3 — Quantum teleportation and the no-cloning theorem
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Goal: move an UNKNOWN state |ψ> from the qubit `msg` to the qubit `bob`
+// using only a shared Bell pair and 2 classical bits.
+//
+// No-cloning: there is no unitary that does |ψ>|0> → |ψ>|ψ> for every
+// |ψ>. That is why teleportation DESTROYS the original: at the end there
+// is a single copy, with Bob. (The .qr2 compiler applies the same idea:
+// try writing `ctrl(msg[0]) x msg[0];` and look at the error.)
+
+let theta = 1.1;     // polar angle of the state to teleport
+let phi   = 0.7;     // equatorial phase (the colour of the needle)
+
+qreg msg[1];         // the state Alice wants to send
+qreg alice[1];       // Alice's half of the Bell pair
+qreg bob[1];         // Bob's half
+creg mz[1];          // classical bit 1, which travels from Alice to Bob
+creg mx[1];          // classical bit 2
+
+// We prepare |ψ> = cos(θ/2)|0> + e^{iφ} sin(θ/2)|1> in `msg`.
+ry(theta) msg[0];
+phase(phi) msg[0];
+breakpoint "State to teleport, in msg[0].\nMemorise its needle: tilt (θ = 1.1 rad) and colour (φ = 0.7 rad ≈ 40°, yellow). That is the state that has to appear in bob[0].";
+
+// Bell pair shared between Alice and Bob (as in lesson 2).
+h alice[0];
+cnot alice[0], bob[0];
+breakpoint "Quantum channel ready: alice[0] and bob[0] are entangled (purity 0.5). msg[0] is still independent.";
+
+// Alice's Bell measurement on (msg, alice): CNOT + H rotate the Bell
+// basis onto the computational basis.
+cnot msg[0], alice[0];
+h msg[0];
+breakpoint "Before measuring: all THREE qubits are entangled.\nThe state of msg is no longer in any particular qubit: it is spread across the correlations.";
+
+measure msg[0] -> mz[0];
+measure alice[0] -> mx[0];
+breakpoint "Alice measured her two qubits: the original was DESTROYED (no-cloning).\nBob already has a pure state, but it is one of 4 variants of |ψ>: I, X, Z or XZ applied to |ψ>, depending on which bits came out.";
+
+// Bob's correction with CLASSICAL control: the 2 bits travel over an
+// ordinary channel (nothing goes faster than light).
+if (mx[0] == 1) x bob[0];
+if (mz[0] == 1) z bob[0];
+breakpoint "After the corrections: bob[0] holds exactly |ψ>.\nCompare Bob's needle with the one you memorised: same tilt, same colour. Only 2 classical bits travelled, yet a state with infinitely many decimals was transferred.";
+
+// Check: we undo the preparation ON BOB. If it really is |ψ>, it has to
+// go back to |0> with probability 1.
+inv {
+  ry(theta) bob[0];
+  phase(phi) bob[0];
+}
+breakpoint "Final test: we apply the inverse of the preparation to Bob and it goes back to |0> with certainty (P(1) = 0). The teleportation was perfect.";

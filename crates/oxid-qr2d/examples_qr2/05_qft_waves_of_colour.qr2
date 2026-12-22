@@ -1,0 +1,62 @@
+//! title: 5 · QFT: waves of colour
+//! backend: exact
+//! card: The Quantum Fourier Transform on 8 qubits. A peak turns into a rainbow wave of phases and back; then a periodic signal reveals its period as peaks at multiples of 2^n / r. Use "Step" to watch the QFT gate by gate.
+//! next: Eight qubits fit comfortably in memory; sixty do not. What follows shows how to simulate many qubits when they are only lightly entangled.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 5 — Quantum Fourier Transform: waves of colour
+// ═══════════════════════════════════════════════════════════════════════
+//
+// The QFT is the change of basis
+//      |x>  →  (1/√M) Σ_k  e^{2πi·x·k/M} |k>          (M = 2^n)
+// "Position" x  ↔  "frequency": a number ends up encoded in the SPEED at
+// which the phase turns along the states.
+//
+// The nice part: QFT|x> is a PRODUCT state. Each qubit j ends up on the
+// equator with phase 2π·x·2^j/M. In the viewer that looks like a rainbow
+// wave: each Bloch disc in a different colour.
+
+let n = 8;         // 8 qubits → M = 256
+qreg q[n];
+creg c[n];
+
+// ── PART A: from a peak to a wave, gate by gate ────────────────────────
+// We prepare |x = 5> = |00000101>.
+x q[0];
+x q[2];
+breakpoint "Basis state |5>: a single peak in the histogram. Qubits 0 and 2 point down (|1>), the rest point up.";
+
+// QFT written by hand so you can watch it step by step (use ⏭ Step):
+// from MSB to LSB, an H and then controlled phase rotations that get
+// finer and finer: π/2, π/4, π/8, …
+for i in 0..n {
+  let t = n - 1 - i;                 // qubit we are transforming
+  h q[t];
+  for j in 0..t {
+    let ctl = t - 1 - j;             // control qubit, at distance j+1
+    ctrl(q[ctl]) phase(pi / 2**(j+1)) q[t];
+  }
+}
+// The QFT leaves the bits in reversed order: the swaps fix that.
+for i in 0..n/2 {
+  swap q[i], q[n-1-i];
+}
+breakpoint "QFT|5>: the RAINBOW WAVE.\nAll the qubits are on the equator, pure, each with a different phase: q[j] has phase 2π·5·2^j/256. In the histogram every bar has the same height and its colour turns from one state to the next (5 full turns across the 256 states): that is \"frequency 5\".";
+
+// The inverse QFT (a native primitive) gathers the whole wave into a peak.
+iqft q;
+breakpoint "IQFT: the wave concentrated again into the peak |5>.\nConstructive interference at k = 5, destructive in the other 255 states.";
+
+// ── PART B: detecting a hidden period ──────────────────────────────────
+// We recycle the register and build a periodic signal: a superposition of
+// every x with x ≡ 3 (mod 8):  3, 11, 19, …, 251  (32 states).
+measure_reset q -> c;
+x q[0];
+x q[1];            // the 3 low bits fixed at 011 = 3
+h q[3..8];         // the 5 high bits in superposition
+breakpoint "Periodic signal: a comb with one tooth every 8 states (x = 3, 11, 19, …).\nThe period r = 8 is in plain sight in the histogram, but a measurement would give us only ONE tooth at random: not enough to work out r.";
+
+// The QFT of a signal of period r has peaks only at multiples of M/r.
+qft q;
+breakpoint "QFT of the signal: 8 sharp peaks at multiples of 256/8 = 32  (0, 32, 64, …, 224).\nNow ANY measurement gives a multiple of M/r, and the period follows from that. The offset 3 was not lost: it ended up in the PHASES (colours) of the peaks.\n\nThis is exactly the engine of Shor's algorithm (lesson 7).";
+
+measure q -> c;

@@ -49,12 +49,12 @@ note_has = lambda word: f"document.getElementById('nota').textContent.includes({
 
 @shot("01-overview")
 def overview(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     save(ide, "01-overview")
 
 @shot("02-breakpoint", "11-collapse")
 def bell(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     next_breakpoint(ide, 2)
     save(ide, "02-breakpoint")
     next_breakpoint(ide)
@@ -65,7 +65,7 @@ def bell(ide):
 
 @shot("03-step-back", "04-circuit", "12-project-menu", "13-palette", "14-lab", "15-engine")
 def teleportation(ide):
-    ide.open("03_teleportacion_cuantica")
+    ide.open("03_quantum_teleportation")
     next_breakpoint(ide, 3)
     for button in ("#btn-step", "#btn-step", "#btn-back"):
         ide.click(button)
@@ -90,7 +90,7 @@ def teleportation(ide):
 
 @shot("05-resources")
 def resources(ide):
-    ide.open("07_shor_n15_compuertas_puras")
+    ide.open("07_shor_n15_pure_gates")
     ide.click("#btn-estimate")
     ide.wait("document.getElementById('log').textContent.length > 200", what="the resource estimate")
     ide.click("[data-panel=output] .btn-max")
@@ -100,7 +100,7 @@ def resources(ide):
 
 @shot("06-form")
 def form(ide):
-    ide.open("08_hola_formulario")
+    ide.open("08_hello_form")
     r = ide.rect("[data-panel=ui] iframe")
     ide.mouse(r[0] + 70, r[1] + 100)
     ide.wait(f"{STATE} === 'finished'", what="the form's run")
@@ -109,13 +109,13 @@ def form(ide):
 
 @shot("07-control-flow")
 def control_flow(ide):
-    ide.open("13_control_en_ejecucion")
+    ide.open("13_run_time_control")
     next_breakpoint(ide, 4)
     save(ide, "07-control-flow")
 
 @shot("08-noise", "16-help")
 def noise_and_help(ide):
-    ide.open("14_ruido_y_correccion")
+    ide.open("14_noise_and_correction")
     ide.click("#btn-help")
     ide.click("[data-help=language]")
     save(ide, "16-help")
@@ -127,7 +127,7 @@ def noise_and_help(ide):
 
 @shot("09-export-qasm", "10-project")
 def export_and_project(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.click("#btn-export")
     time.sleep(1)
     save(ide, "09-export-qasm")
@@ -142,38 +142,40 @@ def export_and_project(ide):
 @shot("17-phase-estimation", "18-bb84", "19-trotter", "20-qaoa", "21-vqe")
 def algorithms(ide):
     for lesson, steps, done, name in [
-        ("15_estimacion_de_fase", [click("#go")], note_has("5/16"), "17-phase-estimation"),
-        ("16_bb84_reparto_de_claves", [click("#go")], "document.getElementById('nota').textContent.length > 40", "18-bb84"),
-        ("17_trotter_cadena_de_espines", [click("#go")], note_has("Diferencia"), "19-trotter"),
-        ("18_qaoa_maxcut", [click("#go")], note_has("corte promedio"), "20-qaoa"),
-        ("19_vqe_hidrogeno", [click("#sweep")], "document.getElementById('nota').textContent.length > 40", "21-vqe"),
+        ("15_phase_estimation", [click("#go")], note_has("5/16"), "17-phase-estimation"),
+        ("16_bb84_key_distribution", [click("#go")], "document.getElementById('nota').textContent.length > 40", "18-bb84"),
+        ("17_trotter_spin_chain", [click("#go")], note_has("ifference"), "19-trotter"),
+        ("18_qaoa_maxcut", [click("#go")], note_has("verage cut"), "20-qaoa"),
+        ("19_vqe_hydrogen", [click("#sweep")], "document.getElementById('nota').textContent.length > 40", "21-vqe"),
     ]:
         ide.open(lesson)
         next_breakpoint(ide, 2)
         in_panel(ide, steps, done)
         if lesson.startswith("19"):
-            in_panel(ide, [click("#opt")], note_has("optimizador"))
+            in_panel(ide, [click("#opt")], note_has("started at"))
         save(ide, name)
 
 @shot("22-lattices-lwe", "23-ml-kem", "24-hash-signatures", "25-grover-aes")
 def post_quantum(ide):
     settled = "[...document.querySelectorAll('p[id]')].some(p => p.textContent.length > 40)"
     for lesson, steps, name in [
-        ("20_reticulos_y_lwe", ["(() => { const s = document.getElementById('ret'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('click', {clientX: r.left + r.width * 0.60, clientY: r.top + r.height * 0.36, bubbles: true})); })()",
+        ("20_lattices_and_lwe", ["(() => { const s = document.getElementById('ret'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('click', {clientX: r.left + r.width * 0.60, clientY: r.top + r.height * 0.36, bubbles: true})); })()",
                                 click("#gen"), click("#c1"), click("#atk")], "22-lattices-lwe"),
         ("21_mini_ml_kem", [click("#b1"), click("#b2"), click("#b3")], "23-ml-kem"),
-        ("22_firmas_con_hash", [click("#firmar"), "document.getElementById('msg').value = 'pagar 9999 a Eve'", click("#firmar"),
+        ("22_hash_signatures", [click("#firmar"), "document.getElementById('msg').value = 'pay 9999 to Eve'", click("#firmar"),
                                 "document.querySelector('g[data-hoja=\"5\"]').dispatchEvent(new MouseEvent('click', {bubbles: true}))"], "24-hash-signatures"),
-        ("23_grover_contra_aes", [click("#go")], "25-grover-aes"),
+        ("23_grover_against_aes", [click("#go")], "25-grover-aes"),
     ]:
         ide.open(lesson)
+        # A click computed on a drawing without a size yet would be NaN.
+        in_panel(ide, [], "[...document.querySelectorAll('svg')].every(s => s.getBoundingClientRect().width > 0)")
         in_panel(ide, steps, settled)
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
 
 @shot("26-ibm-connect", "27-ibm-run", "28-ibm-results")
 def ibm(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")
     ide.click("#btn-ibm")
     ide.wait("!document.getElementById('ibm-signin').hidden")
@@ -191,7 +193,7 @@ def ibm(ide):
 
 @shot("30-next-lesson")
 def next_lesson(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     ide.click("#btn-run")
     ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip")
     time.sleep(1.0)
@@ -203,7 +205,7 @@ def next_lesson(ide):
 def phone(ide):
     try:
         ide.resize(390, 800)
-        ide.open("02_bell_y_colapso_fantasmal")
+        ide.open("02_bell_and_spooky_collapse")
         ide.click("#btn-next")
         ide.wait("document.getElementById('st-state').dataset.state === 'paused'")
         ide.click("#btn-next")

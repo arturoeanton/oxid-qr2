@@ -1,5 +1,5 @@
-<!-- Panel de la lección 11. Todo el ataque se hace con el puente `qr2`:
-     inyecta N y a, corre el programa del editor y post-procesa la medición. -->
+<!-- Panel of lesson 11. The whole attack is done with the `qr2` bridge: it
+     injects N and a, runs the editor's program and post-processes the measurement. -->
 <style>
   fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 8px; padding: 8px; }
   legend { color: var(--dim); padding: 0 4px; }
@@ -25,31 +25,31 @@
 </style>
 
 <fieldset>
-  <legend>1 · Cerrá la bóveda</legend>
+  <legend>1 · Lock the vault</legend>
   <div class="row">
-    <label>Secreto <input id="msg" type="text" maxlength="32" value="EL ORO ESTA EN EL SOTANO"></label>
+    <label>Secret <input id="msg" type="text" maxlength="32" value="THE GOLD IS IN THE BASEMENT"></label>
   </div>
   <div class="row">
-    <label>Cerradura
+    <label>Lock
       <select id="bits">
-        <option value="16">RSA-16 · instantáneo</option>
-        <option value="20">RSA-20 · ~0,1 s</option>
+        <option value="16">RSA-16 · instant</option>
+        <option value="20">RSA-20 · ~0.1 s</option>
         <option value="22" selected>RSA-22 · ~1 s</option>
         <option value="24">RSA-24 · ~5 s</option>
         <option value="26">RSA-26 · 2 GB · ~25 s</option>
       </select>
     </label>
-    <button id="cerrar">Cerrar bóveda</button>
+    <button id="cerrar">Lock the vault</button>
   </div>
-  <div class="nota">Tiempos por medición cuántica; a veces hacen falta dos o tres.</div>
-  <div class="kv" id="clave">Se genera una clave RSA al azar y la parte privada se tira: sólo quedan N, e y el texto cifrado.</div>
+  <div class="nota">Times per quantum measurement; sometimes two or three are needed.</div>
+  <div class="kv" id="clave">A random RSA key is generated and the private part is thrown away: only N, e and the ciphertext remain.</div>
   <div class="kv" id="cifrado"></div>
 </fieldset>
 
-<button id="romper" class="primary" disabled style="width:100%; margin-bottom:8px">⚛ Romper la bóveda con Shor</button>
+<button id="romper" class="primary" disabled style="width:100%; margin-bottom:8px">⚛ Break the vault with Shor</button>
 
 <div id="vivo" hidden>
-  <div>Fase medida, bit a bit <span id="reloj" style="float:right">0,0 s</span></div>
+  <div>Measured phase, bit by bit <span id="reloj" style="float:right">0.0 s</span></div>
   <div id="dial"></div>
   <div id="traza"></div>
 </div>
@@ -63,7 +63,7 @@
 <div id="escala" hidden>
   <div class="dato" id="record"></div>
   <table>
-    <thead><tr><th>clave</th><th>qubits</th><th class="n">RAM del simulador</th><th class="n">tiempo</th></tr></thead>
+    <thead><tr><th>key</th><th>qubits</th><th class="n">simulator RAM</th><th class="n">time</th></tr></thead>
     <tbody id="escalera"></tbody>
   </table>
   <div class="dato" id="moraleja"></div>
@@ -72,37 +72,37 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let boveda = null;          // { n, e, bits, cifrado }
-let medidas = {};           // bits de clave → segundos por medición (los que ya rompiste)
-let corrida = null;         // { m, desde } mientras el circuito está corriendo
+let medidas = {};           // key bits → seconds per measurement (the ones you have already broken)
+let corrida = null;         // { m, desde } while the circuit is running
 
-// ── Formatos ─────────────────────────────────────────────────────────────
-const miles = (v) => Math.round(v).toLocaleString('es');
-const seg = (s) => s.toLocaleString('es', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
-function potencia10(log10) {            // 10^x legible aunque no entre en un f64
+// ── Formats ──────────────────────────────────────────────────────────────
+const miles = (v) => Math.round(v).toLocaleString('en');
+const seg = (s) => s.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
+function potencia10(log10) {            // readable 10^x even if it does not fit in an f64
   const e = Math.floor(log10);
-  return `${(10 ** (log10 - e)).toFixed(1).replace('.', ',')} × 10^${e}`;
+  return `${(10 ** (log10 - e)).toFixed(1).replace('.', '.')} × 10^${e}`;
 }
 function bytes(log2) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
   const i = Math.floor(log2 / 10);
   return i < u.length ? `${miles(2 ** (log2 - 10 * i))} ${u[i]}` : `${potencia10(log2 * Math.log10(2))} bytes`;
 }
-function duracion(log10s) {             // log10 de segundos → texto
+function duracion(log10s) {             // log10 of seconds → text
   const s = 10 ** log10s;
   if (log10s < 2) return s < 1 ? `${miles(s * 1000)} ms` : seg(s);
   if (s < 7200) return `${miles(s / 60)} min`;
-  if (s < 172800) return `${miles(s / 3600)} horas`;
-  if (s < 3.15e7) return `${miles(s / 86400)} días`;
+  if (s < 172800) return `${miles(s / 3600)} hours`;
+  if (s < 3.15e7) return `${miles(s / 86400)} days`;
   const logA = log10s - Math.log10(3.156e7);
-  return logA < 6 ? `${miles(10 ** logA)} años` : `${potencia10(logA)} años`;
+  return logA < 6 ? `${miles(10 ** logA)} years` : `${potencia10(logA)} years`;
 }
 
-// ── 1 · Cerrar: clave nueva + cifrado ────────────────────────────────────
+// ── 1 · Lock: new key + encryption ───────────────────────────────────────
 async function cifrar() {
   if (!boveda) return;
   try {
     boveda.cifrado = await qr2.call('rsa_encrypt', boveda.n, boveda.e, $('msg').value);
-    $('cifrado').textContent = 'Texto cifrado (lo único que ve el atacante):\n';
+    $('cifrado').textContent = 'Ciphertext (the only thing the attacker sees):\n';
     const b = document.createElement('b');
     b.textContent = boveda.cifrado.join(' ');
     $('cifrado').append(b);
@@ -114,19 +114,19 @@ async function cifrar() {
   }
 }
 $('cerrar').onclick = async () => {
-  $('romper').disabled = true;          // hasta que la clave nueva esté lista
+  $('romper').disabled = true;          // until the new key is ready
   const k = await qr2.call('rsa_keygen', +$('bits').value);
   boveda = { ...k, cifrado: null };
-  $('clave').innerHTML = `Clave pública de ${k.bits} bits:  N = <b>${miles(k.n)}</b>   e = <b>${k.e}</b>`;
+  $('clave').innerHTML = `${k.bits}-bit public key:  N = <b>${miles(k.n)}</b>   e = <b>${k.e}</b>`;
   for (const id of ['vivo', 'abierta', 'escala']) $(id).hidden = true;
   await cifrar();
 };
 $('msg').onchange = cifrar;
 
-// ── En vivo: los bits de la fase a medida que el motor los mide ──────────
+// ── Live: the phase bits as the engine measures them ─────────────────────
 function pintarDial(y, hechos, m) {
-  // fase[0] (el primero en medirse) es el bit menos significativo: el dial
-  // se llena de derecha a izquierda.
+  // fase[0] (the first to be measured) is the least significant bit: the
+  // dial fills from right to left.
   const bin = y.toString(2).padStart(m, '0');
   const dial = $('dial');
   dial.textContent = '·'.repeat(m - hechos);
@@ -147,7 +147,7 @@ function traza(texto, clase) {
   d.scrollIntoView({ block: 'nearest' });
 }
 
-// ── 2 · Shor: base al azar → circuito → fracciones continuas → gcd ───────
+// ── 2 · Shor: random base → circuit → continued fractions → gcd ──────────
 async function shor(N) {
   let mediciones = 0, cuantico = 0;
   for (let intento = 1; intento <= 12; intento++) {
@@ -155,7 +155,7 @@ async function shor(N) {
     qr2.setParams({ N, a });
     const prog = await qr2.compile();
     const m = prog.cregs.find((c) => c.name === 'fase').size;
-    traza(`base a = ${miles(a)} · ${prog.n_qubits} qubits · ${miles(prog.ops)} operaciones`);
+    traza(`base a = ${miles(a)} · ${prog.n_qubits} qubits · ${miles(prog.ops)} operations`);
     for (let tiro = 0; tiro < 24; tiro++) {
       corrida = { m };
       pintarDial(0, 0, m);
@@ -168,22 +168,22 @@ async function shor(N) {
       pintarDial(y, m, m);
       const at = await qr2.call('period_from_phase', y, m, a, N);
       if (!at.period) {
-        traza(`  medición ${mediciones}: y = ${miles(y)} → sin período (${y === 0 ? 'salió s = 0' : 'la fracción no alcanzó'}). Otra vez.`);
+        traza(`  measurement ${mediciones}: y = ${miles(y)} → no period (${y === 0 ? 's = 0 came out' : 'the fraction fell short'}). Again.`);
         continue;
       }
       const f = await qr2.call('factors_from_period', a, at.period, N);
       if (f.ok) {
-        traza(`  medición ${mediciones}: y / 2^${m} ≈ ${at.hit.s}/${at.hit.r} → período r = ${miles(at.period)} → gcd(${miles(f.root)} ± 1, N)`, 'ok');
+        traza(`  measurement ${mediciones}: y / 2^${m} ≈ ${at.hit.s}/${at.hit.r} → period r = ${miles(at.period)} → gcd(${miles(f.root)} ± 1, N)`, 'ok');
         return { p: f.p, q: f.q, a, r: at.period, mediciones, qubits: prog.n_qubits, porMedicion: cuantico / mediciones };
       }
-      traza(`  medición ${mediciones}: r = ${miles(at.period)} no sirve (${f.reason === 'odd_period' ? 'es impar' : 'a^(r/2) ≡ −1: factores triviales'}). Cambio de base.`);
+      traza(`  measurement ${mediciones}: r = ${miles(at.period)} is no use (${f.reason === 'odd_period' ? 'it is odd' : 'a^(r/2) ≡ −1: trivial factors'}). Changing base.`);
       break;
     }
   }
-  throw new Error('12 bases sin suerte (muy improbable). Probá de nuevo.');
+  throw new Error('12 bases with no luck (very unlikely). Try again.');
 }
 
-// ── 3 · Revelar y poner el resultado en escala ───────────────────────────
+// ── 3 · Reveal and put the result in scale ───────────────────────────────
 function teclear(destino, texto) {
   destino.textContent = '';
   let i = 0;
@@ -193,8 +193,8 @@ function teclear(destino, texto) {
   }, 55);
 }
 function escalera(rota) {
-  // Referencia para extrapolar: la clave más grande que mediste. El costo por
-  // medición crece como n · 2^n (2n vueltas sobre 2^(n+1) amplitudes).
+  // Reference for extrapolating: the largest key you measured. The cost per
+  // measurement grows as n · 2^n (2n rounds over 2^(n+1) amplitudes).
   const ref = Math.max(...Object.keys(medidas).map(Number));
   const tRef = Math.log10(Math.max(medidas[ref], 1e-3));
   const cuerpo = $('escalera');
@@ -215,14 +215,14 @@ function escalera(rota) {
     });
     cuerpo.append(tr);
   }
-  $('record').innerHTML = `El número más grande factorizado con Shor en <b>hardware cuántico real</b> es <b>21 = 3 × 7</b> (2012; antes, 15 en 2001). El tuyo, N = <b>${miles(rota.n)}</b>, es <b>${miles(rota.n / 21)} veces</b> más grande… porque esto es una simulación perfecta, sin ruido.`;
+  $('record').innerHTML = `The largest number factored with Shor on <b>real quantum hardware</b> is <b>21 = 3 × 7</b> (2012; before that, 15 in 2001). Yours, N = <b>${miles(rota.n)}</b>, is <b>${miles(rota.n / 21)} times</b> larger… because this is a perfect simulation, with no noise.`;
   const atomos = (2048 + 5) * Math.log10(2) - 80;
-  $('moraleja').innerHTML = `La trampa está en la columna de RAM: se <b>duplica con cada bit</b>. Simular RSA-2048 pide ${potencia10((2048 + 5) * Math.log10(2))} bytes: aunque cada átomo del universo observable (~10^80) guardara un byte, faltaría un factor 10^${Math.floor(atomos)}. Una computadora cuántica real no necesita esa memoria: le alcanzan unos <b>miles de qubits lógicos</b> sin errores. Por eso nadie rompe RSA simulando, y por eso la carrera es por el hardware (lección 10: qué viene después).`;
+  $('moraleja').innerHTML = `The catch is in the RAM column: it <b>doubles with every bit</b>. Simulating RSA-2048 asks for ${potencia10((2048 + 5) * Math.log10(2))} bytes: even if every atom in the observable universe (~10^80) stored one byte, you would still be short by a factor of 10^${Math.floor(atomos)}. A real quantum computer does not need that memory: a few <b>thousand logical qubits</b> without errors are enough. That is why nobody breaks RSA by simulating, and why the race is for the hardware (lesson 10: what comes next).`;
   $('escala').hidden = false;
 }
 
 $('romper').onclick = async () => {
-  const b = boveda;                     // la bóveda que se ataca (no cambia a mitad de camino)
+  const b = boveda;                     // the vault under attack (it does not change halfway through)
   for (const id of ['romper', 'cerrar']) $(id).disabled = true;
   for (const id of ['abierta', 'escala']) $(id).hidden = true;
   $('vivo').hidden = false;
@@ -238,7 +238,7 @@ $('romper').onclick = async () => {
     const total = (performance.now() - t0) / 1000;
     medidas[b.bits] = s.porMedicion;
     $('factores').textContent = `N = ${miles(b.n)} = ${miles(s.p)} × ${miles(s.q)}`;
-    $('resumen').textContent = `Clave privada reconstruida: d = ${miles(priv.d)} · ${s.mediciones} ${s.mediciones === 1 ? 'medición cuántica' : 'mediciones cuánticas'} · ${s.qubits} qubits · ${seg(total)} en total`;
+    $('resumen').textContent = `Private key rebuilt: d = ${miles(priv.d)} · ${s.mediciones} ${s.mediciones === 1 ? 'quantum measurement' : 'quantum measurements'} · ${s.qubits} qubits · ${seg(total)} in total`;
     $('abierta').hidden = false;
     teclear($('claro'), claro);
     escalera(b);

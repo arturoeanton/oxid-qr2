@@ -14,7 +14,7 @@ import { specHit } from './js/spectrum.js';
 import { circuitItemAt, revealLine, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
-import { deleteProject, lessonLanguage, lessonsIn, loadProjects, newProject, openEntry, refreshSelector, saveCopy, saveProject, scheduleSave, setLessonLanguage, showNextLesson, toggleArchive } from './js/projects.js';
+import { deleteProject, loadProjects, newProject, openEntry, refreshSelector, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Utilidades y cableado de eventos
@@ -85,7 +85,6 @@ function init() {
   $('btn-reset').onclick = () => exec({ cmd: 'reset' });
   $('btn-log-clear').onclick = () => { $('log').innerHTML = ''; };
   $('sel-example').onchange = (ev) => openEntry(ev.target.value);
-  $('sel-lang').onchange = (ev) => setLessonLanguage(ev.target.value);
   $('btn-new').onclick = newProject;
   $('btn-copy').onclick = saveCopy;
   $('btn-archive').onclick = toggleArchive;
@@ -152,11 +151,8 @@ function init() {
     if (!sys.metal) metal.textContent += ' — not available';
   }).catch(() => {});
 
-  Promise.all([fetch('/api/examples').then((r) => r.json()), system]).then(([every]) => {
-    app.allExamples = every;
-    app.lang = lessonLanguage();
-    $('sel-lang').value = app.lang;
-    const list = app.examples = lessonsIn(app.lang);
+  Promise.all([fetch('/api/examples').then((r) => r.json()), system]).then(([list]) => {
+    app.examples = list;
     // Deep-link: `#<id-de-lección>[:run]` o `#p:<proyecto>` (así sobrevive a una recarga).
     const hash = decodeURIComponent(location.hash.slice(1));
     const run = hash.endsWith(':run');

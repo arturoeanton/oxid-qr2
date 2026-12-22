@@ -1,4 +1,4 @@
-// Proyectos propios, lecciones, idioma y el hilo entre lecciones.
+// Proyectos propios, lecciones y el hilo entre lecciones.
 import { $, app } from './state.js';
 import { recompile } from './engine.js';
 import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
@@ -69,9 +69,7 @@ export function refreshSelector(selected) {
   const names = Object.keys(all).sort((x, y) => x.localeCompare(y));
   group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
   const done = lessonsDone();
-  // En inglés, una lección todavía sin traducir se abre en español y lo dice.
-  const label = (e) => `${e.title}${e.lang !== app.lang ? ` (${e.lang})` : ''}${done.has(e.id) ? '  ✓' : ''}`;
-  group('Lessons', app.examples.map((e) => [e.id, label(e)]));
+  group('Lessons', app.examples.map((e) => [e.id, done.has(e.id) ? `${e.title}  ✓` : e.title]));
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
   if (selected) sel.value = selected;
   const p = app.project && all[app.project];
@@ -240,29 +238,6 @@ export function deleteProject() {
   storeProjects(all);
   app.project = null;
   openEntry(app.examples[0].id);
-}
-
-// ── Idioma de las lecciones ──────────────────────────────────────────────
-const LANG_KEY = 'oxid-qr2.lang';
-/** El idioma elegido; la primera vez, el del navegador. */
-export function lessonLanguage() {
-  let lang = null;
-  try { lang = localStorage.getItem(LANG_KEY); } catch { /* sin almacenamiento */ }
-  return lang === 'es' || lang === 'en' ? lang : (navigator.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
-}
-/** Una lección por id en el idioma pedido; la que no esté traducida, en español. */
-export function lessonsIn(lang) {
-  const all = app.allExamples || [];
-  return all.filter((e) => e.lang === 'es').map((es) => all.find((e) => e.id === es.id && e.lang === lang) || es);
-}
-/** Cambia el idioma, lo recuerda y vuelve a abrir la lección en ese idioma. */
-export function setLessonLanguage(lang) {
-  app.lang = lang === 'es' ? 'es' : 'en';
-  try { localStorage.setItem(LANG_KEY, app.lang); } catch { /* sin almacenamiento */ }
-  $('sel-lang').value = app.lang;
-  app.examples = lessonsIn(app.lang);
-  if (!app.examples.length) return;
-  if (!app.project && app.lesson) loadExample(app.lesson); else refreshSelector($('sel-example').value);
 }
 
 // ── El hilo entre lecciones ──────────────────────────────────────────────

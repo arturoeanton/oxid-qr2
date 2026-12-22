@@ -100,8 +100,8 @@ def histograma_oxid(ruta, shots):
     return nombres, salida
 
 
-for leccion, SHOTS in [("02_bell_y_colapso_fantasmal", 4000), ("03_teleportacion_cuantica", 4000), ("04_grover_busqueda_oraculo", 4000), ("07_shor_n15_compuertas_puras", 600)]:
-    ruta = os.path.join(LECCIONES, leccion + ".es.qr2")
+for leccion, SHOTS in [("02_bell_and_spooky_collapse", 4000), ("03_quantum_teleportation", 4000), ("04_grover_search", 4000), ("07_shor_n15_pure_gates", 600)]:
+    ruta = os.path.join(LECCIONES, leccion + ".qr2")
     # Los breakpoints viajan como comentarios `// @qr2 …`: Qiskit los saltea solo.
     texto = oxid("export", ruta)
     exportado = archivo(leccion + ".qasm", texto)
@@ -118,15 +118,15 @@ for leccion, SHOTS in [("02_bell_y_colapso_fantasmal", 4000), ("03_teleportacion
 
 # ── 1c. Una lección escrita en OpenQASM, cargada por Qiskit SIN tocarla ───
 try:
-    fuente = open(os.path.join(LECCIONES, "12_openqasm_idioma_comun.es.qasm")).read()
+    fuente = open(os.path.join(LECCIONES, "12_openqasm_common_language.qasm")).read()
     c = qasm3.loads(fuente)
     c = c.assign_parameters({c.parameters[0]: 1.2})
     sim = AerSimulator()
     cuentas = sim.run(transpile(c, sim), shots=1000, seed_simulator=3).result().get_counts()
     ok_siempre_cero = all(clave.split()[0] == "0" for clave in cuentas)
-    informe(ok_siempre_cero, "12_openqasm_idioma_comun.qasm tal cual", f"Qiskit la carga con sus directivas `// @qr2`; ok = 0 en las 1000 corridas ({len(cuentas)} valores de m)")
+    informe(ok_siempre_cero, "12_openqasm_common_language.qasm tal cual", f"Qiskit la carga con sus directivas `// @qr2`; ok = 0 en las 1000 corridas ({len(cuentas)} valores de m)")
 except Exception as e:
-    informe(False, "12_openqasm_idioma_comun.qasm tal cual", f"{type(e).__name__}: {e}")
+    informe(False, "12_openqasm_common_language.qasm tal cual", f"{type(e).__name__}: {e}")
 
 # ── 2a. Todas las compuertas de qelib1.inc, una por una ───────────────────
 print("2 · Qiskit → OpenQASM → oxid-qr2")

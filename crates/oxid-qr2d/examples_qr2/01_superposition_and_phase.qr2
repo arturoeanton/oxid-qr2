@@ -1,0 +1,57 @@
+//! title: 1 · Superposition and phase
+//! backend: exact
+//! card: The Bloch sphere and interference. Two experiments (H→Z→H and H→S→H) show that a quantum 50/50 hides a phase that decides the final result. Move on with "Next breakpoint" and watch the colour of the needle.
+//! next: You have seen that a qubit stores a phase as well as a probability. With two qubits something new appears: a state that neither of them has on its own.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 1 — Superposition, phase and interference
+//  "A quantum 50/50 probability is NOT a coin toss"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// A qubit is a vector  |ψ> = α|0> + β|1>  with complex α, β and
+// |α|² + |β|² = 1. Measuring gives 0 with probability |α|² and 1 with
+// |β|². But α and β also have a PHASE (an angle in the complex plane)
+// that measurement does not show… until we make the amplitudes interfere.
+//
+// How to read the viewer: the needle of the Bloch sphere points
+//   · up  = |0>          · down = |1>
+//   · on the equator = 50/50 superposition; the COLOUR of the needle is
+//     the relative phase between |0> and |1>  (red = +1, green = +i,
+//     cyan = −1, violet = −i).
+//
+// Use "⏩ Next breakpoint" to move forward one stop at a time.
+
+qreg q[1];      // a quantum register of 1 qubit: it starts in |0>
+creg c[1];      // a classical bit to store measurements
+
+breakpoint "Initial state |0>.\nThe needle points to the north pole. If we measured now we would get 0 with certainty: P(1) = 0.";
+
+// ── Experiment A:  H → Z → H ───────────────────────────────────────────
+// H (Hadamard) takes |0> to (|0> + |1>)/√2: the state |+>.
+h q[0];
+breakpoint "After H: |+> = (|0> + |1>)/√2.\nThe needle dropped to the equator and is RED (relative phase +1). Measuring would give 0 or 1 at 50%… just like a coin. But we have not measured yet.";
+
+// Z multiplies the amplitude of |1> by −1:  (|0> − |1>)/√2 = |−>.
+// The probabilities do NOT change (still 50/50). Only the phase turned
+// by 180°.
+z q[0];
+breakpoint "After Z: |−> = (|0> − |1>)/√2.\nThe probability bar did not move: still 50/50. The only thing that changed is the COLOUR: cyan = phase −1. A classical coin has nothing like this.";
+
+// Second H: makes the two amplitudes INTERFERE.
+//   H|−> = |1>   →  the |0> branch cancels out (destructive interference)
+//                   and the |1> branch is reinforced (constructive).
+h q[0];
+breakpoint "After the second H: |1> with CERTAINTY.\nThe invisible phase decided the result: without the Z, H·H|0> would have gone back to |0>. With the Z, the same 50/50 always ends in 1. That is interference: amplitudes add with their sign, probabilities do not.";
+
+// We measure and recycle the qubit to |0> for the next experiment.
+measure_reset q[0] -> c[0];
+
+// ── Experiment B:  H → S → H ───────────────────────────────────────────
+// S turns the phase by only 90° (it multiplies |1> by i).
+h q[0];
+s q[0];
+breakpoint "H and then S: (|0> + i|1>)/√2.\nThe needle is on the equator but GREEN (phase +i): it turned a quarter of the way round. It is still 50/50 when measured.";
+
+// Now the second H no longer cancels anything completely: +1 and +i are
+// 90° apart, so they neither reinforce nor cancel each other fully.
+h q[0];
+breakpoint "H·S·H|0> = ((1+i)|0> + (1−i)|1>)/2.\nResult: 50/50 again, but this time for real (the needle stayed on the equator, violet).\n\nSummary: phase 0° → always 0 · phase 180° → always 1 · phase 90° → half and half. Phase is a continuous dial that controls interference. Every quantum algorithm is a choreography of phases that makes the wrong answers cancel out.";

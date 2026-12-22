@@ -1,0 +1,39 @@
+//! title: 10 · Post-quantum: how far is RSA-2048?
+//! backend: exact
+//! card: Shor works because a^x mod N is periodic and the QFT turns that period into peaks. Here you measure how the circuit grows with the key size, extrapolate it to RSA-2048 and compare it with ML-KEM (lattices), which has no periodicity at all for the QFT to "hear".
+//! next: Before leaving RSA: how far this machine can go. The vault takes the same attack to 26-bit keys.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 10 — The cost of Shor and why lattices hold
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Shor solves the "abelian hidden subgroup problem": factoring (RSA),
+// discrete logarithm (DH) and elliptic curves (ECDH) share an exact
+// periodic structure, and the QFT reveals it.
+//
+// ML-KEM (Kyber, FIPS 203) is based on Module-LWE: finding s given
+// b = A·s + e with a small error e. That noise destroys every exact
+// periodicity. The best known quantum attack only gives Grover's quadratic
+// speed-up, which is offset by slightly larger parameters.
+//
+// This program is ONE controlled modular multiplication of Shor, compiled
+// to pure gates (Draper adders in Fourier space). The panel changes
+// `bits`, recompiles and reads from the compiler how many gates come out:
+// that shows the O(n³) growth per multiplication with real data.
+
+param bits = 4;                 // size of the test modulus
+
+let N = 2**bits - 1;            // an odd modulus of `bits` bits
+qreg ctl[1];
+qreg work[bits];
+
+x work[0];
+h ctl[0];
+breakpoint "STAGE 1 — Control in superposition, work = |1>.\nThis is how every round of Shor's phase estimation starts.";
+
+ctrl(ctl[0]) mod_mul(2, N) work;
+breakpoint "STAGE 2 — One controlled modular multiplication.\nWith \"CPU SoA (f32)\" it was expanded into hundreds or thousands of elementary gates using the compiler's ancillas (look at the operation counter). Shor needs 2n of these.";
+
+h ctl[0];
+breakpoint "STAGE 3 — Interference.\nIn the full algorithm the inverse QFT would go here. Use the \"Program panel\" to see how all this scales up to RSA-2048.";
+
+ui recursos = html "10_post_quantum.html";

@@ -1,31 +1,31 @@
-<h3 style="margin:0 0 4px">1 · El punto más cercano</h3>
-<p style="color:var(--soft);margin:2px 0">Los puntos son un retículo. Hacé clic en cualquier lugar: hay que encontrar el punto del retículo más cercano. El método es el mismo con las dos bases (escribir el punto en la base y redondear), pero sólo funciona con la buena.</p>
+<h3 style="margin:0 0 4px">1 · The closest point</h3>
+<p style="color:var(--soft);margin:2px 0">The dots are a lattice. Click anywhere: the task is to find the closest lattice point. The method is the same with both bases (write the point in the basis and round), but it only works with the good one.</p>
 <svg id="ret" viewBox="0 0 320 220" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;cursor:crosshair"></svg>
 <div style="font-size:11px;color:var(--dim)">
-  <span style="color:var(--ok)">━</span> base buena (privada) &nbsp; <span style="color:var(--err)">━</span> base mala (pública) &nbsp; <span style="color:var(--warn)">✕</span> tu punto
+  <span style="color:var(--ok)">━</span> good basis (private) &nbsp; <span style="color:var(--err)">━</span> bad basis (public) &nbsp; <span style="color:var(--warn)">✕</span> your point
 </div>
-<p id="n1" style="color:var(--soft)">La base mala genera exactamente los mismos puntos, pero con vectores largos y casi paralelos. Ésa es la clave pública; la buena es la privada.</p>
+<p id="n1" style="color:var(--soft)">The bad basis generates exactly the same points, but with long, nearly parallel vectors. That is the public key; the good one is the private key.</p>
 
-<h3 style="margin:14px 0 4px">2 · Ecuaciones con error (LWE)</h3>
+<h3 style="margin:14px 0 4px">2 · Equations with error (LWE)</h3>
 <div class="row">
-  <label>Ruido máximo: <b id="lr">2</b><input id="ruido" type="range" min="0" max="8" value="2"></label>
-  <button id="gen" class="primary">Nuevo secreto</button>
-  <button id="atk">Atacar con Gauss</button>
+  <label>Maximum noise: <b id="lr">2</b><input id="ruido" type="range" min="0" max="8" value="2"></label>
+  <button id="gen" class="primary">New secret</button>
+  <button id="atk">Attack with Gauss</button>
 </div>
 <div id="sis" style="overflow:auto;max-height:170px"></div>
-<p id="n2" style="color:var(--soft)">Cada fila es una ecuación: A·s + e = b (mod 257). Lo público es A y b.</p>
+<p id="n2" style="color:var(--soft)">Each row is an equation: A·s + e = b (mod 257). A and b are public.</p>
 
-<h3 style="margin:14px 0 4px">3 · Cifrar un bit</h3>
+<h3 style="margin:14px 0 4px">3 · Encrypt a bit</h3>
 <div class="row">
-  <button id="c0">Cifrar 0</button><button id="c1">Cifrar 1</button>
+  <button id="c0">Encrypt 0</button><button id="c1">Encrypt 1</button>
 </div>
 <svg id="recta" viewBox="0 0 320 46" style="width:100%"></svg>
-<p id="n3" style="color:var(--soft)">Quien tiene s calcula d = v − u·s. Sin ruido daría justo 0 (bit 0) o q/2 (bit 1); con ruido cae cerca. Mientras el ruido acumulado no pase de q/4, se lee bien.</p>
+<p id="n3" style="color:var(--soft)">Whoever has s computes d = v − u·s. Without noise it would give exactly 0 (bit 0) or q/2 (bit 1); with noise it lands nearby. As long as the accumulated noise does not exceed q/4, it reads correctly.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const Q = 257, N = 4, M = 10;
-const BUENA = [[4, 1], [-1, 4]], MALA = [[10, 11], [3, 5]];   // mismo retículo: MALA = U·BUENA con det(U) = 1
-const S = 9, CX = 160, CY = 110;                                 // escala y centro del dibujo
+const BUENA = [[4, 1], [-1, 4]], MALA = [[10, 11], [3, 5]];   // same lattice: MALA = U·BUENA with det(U) = 1
+const S = 9, CX = 160, CY = 110;                                 // scale and centre of the drawing
 const px = ([x, y]) => [CX + S * x, CY - S * y];
 let llave = null;
 
@@ -50,15 +50,15 @@ $('ret').onclick = async (ev) => {
       `<line x1="${tx}" y1="${ty}" x2="${gx}" y2="${gy}" stroke="#7ee787"/><circle cx="${gx}" cy="${gy}" r="5" fill="none" stroke="#7ee787" stroke-width="1.6"/>` +
       `<text x="${tx - 4}" y="${ty + 4}" fill="#ffb454" font-size="12">✕</text>`);
     const dist = (a) => Math.hypot(a[0] - p[0], a[1] - p[1]).toFixed(2);
-    $('n1').innerHTML = `Base buena → punto a distancia <b>${dist(b.babai)}</b> ${b.hit ? '(el más cercano ✔)' : '(no es el más cercano)'}. ` +
-      `Base mala → punto a distancia <b>${dist(m.babai)}</b> ${m.hit ? '(esta vez acertó)' : '(se equivocó ✘)'}. ` +
-      `En 2 dimensiones se arregla mirando; con 500 dimensiones "mejorar la base" es el problema difícil.`;
+    $('n1').innerHTML = `Good basis → point at distance <b>${dist(b.babai)}</b> ${b.hit ? '(the closest ✔)' : '(not the closest)'}. ` +
+      `Bad basis → point at distance <b>${dist(m.babai)}</b> ${m.hit ? '(it got it right this time)' : '(it got it wrong ✘)'}. ` +
+      `In 2 dimensions you can fix it by looking; with 500 dimensions "improving the basis" is the hard problem.`;
   } catch (e) { $('n1').textContent = 'Error: ' + e.message; }
 };
 
 function tabla(marcar = []) {
   const k = llave;
-  let out = '<table><tr><th colspan="' + N + '">A (público)</th><th>e (secreto)</th><th>b (público)</th></tr>';
+  let out = '<table><tr><th colspan="' + N + '">A (public)</th><th>e (secret)</th><th>b (public)</th></tr>';
   k.A.forEach((fila, i) => {
     out += `<tr style="${marcar.includes(i) ? 'background:rgba(55,224,200,.10)' : ''}">` + fila.map((v) => `<td>${v}</td>`).join('') +
       `<td style="color:${k.e[i] ? 'var(--warn)' : 'var(--dim)'}">${k.e[i] > 0 ? '+' : ''}${k.e[i]}</td><td><b>${k.b[i]}</b></td></tr>`;
@@ -68,7 +68,7 @@ function tabla(marcar = []) {
 async function generar() {
   llave = await qr2.call('lwe_keygen', N, M, Q, +$('ruido').value);
   tabla();
-  $('n2').innerHTML = `Secreto s = (<b>${llave.s.join(', ')}</b>). Cada fila: A·s + e = b (mod ${Q}). Lo público es A y b; s y e no se ven.`;
+  $('n2').innerHTML = `Secret s = (<b>${llave.s.join(', ')}</b>). Each row: A·s + e = b (mod ${Q}). A and b are public; s and e are hidden.`;
   $('recta').innerHTML = '';
 }
 $('ruido').oninput = () => ($('lr').textContent = $('ruido').value);
@@ -77,10 +77,10 @@ $('atk').onclick = async () => {
   try {
     const r = await qr2.call('lwe_attack', llave.A, llave.b, Q);
     const bien = r.ok && r.s.join() === llave.s.join();
-    $('n2').innerHTML = !r.ok ? 'No alcanzan las ecuaciones.' :
-      `Gauss, usando las primeras ${N} ecuaciones, propone s = (<b>${r.s.join(', ')}</b>). Cumple ${r.fits} de las ${r.total} ecuaciones. ` +
-      (bien ? '<b style="color:var(--err)">Secreto recuperado</b>: sin ruido es álgebra de secundaria.' :
-              `<b style="color:var(--ok)">No es el secreto</b> (era ${llave.s.join(', ')}): un error de ±1 por fila alcanza para arruinar la eliminación.`);
+    $('n2').innerHTML = !r.ok ? 'There are not enough equations.' :
+      `Gauss, using the first ${N} equations, proposes s = (<b>${r.s.join(', ')}</b>). It satisfies ${r.fits} of the ${r.total} equations. ` +
+      (bien ? '<b style="color:var(--err)">Secret recovered</b>: without noise it is secondary-school algebra.' :
+              `<b style="color:var(--ok)">Not the secret</b> (it was ${llave.s.join(', ')}): an error of ±1 per row is enough to ruin the elimination.`);
   } catch (e) { $('n2').textContent = 'Error: ' + e.message; }
 };
 async function cifrar(bit) {
@@ -94,9 +94,9 @@ async function cifrar(bit) {
       `<rect x="${X(Q / 4)}" y="14" width="${X(3 * Q / 4) - X(Q / 4)}" height="16" fill="rgba(180,140,255,.13)"/>` +
       `<text x="10" y="42" fill="#7b8794" font-size="9">0 → bit 0</text><text x="140" y="42" fill="#7b8794" font-size="9">q/2 → bit 1</text><text x="284" y="42" fill="#7b8794" font-size="9">q</text>` +
       `<circle cx="${X(d.d)}" cy="22" r="5" fill="#ffb454"/><text x="${X(d.d) - 8}" y="11" fill="#ffb454" font-size="10">d=${d.d}</text>`;
-    $('n3').innerHTML = `Se sumaron las filas resaltadas (${c.rows.length}) y se agregó ${bit ? 'q/2' : '0'}: u = (${c.u.join(', ')}), v = ${c.v}. ` +
-      `Descifrado: d = <b>${d.d}</b> → bit <b>${d.bit}</b> ${d.bit === bit ? '✔' : '<b style="color:var(--err)">✘ ¡falló! el ruido acumulado pasó de q/4</b>'}. ` +
-      `Sin s, el par (u, v) parece azar puro.`;
+    $('n3').innerHTML = `The highlighted rows (${c.rows.length}) were added together, plus ${bit ? 'q/2' : '0'}: u = (${c.u.join(', ')}), v = ${c.v}. ` +
+      `Decrypted: d = <b>${d.d}</b> → bit <b>${d.bit}</b> ${d.bit === bit ? '✔' : '<b style="color:var(--err)">✘ it failed! the accumulated noise went over q/4</b>'}. ` +
+      `Without s, the pair (u, v) looks like pure chance.`;
   } catch (e) { $('n3').textContent = 'Error: ' + e.message; }
 }
 $('c0').onclick = () => cifrar(0);

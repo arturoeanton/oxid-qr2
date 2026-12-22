@@ -2,7 +2,7 @@
 
 This is a step-by-step tour of the web IDE. It takes about twenty minutes and needs no previous knowledge of quantum computing: every step tells you what to click and what you should see.
 
-The lessons come in English and in Spanish: choose with the **EN / ES** selector next to the lesson list (the IDE remembers it). The interface itself is in English. Compiler error messages are in Spanish for now.
+The interface and the lessons are in English. Compiler error messages are in Spanish for now.
 
 **Contents**
 
@@ -69,7 +69,7 @@ A fourth panel, **Program panel**, appears on the right only when the program br
 
 ## 3. Run a program and stop at breakpoints
 
-1. In the program selector choose **2 · Bell y colapso fantasmal**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
+1. In the program selector choose **2 · Bell pairs and spooky collapse**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
 2. Click `⏩` (**next breakpoint**). The program runs until its first `breakpoint` statement and pauses.
 3. Click `⏩` again.
 
@@ -94,7 +94,7 @@ When the program reaches the end, a line under the banner says what the lesson w
 
 ## 4. Step forward, step back, and read the circuit
 
-1. Choose **3 · Teleportación cuántica**. This lesson moves the state of one qubit onto another using an entangled pair and two classical bits.
+1. Choose **3 · Quantum teleportation**. This lesson moves the state of one qubit onto another using an entangled pair and two classical bits.
 2. Click `⏩` three times.
 3. Click `⏭` (**step**) twice. Each click executes exactly one statement.
 4. Click `⏮` (**step back**) once. The last statement is undone.
@@ -117,7 +117,7 @@ When the program reaches the end, a line under the banner says what the lesson w
 
 ## 5. Measure a qubit by hand
 
-1. Go back to lesson **2 · Bell y colapso fantasmal**.
+1. Go back to lesson **2 · Bell pairs and spooky collapse**.
 2. Click `⏩` three times. Both qubits are now entangled: both needles have shrunk and both spheres have an orange ring.
 3. Click on the sphere of `alice[0]`.
 
@@ -131,7 +131,7 @@ A `.qr2` program can declare an HTML panel with the `ui` statement. When it does
 
 1. Choose **8 · Hola formulario**.
 2. In the Program panel, move the slider to change the angle.
-3. Click **Medir 50 veces** ("measure 50 times").
+3. Click **Measure 50 times**.
 
 ![Lesson 8: a slider and a button declared by the program](docs/img/06-form.png)
 
@@ -188,8 +188,8 @@ Real qubits make mistakes. Click the gear `⚙` to open the engine settings; the
 
 With every value at 0 the simulation is ideal. Lesson 14 turns the noise on for you:
 
-1. Choose **14 · Ruido y corrección de errores**. The 1-qubit error is set to 4 %, and a `noise 4 %` chip appears in the status as a reminder. Clicking the chip opens the noise settings.
-2. In the Program panel click **Comparar** ("compare").
+1. Choose **14 · Noise and error correction**. The 1-qubit error is set to 4 %, and a `noise 4 %` chip appears in the status as a reminder. Clicking the chip opens the noise settings.
+2. In the Program panel click **Compare**.
 
 ![Lesson 14: an unprotected qubit against three qubits with error correction](docs/img/08-noise.png)
 
@@ -225,14 +225,14 @@ The same report is available from the command line:
 
 ## 11. Take a program to another tool with OpenQASM
 
-1. Open any lesson, for example **2 · Bell y colapso fantasmal**.
+1. Open any lesson, for example **2 · Bell pairs and spooky collapse**.
 2. Open **Project ▾** and choose **Export to OpenQASM**.
 
 ![The Bell lesson translated to OpenQASM 3 in a new tab](docs/img/09-export-qasm.png)
 
 A new tab opens with the program translated to standard OpenQASM 3, lowered to elementary gates. Use **download** to save it and open it in Qiskit, Cirq or Braket. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore.
 
-The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: el idioma común** is itself an OpenQASM file that runs with breakpoints and all the panels.
+The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
 ## 12. Learn view, Lab view and the command palette
 
@@ -311,23 +311,23 @@ The `?` button at the right of the top bar (or `F1`) opens the built-in help. It
 
 Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of times and draws the result. The steps below tell you what to press.
 
-**Lesson 15, phase estimation.** Press `⏩` four times and watch the counting qubits: after the controlled rotations they all show different colours, and after the inverse QFT each one points straight up or down. In the form, move the `φ` slider and press **Medir 4000 veces**. The bars are the measured estimates. When `φ` fits exactly in the number of bits there is one bar; when it does not, the result spreads over the neighbours.
+**Lesson 15, phase estimation.** Press `⏩` four times and watch the counting qubits: after the controlled rotations they all show different colours, and after the inverse QFT each one points straight up or down. In the form, move the `φ` slider and press **Measure 4000 times**. The bars are the measured estimates. When `φ` fits exactly in the number of bits there is one bar; when it does not, the result spreads over the neighbours.
 
 ![Phase estimation: a single peak at the true phase](docs/img/17-phase-estimation.png)
 
-**Lesson 16, BB84.** One run is one photon. Press **Enviar** to send 20,000 photons, then tick **Eve espía** and send again. Without an eavesdropper the error rate of the key is 0 %. With one it is 25 %, which is how Alice and Bob find out.
+**Lesson 16, BB84.** One run is one photon. Press **Send** to send 20,000 photons, then tick **Eve eavesdrops** and send again. Without an eavesdropper the error rate of the key is 0 %. With one it is 25 %, which is how Alice and Bob find out.
 
 ![BB84 with an eavesdropper](docs/img/18-bb84.png)
 
-**Lesson 17, a chain of spins.** Each `⏩` advances the simulated time by one step, and the needles are the atomic magnets. **Simular** plots the average magnetization against time twice: with coarse steps and with fine steps. Where the two curves separate, the coarse steps are no longer accurate enough.
+**Lesson 17, a chain of spins.** Each `⏩` advances the simulated time by one step, and the needles are the atomic magnets. **Simulate** plots the average magnetization against time twice: with coarse steps and with fine steps. Where the two curves separate, the coarse steps are no longer accurate enough.
 
 ![Magnetization of a spin chain over time](docs/img/19-trotter.png)
 
-**Lesson 18, QAOA.** The circuit has two knobs, `gamma` and `beta`. **Explorar** tries 192 pairs of values and paints how many edges each pair cuts on average. Click anywhere on the map to pick a pair; the graph on the right shows the most frequent answer, with the cut edges dashed.
+**Lesson 18, QAOA.** The circuit has two knobs, `gamma` and `beta`. **Explore** tries 192 pairs of values and paints how many edges each pair cuts on average. Click anywhere on the map to pick a pair; the graph on the right shows the most frequent answer, with the cut edges dashed.
 
 ![QAOA: the map of the two knobs and the best cut found](docs/img/20-qaoa.png)
 
-**Lesson 19, VQE.** **Barrer θ** measures the energy of the hydrogen molecule for 25 values of the knob `θ` and draws them over the exact curve. **Optimizar** starts from a bad value and walks down the curve. Lower **Mediciones por base** to 200 and sweep again to see how much the statistical noise matters.
+**Lesson 19, VQE.** **Sweep θ** measures the energy of the hydrogen molecule for 25 values of the knob `θ` and draws them over the exact curve. **Optimise** starts from a bad value and walks down the curve. Lower **Measurements per basis** to 200 and sweep again to see how much the statistical noise matters.
 
 ![VQE: the energy curve of H₂ and the path of the optimizer](docs/img/21-vqe.png)
 
@@ -335,7 +335,7 @@ Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of
 
 Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work happens in the form; the circuit shows the quantum side of each story. The numbers are deliberately tiny so that they fit on the screen: these forms explain the schemes and protect nothing.
 
-**Lesson 20, lattices and LWE.** In part 1, click anywhere in the picture: the green circle is the lattice point found with the good basis, and the red one with the bad basis. In part 2, press **Atacar con Gauss** with the noise at 2 and then at 0: without noise, the secret falls at once. In part 3, **Cifrar 0** and **Cifrar 1** show where the decrypted value lands on the number line. For the circuit, switch to **Lab**, open the **Spectrum** tab, and compare `ruido = 0` (four clean peaks) with `ruido = 1` (no structure).
+**Lesson 20, lattices and LWE.** In part 1, click anywhere in the picture: the green circle is the lattice point found with the good basis, and the red one with the bad basis. In part 2, press **Attack with Gauss** with the noise at 2 and then at 0: without noise, the secret falls at once. In part 3, **Encrypt 0** and **Encrypt 1** show where the decrypted value lands on the number line. For the circuit, switch to **Lab**, open the **Spectrum** tab, and compare `ruido = 0` (four clean peaks) with `ruido = 1` (no structure).
 
 ![Lattices: the closest point with a good and a bad basis, and an LWE instance](docs/img/22-lattices-lwe.png)
 
@@ -343,11 +343,11 @@ Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work 
 
 ![ML-KEM in miniature: keys, ciphertext and the recovered secret](docs/img/23-ml-kem.png)
 
-**Lesson 22, hash-based signatures.** Press **Firmar**, change the message, and press **Firmar** again with the same key: the grid shows how many secrets are now exposed, which is why a Lamport key signs only once. Below, click a leaf of the Merkle tree to see the three hashes that prove it belongs to the root.
+**Lesson 22, hash-based signatures.** Press **Sign**, change the message, and press **Sign** again with the same key: the grid shows how many secrets are now exposed, which is why a Lamport key signs only once. Below, click a leaf of the Merkle tree to see the three hashes that prove it belongs to the root.
 
 ![A Lamport signature used twice, and a Merkle authentication path](docs/img/24-hash-signatures.png)
 
-**Lesson 23, Grover against AES.** **Medir** runs Grover's search with 0, 1, 2, … iterations and plots the probability of finding the key. It peaks near `(π/4)·√N` and then falls again. The table extrapolates to real key sizes, and the three sliders at the bottom answer the practical question of when a migration has to start.
+**Lesson 23, Grover against AES.** **Measure** runs Grover's search with 0, 1, 2, … iterations and plots the probability of finding the key. It peaks near `(π/4)·√N` and then falls again. The table extrapolates to real key sizes, and the three sliders at the bottom answer the practical question of when a migration has to start.
 
 ![Grover: success probability against iterations, and the cost for real key sizes](docs/img/25-grover-aes.png)
 
@@ -419,6 +419,6 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | **Project ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |
 
-A link of the form `http://localhost:9000/#03_teleportacion_cuantica` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension.
+A link of the form `http://localhost:9000/#03_quantum_teleportation` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension.
 
 For the language itself, see the one-page reference in the [README](README.md#language-reference-in-one-page).

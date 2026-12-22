@@ -61,7 +61,7 @@ fn todas_las_lecciones_compilan_y_corren_en_su_backend() {
 #[test]
 fn leccion_1_interferencia() {
     // H·Z·H|0> = |1> siempre; después H·S·H da 50/50.
-    let mut m = load("01_superposicion_y_fase", "exact", 3);
+    let mut m = load("01_superposition_and_phase", "exact", 3);
     m.run_to_end().unwrap();
     assert_eq!(m.clbits, 1);
     assert!((m.backend.prob_one(0) - 0.5).abs() < 1e-6);
@@ -77,7 +77,7 @@ fn leccion_4_grover_encuentra_el_secreto() {
     for backend in backends {
         let mut hits = 0;
         for seed in 0..20 {
-            let mut m = load("04_grover_busqueda_oraculo", backend, seed);
+            let mut m = load("04_grover_search", backend, seed);
             m.run_to_end().unwrap();
             hits += (m.creg("c") == Some(42)) as u32;
         }
@@ -85,7 +85,7 @@ fn leccion_4_grover_encuentra_el_secreto() {
     }
     // Y también descompuesto a compuertas de 2 qubits sobre MPS y CAMPS.
     for backend in ["mps", "camps"] {
-        let mut m = load("04_grover_busqueda_oraculo", backend, 1);
+        let mut m = load("04_grover_search", backend, 1);
         while !matches!(m.program.ops[m.pc].kind, qr2_lang::OpKind::Measure { .. }) {
             m.exec_next().unwrap();
         }
@@ -97,7 +97,7 @@ fn leccion_4_grover_encuentra_el_secreto() {
 
 #[test]
 fn leccion_5_qft_picos_en_multiplos_de_32() {
-    let mut m = load("05_qft_ondas_de_color", "exact", 5);
+    let mut m = load("05_qft_waves_of_colour", "exact", 5);
     m.run_to_end().unwrap();
     assert_eq!(m.creg("c").unwrap() % 32, 0);
 }
@@ -121,7 +121,7 @@ fn leccion_6b_clifford_ghz() {
 fn leccion_7_shor_n15_compuertas_puras_y_oraculo() {
     for backend in ["exact", "hybrid"] {
         for seed in 0..6 {
-            let mut m = load("07_shor_n15_compuertas_puras", backend, seed);
+            let mut m = load("07_shor_n15_pure_gates", backend, seed);
             assert_eq!(m.program.n_qubits, if backend == "exact" { 18 } else { 12 });
             m.run_to_end().unwrap();
             let y = m.creg("y").unwrap();
@@ -132,12 +132,12 @@ fn leccion_7_shor_n15_compuertas_puras_y_oraculo() {
 
 #[test]
 fn leccion_8_hola_formulario_inyecta_el_angulo() {
-    let p = compile_lesson("08_hola_formulario", "exact", &[]);
+    let p = compile_lesson("08_hello_form", "exact", &[]);
     assert_eq!((p.params.len(), p.params[0].name.as_str(), p.params[0].value), (1, "theta", 1.0));
     assert!(p.ui.len() == 1 && p.ui[0].html.contains("qr2.setParams"), "el panel inline debe estar en el programa");
     // θ = π ⇒ Ry(π)|0> = |1>: siempre 1. θ = 0 ⇒ siempre 0.
     for (theta, expected) in [(std::f64::consts::PI, 1), (0.0, 0)] {
-        let p = compile_lesson("08_hola_formulario", "exact", &[("theta", theta)]);
+        let p = compile_lesson("08_hello_form", "exact", &[("theta", theta)]);
         for seed in 0..5 {
             let mut m = machine(Arc::clone(&p), "exact", seed);
             m.run_to_end().unwrap();
@@ -235,8 +235,8 @@ fn cracker_ataque_completo_descifra_el_mensaje() {
 #[test]
 fn leccion_12_openqasm_teleporta_y_se_puede_exportar() {
     // La lección está en OpenQASM 3: mismo pipeline, y `ok` da 0 con cualquier theta.
-    let ex = examples::all().into_iter().find(|e| e.id == "12_openqasm_idioma_comun").unwrap();
-    assert_eq!(ex.file, "12_openqasm_idioma_comun.es.qasm");
+    let ex = examples::all().into_iter().find(|e| e.id == "12_openqasm_common_language").unwrap();
+    assert_eq!(ex.file, "12_openqasm_common_language.qasm");
     for (seed, theta) in [(1u64, 0.3), (2, 1.7), (3, 2.9)] {
         let p = compile_lesson(&ex.id, "exact", &[("theta", theta)]);
         assert_eq!(p.params[0].name, "theta");
@@ -250,7 +250,7 @@ fn leccion_12_openqasm_teleporta_y_se_puede_exportar() {
     c.send(json!({"cmd": "export", "source": cracker, "params": {"N": 15, "a": 7, "didactico": 0}}));
     let ev = c.wait("exported");
     let text = ev["text"].as_str().unwrap_or_else(|| panic!("{ev}"));
-    assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.es.html\"") && !text.contains("mod_mul"));
+    assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.html\"") && !text.contains("mod_mul"));
     c.send(json!({"cmd": "compile", "source": text, "backend": "exact"}));
     let again = c.wait("compiled");
     assert_eq!(again["ok"], json!(true), "{again}");
@@ -295,7 +295,7 @@ fn boveda_rompe_una_clave_de_18_bits_y_descifra() {
     let key = call(&mut rng, "rsa_keygen", json!([18]));
     let (n, e) = (key["n"].as_u64().unwrap(), key["e"].as_u64().unwrap());
     let cipher = call(&mut rng, "rsa_encrypt", json!([n, e, "ORO"]));
-    let (p, q, qubits, _) = shor_con_leccion("11_la_boveda_rsa", n, 7);
+    let (p, q, qubits, _) = shor_con_leccion("11_rsa_vault", n, 7);
     assert_eq!((p * q, qubits), (n, 19));
     let private = call(&mut rng, "rsa_private_key", json!([p, q, e]));
     assert_eq!(call(&mut rng, "rsa_decrypt", json!([n, private["d"], cipher])), json!("ORO"));
@@ -371,12 +371,12 @@ fn sesion_compila_con_parametros_corre_y_despacha_llamadas() {
     assert_eq!(ev["qubits"].as_array().unwrap().len(), 5);
     assert_eq!(ev["params"][0], json!({"name": "N", "default": 15.0, "value": 15.0, "line": ev["params"][0]["line"]}));
     assert_eq!(ev["ui"][0]["name"], json!("cracker"));
-    assert_eq!(ev["ui"][0]["file"], json!("09_rsa_cracker.es.html"));
+    assert_eq!(ev["ui"][0]["file"], json!("09_rsa_cracker.html"));
     assert!(ev["ui"][0]["html"].as_str().unwrap().contains("qr2.call"));
     // El editor puede mandar una versión retocada del HTML: pisa a la embebida.
-    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.es.html": "<p>editado</p>"}}));
+    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.html": "<p>editado</p>"}}));
     assert_eq!(c.wait("compiled")["ui"][0]["html"], json!("<p>editado</p>"));
-    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.es.html": " "}}));
+    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.html": " "}}));
     assert!(c.wait("compiled")["error"]["msg"].as_str().unwrap().contains("vacío"));
     c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "params": {"N": 15, "a": 7, "didactico": 0}}));
     c.wait("compiled");
@@ -475,7 +475,7 @@ fn el_websocket_solo_acepta_el_mismo_origen() {
 fn entradas_invalidas_se_rechazan_con_mensaje() {
     assert_eq!(parse_backend("nope"), None::<BackendKind>);
     assert!(examples::panel_asset("no_existe.html").is_none());
-    assert!(examples::panel_asset("09_rsa_cracker.es.html").unwrap().contains("<script>"));
+    assert!(examples::panel_asset("09_rsa_cracker.html").unwrap().contains("<script>"));
     // Un `ui` que apunta a un archivo inexistente falla con línea y columna.
     let env = CompileEnv { params: &[], assets: Some(&examples::panel_asset) };
     let err = compile_with("qreg q[1];\nui x = html \"fantasma.html\";", &compile_options(BackendKind::ExactSoa, &EngineSettings::default()), env).unwrap_err();

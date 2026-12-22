@@ -10,6 +10,8 @@ echo "Rust tests: $(echo "$out" | grep -c '\.\.\. ok') passed"
 out=$(python3 tools/ui/test_ui.py 2>&1) || { echo "$out" | grep -E "FAIL"; echo "UI tests failed"; exit 1; }
 echo "UI tests: $(echo "$out" | tail -1)"
 PY="${QISKIT_PYTHON:-$HOME/.venvs/qiskit/bin/python}"
-if [ -x "$PY" ]; then "$PY" tools/validar_con_qiskit.py | tail -1; fi
-[ "$(wc -l < README.md)" = "$(wc -l < README.es.md)" ] || { echo "README.md and README.es.md have different lengths"; exit 1; }
+if [ -x "$PY" ]; then
+  out=$("$PY" tools/validar_con_qiskit.py 2>&1) || { echo "$out"; echo "Qiskit comparison failed"; exit 1; }
+  echo "Qiskit: $(echo "$out" | tail -1)"
+fi
 echo "all checks passed"

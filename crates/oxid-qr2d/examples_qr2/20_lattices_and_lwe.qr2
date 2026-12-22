@@ -1,0 +1,75 @@
+//! title: 20 · Post-quantum: lattices and the LWE problem
+//! backend: exact
+//! card: Why Shor cannot touch the new cryptography. The circuit shows what the QFT "hears": with `ruido = 0` a periodic signal gives clean peaks; with `ruido = 1` nothing is left. The panel lets you play with the problem ML-KEM rests on: linear equations with a little bit of error.
+//! next: LWE is the problem; ML-KEM is the standard built on top of it. The next lesson assembles it in miniature, step by step.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 20 — Lattices and "Learning With Errors" (Regev, 2005)
+//  "A system of equations, but copied out wrong on purpose"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// REMINDER (lessons 5, 7 and 15). Shor breaks RSA because a^x mod N
+// REPEATS with an exact period, and the QFT turns an exact repetition
+// into sharp peaks. With no exact period, the QFT has nothing to show.
+//
+// THIS CIRCUIT makes that visible with 5 qubits:
+//
+//   ruido = 0   the register holds only the numbers 3, 7, 11, 15, ...
+//               (period 4). After the QFT, 4 even peaks remain.
+//   ruido = 1   the same register, "scrambled" with patternless
+//               rotations. After the QFT the probability is smeared
+//               out: there are no peaks.
+//
+// It is an illustration, not a proof. That LWE resists quantum computers
+// is a CONJECTURE: nobody has found an attack in twenty years of trying,
+// and that is all that is known. (The same was true of RSA against
+// classical computers.)
+//
+// THE NEW PROBLEM (LWE). You choose a secret vector s. You publish a
+// random matrix A and the result  b = A·s + e  (mod q), where e is a
+// small error, different in each row. The task is to find s.
+//
+//   · Without e: Gaussian elimination, one second.
+//   · With e: the error is amplified at every step of the elimination
+//     and the result is rubbish. The best known methods (classical AND
+//     quantum) take time exponential in the size of s.
+//
+// Geometrically, A·s runs over a grid of points (a LATTICE) and b is a
+// point that landed near one of them: you have to say which one. In two
+// dimensions you can see it by eye; in five hundred, you cannot. All of
+// that is in the panel.
+
+param ruido = 0;         // 0 = clean periodic signal · 1 = scrambled
+let giro = [0.9, 2.3, 1.1, 2.9, 0.4];   // patternless angles, to scramble
+
+qreg x[5];
+creg c[5];
+
+// Superposition of the x with remainder 3 when divided by 4: 3, 7, 11,
+// ..., 31.
+x x[0];
+x x[1];
+h x[2..5];
+breakpoint "Periodic signal: 8 values spaced 4 apart. Switch to the Lab view and look at the spectrum (Spectrum tab).";
+
+if (ruido == 1) {
+  // Rotations with no pattern at all, repeated in three layers: they
+  // destroy the exact repetition.
+  for capa in 0..3 {
+    for i in 0..5 {
+      ry(giro[(i + capa) % 5]) x[i];
+      rz(giro[(i + 2 * capa + 1) % 5] * 1.7) x[i];
+    }
+    for i in 0..4 {
+      cnot x[i], x[i + 1];
+    }
+    cnot x[4], x[0];
+  }
+  breakpoint "Scrambled signal: the spectrum no longer shows a regular spacing.";
+}
+
+qft x;
+breakpoint "After the QFT. With ruido = 0: four even peaks at 0, 8, 16 and 24 (32 / period). With ruido = 1: probability smeared out, with no structure.";
+
+measure x -> c;
+
+ui lwe = html "20_lattices_and_lwe.html";

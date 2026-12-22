@@ -51,8 +51,8 @@ pub fn shor_estimate(bits: u64) -> ShorEstimate {
 /// Estimaciones publicadas de qubits **físicos** (ruidosos, código de superficie)
 /// para factorizar RSA-2048.
 pub const RSA2048_PHYSICAL_ESTIMATES: &[(&str, &str, &str)] = &[
-    ("Gidney & Ekerå (2019)", "≈ 20 millones de qubits físicos", "≈ 8 horas"),
-    ("Gidney (2025)", "< 1 millón de qubits físicos", "< 1 semana"),
+    ("Gidney & Ekerå (2019)", "≈ 20 million physical qubits", "≈ 8 hours"),
+    ("Gidney (2025)", "< 1 million physical qubits", "< 1 week"),
 ];
 
 /// Parámetros de un esquema de encapsulamiento de clave.
@@ -76,53 +76,53 @@ pub struct KemParams {
 pub const KEM_TABLE: &[KemParams] = &[
     KemParams {
         name: "RSA-2048",
-        problem: "Factorización entera",
+        problem: "Integer factoring",
         public_key_bytes: 256,
         ciphertext_bytes: 256,
         classical_security_bits: 112,
         vulnerable_to_shor: true,
-        quantum_attack: "Shor: hallar el período de a^x mod N con la QFT y sacar los factores con un mcd",
-        quantum_cost: "≈ 6.200 qubits lógicos y ≈ 2,7·10⁹ Toffolis (Gidney–Ekerå 2019, fórmulas del resumen); con corrección de errores, de < 1 millón de qubits físicos durante menos de una semana (Gidney 2025) a ≈ 20 millones durante ≈ 8 horas (2019)",
+        quantum_attack: "Shor: find the period of a^x mod N with the QFT and get the factors with a gcd",
+        quantum_cost: "≈ 6,200 logical qubits and ≈ 2.7·10⁹ Toffolis (Gidney–Ekerå 2019, formulas in the abstract); with error correction, from < 1 million physical qubits for less than a week (Gidney 2025) to ≈ 20 million for ≈ 8 hours (2019)",
     },
     KemParams {
         name: "ECDH P-256",
-        problem: "Logaritmo discreto en curva elíptica",
+        problem: "Elliptic-curve discrete logarithm",
         public_key_bytes: 65,
         ciphertext_bytes: 65,
         classical_security_bits: 128,
         vulnerable_to_shor: true,
-        quantum_attack: "Shor para logaritmo discreto: hallar el período de una función sobre los puntos de la curva",
-        quantum_cost: "≈ 2.330 qubits lógicos y ≈ 1,3·10¹¹ Toffolis (cotas de Roetteler et al. 2017 con n = 256: 9n + 2⌈log₂ n⌉ + 10 qubits, 448·n³·log₂ n + 4090·n³ Toffolis); en qubits físicos, del orden de millones. Cae ANTES que RSA-2048: su clave es más corta",
+        quantum_attack: "Shor for discrete logarithms: find the period of a function on the points of the curve",
+        quantum_cost: "≈ 2,330 logical qubits and ≈ 1.3·10¹¹ Toffolis (bounds of Roetteler et al. 2017 with n = 256: 9n + 2⌈log₂ n⌉ + 10 qubits, 448·n³·log₂ n + 4090·n³ Toffolis); in physical qubits, of the order of millions. It falls BEFORE RSA-2048: its key is shorter",
     },
     KemParams {
         name: "ML-KEM-512",
-        problem: "Module-LWE (retículos), k = 2",
+        problem: "Module-LWE (lattices), k = 2",
         public_key_bytes: 800,
         ciphertext_bytes: 768,
         classical_security_bits: 128,
         vulnerable_to_shor: false,
-        quantum_attack: "No se conoce ninguno eficiente: los retículos no tienen un período que la QFT pueda encontrar. Grover sólo acelera la búsqueda bruta (raíz cuadrada)",
-        quantum_cost: "Ninguna cantidad de qubits conocida alcanza; por eso es el estándar post-cuántico (FIPS 203)",
+        quantum_attack: "No efficient one is known: lattices have no period for the QFT to find. Grover only speeds up brute-force search (square root)",
+        quantum_cost: "No known number of qubits is enough; that is why it is the post-quantum standard (FIPS 203)",
     },
     KemParams {
         name: "ML-KEM-768",
-        problem: "Module-LWE (retículos), k = 3",
+        problem: "Module-LWE (lattices), k = 3",
         public_key_bytes: 1184,
         ciphertext_bytes: 1088,
         classical_security_bits: 192,
         vulnerable_to_shor: false,
-        quantum_attack: "No se conoce ninguno eficiente: los retículos no tienen un período que la QFT pueda encontrar. Grover sólo acelera la búsqueda bruta (raíz cuadrada)",
-        quantum_cost: "Ninguna cantidad de qubits conocida alcanza; por eso es el estándar post-cuántico (FIPS 203)",
+        quantum_attack: "No efficient one is known: lattices have no period for the QFT to find. Grover only speeds up brute-force search (square root)",
+        quantum_cost: "No known number of qubits is enough; that is why it is the post-quantum standard (FIPS 203)",
     },
     KemParams {
         name: "ML-KEM-1024",
-        problem: "Module-LWE (retículos), k = 4",
+        problem: "Module-LWE (lattices), k = 4",
         public_key_bytes: 1568,
         ciphertext_bytes: 1568,
         classical_security_bits: 256,
         vulnerable_to_shor: false,
-        quantum_attack: "No se conoce ninguno eficiente: los retículos no tienen un período que la QFT pueda encontrar. Grover sólo acelera la búsqueda bruta (raíz cuadrada)",
-        quantum_cost: "Ninguna cantidad de qubits conocida alcanza; por eso es el estándar post-cuántico (FIPS 203)",
+        quantum_attack: "No efficient one is known: lattices have no period for the QFT to find. Grover only speeds up brute-force search (square root)",
+        quantum_cost: "No known number of qubits is enough; that is why it is the post-quantum standard (FIPS 203)",
     },
 ];
 

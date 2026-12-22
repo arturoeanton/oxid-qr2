@@ -1,0 +1,72 @@
+//! title: 4 · Grover: search with an oracle
+//! backend: exact
+//! card: Amplitude amplification on 6 qubits (64 candidates). Oracle and diffuser written with compute / action / uncompute blocks. At each breakpoint the bar of the secret grows in the histogram: 1.6% → 99.7% in 6 iterations.
+//! next: Grover gives a quadratic advantage. Shor's exponential advantage comes from another tool, the quantum Fourier transform: that is the next one.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 4 — Grover's algorithm: amplitude amplification
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Problem: among 2^n = 64 candidates ONE is marked. Classically you need
+// ~32 queries on average. Grover finds it with ~(π/4)·√64 ≈ 6.
+//
+// Each iteration is two reflections:
+//   1. ORACLE: flips the sign (phase −1) of the amplitude of the secret.
+//   2. DIFFUSER: reflects every amplitude about their mean ("inversion
+//      about the mean"): the one that was below it (the secret's,
+//      negative) jumps far above.
+// Geometrically, two reflections = a rotation by an angle 2θ towards the
+// secret, with sin(θ) = 1/√64.
+//
+// What to watch: the HISTOGRAM below. It starts flat (64 equal bars) and
+// at each breakpoint the bar of the secret grows:
+//   iteration:   0      1      2      3      4      5      6
+//   P(secret):   1.6%   13%    34%    59%    82%    96%    99.7%
+
+let n = 6;            // qubits  →  64 candidates
+let secreto = 42;     // the marked element (try changing it: 0..63)
+let iteraciones = 6;  // floor(π/4 · √64)
+
+qreg q[n];
+creg c[n];
+
+// Uniform superposition: the 64 candidates with amplitude 1/8.
+h q;
+breakpoint "Uniform superposition: 64 states with P = 1/64 each.\nAll the qubits are in |+> (equator, red, pure).";
+
+for it in 0..iteraciones {
+  // ── ORACLE ───────────────────────────────────────────────────────────
+  // We want phase −1 only when q == secreto. Standard trick:
+  //   compute:   X on the bits where the secret has a 0, so that the
+  //              secret is mapped to |111111>.
+  //   action:    multi-controlled Z: −1 only if ALL the qubits are 1.
+  //   uncompute: the compiler generates the inverse of the compute block
+  //              by itself.
+  compute {
+    for i in 0..n {
+      if ((secreto >> i) % 2 == 0) { x q[i]; }
+    }
+  }
+  action {
+    ctrl(q[0..n-1]) z q[n-1];
+  }
+  uncompute;
+
+  // ── DIFFUSER: 2|s><s| − I ────────────────────────────────────────────
+  // Same recipe: H takes |s> (uniform) to |000000>, X takes it to
+  // |111111>, the multi-controlled Z gives it the −1, and everything is
+  // undone.
+  compute {
+    h q;
+    x q;
+  }
+  action {
+    ctrl(q[0..n-1]) z q[n-1];
+  }
+  uncompute;
+
+  breakpoint "End of one Grover iteration.\nThe bar |42> (101010 in binary) grew and the other 63 dropped. Look at the qubits too: they lean more and more towards the bits of the secret (up = 0, down = 1).";
+}
+
+// With 6 iterations the measurement returns 42 with probability 99.7%.
+measure q -> c;
+breakpoint "Measurement: the classical register c holds the secret.\n(If you kept iterating, the rotation would overshoot and the probability would go DOWN again: Grover has to be stopped in time.)";

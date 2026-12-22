@@ -1,42 +1,44 @@
-//! titulo: 18 · Optimización: QAOA sobre MaxCut
+//! title: 18 · Optimisation: QAOA on MaxCut
 //! backend: exact
-//! tarjeta: Partir una red en dos equipos cortando la mayor cantidad posible de conexiones. Un circuito con dos perillas (γ y β) y una computadora clásica que las ajusta. En el panel, «Explorar» pinta qué tan bien corta cada par de perillas.
-//! sigue: La misma receta (un circuito con perillas y un optimizador clásico) sirve para química: calcular la energía de una molécula.
+//! card: Split a network into two teams, cutting as many connections as possible. A circuit with two knobs (γ and β) and a classical computer that tunes them. In the panel, “Explore” paints how well each pair of knob settings cuts.
+//! next: The same recipe (a circuit with knobs and a classical optimiser) works for chemistry: computing the energy of a molecule.
 // ═══════════════════════════════════════════════════════════════════════
-//  LECCIÓN 18 — QAOA (Farhi, Goldstone y Gutmann, 2014)
-//  "Un circuito con perillas y alguien que las gira"
+//  LESSON 18 — QAOA (Farhi, Goldstone and Gutmann, 2014)
+//  "A circuit with knobs and someone to turn them"
 // ═══════════════════════════════════════════════════════════════════════
 //
-// EL PROBLEMA (MaxCut). Hay una red de nodos unidos por aristas. Hay que
-// pintar cada nodo de uno de dos colores de modo que la mayor cantidad de
-// aristas una nodos de DISTINTO color (esas aristas quedan "cortadas").
-// Con 5 nodos se prueba a mano; con 500 nadie conoce un método rápido.
+// THE PROBLEM (MaxCut). There is a network of nodes joined by edges. You
+// have to paint each node in one of two colours so that as many edges as
+// possible join nodes of DIFFERENT colours (those edges are "cut").
+// With 5 nodes you can try it by hand; with 500 nobody knows a fast
+// method.
 //
-// LA TRADUCCIÓN. Un qubit por nodo: 0 = un color, 1 = el otro. Medir da
-// una forma de pintar la red.
+// THE TRANSLATION. One qubit per node: 0 = one colour, 1 = the other.
+// Measuring gives one way of colouring the network.
 //
-// EL CIRCUITO, con dos perillas:
+// THE CIRCUIT, with two knobs:
 //
-//   1. H en todos: todas las formas de pintar a la vez.
-//   2. COSTO (perilla γ): por cada arista, girar la fase según si sus dos
-//      nodos son iguales o distintos. Las pintadas buenas y las malas
-//      quedan con "colores" de fase diferentes.
-//   3. MEZCLA (perilla β): rx en todos. Convierte esas diferencias de fase
-//      en diferencias de PROBABILIDAD (interferencia, como en Grover).
+//   1. H on all of them: every colouring at once.
+//   2. COST (knob γ): for each edge, rotate the phase according to
+//      whether its two nodes are the same or different. Good colourings
+//      and bad ones end up with different phase "colours".
+//   3. MIXER (knob β): rx on all of them. It turns those phase
+//      differences into differences in PROBABILITY (interference, as in
+//      Grover).
 //
-// Con las perillas bien puestas, las pintadas que cortan mucho salen más
-// seguido. Encontrar las perillas es trabajo de una computadora clásica:
-// prueba, mira el corte promedio, ajusta, repite. A ese ida y vuelta se lo
-// llama algoritmo "variacional" o "híbrido".
+// With the knobs set well, the colourings that cut a lot come out more
+// often. Finding the knob settings is a job for a classical computer: it
+// tries, looks at the average cut, adjusts, repeats. That back-and-forth
+// is called a "variational" or "hybrid" algorithm.
 //
-// Honestidad: nadie demostró que QAOA le gane a los mejores métodos
-// clásicos en problemas reales. Es un candidato para máquinas chicas y
-// ruidosas, y un área de investigación abierta.
+// Honesty: nobody has proved that QAOA beats the best classical methods
+// on real problems. It is a candidate for small, noisy machines, and an
+// open area of research.
 
-param gamma = 0.6;       // perilla del costo
-param beta = 0.4;        // perilla de la mezcla
+param gamma = 0.6;       // cost knob
+param beta = 0.4;        // mixer knob
 
-// La red: 5 nodos en ronda (0-1-2-3-4-0) más un atajo 0-2.
+// The network: 5 nodes in a ring (0-1-2-3-4-0) plus a shortcut 0-2.
 let desde = [0, 1, 2, 3, 4, 0];
 let hasta = [1, 2, 3, 4, 0, 2];
 
@@ -44,38 +46,38 @@ qreg nodo[5];
 creg color[5];
 
 h nodo;
-breakpoint "Paso 1 · Todas las pintadas posibles (32) con la misma probabilidad.";
+breakpoint "Step 1 · Every possible colouring (32) with the same probability.";
 
 for e in 0..len(desde) {
-  // e^(+i·γ/2·Z·Z) sobre la arista: fase distinta si los nodos difieren.
+  // e^(+i·γ/2·Z·Z) on the edge: a different phase if the nodes differ.
   cnot nodo[desde[e]], nodo[hasta[e]];
   rz(-gamma) nodo[hasta[e]];
   cnot nodo[desde[e]], nodo[hasta[e]];
 }
-breakpoint "Paso 2 · Costo. Las probabilidades NO cambiaron (siguen en 50 %): la información está en las fases. Pasá a la vista Lab y mirá el espectro: mismos tamaños, distintos colores.";
+breakpoint "Step 2 · Cost. The probabilities have NOT changed (still 50 %): the information is in the phases. Switch to the Lab view and look at the spectrum: same sizes, different colours.";
 
 for i in 0..5 {
   rx(2 * beta) nodo[i];
 }
-breakpoint "Paso 3 · Mezcla. Ahora sí cambiaron las probabilidades: en el espectro, las pintadas que cortan más aristas crecieron.";
+breakpoint "Step 3 · Mixer. Now the probabilities have changed: in the spectrum, the colourings that cut more edges have grown.";
 
 measure nodo -> color;
-breakpoint "Medido: `color` es una pintada. Cada bit es el color de un nodo.";
+breakpoint "Measured: `color` is one colouring. Each bit is the colour of a node.";
 
 ui perillas = html """
-<h3 style="margin:0 0 6px">Las perillas γ y β</h3>
+<h3 style="margin:0 0 6px">The knobs γ and β</h3>
 <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
   <div>
     <canvas id="mapa" width="192" height="144" style="width:192px;height:144px;border:1px solid var(--line);border-radius:4px;cursor:crosshair;image-rendering:pixelated;background:var(--panel-2)"></canvas>
-    <div style="font-size:10.5px;color:var(--dim)">→ γ de 0 a π &nbsp; ↑ β de 0 a π/2<br>claro = corta más</div>
+    <div style="font-size:10.5px;color:var(--dim)">→ γ from 0 to π &nbsp; ↑ β from 0 to π/2<br>light = cuts more</div>
   </div>
   <svg id="red" viewBox="0 0 150 140" style="width:150px"></svg>
 </div>
 <div class="row">
-  <button id="go" class="primary">Explorar</button>
-  <button id="medir">Medir con estas perillas</button>
+  <button id="go" class="primary">Explore</button>
+  <button id="medir">Measure with these knobs</button>
 </div>
-<p id="nota" style="color:var(--soft)">«Explorar» prueba 192 pares de perillas y pinta el corte promedio de cada uno. Después hacé clic en el mapa para elegir un par.</p>
+<p id="nota" style="color:var(--soft)">“Explore” tries 192 pairs of knob settings and paints the average cut of each one. Then click on the map to choose a pair.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const E = [[0,1],[1,2],[2,3],[3,4],[4,0],[0,2]], N = 5, GX = 16, GY = 12, SHOTS = 2000;
@@ -126,9 +128,9 @@ async function medir() {
   const r = await probar(gamma, beta);
   red(r.bits);
   pintar();
-  $('nota').innerHTML = `γ = ${gamma.toFixed(2)}, β = ${beta.toFixed(2)} → corte promedio <b>${r.medio.toFixed(2)}</b> de ${maximo} posibles. ` +
-    `Sale una pintada óptima el <b>${(100 * r.optimas).toFixed(0)} %</b> de las veces (al azar sería ${(100 * [...Array(32).keys()].filter((b) => corte(b) === maximo).length / 32).toFixed(0)} %). ` +
-    `El dibujo muestra la más frecuente: corta ${corte(r.bits)} aristas (punteadas).`;
+  $('nota').innerHTML = `γ = ${gamma.toFixed(2)}, β = ${beta.toFixed(2)} → average cut <b>${r.medio.toFixed(2)}</b> out of a possible ${maximo}. ` +
+    `An optimal colouring comes out <b>${(100 * r.optimas).toFixed(0)} %</b> of the time (at random it would be ${(100 * [...Array(32).keys()].filter((b) => corte(b) === maximo).length / 32).toFixed(0)} %). ` +
+    `The drawing shows the most frequent one: it cuts ${corte(r.bits)} edges (dashed).`;
 }
 $('go').onclick = async () => {
   $('go').disabled = $('medir').disabled = true;

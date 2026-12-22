@@ -1,0 +1,58 @@
+//! title: 8 · Hello form (`param` + `ui`)
+//! backend: exact
+//! card: A .qr2 program can bring its own interface. `param` declares a constant that a form can change without touching the code, and `ui` declares a panel of plain HTML that the IDE shows isolated in an iframe. Move the angle in the "Program panel" and measure 50 times.
+//! next: With forms and panels, Shor stops being a fixed circuit: in the next lesson you encrypt a message with RSA and break the key.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 8 — Hello form: a panel of your own in 15 lines of HTML
+// ═══════════════════════════════════════════════════════════════════════
+//
+// (1) `param` is a `let` that can be INJECTED from outside. If nobody
+//     touches it, it is worth what it says here; the form overrides it
+//     before compiling.
+param theta = 1.0;       // angle of the rotation, in radians
+
+qreg q[1];
+creg c[1];
+
+// (2) The circuit: Ry(θ)|0> = cos(θ/2)|0> + sin(θ/2)|1>.
+//     The probability of measuring 1 is sin²(θ/2).
+ry(theta) q[0];
+measure q[0] -> c[0];
+
+// (3) `ui` declares the panel. It is HTML + vanilla JS, no frameworks. The
+//     IDE isolates it in an <iframe sandbox>: it cannot touch the editor
+//     or the network, only talk to the IDE through `postMessage`. The
+//     `qr2` object comes already loaded:
+//
+//       qr2.setParams({name: value})     injects values of `param`
+//       await qr2.compile()              compiles what is in the editor
+//       await qr2.run()                  runs and returns {cregs: {c: 0|1}}
+//       await qr2.call("gcd", 12, 18)    classical functions on the server
+//       qr2.on("measurement", fn)        events from the IDE
+//
+//     (it can also be written in a separate file:
+//      ui panel = html "my_panel.html";)
+ui panel = html """
+<label>Angle θ = <b id="valor">1.00</b> rad
+  <input id="theta" type="range" min="0" max="3.1416" step="0.01" value="1">
+</label>
+<button id="medir" class="primary">Measure 50 times</button>
+<p id="salida">Nothing measured yet.</p>
+<script>
+  theta.oninput = () => (valor.textContent = (+theta.value).toFixed(2));
+  medir.onclick = async () => {
+    medir.disabled = true;
+    try {
+      qr2.setParams({ theta: +theta.value });       // 1. inject
+      await qr2.compile();                          // 2. compile
+      let unos = 0;
+      for (let i = 0; i < 50; i++) unos += (await qr2.run()).cregs.c;   // 3. run
+      const teoria = Math.sin(theta.value / 2) ** 2 * 100;
+      salida.textContent = `|1> came out ${unos} times out of 50 (${unos * 2}%). Theory: sin²(θ/2) = ${teoria.toFixed(1)}%.`;
+    } catch (e) {
+      salida.textContent = "Error: " + e.message;
+    }
+    medir.disabled = false;
+  };
+</script>
+""";

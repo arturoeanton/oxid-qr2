@@ -1,0 +1,76 @@
+//! title: 9 · RSA Cracker Live (semiclassical Shor)
+//! backend: hybrid
+//! card: Encrypt a message with a real 8, 12 or 16-bit RSA key and break it with Shor's algorithm running on the Rust engine. The whole attack is driven from the "Program panel": the form injects N and the base `a` into this very code, runs it, and does the classical post-processing (continued fractions, gcd, private key). You can also run it by hand, step by step, with the default values (N = 15).
+//! next: You broke a key of a few bits. How far is a 2048-bit one? The next lesson measures how the circuit grows and what replaces it.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 9 — Breaking RSA: Shor with a semiclassical QFT (Griffiths–Niu)
+// ═══════════════════════════════════════════════════════════════════════
+//
+// RSA is safe as long as factoring N = p·q is hard. Shor reduces
+// factoring to finding the PERIOD r of  f(x) = a^x mod N:
+//
+//     a^r ≡ 1 (mod N),  r even  ⇒  (a^(r/2) − 1)(a^(r/2) + 1) ≡ 0 (mod N)
+//                               ⇒  gcd(a^(r/2) ± 1, N) are p and q.
+//
+// The period comes from PHASE ESTIMATION of the operator
+// U|x> = |a·x mod N>, whose eigenvalues are e^{2πi·s/r}.
+//
+// Semiclassical trick: instead of a counting register of 2n qubits, ONE
+// single control qubit is used, measured and recycled 2n times. The bits
+// already measured correct the phase of the next one (classical control
+// with `if`). Total: n + 1 qubits for an n-bit modulus.
+
+// ── Parameters: the form injects them before compiling ───────────────────
+param N = 15;            // public modulus (we want p and q)
+param a = 7;             // base, coprime with N
+param didactico = 1;     // 1 = with explanatory breakpoints; the automatic attack uses 0
+
+let n = floor(log2(N)) + 1;   // bits of N
+let m = 2 * n;                // phase bits: 2n guarantees |y/2^m − s/r| < 1/(2r²)
+
+qreg work[n];      // holds a^x mod N
+qreg ctrl[1];      // ONE single control qubit, recycled m times
+creg fase[m];      // the m measured bits form y ≈ s·2^m / r
+
+// |work> = |1>. The 1 is a uniform sum of ALL the eigenvectors of U,
+// each with eigenvalue e^{2πi·s/r}: the measurement will pick an s at random.
+x work[0];
+if (didactico == 1) {
+  breakpoint "STAGE 1 — Initial state |work> = |1>.\nThe work register starts at 1 = a^0. We are going to estimate the phase of U|x> = |a·x mod N> one bit at a time, from the least to the most significant.";
+}
+
+for k in 0..m {
+  // (1) Superposition: the control ends up in (|0> + |1>)/√2.
+  h ctrl[0];
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "STAGE 1b — Superposition of the control qubit.\nH leaves it on the equator of the Bloch sphere (purity 1, still separable).";
+  } }
+
+  // (2) Controlled modular exponentiation: U^(2^(m-1-k)).
+  //     Phase kickback: the phase e^{2πi·2^(m-1-k)·s/r} of the eigenvector
+  //     "kicks back" onto the control qubit and entangles it with work.
+  ctrl(ctrl[0]) mod_mul(pow_mod(a, 2**(m-1-k), N), N) work;
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "STAGE 2 — Controlled modular exponentiation.\nwork is now in a superposition of a^x mod N and entangled with ctrl: watch the purity drop and the halo light up. The periodicity of a^x is encoded in the phases.";
+  } }
+
+  // (3) Semiclassical inverse QFT: instead of rotations controlled by
+  //     qubits, the bits ALREADY measured are used (classical control).
+  //     Each earlier bit j corrects the phase by −π/2^(k−j).
+  for j in 0..k {
+    if (fase[j] == 1) phase(-pi / 2**(k-j)) ctrl[0];
+  }
+  h ctrl[0];
+  if (didactico == 1) { if (k == 0) {
+    breakpoint "STAGE 3 — Semiclassical inverse QFT.\nThe final H makes the two branches interfere: bit k of the phase ends up in the computational basis, ready to be measured.";
+  } }
+
+  // (4) Measure bit k and recycle the qubit to |0> for the next round.
+  measure_reset ctrl[0] -> fase[k];
+}
+if (didactico == 1) {
+  breakpoint "STAGE 4 — Measurement complete.\nThe classical register `fase` holds y ≈ s·2^m/r. What follows is classical work: continued fractions of y/2^m → period r → gcd(a^(r/2) ± 1, N) → p and q. The \"Program panel\" does it step by step.";
+}
+
+// ── The attack's interface lives in a separate HTML file ─────────────────
+ui cracker = html "09_rsa_cracker.html";

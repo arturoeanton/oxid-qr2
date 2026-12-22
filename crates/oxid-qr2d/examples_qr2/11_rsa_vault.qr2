@@ -1,0 +1,67 @@
+//! title: 11 · The vault: RSA up to 26 bits
+//! backend: hybrid
+//! card: The same Shor's algorithm as in lesson 9, pushed to the limit of this machine: moduli of up to 26 bits (N ≈ 67 million) with 27 qubits and 2 GB of state. The record for Shor on real quantum hardware is N = 21. Write a secret, lock the vault and watch the phase bits drop one by one until the message appears. At the end, the cost ladder shows why simulating is not enough for RSA-2048.
+//! next: Programs do not live only here. The next lesson opens a circuit written in OpenQASM, the format that Qiskit and real hardware understand.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 11 — The vault: Shor at scale (and why simulating does not scale)
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Lesson 9 explains the algorithm step by step with N = 15. Here the
+// circuit is the same, without pauses, and we push it as far as the RAM
+// allows.
+//
+// How much does it cost? For an n-bit modulus:
+//
+//     qubits      = n + 1            (n of work + 1 recycled control)
+//     amplitudes  = 2^(n+1)          ← it DOUBLES with every bit of the key
+//     memory      = 2^(n+1) × 16 B   (state + a copy to permute)
+//     rounds      = 2n               (one per phase bit)
+//
+//     n = 16 →  17 qubits →    2 MB        n = 24 → 25 qubits → 512 MB
+//     n = 20 →  21 qubits →   32 MB        n = 26 → 27 qubits →   2 GB
+//
+// A real quantum computer does NOT pay that exponential: its n + 1
+// physical qubits *are* the state. We pay it because we are simulating it
+// with classical numbers. That asymmetry is the whole threat of Shor to RSA.
+//
+// Two tricks of the engine make it possible to reach 26 bits in seconds:
+//
+//  (1) Reversible oracle. `mod_mul` is not decomposed into gates: since
+//      x → a·x mod N is a PERMUTATION of the basis states, the
+//      "Hybrid Oracle" backend simply reorders the amplitudes in memory.
+//
+//  (2) Fused feed-forward. The phase corrections depend on bits already
+//      measured (`if (fase[j] == 1)`). The engine resolves them on the
+//      spot and multiplies all those that touch the same qubit — plus the
+//      final H — into ONE 2×2 matrix: a single sweep of the state instead
+//      of up to 52.
+
+// ── Parameters injected by the panel ─────────────────────────────────────
+param N = 8633;          // by default 89 × 97 (14 bits) to try by hand
+param a = 2;             // base coprime with N
+
+let n = floor(log2(N)) + 1;   // bits of the modulus
+let m = 2 * n;                // phase bits: enough to isolate s/r
+
+qreg work[n];      // a^x mod N
+qreg ctrl[1];      // the only control qubit, measured and recycled m times
+creg fase[m];      // y ≈ s · 2^m / r
+
+x work[0];         // |work> = |1> = sum of all the eigenvectors of U
+
+for k in 0..m {
+  h ctrl[0];
+  // Bit k of the phase: U^(2^(m-1-k)), from the highest exponent to the lowest.
+  ctrl(ctrl[0]) mod_mul(pow_mod(a, 2**(m-1-k), N), N) work;
+  // Semiclassical inverse QFT: the bits already measured correct the phase.
+  for j in 0..k {
+    if (fase[j] == 1) phase(-pi / 2**(k-j)) ctrl[0];
+  }
+  h ctrl[0];
+  measure_reset ctrl[0] -> fase[k];
+}
+
+// Practical limit: m = 2n must fit in an exact 53-bit integer (the numbers
+// of the language and of JavaScript are f64), that is, n ≤ 26.
+
+ui boveda = html "11_rsa_vault.html";

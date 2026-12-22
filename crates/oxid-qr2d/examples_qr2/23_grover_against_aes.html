@@ -1,0 +1,88 @@
+<h3 style="margin:0 0 4px">1 · How many iterations?</h3>
+<div class="row">
+  <label>Key bits <input id="bits" type="number" min="2" max="9" value="5"></label>
+  <button id="go" class="primary">Measure</button>
+</div>
+<svg id="plot" viewBox="0 0 320 130" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px"></svg>
+<div style="font-size:11px;color:var(--dim)">→ Grover iterations &nbsp; ↑ probability of measuring the right key &nbsp; <span style="color:var(--accent-2)">┆</span> (π/4)·√N</div>
+<p id="n1" style="color:var(--soft)">"Measure" runs the circuit with 0, 1, 2, … iterations (2000 measurements each time).</p>
+
+<h3 style="margin:14px 0 4px">2 · Extrapolating to real keys</h3>
+<div class="row"><label>Machine speed: <b id="lv">1 million</b> iterations per second
+  <input id="vel" type="range" min="3" max="12" step="1" value="6"></label></div>
+<table id="tabla"></table>
+<p style="color:var(--dim);font-size:11px">A very optimistic floor: it counts each iteration as a single operation, on a single machine. The age of the universe is ~1.4 × 10¹⁰ years.</p>
+
+<h3 style="margin:14px 0 4px">3 · When to migrate? (Mosca's inequality)</h3>
+<div class="row">
+  <label>X · years your data must stay secret: <b id="lx">10</b><input id="mx" type="range" min="0" max="40" value="10"></label>
+</div>
+<div class="row">
+  <label>Y · years it takes you to migrate all your systems: <b id="ly">5</b><input id="my" type="range" min="0" max="20" value="5"></label>
+</div>
+<div class="row">
+  <label>Z · years until a machine exists that breaks RSA-2048: <b id="lz">12</b><input id="mz" type="range" min="1" max="40" value="12"></label>
+</div>
+<svg id="mosca" viewBox="0 0 320 54" style="width:100%"></svg>
+<p id="n3" style="color:var(--soft)"></p>
+<script>
+const $ = (id) => document.getElementById(id);
+const SHOTS = 2000;
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    const bits = Math.max(2, Math.min(9, +$('bits').value)), N = 2 ** bits;
+    const clave = Math.floor(N * 0.61), ideal = Math.PI / 4 * Math.sqrt(N), tope = Math.ceil(2.2 * ideal) + 1;
+    const pts = [];
+    const X = (v) => 24 + 286 * v / tope, Y = (p) => 118 - 104 * p;
+    for (let v = 0; v <= tope; v++) {
+      qr2.setParams({ bits, clave, vueltas: v });
+      await qr2.compile();
+      const lote = await qr2.shots(SHOTS);
+      const ok = lote.results.filter((r) => r.cregs.c === clave).reduce((s, r) => s + r.count, 0);
+      pts.push([v, ok / SHOTS]);
+      $('plot').innerHTML = `<line x1="24" y1="118" x2="310" y2="118" stroke="#1f2937"/><line x1="24" y1="14" x2="310" y2="14" stroke="#1a2230"/>` +
+        `<text x="2" y="17" fill="#7b8794" font-size="9">100%</text><text x="8" y="121" fill="#7b8794" font-size="9">0</text>` +
+        `<line x1="${X(ideal)}" y1="10" x2="${X(ideal)}" y2="118" stroke="#b48cff" stroke-dasharray="3 3"/>` +
+        `<polyline fill="none" stroke="#37e0c8" stroke-width="1.6" points="${pts.map(([a, p]) => X(a).toFixed(1) + ',' + Y(p).toFixed(1)).join(' ')}"/>` +
+        pts.map(([a, p]) => `<circle cx="${X(a)}" cy="${Y(p)}" r="2.4" fill="#37e0c8"/>`).join('') +
+        `<text x="${X(tope) - 6}" y="128" fill="#7b8794" font-size="9" text-anchor="end">${tope} iterations</text>`;
+    }
+    const mejor = pts.reduce((a, b) => (b[1] > a[1] ? b : a));
+    $('n1').innerHTML = `A key of ${bits} bits: ${N} possibilities. Guessing at random would take ~${N / 2} tries; Grover reaches <b>${(100 * mejor[1]).toFixed(0)} %</b> in <b>${mejor[0]}</b> iterations (the formula gives ${ideal.toFixed(1)}). ` +
+      `And notice what happens after the maximum: the probability goes DOWN. Grover rotates the state; if you carry on past it, you move away.`;
+  } catch (e) { $('n1').textContent = 'Error: ' + e.message; }
+  $('go').disabled = false;
+};
+const NOMBRES = { 3: '1 thousand', 6: '1 million', 9: '1 billion', 12: '1 trillion' };
+const años = (log10) => log10 < 0 ? 'less than a year' : log10 < 6 ? `${Math.round(10 ** log10).toLocaleString('en')} years` : `10^${log10.toFixed(0)} years`;
+async function tabla() {
+  const e = +$('vel').value;
+  $('lv').textContent = NOMBRES[e] || `10^${e}`;
+  let out = '<tr><th>Key</th><th>Classical</th><th>Grover</th><th>Time with Grover</th><th></th></tr>';
+  for (const [nombre, bits] of [['40-bit toy', 40], ['DES (56)', 56], ['AES-128', 128], ['AES-192', 192], ['AES-256', 256]]) {
+    const g = await qr2.call('grover_cost', bits, 10 ** e);
+    const roto = g.log10_years_grover < 2;
+    out += `<tr><td>${nombre}</td><td>2^${g.log2_classical.toFixed(0)}</td><td>2^${g.log2_grover.toFixed(1)}</td><td>${años(g.log10_years_grover)}</td>` +
+      `<td style="color:${roto ? 'var(--err)' : 'var(--ok)'}">${roto ? 'within reach' : 'out of reach'}</td></tr>`;
+  }
+  $('tabla').innerHTML = out;
+}
+$('vel').oninput = () => tabla().catch(() => {});
+function mosca() {
+  const x = +$('mx').value, y = +$('my').value, z = +$('mz').value;
+  $('lx').textContent = x; $('ly').textContent = y; $('lz').textContent = z;
+  const tope = Math.max(x + y, z) * 1.08, W = (a) => 300 * a / tope;
+  $('mosca').innerHTML =
+    `<rect x="10" y="6" width="${W(y)}" height="14" fill="#ffb454"/><rect x="${10 + W(y)}" y="6" width="${W(x)}" height="14" fill="#b48cff"/>` +
+    `<text x="14" y="17" font-size="9" fill="#0e131b">${y ? 'migrate' : ''}</text><text x="${14 + W(y)}" y="17" font-size="9" fill="#0e131b">${x ? 'still secret' : ''}</text>` +
+    `<rect x="10" y="28" width="${W(z)}" height="14" fill="#37e0c8"/><text x="14" y="39" font-size="9" fill="#0e131b">until the machine</text>` +
+    `<line x1="${10 + W(z)}" y1="2" x2="${10 + W(z)}" y2="50" stroke="#ff5d6c" stroke-dasharray="3 2"/>`;
+  $('n3').innerHTML = x + y > z
+    ? `<b style="color:var(--err)">X + Y = ${x + y} &gt; Z = ${z}: you are already late.</b> Whatever you encrypt today with RSA or elliptic curves can be stored and decrypted once the machine exists, before it stops being secret ("harvest now, decrypt later"). Nobody knows the value of Z: that is why you migrate early.`
+    : `<b style="color:var(--ok)">X + Y = ${x + y} ≤ Z = ${z}: you make it</b>, if your estimate of Z is right. Nobody knows the value of Z. The recommended migration is HYBRID: agree on the key with the classical method and with ML-KEM at the same time, and mix the two results. It only breaks if both fall.`;
+}
+['mx', 'my', 'mz'].forEach((id) => ($(id).oninput = mosca));
+tabla().catch((e) => ($('n1').textContent = 'Error: ' + e.message));
+mosca();
+</script>

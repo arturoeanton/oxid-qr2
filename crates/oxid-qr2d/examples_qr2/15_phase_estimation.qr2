@@ -1,0 +1,101 @@
+//! title: 15 · Phase estimation
+//! backend: exact
+//! card: The piece shared by Shor, quantum chemistry and almost every algorithm with an exponential advantage: reading a phase as if it were a number. Advance with ⏩ and watch the counting register go from "all phases at once" to a single value. Then change the phase in the panel.
+//! next: A change of subject: using quantum physics to protect information instead of breaking it. BB84 distributes a key that cannot be eavesdropped.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 15 — Phase estimation (QPE)
+//  "Turning a colour into a number"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// In lesson 1 you saw that a phase is a "colour" of the needle: it does not
+// change the probabilities, so measuring does not show it. This algorithm
+// brings it to light.
+//
+// THE PROBLEM. There is a gate U and a state |u> that U does not change,
+// except for a phase:
+//
+//        U |u>  =  e^(2πi·φ) |u>          with φ between 0 and 1
+//
+// (|u> is an "eigenstate" of U and φ its "eigenphase".) We want the
+// number φ.
+//
+// Here U = phase(2π·φ) and |u> = |1>: a case so simple that it can be
+// checked by eye. In Shor, U is "multiply by a modulo N" and φ hides the
+// period. In chemistry, U is the evolution in time and φ is the ENERGY of
+// the molecule.
+//
+// THE IDEA, in three steps:
+//
+//   1. A counting register in superposition (H on all of them).
+//   2. Qubit k of the count controls U applied 2^k times. The phase does
+//      not stay in |u>: it "bounces back" onto the control qubit (phase
+//      kickback). Qubit k ends up rotated by 2^k · φ turns.
+//   3. The inverse QFT (lesson 5) converts that pattern of rotations into
+//      the number φ·2^bits, written in binary.
+//
+// With `bits` counting qubits you read `bits` binary digits of φ.
+
+param fase = 0.3125;     // φ, in turns. 0.3125 = 5/16 = 0.0101 in binary
+param bits = 4;          // counting qubits = binary digits that are read
+
+qreg cnt[bits];          // counting register
+qreg u[1];               // the eigenstate
+creg c[bits];
+
+x u[0];
+breakpoint "Step 0 · u = |1> is the eigenstate: phase(θ) only changes its phase, it does not move it.";
+
+h cnt;
+breakpoint "Step 1 · The count is in a superposition of all the numbers from 0 to 2^bits − 1.";
+
+for k in 0..bits {
+  // U applied 2^k times = a single rotation 2^k times larger.
+  ctrl(cnt[k]) phase(2 * pi * fase * 2**k) u[0];
+}
+breakpoint "Step 2 · Phase kickback. u did not change, but each counting qubit rotated by 2^k · φ turns: look at the colours of the needles. There is still no number in sight.";
+
+iqft cnt;
+breakpoint "Step 3 · The inverse QFT gathers everything into a single value. P₁ of each counting qubit is now 0 % or 100 % (if φ has exactly `bits` digits).";
+
+measure cnt -> c;
+breakpoint "Read out: c / 2^bits is the estimate of φ. With φ = 5/16 and 4 bits you get c = 5, always.";
+
+ui fase = html """
+<h3 style="margin:0 0 6px">What phase does U have?</h3>
+<div class="row">
+  <label>true φ: <b id="lf">0.3125</b>
+    <input id="f" type="range" min="0" max="0.984375" step="0.015625" value="0.3125"></label>
+  <label style="flex:0 0 70px">bits
+    <input id="b" type="number" min="1" max="8" value="4"></label>
+  <button id="go" class="primary">Measure 4000 times</button>
+</div>
+<div id="bars" style="display:flex;align-items:flex-end;gap:1px;height:120px;border-bottom:1px solid var(--line);margin-top:8px"></div>
+<div style="display:flex;justify-content:space-between;color:var(--dim);font-size:10.5px"><span>0</span><span>estimate of φ</span><span>1</span></div>
+<p id="nota" style="color:var(--soft)">Move φ and measure. If φ·2^bits is a whole number you get a single result. If not, the answer is shared between the two nearest neighbours: to sharpen it you need more bits.</p>
+<script>
+const $ = (id) => document.getElementById(id);
+$('f').oninput = () => ($('lf').textContent = (+$('f').value).toFixed(4));
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    const fase = +$('f').value, bits = +$('b').value, n = 4000;
+    qr2.setParams({ fase, bits });
+    await qr2.compile();
+    const lote = await qr2.shots(n);
+    const size = 2 ** bits, counts = new Array(size).fill(0);
+    for (const r of lote.results) counts[r.cregs.c] += r.count;
+    const top = Math.max(...counts);
+    const real = fase * size;
+    $('bars').innerHTML = counts.map((v, i) => {
+      const near = Math.abs(i - real) < 0.5 || Math.abs(i - real + size) < 0.5;
+      return `<div title="c = ${i} → φ ≈ ${(i / size).toFixed(4)} · ${v} times" style="flex:1;height:${Math.max(1, 100 * v / top)}%;background:${near ? 'var(--accent)' : 'var(--accent-2)'};opacity:${v ? 1 : .15}"></div>`;
+    }).join('');
+    const best = counts.indexOf(top);
+    $('nota').innerHTML = `Most frequent: <b>c = ${best}</b>, that is φ ≈ ${best}/${size} = <b>${(best / size).toFixed(4)}</b> (${(100 * top / n).toFixed(0)} % of the time). ` +
+      `The true one is ${fase.toFixed(4)}; with ${bits} bits the maximum error is ${(0.5 / size).toFixed(4)}. ` +
+      (Number.isInteger(+(real.toFixed(9))) ? 'It lands exactly on a value: a single peak.' : 'It does not land exactly: the peak is spread out. Try more bits.');
+  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  $('go').disabled = false;
+};
+</script>
+""";

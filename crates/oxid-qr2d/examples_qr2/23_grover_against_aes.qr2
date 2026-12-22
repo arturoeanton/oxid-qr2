@@ -1,0 +1,62 @@
+//! title: 23 · Post-quantum: Grover against AES and when to migrate
+//! backend: exact
+//! card: Do quantum computers break symmetric encryption (AES)? No: they weaken it to half the bits, and the fix is to use 256-bit keys. Here Grover searches for a key of a few bits; the panel measures how many iterations it takes, extrapolates that to AES and ends with the practical question: when do you have to migrate?
+//! next: You have finished the path. Now write something of your own: "New project…" in the Project menu creates your own program, and the IBM button runs it on a real quantum computer.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 23 — Grover against a symmetric key
+//  "A square root is not the same as breaking it"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Shor destroys RSA and elliptic curves: it goes from "impossible" to
+// "hours". Against symmetric encryption (AES, ChaCha20) there is nothing
+// like it. The best that is known is Grover: try every key, but in
+// superposition, and get there in ~√N steps instead of ~N.
+//
+//   AES-128   2^127 classical trials   →   ~2^64 Grover iterations
+//   AES-256   2^255 classical trials   →   ~2^128 Grover iterations
+//
+// THREE REASONS why not even 2^64 is a practical attack:
+//
+//   1. Each iteration is a complete AES circuit, reversible and with
+//      error correction: thousands of logical qubits and millions of
+//      gates per iteration.
+//   2. The iterations run IN SERIES. With M machines, Grover only speeds
+//      up √M times (classical search, M times).
+//   3. You have to stop just in time: if you do too many iterations, the
+//      probability goes down again. The panel shows it.
+//
+// The recommendation is simple: AES-256 and hashes of 384 bits or more.
+// You do not need to change algorithm, only size.
+//
+// THIS CIRCUIT: Grover on a "key" of `bits` bits. The oracle knows how
+// to recognise the right key (in a real attack: "decrypting with this
+// key gives a text that makes sense").
+
+param bits = 5;          // size of the key (2 to 10)
+param clave = 19;        // the right key
+param vueltas = 4;       // Grover iterations: the ideal is (π/4)·√(2^bits)
+
+qreg k[bits];
+creg c[bits];
+
+h k;
+breakpoint "All the possible keys at once, each with probability 1 / 2^bits.";
+
+for v in 0..vueltas {
+  compute {
+    for i in 0..bits {
+      if ((clave >> i) % 2 == 0) { x k[i]; }
+    }
+  }
+  action { ctrl(k[0..bits - 1]) z k[bits - 1]; }
+  uncompute;
+  compute { h k; x k; }
+  action { ctrl(k[0..bits - 1]) z k[bits - 1]; }
+  uncompute;
+  breakpoint "One iteration: the oracle marks the right key with a sign and the diffuser turns that sign into probability. The needles lean towards the bits of the key.";
+}
+
+measure k -> c;
+breakpoint "Measured. If the number of iterations was just right, c is the key.";
+
+ui costo = html "23_grover_against_aes.html";

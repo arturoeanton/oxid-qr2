@@ -1,0 +1,83 @@
+<!-- Panel of lesson 10: it measures the real compiler and looks up estimates. -->
+<style>
+  h4 { margin: 12px 0 4px; color: var(--accent-2); }
+  td.vulnerable { color: var(--warn); } td.resiste { color: var(--ok); }
+  .aviso { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 8px 0; color: var(--soft); }
+  .aviso b { color: var(--text); }
+  .nota { color: var(--dim); }
+</style>
+
+<h4>1 · Measure the compiler: one controlled modular multiplication</h4>
+<div class="row">
+  <label>bits of the modulus: <b id="valor">4</b>
+    <input id="bits" type="range" min="3" max="8" step="1" value="4">
+  </label>
+  <button id="medir" class="primary">Compile and measure</button>
+</div>
+<table id="medido"><tr><th>bits</th><th>qubits (with ancillas)</th><th>gates</th><th>after fusion</th><th>× 2n for Shor</th></tr></table>
+<p class="nota">Choose the “CPU SoA (f32)” backend so that the multiplication is expanded into gates. With “Hybrid Oracle” it is a single operation: good for simulating, not for estimating a real attack.</p>
+
+<h4>2 · Extrapolation</h4>
+<div class="row">
+  <label>Key size
+    <select id="clave"><option>512</option><option>1024</option><option selected>2048</option><option>4096</option></select>
+  </label>
+</div>
+<table id="extra"></table>
+<table id="fisico"></table>
+
+<h4>3 · RSA / ECC vs. ML-KEM</h4>
+<table id="kems"></table>
+<div class="aviso">
+  <b>“Vulnerable to Shor” does not mean “broken today”.</b> RSA-2048 and elliptic curves are still safe against
+  any computer in existence: nobody has broken them. The column says what would happen <b>if</b> a large,
+  fault-tolerant quantum computer existed, and the last two columns say what the attack would look like and
+  what machine it would demand. It is not easy to break, neither today nor tomorrow.<br><br>
+  <b>When would it be?</b> Nobody knows. It takes on the order of a million physical qubits with error
+  correction running for days (table above); current machines have between hundreds and a few thousand
+  noisy qubits, and the largest number factored with Shor on real hardware is 21. Specialists’ estimates
+  range from “the 2030s” to “quite a bit later”, with a lot of uncertainty.<br><br>
+  <b>Why migrate now, then?</b> Because what is encrypted today can be stored and decrypted once that machine
+  exists (“harvest now, decrypt later”), and changing the cryptography of a system takes years. That is why
+  ML-KEM is already a standard (FIPS 203, 2024).
+</div>
+<p class="nota">Migrating costs little: keys and ciphertexts of ~1 KB instead of 256 bytes, in exchange for not depending on any periodic structure.</p>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const sci = (v) => (v >= 1e6 ? v.toExponential(1).replace('e+', '·10^') : Math.round(v).toLocaleString('en'));
+const fila = (tabla, celdas, clases = []) => {
+  const tr = tabla.insertRow();
+  celdas.forEach((c, i) => { const td = tr.insertCell(); td.textContent = c; if (clases[i]) td.className = clases[i]; });
+};
+
+$('bits').oninput = () => ($('valor').textContent = $('bits').value);
+$('medir').onclick = async () => {
+  const b = +$('bits').value;
+  try {
+    qr2.setParams({ bits: b });
+    const p = await qr2.compile();
+    fila($('medido'), [b, p.n_qubits, p.stats.lowered_ops.toLocaleString('en'), p.stats.final_ops.toLocaleString('en'), (p.stats.lowered_ops * 2 * b).toLocaleString('en')]);
+  } catch (e) {
+    fila($('medido'), [b, '—', e.message, '', '']);
+  }
+};
+
+async function extrapolar() {
+  const r = await qr2.call('shor_resources', +$('clave').value);
+  const t = $('extra');
+  t.innerHTML = '<tr><th>Circuit</th><th>Logical qubits</th><th>Gates</th></tr>';
+  fila(t, ['This compiler (Beauregard + semiclassical QFT)', r.logical_qubits_gates.toLocaleString('en'), '≈ ' + sci(r.gates)]);
+  fila(t, ['Best published circuit (Gidney–Ekerå 2019)', '≈ ' + Math.round(r.best_known_logical_qubits).toLocaleString('en'), '≈ ' + sci(r.best_known_toffoli) + ' Toffoli']);
+}
+$('clave').onchange = extrapolar;
+
+(async () => {
+  await extrapolar();
+  const d = await qr2.call('pqc_tables');
+  $('fisico').innerHTML = '<tr><th>Physical qubits for RSA-2048 (surface code)</th><th>Qubits</th><th>Time</th></tr>';
+  d.physical.forEach((p) => fila($('fisico'), [p.source, p.qubits, p.time]));
+  $('kems').innerHTML = '<tr><th>Scheme</th><th>Problem</th><th>pk / ct (bytes)</th><th>Against a quantum computer</th><th>How it would be attacked</th><th>What machine it would take</th></tr>';
+  d.kems.forEach((k) => fila($('kems'), [k.name, k.problem, `${k.pk} / ${k.ct}`, k.vulnerable ? 'vulnerable in the future (safe today)' : 'holds', k.attack, k.cost], [, , , k.vulnerable ? 'vulnerable' : 'resiste']));
+})();
+</script>

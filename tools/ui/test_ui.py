@@ -30,17 +30,17 @@ def compile_now(ide):
 
 @test
 def loads_and_lists_every_lesson(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="a connected session")
     lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
-    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.es.qr2")))
+    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.qr2")))
     check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the selector")
     check(ide.text("#compile-info").startswith("✓"), "the first lesson should compile: " + ide.text("#compile-info"))
 
 
 @test
 def every_lesson_compiles_and_shows_its_panel(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
     for lesson in lessons:
         ide.open(lesson)
@@ -52,7 +52,7 @@ def every_lesson_compiles_and_shows_its_panel(ide):
 
 @test
 def run_step_and_step_back(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.click("#btn-next")
     ide.wait("document.getElementById('st-state').dataset.state === 'paused'", what="the first breakpoint")
     ide.click("#btn-step")
@@ -69,7 +69,7 @@ def run_step_and_step_back(ide):
 
 @test
 def compile_errors_point_at_the_line(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     set_source(ide, "qreg q[2];\nh q[0];\ncnot q[0], q[0];\n")
     compile_now(ide)
     info = ide.wait("(t => t.startsWith('✗') && t)(document.getElementById('compile-info').textContent)", what="the error message")
@@ -81,7 +81,7 @@ def compile_errors_point_at_the_line(ide):
 
 @test
 def help_palette_and_engine_drawer(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     ide.click("#btn-help")
     check(not ide.js("document.getElementById('help').hidden"), "the Help dialog should open")
     for tab in ("language", "shortcuts", "about"):
@@ -103,7 +103,7 @@ def help_palette_and_engine_drawer(ide):
 
 @test
 def lesson_panel_runs_many_shots(ide):
-    ide.open("15_estimacion_de_fase")
+    ide.open("15_phase_estimation")
     panel = ide.panel()
     panel.wait("!!document.querySelector('#go')", what="the panel's button")
     panel.js("document.querySelector('#go').click()")
@@ -114,7 +114,7 @@ def lesson_panel_runs_many_shots(ide):
 
 @test
 def ibm_connection_form(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")
     ide.click("#btn-ibm")
     ide.wait("!document.getElementById('ibm-signin').hidden", what="the connection form")
@@ -132,7 +132,7 @@ def ibm_connection_form(ide):
 
 @test
 def ibm_run_local_and_on_device(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.click("#btn-ibm")
     ide.wait("document.querySelectorAll('.ibm-device').length === 2", what="the device cards")
     ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation summary")
@@ -159,7 +159,7 @@ def ibm_run_local_and_on_device(ide):
 
 @test
 def ibm_refuses_programs_without_measure(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")
     ide.click("#btn-ibm")
     ide.wait("!!document.querySelector('#ibm-prep .ibm-warn')", what="the explanation")
@@ -168,7 +168,7 @@ def ibm_refuses_programs_without_measure(ide):
 
 @test
 def usable_without_a_mouse_or_without_seeing_the_drawings(ide):
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     # Every control has a name a screen reader can say.
     unnamed = ide.js(r"""(() => {
       const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.matches('button, a, [role]') ? e.textContent : '') || '').trim();
@@ -218,12 +218,12 @@ def fits_small_windows_and_phones(ide):
     try:
         # A small laptop window: everything fits without scrolling the page.
         ide.resize(1024, 700)
-        ide.open("02_bell_y_colapso_fantasmal")
+        ide.open("02_bell_and_spooky_collapse")
         check(ide.js("document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth"), "at 1024×700 the page should not scroll")
         check(ide.js(inside) == "", f"at 1024×700 these fall off the window: {ide.js(inside)}")
         # A phone: one column, nothing wider than the screen, the qubits before the editor.
         ide.resize(390, 800)
-        ide.open("02_bell_y_colapso_fantasmal")
+        ide.open("02_bell_and_spooky_collapse")
         ide.wait("document.querySelector('.zone[data-zone=center]').parentElement.firstElementChild.dataset.zone === 'center'", what="the single-column layout")
         check(ide.js("document.documentElement.scrollWidth") <= 390, "on a phone the page must not scroll sideways")
         check(ide.js(inside) == "", f"on a phone these fall off the screen: {ide.js(inside)}")
@@ -246,7 +246,7 @@ def fits_small_windows_and_phones(ide):
 
 @test
 def loading_empty_and_offline_states(ide):
-    ide.open("02_bell_y_colapso_fantasmal", mode="lab")
+    ide.open("02_bell_and_spooky_collapse", mode="lab")
     # An empty log says what will appear in it.
     ide.click("#btn-log-clear")
     hint = ide.js("getComputedStyle(document.getElementById('log'), '::before').content")
@@ -261,7 +261,7 @@ def loading_empty_and_offline_states(ide):
     ide.js("window.__ibm.delay = 0")
     ide.key("Escape", vk=27)
     # IBM fails: the reason and a way to try again.
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.devicesError = 'IBM Quantum is having trouble right now.'")
     ide.click("#btn-ibm")
     ide.wait("!!document.getElementById('ibm-retry')", what="the Try again button")
@@ -271,7 +271,7 @@ def loading_empty_and_offline_states(ide):
     ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 2", what="the devices after trying again")
     ide.key("Escape", vk=27)
     # An instance without devices, and an empty job list, explain what to do.
-    ide.open("02_bell_y_colapso_fantasmal")
+    ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.noDevices = true")
     ide.click("#btn-ibm")
     ide.wait("document.getElementById('ibm-devices').textContent.includes('No devices in this instance')", what="the no-devices message")
@@ -293,22 +293,22 @@ def loading_empty_and_offline_states(ide):
 
 @test
 def lessons_lead_to_the_next_one(ide):
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     check(ide.js("document.getElementById('next-lesson').hidden"), "the next-lesson strip should wait until the lesson has been run")
     ide.click("#btn-run")
     ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip after the run")
-    check("dos qubits" in ide.text("#next-why"), f"the strip should say why the next lesson follows: {ide.text('#next-why')}")
+    check("two qubits" in ide.text("#next-why"), f"the strip should say why the next lesson follows: {ide.text('#next-why')}")
     check(ide.text("#btn-next-lesson").startswith("Next: 2 · Bell"), f"the button should name lesson 2: {ide.text('#btn-next-lesson')}")
     check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "a finished lesson should be ticked in the selector")
     ide.click("#btn-next-lesson")
-    ide.wait("document.getElementById('sel-example').value === '02_bell_y_colapso_fantasmal' && !!window.qr2ide.app.compiled", what="lesson 2 to open")
+    ide.wait("document.getElementById('sel-example').value === '02_bell_and_spooky_collapse' && !!window.qr2ide.app.compiled", what="lesson 2 to open")
     check(ide.js("document.getElementById('next-lesson').hidden"), "the strip should go away when a lesson opens")
-    check(ide.js("location.hash") == "#02_bell_y_colapso_fantasmal", "the address should follow the lesson")
+    check(ide.js("location.hash") == "#02_bell_and_spooky_collapse", "the address should follow the lesson")
     # The tick survives a reload; the IBM dialog shows the title without it.
-    ide.open("01_superposicion_y_fase")
+    ide.open("01_superposition_and_phase")
     check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "the tick should be remembered")
     ide.click("#btn-ibm")
-    ide.wait("document.getElementById('ibm-program').textContent.includes('Superposición')", what="the program title in the IBM dialog")
+    ide.wait("document.getElementById('ibm-program').textContent.includes('Superposition')", what="the program title in the IBM dialog")
     check("✓" not in ide.text("#ibm-program"), "the tick is not part of the program's title")
     ide.key("Escape", vk=27)
     # The last lesson closes the tour and points to making a project.
@@ -319,35 +319,6 @@ def lessons_lead_to_the_next_one(ide):
     check(ide.text("#btn-next-lesson") == "New project…", "the last lesson should offer to start a project")
     # A project of one's own is not part of the tour.
     ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
-
-
-@test
-def lessons_in_two_languages(ide):
-    ide.open("02_bell_y_colapso_fantasmal", lang="es")
-    check("colapso fantasmal" in ide.text("#say"), f"in Spanish the card should be in Spanish: {ide.text('#say')}")
-    spanish_code = ide.js("JSON.stringify(window.qr2ide.app.compiled.stats)")
-    # Switching the language reopens the same lesson in English, with the same circuit.
-    ide.js("(() => { const s = document.getElementById('sel-lang'); s.value = 'en'; s.dispatchEvent(new Event('change')); })()")
-    ide.wait("document.getElementById('say').textContent.includes('Bell pairs')", what="the English card")
-    ide.wait("!!window.qr2ide.app.compiled && document.getElementById('src').value.includes('LESSON 2')", what="the English source")
-    check(ide.js("document.getElementById('sel-example').value") == "02_bell_y_colapso_fantasmal", "the same lesson should stay open")
-    check(ide.js("JSON.stringify(window.qr2ide.app.compiled.stats)") == spanish_code, "both versions should compile to the same circuit")
-    check("Bell pairs" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "the selector should list the English title")
-    ide.click("#btn-next")
-    ide.wait("document.getElementById('say').textContent.includes('two independent qubits')", what="an English breakpoint message")
-    # The choice is remembered.
-    ide.call("Page.navigate", url=f"{ide.base}/?t={time.time()}#02_bell_y_colapso_fantasmal")
-    ide.wait("document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page after a reload")
-    check(ide.js("window.qr2ide.app.lang") == "en" and ide.js("document.getElementById('sel-lang').value") == "en", "the language should be remembered")
-    check("LESSON 2" in ide.js("document.getElementById('src').value"), "after a reload the lesson should still be in English")
-    # Every lesson opens and compiles in English too (untranslated ones fall back to Spanish).
-    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d/.test(v))")
-    check(len(lessons) == len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.es.q*"))), "no lesson should be missing in English")
-    for lesson in lessons:
-        ide.open(lesson, lang="en")
-        check(ide.text("#compile-info").startswith("✓"), f"{lesson} should compile in English: {ide.text('#compile-info')}")
-    check(not ide.collect_errors(), f"JavaScript errors while visiting the English lessons: {ide.errors}")
-    ide.open("02_bell_y_colapso_fantasmal", lang="es")
 
 
 def main():

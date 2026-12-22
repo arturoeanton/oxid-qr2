@@ -1,0 +1,75 @@
+//! title: 13 · Deciding on the fly
+//! backend: exact
+//! card: Run-time control flow. A `for` is unrolled at compile time; a `while` is not: it loops as many times as the measurements say. Here a state that is hard to prepare is "repeated until it comes out", counting the attempts in an `int` variable. Use ⏭ "Step" and ⏮ "Step back" and watch the Circuit panel.
+//! next: Deciding according to a measurement is exactly what the next topic needs: detecting errors and correcting them while the program runs.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 13 — Deciding on the fly: while, if/else, switch, def, int
+//  "The program looks at what it measured and only then chooses what to do"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Up to here every circuit was a fixed list of gates: the compiler knew
+// all of it before running. That is enough for Grover or Shor, but not for
+// what a real quantum computer with error correction does: MEASURE, LOOK
+// at the result and DECIDE the next step.
+//
+// The tools:
+//   int n = 0;            integer variable that lives at run time
+//   n = n + 1;            assignment
+//   while (cond) { … }    repeat while it holds (it depends on measurements!)
+//   if (cond) { … } else { … }
+//   switch (x) { case 0 { … } default { … } }
+//   def name(p) a, b { … }   reusable subroutine
+//   let xs = [1, 2, 3];   constant array        int a[4];  run-time array
+//
+// THE EXPERIMENT: "repeat until success".
+// We want the state |11> in `par`, but our recipe is probabilistic: each
+// attempt succeeds only 1 time in 4. A witness qubit (`testigo`) tells us
+// whether it went well. If not, everything is cleaned and we try again.
+
+qreg par[2];      // where we want |11>
+qreg testigo[1];  // set to 1 only if the attempt worked
+creg ok[1];       // what the witness said
+creg final[2];    // final check measurement
+
+int intentos = 0;         // how many times we had to try
+int historial[8];         // what the witness said on each attempt (0 or 1)
+let tope = 8;             // just in case: never more than 8 attempts
+
+// A subroutine: it puts the two qubits in superposition and marks the
+// witness (with a Toffoli) only in the |11> branch.
+def intentar() a, b, t {
+  h a;
+  h b;
+  ccx a, b, t;
+}
+
+breakpoint "Everything in |0>. Now the loop begins: in the Circuit panel, look at the violet marks `while` … `end while`.\nUnlike a `for`, the body is there only ONCE: the iterations happen at run time.";
+
+while (ok[0] == 0 && intentos < tope) {
+  intentar() par[0], par[1], testigo[0];
+  breakpoint "Attempt made: `par` is in a superposition of 00, 01, 10 and 11, and the witness `testigo` is entangled with the 11 branch (its needle is 1/4 of the way).";
+
+  // Measuring the witness collapses `par` too: if it gives 1, `par` IS |11>.
+  measure_reset testigo[0] -> ok[0];
+  historial[intentos] = ok[0];
+  intentos = intentos + 1;
+
+  if (ok[0] == 0) {
+    // It failed: `par` is left in a mixture of 00, 01 and 10. Clean and repeat.
+    measure_reset par[0] -> final[0];
+    measure_reset par[1] -> final[1];
+    breakpoint "This attempt failed: the qubits were cleaned. Below, under `int:`, watch `intentos` (the attempts) grow.\nTry ⏮ \"Step back\" to undo the step, and ⏭ \"Step\" to redo it: the measurement gives the same result.";
+  } else {
+    breakpoint "It worked! The witness gave 1, so `par` collapsed exactly to |11>.";
+  }
+}
+
+// A `switch` on a run-time value: how lucky we were.
+switch (intentos) {
+  case 1 { breakpoint "First time: this happens 1 time in 4."; }
+  case 2, 3, 4 { breakpoint "In a few attempts: the typical case (on average it takes 4)."; }
+  default { breakpoint "That was hard work: luck was not on our side this time. Press ▶ \"Run\" several times and you will see how much it varies."; }
+}
+
+measure par -> final;
+breakpoint "Check: `final` is 3 (binary 11) whenever `ok` is 1.\nThe number of iterations was NOT written in the program: the measurements decided it.";

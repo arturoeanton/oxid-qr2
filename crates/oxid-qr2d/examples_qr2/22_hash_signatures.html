@@ -1,15 +1,15 @@
-<h3 style="margin:0 0 4px">1 · Firma de Lamport (un solo uso)</h3>
-<p style="color:var(--dim);margin:2px 0">16 bits para que entre en pantalla (la real usa 256). Cada casillero es un secreto; <span style="color:var(--accent)">verde</span> = ya revelado.</p>
+<h3 style="margin:0 0 4px">1 · Lamport signature (one-time)</h3>
+<p style="color:var(--dim);margin:2px 0">16 bits so that it fits on screen (the real one uses 256). Each cell is a secret; <span style="color:var(--accent)">green</span> = already revealed.</p>
 <div class="row">
-  <label>Mensaje <input id="msg" type="text" value="pagar 10 a Bob"></label>
-  <button id="gen">Clave nueva</button>
-  <button id="firmar" class="primary">Firmar</button>
+  <label>Message <input id="msg" type="text" value="pay 10 to Bob"></label>
+  <button id="gen">New key</button>
+  <button id="firmar" class="primary">Sign</button>
 </div>
 <div id="grilla" style="display:grid;grid-template-columns:auto repeat(16,minmax(0,1fr));gap:2px;font-size:8.5px;align-items:center"></div>
-<p id="n1" style="color:var(--soft)">Firmá un mensaje. Después cambiá el texto y firmá OTRA VEZ con la misma clave: mirá cuántos secretos quedan expuestos.</p>
+<p id="n1" style="color:var(--soft)">Sign a message. Then change the text and sign AGAIN with the same key: see how many secrets are left exposed.</p>
 
-<h3 style="margin:14px 0 4px">2 · Árbol de Merkle (muchas claves, una raíz)</h3>
-<p style="color:var(--dim);margin:2px 0">8 claves de un solo uso. Hacé clic en una hoja para ver su camino de autenticación.</p>
+<h3 style="margin:14px 0 4px">2 · Merkle tree (many keys, one root)</h3>
+<p style="color:var(--dim);margin:2px 0">8 one-time keys. Click a leaf to see its authentication path.</p>
 <svg id="arbol" viewBox="0 0 320 150" style="width:100%"></svg>
 <p id="n2" style="color:var(--soft)"></p>
 <script>
@@ -22,7 +22,7 @@ function dibujar(bits) {
   let out = '<span></span>' + Array.from({ length: BITS }, (_, i) => `<span style="text-align:center;color:${bits ? 'var(--text)' : 'var(--dim)'}">${bits ? bits[i] : i}</span>`).join('');
   for (const b of [0, 1]) {
     out += `<span style="color:var(--dim)">bit ${b}</span>` + llave.secret[b].map((s, i) =>
-      `<span title="secreto ${s}\nhash público ${llave.public[b][i]}" style="text-align:center;padding:3px 0;border-radius:3px;overflow:hidden;border:1px solid ${revelados[b][i] ? 'var(--accent)' : 'var(--line)'};background:${revelados[b][i] ? 'rgba(55,224,200,.18)' : 'var(--panel-2)'};color:${revelados[b][i] ? 'var(--accent)' : 'var(--dim)'}">${revelados[b][i] ? s.slice(0, 3) : '···'}</span>`).join('');
+      `<span title="secret ${s}\npublic hash ${llave.public[b][i]}" style="text-align:center;padding:3px 0;border-radius:3px;overflow:hidden;border:1px solid ${revelados[b][i] ? 'var(--accent)' : 'var(--line)'};background:${revelados[b][i] ? 'rgba(55,224,200,.18)' : 'var(--panel-2)'};color:${revelados[b][i] ? 'var(--accent)' : 'var(--dim)'}">${revelados[b][i] ? s.slice(0, 3) : '···'}</span>`).join('');
   }
   $('grilla').innerHTML = out;
 }
@@ -31,7 +31,7 @@ async function nueva() {
   revelados = [new Array(BITS).fill(false), new Array(BITS).fill(false)];
   firmas = 0;
   dibujar(null);
-  $('n1').textContent = 'Clave nueva: 32 secretos guardados, 32 hashes publicados (pasá el mouse por un casillero).';
+  $('n1').textContent = 'New key: 32 secrets kept, 32 hashes published (hover the mouse over a cell).';
 }
 $('gen').onclick = () => nueva().catch((e) => ($('n1').textContent = 'Error: ' + e.message));
 $('firmar').onclick = async () => {
@@ -43,17 +43,17 @@ $('firmar').onclick = async () => {
     firmas++;
     dibujar(f.bits);
     const ambos = revelados[0].filter((r, i) => r && revelados[1][i]).length;
-    $('n1').innerHTML = `Los primeros 16 bits de SHA-256("${texto.replace(/[<&]/g, '')}") son la fila de arriba. Se reveló un secreto por columna; verificación: <b style="color:${v.ok ? 'var(--ok)' : 'var(--err)'}">${v.ok ? 'válida ✔' : 'inválida ✘'}</b>. ` +
-      (firmas === 1 ? 'Con UNA firma, nadie puede firmar otro mensaje: le faltarían secretos de la otra fila.' :
-        `<b style="color:var(--err)">Con ${firmas} firmas ya hay ${ambos} columnas con los DOS secretos a la vista.</b> Un falsificador puede firmar cualquier mensaje cuyo resumen sólo difiera en esas columnas: 2^${ambos} resúmenes posibles. Por eso es de un solo uso.`);
+    $('n1').innerHTML = `The first 16 bits of SHA-256("${texto.replace(/[<&]/g, '')}") are the top row. One secret per column was revealed; verification: <b style="color:${v.ok ? 'var(--ok)' : 'var(--err)'}">${v.ok ? 'valid ✔' : 'invalid ✘'}</b>. ` +
+      (firmas === 1 ? 'With ONE signature, nobody can sign another message: they would be missing secrets from the other row.' :
+        `<b style="color:var(--err)">With ${firmas} signatures there are already ${ambos} columns with BOTH secrets in plain sight.</b> A forger can sign any message whose digest differs only in those columns: 2^${ambos} possible digests. That is why it is one-time.`);
   } catch (e) { $('n1').textContent = 'Error: ' + e.message; }
 };
 
-const HOJAS = Array.from({ length: 8 }, (_, i) => 'clave pública de Lamport nº ' + i);
+const HOJAS = Array.from({ length: 8 }, (_, i) => 'Lamport public key no. ' + i);
 let arbol = null;
 function pintar(indice, camino) {
   const pos = (nivel, i) => [20 + (i + 0.5) * 280 / arbol.levels[nivel].length, 132 - nivel * 38];
-  // Nodos del camino: el hermano en cada nivel; nodos recalculados: los ancestros de la hoja.
+  // Path nodes: the sibling at each level; recomputed nodes: the ancestors of the leaf.
   const hermanos = new Set(), ancestros = new Set();
   if (indice != null) { let i = indice; for (let n = 0; n < arbol.levels.length - 1; n++) { hermanos.add(n + ':' + (i ^ 1)); ancestros.add(n + ':' + i); i >>= 1; } ancestros.add((arbol.levels.length - 1) + ':0'); }
   let out = '';
@@ -67,7 +67,7 @@ function pintar(indice, camino) {
     out += `<g data-hoja="${n === 0 ? i : ''}" style="cursor:${n === 0 ? 'pointer' : 'default'}"><rect x="${x - 15}" y="${y - 8}" width="30" height="16" rx="3" fill="#131a24" stroke="${color}"/>` +
       `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="8.5" fill="${color === '#3a4656' ? '#7b8794' : color}">${corto(h)}</text></g>`;
   }));
-  out += `<text x="${pos(arbol.levels.length - 1, 0)[0] + 22}" y="${pos(arbol.levels.length - 1, 0)[1] + 3}" font-size="9" fill="#7b8794">← raíz = clave pública</text>`;
+  out += `<text x="${pos(arbol.levels.length - 1, 0)[0] + 22}" y="${pos(arbol.levels.length - 1, 0)[1] + 3}" font-size="9" fill="#7b8794">← root = public key</text>`;
   $('arbol').innerHTML = out;
   $('arbol').querySelectorAll('g[data-hoja]').forEach((g) => { if (g.dataset.hoja !== '') g.onclick = () => elegir(+g.dataset.hoja); });
 }
@@ -75,13 +75,13 @@ async function elegir(i) {
   try {
     const c = await qr2.call('merkle_path', HOJAS, i);
     pintar(i, c.path);
-    $('n2').innerHTML = `Para probar que la clave nº ${i} es mía mando 3 hashes (<span style="color:var(--warn)">naranja</span>: ${c.path.map(corto).join(', ')}). Quien verifica los combina con la hoja, sube por el camino <span style="color:var(--accent)">verde</span> y compara con la raíz: <b style="color:var(--ok)">${c.ok ? 'coincide ✔' : 'no coincide'}</b>. Con 2⁶⁰ hojas serían sólo 60 hashes.`;
+    $('n2').innerHTML = `To prove that key no. ${i} is mine I send 3 hashes (<span style="color:var(--warn)">orange</span>: ${c.path.map(corto).join(', ')}). The verifier combines them with the leaf, climbs the <span style="color:var(--accent)">green</span> path and compares with the root: <b style="color:var(--ok)">${c.ok ? 'it matches ✔' : 'it does not match'}</b>. With 2⁶⁰ leaves it would be only 60 hashes.`;
   } catch (e) { $('n2').textContent = 'Error: ' + e.message; }
 }
 (async () => {
   await nueva();
   arbol = await qr2.call('merkle_tree', HOJAS);
   pintar(null, []);
-  $('n2').textContent = 'Cada casillero muestra los primeros 4 dígitos de un SHA-256. Cada nodo es el hash de sus dos hijos.';
+  $('n2').textContent = 'Each box shows the first 4 digits of a SHA-256. Each node is the hash of its two children.';
 })().catch((e) => ($('n2').textContent = 'Error: ' + e.message));
 </script>

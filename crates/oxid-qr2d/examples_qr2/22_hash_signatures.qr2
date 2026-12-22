@@ -1,0 +1,71 @@
+//! title: 22 · Post-quantum: signatures that need only a hash
+//! backend: exact
+//! card: Shor also breaks today's digital signatures (RSA, ECDSA). The most conservative replacement, SLH-DSA (SPHINCS+, FIPS 205), rests on nothing but a hash function. The circuit shows the most a quantum computer can do to a hash (Grover: square root). The panel builds a Lamport signature and a Merkle tree.
+//! next: Symmetric encryption is still missing. Does Grover break AES? The last lesson measures it and closes with when it is time to migrate.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 22 — Hash-based signatures: Lamport (1979) and Merkle (1979)
+//  "If your hash is good, your signature is good. Nothing else to trust."
+// ═══════════════════════════════════════════════════════════════════════
+//
+// A HASH is a blender: any text goes in, a number of fixed size comes
+// out, and there is no known way back other than trying inputs until
+// one hits.
+//
+// WHAT CAN A QUANTUM COMPUTER DO TO IT? There is no period and no
+// structure for Shor. That leaves Grover (lesson 4): finding the input
+// that gives a certain output in ~√N tries instead of ~N.
+//
+// THIS CIRCUIT is exactly that with a 4-bit toy hash: "which x satisfies
+// hash(x) = target?". Classically, up to 16 tries. Grover: 3 iterations.
+// For a 256-bit hash it would be 2^128 iterations: still impossible.
+// That is why the post-quantum recipe for hashes is simply to use large
+// outputs.
+//
+// FROM THE HASH TO THE SIGNATURE (in the panel):
+//
+//   LAMPORT. For each bit of the message I keep TWO secrets (one for
+//   "0", one for "1") and publish the hash of each. Signing is revealing,
+//   bit by bit, the matching secret. Verifying is hashing what was
+//   revealed. Problem: each signature reveals half of the key. It is
+//   good for ONE use only.
+//
+//   MERKLE. I prepare many one-time keys and hash them in pairs until I
+//   reach a single value, the ROOT. My public key is just the root. Each
+//   signature also carries the "path": the siblings needed to recompute
+//   the root.
+//
+// SLH-DSA is this idea taken to the limit (trees of trees, and picking
+// the leaf at random so as not to have to keep count). Large signatures
+// (8 to 50 KB), but the security does not depend on any new mathematical
+// problem.
+
+param objetivo = 11;     // the hash value we are looking for (0..15)
+
+qreg x[4];
+creg c[4];
+
+h x;
+breakpoint "All the possible inputs (16) at once.";
+
+for vuelta in 0..3 {
+  // ORACLE: phase −1 on the input whose hash is the target. The toy hash
+  // is h(x) = x XOR 0101: marking "h(x) = target" means marking a single
+  // input, and that is all Grover needs to know.
+  compute {
+    for i in 0..4 {
+      if (((objetivo ^ 5) >> i) % 2 == 0) { x x[i]; }
+    }
+  }
+  action { ctrl(x[0..3]) z x[3]; }
+  uncompute;
+  // DIFFUSER: reflect about the average.
+  compute { h x; x x; }
+  action { ctrl(x[0..3]) z x[3]; }
+  uncompute;
+  breakpoint "One Grover iteration. In the Lab view, the spectrum shows one bar growing: the preimage.";
+}
+
+measure x -> c;
+breakpoint "Measured: c is the input whose hash gives the target (c XOR 5 = objetivo), with ~96 % probability after 3 iterations.";
+
+ui firmas = html "22_hash_signatures.html";
