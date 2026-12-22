@@ -33,7 +33,7 @@ def loads_and_lists_every_lesson(ide):
     ide.open("01_superposicion_y_fase")
     ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="a connected session")
     lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
-    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.qr2")))
+    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.es.qr2")))
     check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the selector")
     check(ide.text("#compile-info").startswith("✓"), "the first lesson should compile: " + ide.text("#compile-info"))
 
@@ -319,6 +319,35 @@ def lessons_lead_to_the_next_one(ide):
     check(ide.text("#btn-next-lesson") == "New project…", "the last lesson should offer to start a project")
     # A project of one's own is not part of the tour.
     ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
+
+
+@test
+def lessons_in_two_languages(ide):
+    ide.open("02_bell_y_colapso_fantasmal", lang="es")
+    check("colapso fantasmal" in ide.text("#say"), f"in Spanish the card should be in Spanish: {ide.text('#say')}")
+    spanish_code = ide.js("JSON.stringify(window.qr2ide.app.compiled.stats)")
+    # Switching the language reopens the same lesson in English, with the same circuit.
+    ide.js("(() => { const s = document.getElementById('sel-lang'); s.value = 'en'; s.dispatchEvent(new Event('change')); })()")
+    ide.wait("document.getElementById('say').textContent.includes('Bell pairs')", what="the English card")
+    ide.wait("!!window.qr2ide.app.compiled && document.getElementById('src').value.includes('LESSON 2')", what="the English source")
+    check(ide.js("document.getElementById('sel-example').value") == "02_bell_y_colapso_fantasmal", "the same lesson should stay open")
+    check(ide.js("JSON.stringify(window.qr2ide.app.compiled.stats)") == spanish_code, "both versions should compile to the same circuit")
+    check("Bell pairs" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "the selector should list the English title")
+    ide.click("#btn-next")
+    ide.wait("document.getElementById('say').textContent.includes('two independent qubits')", what="an English breakpoint message")
+    # The choice is remembered.
+    ide.call("Page.navigate", url=f"{ide.base}/?t={time.time()}#02_bell_y_colapso_fantasmal")
+    ide.wait("document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page after a reload")
+    check(ide.js("window.qr2ide.app.lang") == "en" and ide.js("document.getElementById('sel-lang').value") == "en", "the language should be remembered")
+    check("LESSON 2" in ide.js("document.getElementById('src').value"), "after a reload the lesson should still be in English")
+    # Every lesson opens and compiles in English too (untranslated ones fall back to Spanish).
+    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d/.test(v))")
+    check(len(lessons) == len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.es.q*"))), "no lesson should be missing in English")
+    for lesson in lessons:
+        ide.open(lesson, lang="en")
+        check(ide.text("#compile-info").startswith("✓"), f"{lesson} should compile in English: {ide.text('#compile-info')}")
+    check(not ide.collect_errors(), f"JavaScript errors while visiting the English lessons: {ide.errors}")
+    ide.open("02_bell_y_colapso_fantasmal", lang="es")
 
 
 def main():

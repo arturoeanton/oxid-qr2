@@ -76,6 +76,7 @@ kbd { color: var(--dim); margin-left: 10px; }
 .palette-list button { border: 0; background: transparent; text-align: left; padding: 6px 10px; }
 .palette-list button.active { background: rgba(55, 224, 200, .12); color: var(--accent); }
 .bar-group select { width: auto; max-width: 250px; }
+#sel-lang { padding-left: 8px; padding-right: 22px; font-size: 12px; color: var(--soft); }
 .metrics { display: flex; gap: 4px 12px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
 .metric b { color: var(--text); font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .pill {
@@ -447,6 +448,7 @@ body[data-mode="lab"] .say { display: none; }
   .brand .logo { font-size: 13px; }
   header > .bar-group:first-child { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
   #sel-example { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
+  #sel-lang { flex: none; }
   .transport button { min-width: 38px; min-height: 36px; }
   .metrics { gap: 4px 8px; }
   .metrics .metric:nth-of-type(3) { display: none; }

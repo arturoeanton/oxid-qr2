@@ -1,0 +1,41 @@
+//! title: 2 · Bell pairs and spooky collapse
+//! backend: exact
+//! card: Entanglement with 2 qubits. The purity of each qubit drops from 1.0 to 0.5 after H + CNOT. Click a qubit in the viewer to collapse it by hand and watch the other one become definite at the same instant.
+//! next: Entanglement looks like a curiosity until it is put to work: in the next lesson it moves a state from one qubit to another without copying it.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 2 — Bell pair (EPR) and "spooky" collapse
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Two qubits can be in a state that CANNOT be written as
+// "Alice's state" × "Bob's state". That is entanglement.
+//
+// What to watch in the viewer: the PURITY of each qubit.
+//   · purity 1.0  → the qubit has a state of its own (long needle).
+//   · purity 0.5  → the qubit, looked at alone, is pure noise: the needle
+//     shrinks to the centre and the pulsing HALO lights up. All the
+//     information lives in the correlation between the two.
+
+qreg alice[1];
+qreg bob[1];
+creg c[2];
+
+breakpoint "State |00>: two independent qubits, both pure (purity 1.0).";
+
+// Step 1: superposition on Alice.   (|0> + |1>)/√2 ⊗ |0>
+h alice[0];
+breakpoint "H on Alice: (|00> + |10>)/√2.\nAlice is on the equator but STILL separable: purity 1.0 for both. Bob has not noticed anything.";
+
+// Step 2: CNOT copies Alice's *basis value* to Bob (not her state:
+// cloning quantum states is impossible).
+//   |00> → |00>      |10> → |11>
+// Result: (|00> + |11>)/√2, the Bell state |Φ+>.
+cnot alice[0], bob[0];
+breakpoint "A Bell pair! |Φ+> = (|00> + |11>)/√2.\nThe purity of EACH qubit dropped to 0.5 and the needles disappeared: neither has a state of its own. The histogram shows only |00> and |11>: never |01> or |10>.\n\n👉 Now CLICK the qubit alice[0] in the viewer to measure it by hand. Watch what happens to bob[0] at the same instant.";
+
+// If you collapsed Alice with a click, Bob is already definite: this
+// measurement will only confirm that c[0] == c[1], ALWAYS.
+// Important: this sends no information. Alice does not choose the outcome;
+// without comparing notes over a classical channel, Bob only sees random bits.
+measure alice[0] -> c[0];
+measure bob[0] -> c[1];
+breakpoint "Both measured: the two classical bits agree (00 or 11).\nPress ↺ Reset and repeat a few times: each single result is pure chance, the agreement is perfect. That is the non-locality that bothered Einstein (\"spooky action at a distance\").";

@@ -62,4 +62,4 @@ for k in 0..m {
 // Límite práctico: m = 2n debe entrar en un entero exacto de 53 bits (los
 // números del lenguaje y de JavaScript son f64), o sea n ≤ 26.
 
-ui boveda = html "11_la_boveda_rsa.html";
+ui boveda = html "11_la_boveda_rsa.es.html";

@@ -36,4 +36,4 @@ breakpoint "ETAPA 2 — Una multiplicación modular controlada.\nCon «CPU SoA»
 h ctl[0];
 breakpoint "ETAPA 3 — Interferencia.\nEn el algoritmo completo acá iría la QFT inversa. Usá el «Panel del programa» para ver cómo escala todo esto hasta RSA-2048.";
 
-ui recursos = html "10_post_cuantica.html";
+ui recursos = html "10_post_cuantica.es.html";

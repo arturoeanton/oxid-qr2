@@ -67,4 +67,4 @@ for vuelta in 0..3 {
 measure x -> c;
 breakpoint "Medido: c es la entrada cuyo hash da el objetivo (c XOR 5 = objetivo), con ~96 % de probabilidad tras 3 iteraciones.";
 
-ui firmas = html "22_firmas_con_hash.html";
+ui firmas = html "22_firmas_con_hash.es.html";

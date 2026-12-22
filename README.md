@@ -194,7 +194,7 @@ The interoperability is checked against Qiskit for circuits without run-time con
 
 ## Lessons
 
-The lessons are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick in the selector.
+Each lesson exists once per language, Spanish and English, with the same code and different text; the `EN` / `ES` selector next to the lesson list chooses, and the choice is remembered. A lesson not yet translated opens in Spanish. The lessons are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick in the selector.
 
 1. Superposition and phase
 2. Bell pairs and collapse
@@ -222,7 +222,7 @@ The lessons are one path, not a list. When a lesson finishes, a line says what y
 
 The cryptography in lessons 20 to 22 uses toy parameters so that every number fits on the screen. It shows how the schemes work and must not be used to protect anything.
 
-The lesson texts and the comments in the source code are in Spanish. The IDE is in English.
+The lessons are in Spanish and English. The comments in the Rust source code and the compiler messages are in Spanish. The IDE is in English.
 
 **Where the numbers come from.** The figures the lessons quote were checked against their sources: the H₂ coefficients of lesson 19 against table I of O'Malley et al., *Phys. Rev. X* 6, 031007 (2016); the key sizes and the failure rate of ML-KEM (lessons 10 and 21) against tables 1 and 3 of FIPS 203; the cost of breaking RSA-2048 and P-256 (lesson 10) against the abstracts of Gidney & Ekerå (2019), Gidney (2025) and Roetteler et al. (2017).
 

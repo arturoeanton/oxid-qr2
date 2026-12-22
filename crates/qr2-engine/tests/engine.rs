@@ -1143,7 +1143,7 @@ fn retroceder_con_ruido_repite_los_mismos_errores() {
 
 #[test]
 fn el_codigo_de_repeticion_protege_por_debajo_del_umbral() {
-    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.qr2");
+    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.es.qr2");
     let rate = |p1: f64| {
         let (mut plain, mut coded) = (0, 0);
         for seed in 0..1500 {
@@ -1198,7 +1198,7 @@ fn muestrear_el_estado_final_da_la_misma_estadistica_que_repetir() {
 
 #[test]
 fn las_trayectorias_en_paralelo_no_cambian_la_estadistica() {
-    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.qr2");
+    let src = include_str!("../../oxid-qr2d/examples_qr2/14_ruido_y_correccion.es.qr2");
     let noise = Some(NoiseModel { p1: 0.04, p2: 0.0, readout: 0.0 });
     let p = Arc::new(compile(src, &CompileOptions::clifford()).unwrap());
     let rate = |r: &ShotsReport| {

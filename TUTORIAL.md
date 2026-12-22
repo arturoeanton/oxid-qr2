@@ -2,7 +2,7 @@
 
 This is a step-by-step tour of the web IDE. It takes about twenty minutes and needs no previous knowledge of quantum computing: every step tells you what to click and what you should see.
 
-The lesson texts inside the IDE are written in Spanish. The interface itself is in English, and this tutorial explains what each lesson shows, so you can follow along either way.
+The lessons come in English and in Spanish: choose with the **EN / ES** selector next to the lesson list (the IDE remembers it). The interface itself is in English. Compiler error messages are in Spanish for now.
 
 **Contents**
 
@@ -309,7 +309,7 @@ The `?` button at the right of the top bar (or `F1`) opens the built-in help. It
 
 ## 16. A tour of the algorithm lessons
 
-Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of times and draws the result. The lesson texts are in Spanish; the steps below tell you what to press.
+Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of times and draws the result. The steps below tell you what to press.
 
 **Lesson 15, phase estimation.** Press `⏩` four times and watch the counting qubits: after the controlled rotations they all show different colours, and after the inverse QFT each one points straight up or down. In the form, move the `φ` slider and press **Medir 4000 veces**. The bars are the measured estimates. When `φ` fits exactly in the number of bits there is one bar; when it does not, the result spreads over the neighbours.
 

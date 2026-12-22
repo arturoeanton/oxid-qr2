@@ -194,7 +194,7 @@ La interoperabilidad se comprueba contra Qiskit para los circuitos sin control d
 
 ## Lecciones
 
-Las lecciones son un recorrido, no una lista. Cuando una lección termina, una línea dice qué acabás de aprender y por qué sigue la próxima, con un botón para ir; las lecciones terminadas quedan tildadas en el selector.
+Cada lección existe una vez por idioma, español e inglés, con el mismo código y distinto texto; el selector `EN` / `ES` junto a la lista de lecciones elige, y la elección se recuerda. Una lección todavía sin traducir se abre en español. Las lecciones son un recorrido, no una lista. Cuando una lección termina, una línea dice qué acabás de aprender y por qué sigue la próxima, con un botón para ir; las lecciones terminadas quedan tildadas en el selector.
 
 1. Superposición y fase
 2. Pares de Bell y colapso
@@ -222,7 +222,7 @@ Las lecciones son un recorrido, no una lista. Cuando una lección termina, una l
 
 La criptografía de las lecciones 20 a 22 usa parámetros de juguete para que todos los números entren en pantalla. Muestra cómo funcionan los esquemas y no debe usarse para proteger nada.
 
-Los textos de las lecciones y los comentarios del código fuente están en español. El IDE está en inglés.
+Las lecciones están en español y en inglés. Los comentarios del código fuente en Rust y los mensajes del compilador están en español. El IDE está en inglés.
 
 **De dónde salen los números.** Las cifras que citan las lecciones se verificaron contra sus fuentes: los coeficientes de H₂ de la lección 19 contra la tabla I de O'Malley y otros, *Phys. Rev. X* 6, 031007 (2016); los tamaños de clave y la tasa de fallo de ML-KEM (lecciones 10 y 21) contra las tablas 1 y 3 de FIPS 203; el costo de romper RSA-2048 y P-256 (lección 10) contra los resúmenes de Gidney y Ekerå (2019), Gidney (2025) y Roetteler y otros (2017).
 

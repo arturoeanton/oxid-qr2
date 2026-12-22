@@ -73,4 +73,4 @@ if (didactico == 1) {
 }
 
 // ── La interfaz del ataque vive en un archivo HTML aparte ────────────────
-ui cracker = html "09_rsa_cracker.html";
+ui cracker = html "09_rsa_cracker.es.html";

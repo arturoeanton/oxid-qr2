@@ -59,4 +59,4 @@ for v in 0..vueltas {
 measure k -> c;
 breakpoint "Medido. Si las vueltas fueron las justas, c es la clave.";
 
-ui costo = html "23_grover_contra_aes.html";
+ui costo = html "23_grover_contra_aes.es.html";

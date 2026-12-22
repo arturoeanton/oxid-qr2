@@ -475,7 +475,7 @@ fn el_websocket_solo_acepta_el_mismo_origen() {
 fn entradas_invalidas_se_rechazan_con_mensaje() {
     assert_eq!(parse_backend("nope"), None::<BackendKind>);
     assert!(examples::panel_asset("no_existe.html").is_none());
-    assert!(examples::panel_asset("09_rsa_cracker.html").unwrap().contains("<script>"));
+    assert!(examples::panel_asset("09_rsa_cracker.es.html").unwrap().contains("<script>"));
     // Un `ui` que apunta a un archivo inexistente falla con línea y columna.
     let env = CompileEnv { params: &[], assets: Some(&examples::panel_asset) };
     let err = compile_with("qreg q[1];\nui x = html \"fantasma.html\";", &compile_options(BackendKind::ExactSoa, &EngineSettings::default()), env).unwrap_err();

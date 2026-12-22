@@ -1189,6 +1189,8 @@ function commands() {
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
     ['Compile now', () => send(compileCmd())],
+    ['Lessons in English', () => setLessonLanguage('en')],
+    ['Lecciones en español (lessons in Spanish)', () => setLessonLanguage('es')],
     ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
     ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
     // Lo mismo que hacer click sobre un qubit del visor.
@@ -1356,7 +1358,9 @@ function refreshSelector(selected) {
   const names = Object.keys(all).sort((x, y) => x.localeCompare(y));
   group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
   const done = lessonsDone();
-  group('Lessons', app.examples.map((e) => [e.id, done.has(e.id) ? `${e.title}  ✓` : e.title]));
+  // En inglés, una lección todavía sin traducir se abre en español y lo dice.
+  const label = (e) => `${e.title}${e.lang !== app.lang ? ` (${e.lang})` : ''}${done.has(e.id) ? '  ✓' : ''}`;
+  group('Lessons', app.examples.map((e) => [e.id, label(e)]));
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
   if (selected) sel.value = selected;
   const p = app.project && all[app.project];
@@ -1527,6 +1531,29 @@ function deleteProject() {
   openEntry(app.examples[0].id);
 }
 
+// ── Idioma de las lecciones ──────────────────────────────────────────────
+const LANG_KEY = 'oxid-qr2.lang';
+/** El idioma elegido; la primera vez, el del navegador. */
+function lessonLanguage() {
+  let lang = null;
+  try { lang = localStorage.getItem(LANG_KEY); } catch { /* sin almacenamiento */ }
+  return lang === 'es' || lang === 'en' ? lang : (navigator.language || 'en').toLowerCase().startsWith('es') ? 'es' : 'en';
+}
+/** Una lección por id en el idioma pedido; la que no esté traducida, en español. */
+function lessonsIn(lang) {
+  const all = app.allExamples || [];
+  return all.filter((e) => e.lang === 'es').map((es) => all.find((e) => e.id === es.id && e.lang === lang) || es);
+}
+/** Cambia el idioma, lo recuerda y vuelve a abrir la lección en ese idioma. */
+function setLessonLanguage(lang) {
+  app.lang = lang === 'es' ? 'es' : 'en';
+  try { localStorage.setItem(LANG_KEY, app.lang); } catch { /* sin almacenamiento */ }
+  $('sel-lang').value = app.lang;
+  app.examples = lessonsIn(app.lang);
+  if (!app.examples.length) return;
+  if (!app.project && app.lesson) loadExample(app.lesson); else refreshSelector($('sel-example').value);
+}
+
 // ── El hilo entre lecciones ──────────────────────────────────────────────
 const DONE_KEY = 'oxid-qr2.lessons-done';
 function lessonsDone() {
@@ -1665,6 +1692,7 @@ function init() {
   $('btn-reset').onclick = () => exec({ cmd: 'reset' });
   $('btn-log-clear').onclick = () => { $('log').innerHTML = ''; };
   $('sel-example').onchange = (ev) => openEntry(ev.target.value);
+  $('sel-lang').onchange = (ev) => setLessonLanguage(ev.target.value);
   $('btn-new').onclick = newProject;
   $('btn-copy').onclick = saveCopy;
   $('btn-archive').onclick = toggleArchive;
@@ -1731,8 +1759,11 @@ function init() {
     if (!sys.metal) metal.textContent += ' — not available';
   }).catch(() => {});
 
-  Promise.all([fetch('/api/examples').then((r) => r.json()), system]).then(([list]) => {
-    app.examples = list;
+  Promise.all([fetch('/api/examples').then((r) => r.json()), system]).then(([every]) => {
+    app.allExamples = every;
+    app.lang = lessonLanguage();
+    $('sel-lang').value = app.lang;
+    const list = app.examples = lessonsIn(app.lang);
     // Deep-link: `#<id-de-lección>[:run]` o `#p:<proyecto>` (así sobrevive a una recarga).
     const hash = decodeURIComponent(location.hash.slice(1));
     const run = hash.endsWith(':run');

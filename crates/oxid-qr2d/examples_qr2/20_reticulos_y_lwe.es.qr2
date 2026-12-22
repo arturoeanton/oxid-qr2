@@ -69,4 +69,4 @@ breakpoint "Después de la QFT. Con ruido = 0: cuatro picos parejos en 0, 8, 16 
 
 measure x -> c;
 
-ui lwe = html "20_reticulos_y_lwe.html";
+ui lwe = html "20_reticulos_y_lwe.es.html";
