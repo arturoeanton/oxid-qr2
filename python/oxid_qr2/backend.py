@@ -71,12 +71,15 @@ def _program_bits(value: int, layout: list, circuit: QuantumCircuit) -> int:
     """The circuit's own classical bits, clbit i at bit i.
 
     oxid-qr2 adds bits of its own: ``_reset`` (where ``reset`` measures) and
-    the variables of subroutines copied in at each call (``name__…``). Those
-    are left out, and the rest keep the order in which the circuit declares
-    them, which is Qiskit's."""
+    the variables of subroutines copied in at each call. Only the circuit's
+    registers count, and the bits outside registers (which ``qasm3.dumps``
+    names ``_bit0``, ``_bit1``…), in the order the circuit declares them,
+    which is Qiskit's."""
+    own = {reg.name for reg in circuit.cregs}
     out, width = 0, 0
     for register in layout:
-        if register["name"] == "_reset" or "__" in register["name"]:
+        name = register["name"]
+        if name not in own and not (name.startswith("_bit") and name[4:].isdigit()):
             continue
         size = register["size"]
         out |= ((value >> register["start"]) & ((1 << size) - 1)) << width

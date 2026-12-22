@@ -633,7 +633,8 @@ def ibm_run_local_and_on_device(ide):
     body = body.replace("\u00a0", " ")
     check("limit 45 s · 3 s of device time" in body, f"the limit and the time used should be shown: {body[-200:]}")
     check(ide.js("localStorage.getItem('qr2.ibm.limit')") == "45", "the limit should be remembered")
-    check(ide.js("JSON.stringify(window.__ibm.lastBody.mitigation)") == '{"twirling":true,"dd":true}', "both mitigations are on by default")
+    check(ide.js("window.__ibm.lastBody.mitigation.twirling && window.__ibm.lastBody.mitigation.dd") is True, "both mitigations are on by default")
+    check(ide.js("window.__ibm.lastBody.observables") == "", "counts carry no observables")
     check("Error mitigation on the device: twirling of gates and readouts, dynamical decoupling (XpXm)." in body, body[-300:])
     check("93.9 %" in body and "97.1 %" in body, f"device and model agreement should both be shown: {body[:200]}")
     check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-row').length") == 4, "four outcomes expected")
@@ -642,6 +643,43 @@ def ibm_run_local_and_on_device(ide):
     ide.wait("document.querySelectorAll('.ibm-job').length === 1", what="the job leaving the list")
     ide.key("Escape", vk=27)
     ide.wait("document.getElementById('ibm').hidden", what="Escape closing the dialog")
+
+
+@test
+def ibm_expectation_values(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    check(ide.js("document.getElementById('ibm-observables-box').hidden"), "counts by default: no observables")
+    ide.click("[data-kind=estimator]")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation without measurements")
+    check(not ide.js("document.getElementById('ibm-observables-box').hidden"), "the observables box shows")
+    check(ide.js("document.getElementById('ibm-observables').value") == "ZZ", "a first guess: Z on every qubit")
+    check(ide.js("[...document.querySelectorAll('#ibm-mitigation .ibm-est-only')].every((l) => !l.hidden)"), "TREX and ZNE are offered")
+    ide.js("document.getElementById('ibm-observables').value = 'ZZ\\nXX'; document.getElementById('ibm-zne').checked = true")
+    ide.click("#ibm-local")
+    ide.wait("!!document.querySelector('.ibm-job.open .ibm-values')", what="the local values")
+    table = ide.text(".ibm-job.open .ibm-values")
+    check("Model, corrected" in table and "XX" in table and "0.996" in table, table)
+    check("zero-noise extrapolation" in ide.text(".ibm-job.open"), ide.text(".ibm-job.open"))
+    ide.click("[data-ibm-tab=run]")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button again")
+    check(ide.js("document.getElementById('ibm-observables').value") == "ZZ\nXX", "the observables stay")
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-chip').textContent === 'Completed'", timeout=15, what="the job completing")
+    body = ide.js("window.__ibm.lastBody")
+    check(body["observables"] == "ZZ\nXX" and body["mitigation"]["trex"] and body["mitigation"]["zne"], str(body))
+    check("0.951" in ide.text(".ibm-job.open .ibm-values") and "± 0.011" in ide.text(".ibm-job.open .ibm-values"), ide.text(".ibm-job.open .ibm-values"))
+    check("expectation values · 2 observables" in ide.text(".ibm-job.open"), ide.text(".ibm-job.open"))
+    # A practice copy keeps only the corrections the local model can show.
+    ide.click("[data-ibm-tab=run]")
+    ide.click("[data-device=fake_example]")
+    ide.wait("document.getElementById('ibm-send').hidden", what="the practice copy")
+    check(ide.js("!document.getElementById('ibm-mitigation').hidden && document.getElementById('ibm-twirl').parentElement.hidden && !document.getElementById('ibm-trex').parentElement.hidden"), "practice: TREX and ZNE only")
+    # Back to counts, for the tests that follow.
+    ide.click("[data-kind=sampler]")
+    check(ide.js("document.getElementById('ibm-observables-box').hidden && document.getElementById('ibm-mitigation').hidden"), "counts again")
+    ide.click("#ibm-close")
 
 
 @test

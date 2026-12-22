@@ -33,7 +33,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
 - **An AI assistant at your side.** It sees the program, the error, the exercise or the qubits you attach with `@`, answers questions, fixes code, builds the HTML form of a program, runs it to check, and points at the control you are looking for. Every change is shown as a difference you keep or undo. Bring your own model: Ollama on your computer or in its cloud, any OpenAI-compatible service, or the Anthropic API.
 - **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
-- **A Qiskit backend.** `OxidQR2Backend` and `SamplerV2` (in `python/`) run Qiskit circuits on these simulators: code written for IBM's `SamplerV2` changes one import.
+- **A Qiskit backend.** `OxidQR2Backend`, `SamplerV2` and `EstimatorV2` (in `python/`) run Qiskit circuits on these simulators: code written for IBM's primitives changes one import.
 - **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation, on every backend but CAMPS. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
 ## Quick start
@@ -167,6 +167,7 @@ What to know:
 
 - **The API key stays on your computer.** It is checked with IBM and stored in `~/.config/oxid-qr2/ibm.json`, readable only by your user. It is never written to the project folder, never kept in the browser and never shown again. **Disconnect** deletes the file.
 - **Error mitigation on the device:** Pauli twirling of gates and readouts, and dynamical decoupling, chosen in the dialog and on by default.
+- **Expectation values, as IBM's Estimator.** Switch the dialog to **Expectation values**, write observables (`ZZ`, `0.5 X0 X1 - Z1`), and the device measures them instead of the program's final readouts, with readout correction (TREX) and, if chosen, zero-noise extrapolation (ZNE). Each observable comes back with its exact value, the local noise model with and without the same corrections, and the device's value with its standard error. On practice devices the corrections are computed here.
 - **Practice devices need no account.** `fake_kingston` and `fake_fez` are copies of real Heron devices: their connections and one day's calibration, stored in the repository. Programs are translated for them and simulated here with their noise, without a key and without using compute time. `oxid-qr2d ibm-snapshot <device>` writes a fresh copy from a connected account.
 - **Runs use your IBM compute time.** The free plan gives ten minutes per month; the dialog shows how much is left, every job carries a time limit after which IBM cancels it, and each finished job shows the time it used.
 - **Only IBM receives data:** the translated circuit and the number of shots. Not the source code, not the comments.
@@ -218,7 +219,7 @@ pip install ./python
 
 ```python
 from qiskit import QuantumCircuit, transpile
-from oxid_qr2 import OxidQR2Backend, SamplerV2
+from oxid_qr2 import EstimatorV2, OxidQR2Backend, SamplerV2
 
 qc = QuantumCircuit(3)
 qc.h(0); qc.cx(0, 1); qc.cx(1, 2)
@@ -230,6 +231,11 @@ print(backend.run(transpile(qc, backend), shots=1000).result().get_counts())
 # The same interface as qiskit_ibm_runtime.SamplerV2: change the import, keep the code.
 sampler = SamplerV2()                      # or SamplerV2(mode=OxidQR2Backend("mps"))
 print(sampler.run([qc], shots=1000).result()[0].data.meas.get_counts())
+
+# And qiskit_ibm_runtime.EstimatorV2: expectation values of observables.
+from qiskit.quantum_info import SparsePauliOp
+bare = qc.remove_final_measurements(inplace=False)
+print(EstimatorV2().run([(bare, SparsePauliOp(["ZZI", "XXX"]))]).result()[0].data.evs)
 ```
 
 Each circuit goes to `oxid-qr2d` as OpenQASM 3 (`qiskit.qasm3.dumps`); nothing is sent over the network. The backend accepts the 50 standard gates of `qiskit.circuit.library` that it imports exactly, plus `measure`, `reset`, `barrier` and control flow (`if_test` / `else`, `for_loop`, `while_loop`, `switch`), so `transpile` leaves most circuits as they are. Options: `shots`, `seed_simulator` and `memory` (one outcome per shot, drawn from the counts in random order). Not supported: noise models, `initial_statevector`, and operations outside that list, such as `unitary` or `initialize`, which `transpile` decomposes first. The tests in `python/tests` compare every gate with Qiskit's exact probabilities.
@@ -340,7 +346,7 @@ cargo test --workspace
 cargo build --release
 python tools/compare_with_qiskit.py
 
-# The Qiskit package: backend and sampler (needs qiskit)
+# The Qiskit package: backend, sampler and estimator (needs qiskit)
 python -m unittest discover -s python/tests
 
 # The examples of the OpenQASM specification, from a copy of its repository

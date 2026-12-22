@@ -14,7 +14,10 @@
 //!
 //! ## API
 //! Qiskit Runtime REST: `POST /v1/jobs` with the `sampler` primitive
-//! (version 2). Authentication is an IBM Cloud IAM token, which lasts one
+//! (version 2), or `estimator` for expectation values (see [`crate::estimator`]):
+//! the circuit without its final measurements, a barrier on the device's
+//! last qubit so that it is as wide as the device, and each observable as
+//! `{label: coefficient}` with labels of that width (qubit 0 on the right). Authentication is an IBM Cloud IAM token, which lasts one
 //! hour and is renewed automatically.
 //!
 //! ## What a job may cost
@@ -26,7 +29,8 @@
 //! Two Sampler options, chosen in the dialog: Pauli twirling (of the gates
 //! and of the readouts) and dynamical decoupling. What a circuit cannot take
 //! is left out and said: readout twirling with measurements in the middle,
-//! and both for circuits that decide while they run.
+//! and both for circuits that decide while they run. Expectation values can
+//! also ask for readout correction (TREX) and zero-noise extrapolation (ZNE).
 //!
 //! ## Dynamic circuits
 //! A program with `if` on measured bits goes as OpenQASM 3 `if` / `else`
@@ -67,6 +71,26 @@ const DD_SEQUENCE: &str = "XpXm";
 pub struct Mitigation {
     pub twirling: bool,
     pub dd: bool,
+    /// Expectation values only: readout correction (TREX) and zero-noise extrapolation.
+    pub trex: bool,
+    pub zne: bool,
+}
+
+/// What an Estimator job remembers: the observables and their values.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct EstimatorJob {
+    /// As written, one per observable.
+    pub observables: Vec<String>,
+    /// Exact values (from the state vector; empty above 20 qubits).
+    pub exact: Vec<f64>,
+    /// The device's noise model, uncorrected and with the corrections asked for.
+    pub model: Vec<f64>,
+    pub model_corrected: Vec<f64>,
+    /// The corrections that `model_corrected` applies, in words.
+    pub corrections: Vec<String>,
+    /// From the device, once it has finished: values and their standard errors.
+    pub device: Option<Vec<f64>>,
+    pub device_std: Option<Vec<f64>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -130,6 +154,9 @@ pub struct JobRecord {
     /// Error mitigation the job was sent with, in words.
     #[serde(default)]
     pub mitigation: Vec<String>,
+    /// An Estimator job (expectation values) instead of a Sampler one.
+    #[serde(default)]
+    pub estimator: Option<EstimatorJob>,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -759,10 +786,16 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
 }
 
 /// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
-pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
-    let program = compile_for_hardware(source, params)?;
+/// For `expectation` values, without its final measurements (the Estimator reads the observables).
+pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool) -> Result<Value, String> {
+    let mut program = compile_for_hardware(source, params)?;
     let (device, cal) = device_for(backend)?;
-    let isa = translate_for(&program, backend, &device, cal.as_deref().map(|c| &c.quality), true)?;
+    let isa = if expectation {
+        program = crate::estimator::without_measurements(&program)?;
+        to_isa_with(&program, &device.target, cal.as_deref().map(|c| &c.quality), true, false)?
+    } else {
+        translate_for(&program, backend, &device, cal.as_deref().map(|c| &c.quality), true)?
+    };
     let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
     Ok(out)
@@ -985,11 +1018,19 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 }
 
 /// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
-pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
+/// With `observables`, an Estimator job: their expectation values.
+#[allow(clippy::too_many_arguments)]
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str) -> Result<Value, String> {
     let work = Arc::new(Work::default());
     WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
     // Also after a panic: the ticket must not outlive the work.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work)));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if observables.trim().is_empty() {
+            submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work)
+        } else {
+            submit_estimator(source, params, backend, shots, max_seconds, mitigation, title, local, &work, observables)
+        }
+    }));
     WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
     outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
 }
@@ -1074,6 +1115,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         used_seconds: None,
         estimated_seconds: None,
         mitigation: applied,
+        estimator: None,
     };
     {
         let _guard = locked(&STORE);
@@ -1120,6 +1162,204 @@ fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) 
         applied.push(format!("dynamical decoupling ({DD_SEQUENCE})"));
     }
     (Value::Object(options), applied)
+}
+
+// ───────────────────────────── Expectation values ─────────────────────────────
+
+/// The noise model's values for `observables`: uncorrected, and with the
+/// corrections asked for (see [`crate::estimator`]). Empty when the program is
+/// too large to simulate here or there is no calibration.
+fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal, observables: &[crate::estimator::Observable], asked: Mitigation, shots: u64, stop: &AtomicBool) -> (Vec<f64>, Vec<f64>, Vec<String>) {
+    use crate::estimator::{extrapolate, fold, groups, mean_parity, measured_in, NOISE_FACTORS};
+    if bare.n_qubits > 24 {
+        return (Vec::new(), Vec::new(), Vec::new());
+    }
+    let (settings, which) = groups(observables, bare.n_qubits);
+    let factors: &[usize] = if asked.zne { &NOISE_FACTORS } else { &NOISE_FACTORS[..1] };
+    // For each setting: the physical qubit where each logical qubit is read, and the counts at each noise factor.
+    let mut runs = Vec::new();
+    for setting in &settings {
+        let read = measured_in(bare, setting);
+        let Ok(isa) = translate_for(&read, backend, device, Some(&cal.quality), false) else { return (Vec::new(), Vec::new(), Vec::new()) };
+        let at: Vec<u32> = isa.final_positions.iter().map(|&row| isa.physical[row]).collect();
+        let mut counts = Vec::new();
+        for &f in factors {
+            let folded = IsaCircuit { qasm: fold(&isa.qasm, f), ..isa.clone() };
+            let c = calibrated_counts(&read, &folded, cal, shots, stop);
+            if c.is_empty() {
+                return (Vec::new(), Vec::new(), Vec::new());
+            }
+            counts.push(c);
+        }
+        runs.push((at, counts));
+    }
+    // A Pauli's value at noise factor `k`, divided by its readout shrinkage if asked.
+    let term = |p: &crate::estimator::Pauli, g: Option<usize>, k: usize, trex: bool| -> f64 {
+        let Some(g) = g else { return 1.0 };
+        let (at, counts) = &runs[g];
+        let value = mean_parity(&counts[k], p).unwrap_or(0.0);
+        if !trex {
+            return value;
+        }
+        let shrink: f64 = p.iter().map(|(q, _)| {
+            let phys = at[*q as usize] as usize;
+            1.0 - cal.read1_given0.get(phys).copied().unwrap_or(0.0) - cal.read0_given1.get(phys).copied().unwrap_or(0.0)
+        }).product();
+        if shrink > 0.05 { value / shrink } else { value }
+    };
+    let value = |o: usize, k: usize, trex: bool| observables[o].terms.iter().zip(&which[o]).map(|((c, p), g)| c * term(p, *g, k, trex)).sum::<f64>();
+    let plain: Vec<f64> = (0..observables.len()).map(|o| value(o, 0, false)).collect();
+    if !asked.trex && !asked.zne {
+        return (plain, Vec::new(), Vec::new());
+    }
+    let corrected = (0..observables.len()).map(|o| {
+        if asked.zne {
+            let points: Vec<(f64, f64)> = factors.iter().enumerate().map(|(k, f)| (*f as f64, value(o, k, asked.trex))).collect();
+            extrapolate(&points).unwrap_or(points[0].1)
+        } else {
+            value(o, 0, true)
+        }
+    }).collect();
+    let mut words = Vec::new();
+    if asked.trex {
+        words.push("readout correction from the calibration".to_string());
+    }
+    if asked.zne {
+        words.push("zero-noise extrapolation (each cz ×1, ×3, ×5, straight line)".to_string());
+    }
+    (plain, corrected, words)
+}
+
+/// The Estimator options for what was asked, and in words what was applied.
+fn estimator_options(asked: Mitigation, shots: u64) -> (Value, Vec<String>) {
+    let mut options = serde_json::Map::new();
+    let mut applied = Vec::new();
+    options.insert("default_shots".into(), json!(shots));
+    options.insert("resilience_level".into(), json!(0));
+    let mut resilience = json!({"measure_mitigation": asked.trex, "zne_mitigation": asked.zne});
+    if asked.zne {
+        resilience["zne"] = json!({"noise_factors": [1, 3, 5], "extrapolator": "linear"});
+    }
+    options.insert("resilience".into(), resilience);
+    // TREX learns the readout errors by twirling the readouts.
+    options.insert("twirling".into(), json!({"enable_gates": asked.twirling, "enable_measure": asked.trex}));
+    if asked.trex {
+        applied.push("readout correction (TREX)".into());
+    }
+    if asked.zne {
+        applied.push("zero-noise extrapolation (noise ×1, ×3, ×5, straight line)".into());
+    }
+    if asked.twirling {
+        applied.push("twirling of gates".into());
+    }
+    if asked.dd {
+        options.insert("dynamical_decoupling".into(), json!({"enable": true, "sequence_type": DD_SEQUENCE}));
+        applied.push(format!("dynamical decoupling ({DD_SEQUENCE})"));
+    }
+    (Value::Object(options), applied)
+}
+
+/// Like [`submit`], for the expectation values of `observables` (IBM's Estimator).
+#[allow(clippy::too_many_arguments)]
+fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work, observables: &str) -> Result<Value, String> {
+    if practice(backend).is_some() && !local {
+        return Err(format!("{backend} is a practice copy of a real device: it can only be simulated here. Connect an IBM account to run on the real one."));
+    }
+    let creds = if practice(backend).is_some() { None } else { Some(credentials()?) };
+    if !(1..=100_000).contains(&shots) {
+        return Err("Shots must be between 1 and 100,000.".into());
+    }
+    if !(1..=MAX_SECONDS).contains(&max_seconds) {
+        return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
+    }
+    let program = compile_for_hardware(source, params)?;
+    let bare = crate::estimator::without_measurements(&program)?;
+    let parsed = crate::estimator::parse(observables, bare.n_qubits)?;
+    let (device, cal) = device_for(backend)?;
+    let quality = cal.as_deref().map(|c| &c.quality);
+    let isa = to_isa_with(&bare, &device.target, quality, true, false)?;
+    let (model, model_corrected, corrections) = match cal.as_deref() {
+        Some(cal) => model_values(&bare, backend, &device, cal, &parsed, mitigation, shots, &work.stop),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
+    work.check()?;
+    let exact = crate::estimator::exact(&bare, &parsed);
+    work.commit()?;
+    let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots);
+    let id = if local {
+        if model.is_empty() {
+            return Err("This program is too large to simulate here with the device's noise (more than 24 qubits). Try fewer qubits.".into());
+        }
+        format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+    } else {
+        let n = device.target.n_qubits;
+        let at: Vec<u32> = isa.final_positions.iter().map(|&row| isa.physical[row]).collect();
+        let terms: Vec<Value> = parsed.iter().map(|o| Value::Object(crate::estimator::device_terms(o, &at, n))).collect();
+        // A barrier on the last qubit: the circuit is as wide as the device, like the labels.
+        let qasm = format!("{}barrier ${};\n", isa.qasm, n.saturating_sub(1));
+        let body = json!({
+            "program_id": "estimator",
+            "backend": backend,
+            "cost": max_seconds,
+            "params": {"pubs": [[qasm, terms]], "options": options, "version": 2},
+        });
+        let creds = creds.as_ref().ok_or("Connect an IBM account first.")?;
+        let answer = api(creds, "POST", "/v1/jobs", Some(&body))?;
+        answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
+    };
+    let record = JobRecord {
+        id: id.clone(),
+        model: BTreeMap::new(),
+        model_rates: None,
+        model_calibrated: !model.is_empty(),
+        local,
+        backend: backend.to_string(),
+        title: title.chars().take(80).collect(),
+        created: iso_now(),
+        shots,
+        n_clbits: 0,
+        cregs: Vec::new(),
+        qubits: bare.n_qubits,
+        physical: isa.physical.clone(),
+        two_qubit_gates: isa.two_qubit_gates,
+        two_qubit_depth: isa.two_qubit_depth,
+        swaps: isa.swaps,
+        ideal: BTreeMap::new(),
+        status: if local { "Simulated".into() } else { "Queued".into() },
+        counts: None,
+        error: None,
+        max_seconds,
+        used_seconds: None,
+        estimated_seconds: None,
+        mitigation: applied,
+        estimator: Some(EstimatorJob { observables: parsed.iter().map(|o| o.text.clone()).collect(), exact, model, model_corrected, corrections, device: None, device_std: None }),
+    };
+    {
+        let _guard = locked(&STORE);
+        let mut jobs = load_jobs();
+        jobs.insert(0, record.clone());
+        jobs.truncate(MAX_JOBS);
+        if let (Err(e), false) = (save_jobs(&jobs), local) {
+            return Err(format!("The job is running at IBM as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform."));
+        }
+    }
+    Ok(job_json(&record))
+}
+
+/// Numbers in an Estimator result: a number, a list, or a list of lists.
+fn numbers(v: &Value) -> Option<Vec<f64>> {
+    match v {
+        Value::Number(n) => Some(vec![n.as_f64()?]),
+        Value::Array(items) => items.iter().map(numbers).collect::<Option<Vec<_>>>().map(|v| v.concat()),
+        Value::Object(o) => o.get("__value__").or_else(|| o.get("value")).and_then(numbers),
+        _ => None,
+    }
+}
+
+/// `evs` and `stds` of the first result of an Estimator job.
+fn decode_values(results: &Value) -> Option<(Vec<f64>, Option<Vec<f64>>)> {
+    let data = &results["results"][0]["data"];
+    Some((numbers(&data["evs"])?, numbers(&data["stds"])))
 }
 
 // ───────────────────────────── Jobs ─────────────────────────────
@@ -1171,6 +1411,16 @@ fn job_json(job: &JobRecord) -> Value {
         "local": job.local, "model_calibrated": job.model_calibrated, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
         "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
         "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds, "mitigation": job.mitigation,
+        "estimator": job.estimator.as_ref().map(|e| {
+            let at = |v: &Vec<f64>, k: usize| v.get(k).copied();
+            json!({
+                "corrections": e.corrections,
+                "rows": e.observables.iter().enumerate().map(|(k, text)| json!({
+                    "observable": text, "exact": at(&e.exact, k), "model": at(&e.model, k), "corrected": at(&e.model_corrected, k),
+                    "device": e.device.as_ref().and_then(|v| at(v, k)), "std": e.device_std.as_ref().and_then(|v| at(v, k)),
+                })).collect::<Vec<_>>(),
+            })
+        }),
     })
 }
 
@@ -1194,7 +1444,8 @@ fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u
 /// Queries the status of a job at IBM and, if it has finished, fetches the results.
 pub fn refresh(id: &str) -> Result<Value, String> {
     let known = load_jobs().into_iter().find(|j| j.id == id).ok_or("That job is not in the local history.")?;
-    if known.local || (is_final(&known.status) && (known.counts.is_some() || known.status != "Completed")) {
+    let done = known.counts.is_some() || known.estimator.as_ref().is_some_and(|e| e.device.is_some());
+    if known.local || (is_final(&known.status) && (done || known.status != "Completed")) {
         return Ok(job_json(&known));
     }
     let creds = credentials()?;
@@ -1205,12 +1456,15 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     let estimate = remote["estimated_running_time_seconds"].as_f64();
     // What was billed is in the job's metrics, once the device is done with it.
     let used = if is_final(&status) { api(&creds, "GET", &format!("/v1/jobs/{id}/metrics"), None).ok().and_then(|m| used_seconds(&m)) } else { None };
-    let counts = if status == "Completed" {
+    let (mut counts, mut values) = (None, None);
+    if status == "Completed" {
         let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
-        Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?)
-    } else {
-        None
-    };
+        if known.estimator.is_some() {
+            values = Some(decode_values(&results).ok_or("IBM returned results in a format this version does not understand.")?);
+        } else {
+            counts = Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?);
+        }
+    }
     let updated = update_job(id, |job| {
         job.status = status.clone();
         job.error = if status == "Failed" {
@@ -1228,6 +1482,10 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         }
         if counts.is_some() {
             job.counts = counts.clone();
+        }
+        if let (Some((evs, stds)), Some(est)) = (values.clone(), job.estimator.as_mut()) {
+            est.device = Some(evs);
+            est.device_std = stds;
         }
     });
     updated.map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
@@ -1297,7 +1555,7 @@ mod tests {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
             two_qubit_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
-            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![],
+            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -1314,7 +1572,7 @@ mod tests {
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
             two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
-            status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![],
+            status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -1356,7 +1614,7 @@ mod tests {
         };
         let bell = isa("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;");
         assert!(!bell.mid_measurements);
-        let both = Mitigation { twirling: true, dd: true };
+        let both = Mitigation { twirling: true, dd: true, ..Default::default() };
         let (options, applied) = sampler_options(both, &bell);
         assert_eq!(options["twirling"], json!({"enable_gates": true, "enable_measure": true}));
         assert_eq!(options["dynamical_decoupling"]["sequence_type"], json!("XpXm"));
@@ -1376,7 +1634,7 @@ mod tests {
         let device = Device { target: Arc::new(Target::line(4)), dynamic: true };
         let isa = translate_for(&program, "ibm_x", &device, None, true).unwrap();
         assert_eq!(isa.conditionals, 1);
-        let (options, applied) = sampler_options(Mitigation { twirling: true, dd: true }, &isa);
+        let (options, applied) = sampler_options(Mitigation { twirling: true, dd: true, ..Default::default() }, &isa);
         assert_eq!(options, json!({}));
         assert!(applied[0].starts_with("none"), "{applied:?}");
         let old = Device { target: Arc::new(Target::line(4)), dynamic: false };
@@ -1410,7 +1668,8 @@ mod tests {
             assert!(p.cal.quality.cz_error.len() >= p.device.target.edges.len() / 2);
         }
         let source = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
-        let prep = prepare(source, &[], "fake_kingston").unwrap();
+        let prep = prepare(source, &[], "fake_kingston", false).unwrap();
+        assert_eq!(prepare(source, &[], "fake_kingston", true).unwrap()["measurements"], 0);
         assert_eq!(prep["two_qubit_gates"], 1);
         assert!(prep["quality"]["calibrated"].as_str().is_some_and(|t| t.starts_with("20")), "{prep}");
         // The local model uses the copy's calibration: a Bell pair, a little noisy.
@@ -1420,8 +1679,40 @@ mod tests {
         let counts = calibrated_counts(&program, &isa, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
-        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test").unwrap_err();
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "").unwrap_err();
         assert!(refused.contains("practice copy"), "{refused}");
+    }
+
+    /// Expectation values on a practice device: the noise lowers them, and
+    /// the corrections bring them back toward the exact value. What IBM gets
+    /// is a circuit as wide as the device and labels of that width.
+    #[test]
+    fn expectation_values_with_their_corrections() {
+        let source = "qreg q[4]; creg c[4]; h q[0]; cnot q[0], q[1]; cnot q[1], q[2]; cnot q[2], q[3]; cnot q[2], q[3]; cnot q[2], q[3]; measure q -> c;";
+        let program = compile_for_hardware(source, &[]).unwrap();
+        let bare = crate::estimator::without_measurements(&program).unwrap();
+        let observables = crate::estimator::parse("ZZII\nXXXX\n0.5 Z0 Z3 + 0.5", 4).unwrap();
+        let exact = crate::estimator::exact(&bare, &observables);
+        assert!(exact.iter().zip([1.0, 1.0, 1.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{exact:?}");
+        let (device, cal) = device_for("fake_kingston").unwrap();
+        let cal = cal.unwrap();
+        let asked = Mitigation { trex: true, zne: true, ..Default::default() };
+        let (plain, corrected, words) = model_values(&bare, "fake_kingston", &device, &cal, &observables, asked, 6000, &AtomicBool::new(false));
+        assert_eq!((plain.len(), corrected.len(), words.len()), (3, 3, 2));
+        for k in 0..3 {
+            assert!(plain[k] < 0.995 && plain[k] > 0.6, "{plain:?}");
+            assert!((corrected[k] - 1.0).abs() < (plain[k] - 1.0).abs() + 0.02, "{k}: {plain:?} → {corrected:?}");
+        }
+        let (options, applied) = estimator_options(asked, 500);
+        assert_eq!((options["resilience"]["measure_mitigation"].clone(), options["twirling"]["enable_measure"].clone(), options["default_shots"].clone()), (json!(true), json!(true), json!(500)));
+        assert_eq!(applied.len(), 2);
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII").unwrap_err();
+        assert!(refused.contains("practice copy"), "{refused}");
+        let wrong = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "estimator-test", "ZZ").unwrap_err();
+        assert!(wrong.contains("4 qubits"), "{wrong}");
+        let results = json!({"results": [{"data": {"evs": [0.9, -0.1], "stds": [0.01, 0.02]}}]});
+        assert_eq!(decode_values(&results), Some((vec![0.9, -0.1], Some(vec![0.01, 0.02]))));
+        assert_eq!(decode_values(&json!({"results": [{"data": {"evs": {"__type__": "ndarray", "__value__": [[0.5]]}}}]})), Some((vec![0.5], None)));
     }
 
     /// A snapshot written and read back gives the same device.

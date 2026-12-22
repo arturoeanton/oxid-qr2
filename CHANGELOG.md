@@ -44,6 +44,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Programs that decide at run time run on IBM devices as dynamic circuits (`if` / `else` on measured bits).
 - Practice copies of real IBM devices (`fake_kingston`, `fake_fez`): translate and simulate with their calibration without an account; `oxid-qr2d ibm-snapshot` refreshes them.
 - `python/`: a Qiskit `BackendV2` and `SamplerV2` that run Qiskit circuits on the oxid-qr2 simulators; `SamplerV2` has the interface of Qiskit Runtime's.
+- IBM: expectation values (the Estimator primitive). Observables are written in the dialog (`ZZ`, `0.5 X0 X1 - Z1`); the device can apply readout correction (TREX) and zero-noise extrapolation (ZNE), and the same corrections are worked out here on the noise model, also on practice devices. The Qiskit package gains `EstimatorV2`.
 - OpenQASM 3 as Qiskit and the specification write it: no version line, physical qubits (`$0`), aliases (`let`), subroutines that return a value, bits of an integer, `~` and `durationof`. Circuits exported by Qiskit (decisions, loops, `switch`, registers that share bits, transpiled for a device) are compared with Qiskit Aer, and the specification's examples are run by `tools/openqasm_examples.py` (9 of 21 run; the rest are explained).
 - Qiskit package: a circuit with `reset` no longer shifts the classical bits by one.
 - The local prediction with the device's noise counts the right bits in programs that reset qubits.

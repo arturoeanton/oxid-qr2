@@ -23,6 +23,7 @@ pub mod auto;
 pub mod cli;
 pub mod examples;
 pub mod exercises;
+pub mod estimator;
 pub mod ibm;
 pub mod server;
 pub mod session;

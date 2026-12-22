@@ -18,7 +18,8 @@ from qiskit.circuit import Parameter  # noqa: E402
 from qiskit.circuit.library import get_standard_gate_name_mapping  # noqa: E402
 from qiskit.quantum_info import Statevector  # noqa: E402
 
-from oxid_qr2 import OxidQR2Backend, SamplerV2  # noqa: E402
+from oxid_qr2 import EstimatorV2, OxidQR2Backend, SamplerV2  # noqa: E402
+from qiskit.quantum_info import SparsePauliOp  # noqa: E402
 from oxid_qr2.backend import GATES  # noqa: E402
 
 
@@ -174,6 +175,22 @@ class Sampler(unittest.TestCase):
         data = SamplerV2().run([qc], shots=64).result()[0].data
         self.assertEqual(data.alpha.get_counts(), {"0": 64})
         self.assertEqual(data.beta.get_counts(), {"1": 64})
+
+
+class Estimator(unittest.TestCase):
+    def test_a_drop_in_for_qiskit_runtime(self):
+        theta = Parameter("θ")
+        qc = QuantumCircuit(2)
+        qc.ry(theta, 0)
+        qc.cx(0, 1)
+        observables = [SparsePauliOp("ZZ"), SparsePauliOp("XX"), SparsePauliOp.from_list([("IZ", 0.5), ("II", 0.5)])]
+        estimator = EstimatorV2(mode=OxidQR2Backend(), options={"default_precision": 0.01, "seed_simulator": 4})
+        result = estimator.run([(qc, [[o] for o in observables], [[0.0], [math.pi / 2]])]).result()
+        evs = result[0].data.evs
+        self.assertEqual(evs.shape, (3, 2))
+        exact = [[Statevector(qc.assign_parameters([t])).expectation_value(o).real for t in (0.0, math.pi / 2)] for o in observables]
+        self.assertLess(float(np.max(np.abs(evs - np.array(exact)))), 0.05)
+        self.assertTrue(np.all(result[0].data.stds < 0.03))
 
 
 if __name__ == "__main__":

@@ -508,6 +508,15 @@ If something goes wrong (no device time left, the device is reserved, the key wa
 
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time can be sent too: lesson 3's corrections (`if (mx[0] == 1) x bob[0];`) reach the device as `if` blocks, and the line under the program says how many decisions the circuit takes. The device cannot run loops or one `if` inside another, so a `while`, an `int` variable or nested decisions are refused with the reason. For these circuits IBM uses neither twirling nor dynamical decoupling, and the job says so.
 
+**Expectation values.** Many research programs (VQE, chemistry, simulations of physics) do not want the counts but the average of an observable, such as the energy of a molecule. Next to the program's name, switch from **Measured counts** to **Expectation values** and write the observables, one per line: a Pauli label with one letter per qubit and qubit 0 on the right (`ZZ`, as in Qiskit), or the qubits by number (`0.5 X0 X1 - Z1`). The program's final measurements are left out, and the device measures the observables instead (IBM's Estimator). Two more corrections appear under **Error mitigation**:
+
+- **Readout correction (TREX)** learns how much the readout errors shrink each value and divides it out. It is cheap and usually worth it; it is on by default.
+- **Zero-noise extrapolation (ZNE)** runs the circuit again with its noise amplified 3 and 5 times and draws a straight line back to zero noise. It takes about three times the device time and the values come out noisier, but closer to the truth on deeper circuits.
+
+![Expectation values: exact, the local model with and without corrections, and the device](docs/img/38-ibm-expectation-values.png)
+
+For each observable the job shows its exact value, what this computer gets with the device's noise, the same with the corrections you chose, and what the device returned with its standard error. The local corrections use the calibration (the readout errors of the chosen qubits, and each `cz` repeated 3 and 5 times), so on a practice copy you can see what TREX and ZNE would do before spending device time.
+
 ## 21. Quick reference
 
 | Control | What it does |

@@ -178,7 +178,7 @@ def post_quantum(ide):
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
 
-@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results")
+@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values")
 def ibm(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")
@@ -196,6 +196,16 @@ def ibm(ide):
     ide.click("#ibm-send")
     ide.wait("document.querySelector('.ibm-job.open .ibm-chip').textContent === 'Completed'", what="the job completing")
     save(ide, "28-ibm-results")
+    # Expectation values of a Bell pair, with both corrections.
+    ide.click("[data-ibm-tab=run]")
+    ide.click("[data-kind=estimator]")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button for values")
+    ide.js("document.getElementById('ibm-observables').value = 'ZZ\\nXX\\n0.5 Z0 + 0.5 Z1'; document.getElementById('ibm-zne').checked = true")
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-chip')?.textContent === 'Completed' && !!document.querySelector('.ibm-job.open .ibm-values')", what="the values")
+    save(ide, "38-ibm-expectation-values")
+    ide.click("[data-ibm-tab=run]")
+    ide.click("[data-kind=sampler]")
     ide.key("Escape", vk=27)
 
 

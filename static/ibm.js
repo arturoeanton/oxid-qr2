@@ -6,7 +6,12 @@
 // the browser and never comes back.
 const { app, esc } = window.qr2ide;
 
-const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false };
+const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
+  // `sampler`: measured counts; `estimator`: expectation values of observables.
+  kind: localStorage.getItem('qr2.ibm.kind') === 'estimator' ? 'estimator' : 'sampler' };
+const estimating = () => ibm.kind === 'estimator';
+/** The observables last written for this program. */
+const obsKey = () => 'qr2.ibm.obs.' + ibmTitle();
 /** Practice copies (`fake_kingston`…) are simulated here; they never reach IBM. */
 const isPractice = (name) => /^fake_/.test(name || '');
 const chosen = () => ibm.devices.find((d) => d.name === ibm.device);
@@ -43,6 +48,8 @@ async function openIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
+  // The observables belong to the program that is open now.
+  ibmEl('ibm-observables').value = localStorage.getItem(obsKey()) || '';
   // The list has not been requested yet: that is "loading", not "no devices".
   ibm.loading = !ibm.devices.length; ibm.loadError = '';
   renderIbm();
@@ -125,6 +132,11 @@ function renderRun() {
 
   ibmEl('ibm-program').textContent = ibmTitle();
   const p = ibm.prep, box = ibmEl('ibm-prep'), practice = isPractice(ibm.device);
+  ibmEl('ibm-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.kind === ibm.kind));
+  ibmEl('ibm-observables-box').hidden = !estimating();
+  const obs = ibmEl('ibm-observables');
+  // A first guess for a program never sent this way: Z on every qubit.
+  if (estimating() && !obs.value.trim() && p && !p.error) obs.value = localStorage.getItem(obsKey()) || 'Z'.repeat(p.qubits);
   if (!ibm.device) box.innerHTML = ibm.loading ? '<span class="ibm-muted">Waiting for the list of devices…</span>' : '<span class="ibm-muted">Pick a device to see how the program translates to it.</span>';
   else if (!p) box.innerHTML = '<span class="ibm-muted ibm-working">Translating the program for this device…</span>';
   else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
@@ -141,8 +153,12 @@ function renderRun() {
     ? 'This program measures in the middle: only its gates are twirled, not those readouts.'
     : 'Runs many randomized versions of the circuit that are equivalent to it, so that the device\'s systematic errors average out into random noise.';
   const ready = p && !p.error && ibm.device && !ibm.busy;
-  // A practice copy is only simulated: no sending, no time limit, no mitigation.
-  for (const id of ['ibm-send', 'ibm-limit-label', 'ibm-mitigation']) ibmEl(id).hidden = practice;
+  // A practice copy is only simulated: no sending, no time limit, and of the
+  // mitigation only what the local model can show (the corrections of expectation values).
+  for (const id of ['ibm-send', 'ibm-limit-label']) ibmEl(id).hidden = practice;
+  ibmEl('ibm-mitigation').hidden = practice && !estimating();
+  for (const id of ['ibm-twirl', 'ibm-dd']) ibmEl(id).parentElement.hidden = practice;
+  ibmEl('ibm-mitigation').querySelectorAll('.ibm-est-only').forEach((l) => (l.hidden = !estimating()));
   ibmEl('ibm-local').classList.toggle('primary', practice);
   ibmEl('ibm-send').disabled = !ready;
   ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.busy ? 'Simulating…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
@@ -178,7 +194,7 @@ async function prepareIbm() {
   if (ibm.tab === 'run') renderRun();
   const device = ibm.device;
   try {
-    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device });
+    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device, estimator: estimating() });
   } catch (e) { ibm.prep = { error: e.message }; }
   if (device === ibm.device && ibm.tab === 'run') renderRun();
 }
@@ -199,7 +215,7 @@ function renderJobs() {
     <div class="ibm-job${j.id === ibm.open ? ' open' : ''}">
       <button class="ibm-job-head" data-job="${esc(j.id)}">
         ${chip(j)}<span class="ibm-job-title">${esc(j.title)}</span>
-        <span class="ibm-muted">${esc(j.backend)} · ${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
+        <span class="ibm-muted">${esc(j.backend)} · ${j.estimator ? `expectation values · ${j.estimator.rows.length} observable${j.estimator.rows.length === 1 ? '' : 's'} · ` : ''}${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
       </button>
       ${j.id === ibm.open ? jobDetail(j) : ''}
     </div>`).join('');
@@ -213,6 +229,7 @@ function jobDetail(j) {
   if (j.status === 'Failed') body = `<p class="ibm-warn">${esc(j.error || 'The device reported a failure.')}</p>`;
   else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'The device is running your circuit.' : 'Waiting in the queue of the device.'}${j.estimated_seconds != null ? ` IBM estimates ${clock(j.estimated_seconds)} of device time.` : ''} This window checks every few seconds; you can close it and come back later.</p>`;
   else if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
+  else if (j.estimator) body = valuesDetail(j);
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const top = Math.max(1, ...j.rows.map((r) => Math.max(r.device, r.ideal, r.model)));
@@ -243,6 +260,23 @@ function jobDetail(j) {
   return `<div class="ibm-job-body">${body}
     <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
       ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
+}
+
+/** An Estimator job: each observable's exact value, the local model, and the device's. */
+function valuesDetail(j) {
+  const e = j.estimator, rows = e.rows;
+  const hasDevice = rows.some((r) => r.device != null), hasModel = rows.some((r) => r.model != null), hasCorrected = rows.some((r) => r.corrected != null);
+  const v = (x) => (x == null ? '–' : (Math.abs(x) < 5e-4 ? 0 : x).toFixed(3));
+  const where = isPractice(j.backend) ? 'the calibration this practice copy keeps' : 'the device\'s latest calibration';
+  const head = j.local
+    ? `<p class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with ${where}, once per group of observables that can be read together.</p>`
+    : hasDevice ? '' : '<p class="ibm-muted">This job returned no values.</p>';
+  const table = `<table class="ibm-values"><thead><tr><th>Observable</th><th>Exact</th>${hasModel ? '<th>Model, with noise</th>' : ''}${hasCorrected ? '<th>Model, corrected</th>' : ''}${j.local ? '' : `<th>${esc(j.backend)}</th>`}</tr></thead><tbody>` +
+    rows.map((r) => `<tr><td><code>${esc(r.observable)}</code></td><td>${v(r.exact)}</td>${hasModel ? `<td class="model">${v(r.model)}</td>` : ''}${hasCorrected ? `<td class="model">${v(r.corrected)}</td>` : ''}${j.local ? '' : `<td class="device">${v(r.device)}${r.std != null ? ` <span class="ibm-muted">± ${v(r.std)}</span>` : ''}</td>`}</tr>`).join('') + '</tbody></table>';
+  return head + table +
+    (hasCorrected ? `<p class="ibm-muted">Corrected here with ${esc(e.corrections.join(' and '))}: what the same corrections should do on the device.</p>` : '') +
+    (j.local ? '' : `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`) +
+    (hasModel ? '<p class="ibm-muted">The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.</p>' : '');
 }
 
 async function jobAction(id, action) {
@@ -305,8 +339,11 @@ const sendIbm = async (local) => {
   ibmError(''); renderRun();
   try {
     localStorage.setItem('qr2.ibm.limit', ibmEl('ibm-limit').value);
-    localStorage.setItem('qr2.ibm.mitigation', JSON.stringify({ twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked }));
-    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation: { twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked }, title: ibmTitle(), local, ticket: ibm.ticket });
+    const mitigation = { twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked, trex: ibmEl('ibm-trex').checked, zne: ibmEl('ibm-zne').checked };
+    localStorage.setItem('qr2.ibm.mitigation', JSON.stringify(mitigation));
+    const observables = estimating() ? ibmEl('ibm-observables').value : '';
+    if (estimating()) localStorage.setItem(obsKey(), observables);
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, title: ibmTitle(), local, ticket: ibm.ticket, observables });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     ibm.tab = 'jobs';
@@ -321,6 +358,12 @@ async function stopIbm() {
   try { await ibmCall('stop', { ticket: ibm.ticket }); } catch (e) { if (ibm.busy) ibmError(e.message); }
 }
 ibmEl('ibm-send').onclick = () => sendIbm(false);
+ibmEl('ibm-kind').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+  if (ibm.kind === b.dataset.kind) return;
+  ibm.kind = b.dataset.kind;
+  localStorage.setItem('qr2.ibm.kind', ibm.kind);
+  ibmError(''); renderRun(); prepareIbm();
+}));
 ibmEl('ibm-local').onclick = (ev) => {   // a double click is not start and stop
   if (ibm.busy) { if (ev.detail < 2) stopIbm(); } else sendIbm(true);
 };
@@ -328,7 +371,10 @@ ibmEl('ibm-local').onclick = (ev) => {   // a double click is not start and stop
 if (localStorage.getItem('qr2.ibm.limit')) ibmEl('ibm-limit').value = localStorage.getItem('qr2.ibm.limit');
 try {
   const m = JSON.parse(localStorage.getItem('qr2.ibm.mitigation') || 'null');
-  if (m) { ibmEl('ibm-twirl').checked = !!m.twirling; ibmEl('ibm-dd').checked = !!m.dd; }
+  if (m) {
+    ibmEl('ibm-twirl').checked = !!m.twirling; ibmEl('ibm-dd').checked = !!m.dd;
+    if ('trex' in m) { ibmEl('ibm-trex').checked = !!m.trex; ibmEl('ibm-zne').checked = !!m.zne; }
+  }
 } catch { /* a damaged setting: keep the defaults */ }
 window.openIbm = openIbm;
 window.closeIbm = closeIbm;

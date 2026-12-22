@@ -517,7 +517,13 @@ measure q -> c;         // measure both qubits</pre>
           <h4>Device</h4>
           <div class="ibm-devices" id="ibm-devices"></div>
           <h4>Program</h4>
-          <p class="ibm-program"><b id="ibm-program"></b></p>
+          <p class="ibm-program"><b id="ibm-program"></b>
+            <span class="seg" id="ibm-kind" role="group" aria-label="What to get from the device"><button data-kind="sampler" title="Run the program as written and count its measured results (IBM's Sampler)">Measured counts</button><button data-kind="estimator" title="Expectation values of observables you write, such as ZZ (IBM's Estimator). The program's final measurements are left out.">Expectation values</button></span></p>
+          <div class="ibm-observables" id="ibm-observables-box" hidden>
+            <label for="ibm-observables">Observables, one per line</label>
+            <textarea id="ibm-observables" rows="3" spellcheck="false" placeholder="ZZ&#10;0.5 X0 X1 - Z1"></textarea>
+            <p class="ibm-muted">A Pauli label with one letter per qubit and qubit 0 on the right (<code>ZZ</code>, as in Qiskit), or the qubits by number (<code>0.5 X0 X1 - Z1</code>). The program's final measurements are left out: the device measures the observables instead.</p>
+          </div>
           <div class="ibm-prep" id="ibm-prep"></div>
           <div class="ibm-send-row">
             <label>Shots <input id="ibm-shots" type="number" min="1" max="100000" value="1024"></label>
@@ -529,6 +535,8 @@ measure q -> c;         // measure both qubits</pre>
             <span>Error mitigation</span>
             <label title="Runs many randomized versions of the circuit that are equivalent to it, so that the device's systematic errors average out into random noise. Readouts in the middle of a circuit are left as they are."><input type="checkbox" id="ibm-twirl" checked> Twirling</label>
             <label title="Fills the time a qubit waits with pairs of pulses that cancel each other, so that it loses less of its state while idle."><input type="checkbox" id="ibm-dd" checked> Dynamical decoupling</label>
+            <label class="ibm-est-only" title="Readout correction (TREX): learns how much the readout errors shrink each value, by twirling the readouts, and divides it out. Cheap; usually worth it."><input type="checkbox" id="ibm-trex" checked> Readout correction (TREX)</label>
+            <label class="ibm-est-only" title="Zero-noise extrapolation: runs the circuit again with its noise amplified 3 and 5 times and extrapolates the values back to zero noise. About 3 times the device time, and noisier results."><input type="checkbox" id="ibm-zne"> Zero-noise extrapolation (ZNE)</label>
           </div>
           <p class="ibm-muted" id="ibm-usage"></p>
         </div>

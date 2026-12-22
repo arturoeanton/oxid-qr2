@@ -22,7 +22,17 @@
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
     qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
   });
-  const finish = (j) => Object.assign(j, {
+  // Expectation values: the exact value, the local model, and (once finished) the device.
+  const values = (body) => {
+    const lines = String(body.observables).split('\n').map((l) => l.split('#')[0].trim()).filter(Boolean);
+    const m = body.mitigation || {};
+    return { corrections: [m.trex && 'readout correction from the calibration', m.zne && 'zero-noise extrapolation (each cz ×1, ×3, ×5, straight line)'].filter(Boolean),
+      rows: lines.map((observable, k) => ({ observable, exact: k % 2 ? 0 : 1, model: k % 2 ? 0.004 : 0.962, corrected: m.trex || m.zne ? (k % 2 ? 0.002 : 0.996) : null, device: null, std: null })) };
+  };
+  const finish = (j) => j.estimator ? Object.assign(j, {
+    status: 'Completed', final: true, used_seconds: 4,
+    estimator: { ...j.estimator, rows: j.estimator.rows.map((r) => ({ ...r, device: r.exact ? 0.951 : -0.012, std: 0.011 })) },
+  }) : Object.assign(j, {
     status: 'Completed', final: true, has_counts: true, fidelity: 0.939, model_vs_device: 0.993, used_seconds: 3,
     rows: [row('00', 474, 515, 514), row('11', 488, 480, 510), row('10', 34, 15, 0), row('01', 28, 14, 0)],
   });
@@ -49,7 +59,8 @@
     if (path === 'devices' && state.noDevices) return ok({ devices: [], usage: { used_seconds: 0, limit_seconds: 600, limit_reached: false } });
     if (path === 'devices') return ok({ devices: [...devices, ...practice], usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
-      if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
+      if (!body.estimator && !/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
+      if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
       return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
@@ -58,7 +69,9 @@
     if (path === 'jobs') {
       if (!(body.max_seconds >= 1 && body.max_seconds <= 10800)) return fail('The time limit must be between 1 and 10800 seconds.');
       state.lastBody = body;
+      if (body.observables && !body.observables.trim().split('\n').every((l) => /^[\s\dIXYZ.*+-]*$/.test(l))) return fail('Observable on line 1: use the letters I, X, Y and Z');
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body, body.local);
+      if (body.observables) made.estimator = values(body);
       state.jobs.unshift(made);
       return ok(made);
     }

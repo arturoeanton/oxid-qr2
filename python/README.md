@@ -25,6 +25,7 @@ print(result[0].data.meas.get_counts())
 
 - `OxidQR2Backend(simulator="auto")` is a `BackendV2`. `simulator` is one of `auto`, `exact`, `metal`, `fp16`, `hybrid`, `mps`, `camps`, `clifford`. Options: `shots`, `seed_simulator`, `memory`.
 - `SamplerV2(mode=None)` is Qiskit's `BackendSamplerV2` on that backend (by default `OxidQR2Backend()`).
+- `EstimatorV2(mode=None)` is Qiskit's `BackendEstimatorV2` on it: expectation values measured by sampling, as on a device (`default_precision` sets the shots).
 - `oxid-qr2d` is looked up in this order: the `binary` argument, `$OXID_QR2D`, `PATH`, and `target/release` of this repository.
 
 Every circuit is written as OpenQASM 3 (`qasm3.dumps`, with aliases when registers share bits) and run by `oxid-qr2d run`; nothing goes over the network. Transpiled circuits work too: their physical qubits become one register. Supported: the 50 standard gates listed in `oxid_qr2/backend.py`, `measure`, `reset`, `barrier`, and control flow (`if_test` / `else`, `for_loop`, `while_loop`, `switch`). Noise models and `initial_statevector` are not supported.

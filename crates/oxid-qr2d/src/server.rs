@@ -81,9 +81,9 @@ pub fn router() -> Router {
         .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
         .route("/api/ibm/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
         .route("/api/ibm/devices", get(|h: HeaderMap| guarded(h, |_| crate::ibm::devices(), Value::Null)))
-        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
+        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true), b)))
         .route("/api/ibm/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket")), b)
+            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables")), b)
         }))
         .route("/api/ibm/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::stop(text(b, "ticket")), b)))
         .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
