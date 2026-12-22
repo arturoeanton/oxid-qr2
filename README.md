@@ -256,6 +256,9 @@ python3 tools/ui/test_ui.py
 
 # Retake every screenshot of the tutorial (same requirements)
 python3 tools/ui/screenshots.py
+
+# Everything at once, stopping at the first failure (what to run before a commit)
+tools/check.sh
 ```
 
 All three run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.

@@ -256,6 +256,9 @@ python3 tools/ui/test_ui.py
 
 # Volver a tomar todas las capturas del tutorial (mismos requisitos)
 python3 tools/ui/screenshots.py
+
+# Todo junto, cortando en la primera falla (lo que conviene correr antes de un commit)
+tools/check.sh
 ```
 
 Las tres cosas corren en cada push y pull request (ver `.github/workflows/ci.yml`): los tests unitarios y de punta a punta, la comparación de vectores de estado y estadísticas de medición contra Qiskit, y los tests del IDE.

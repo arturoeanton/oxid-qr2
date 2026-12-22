@@ -236,7 +236,7 @@ fn cracker_ataque_completo_descifra_el_mensaje() {
 fn leccion_12_openqasm_teleporta_y_se_puede_exportar() {
     // La lección está en OpenQASM 3: mismo pipeline, y `ok` da 0 con cualquier theta.
     let ex = examples::all().into_iter().find(|e| e.id == "12_openqasm_idioma_comun").unwrap();
-    assert_eq!(ex.file, "12_openqasm_idioma_comun.qasm");
+    assert_eq!(ex.file, "12_openqasm_idioma_comun.es.qasm");
     for (seed, theta) in [(1u64, 0.3), (2, 1.7), (3, 2.9)] {
         let p = compile_lesson(&ex.id, "exact", &[("theta", theta)]);
         assert_eq!(p.params[0].name, "theta");
@@ -250,7 +250,7 @@ fn leccion_12_openqasm_teleporta_y_se_puede_exportar() {
     c.send(json!({"cmd": "export", "source": cracker, "params": {"N": 15, "a": 7, "didactico": 0}}));
     let ev = c.wait("exported");
     let text = ev["text"].as_str().unwrap_or_else(|| panic!("{ev}"));
-    assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.html\"") && !text.contains("mod_mul"));
+    assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.es.html\"") && !text.contains("mod_mul"));
     c.send(json!({"cmd": "compile", "source": text, "backend": "exact"}));
     let again = c.wait("compiled");
     assert_eq!(again["ok"], json!(true), "{again}");
@@ -371,12 +371,12 @@ fn sesion_compila_con_parametros_corre_y_despacha_llamadas() {
     assert_eq!(ev["qubits"].as_array().unwrap().len(), 5);
     assert_eq!(ev["params"][0], json!({"name": "N", "default": 15.0, "value": 15.0, "line": ev["params"][0]["line"]}));
     assert_eq!(ev["ui"][0]["name"], json!("cracker"));
-    assert_eq!(ev["ui"][0]["file"], json!("09_rsa_cracker.html"));
+    assert_eq!(ev["ui"][0]["file"], json!("09_rsa_cracker.es.html"));
     assert!(ev["ui"][0]["html"].as_str().unwrap().contains("qr2.call"));
     // El editor puede mandar una versión retocada del HTML: pisa a la embebida.
-    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.html": "<p>editado</p>"}}));
+    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.es.html": "<p>editado</p>"}}));
     assert_eq!(c.wait("compiled")["ui"][0]["html"], json!("<p>editado</p>"));
-    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.html": " "}}));
+    c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "assets": {"09_rsa_cracker.es.html": " "}}));
     assert!(c.wait("compiled")["error"]["msg"].as_str().unwrap().contains("vacío"));
     c.send(json!({"cmd": "compile", "source": source, "backend": "hybrid", "params": {"N": 15, "a": 7, "didactico": 0}}));
     c.wait("compiled");
