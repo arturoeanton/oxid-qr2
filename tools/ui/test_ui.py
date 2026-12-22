@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""End-to-end tests of the IDE in a headless browser.
+
+    cargo build --release
+    python3 tools/ui/test_ui.py            # every test
+    python3 tools/ui/test_ui.py ibm help   # only the tests whose name contains a word
+
+Needs Chrome, Chromium, Edge or Brave (set CHROME to choose). It starts its
+own server on a free port and never touches a real IBM Quantum account: see
+browser.py.
+"""
+import glob, json, os, sys, time, traceback
+from browser import Ide, ROOT
+
+TESTS = []
+def test(fn):
+    TESTS.append(fn)
+    return fn
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+def set_source(ide, text):
+    ide.js(f"(() => {{ const s = document.getElementById('src'); s.value = {json.dumps(text)}; s.dispatchEvent(new Event('input')); }})()")
+
+def compile_now(ide):
+    ide.js("document.getElementById('src').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))")
+
+
+@test
+def loads_and_lists_every_lesson(ide):
+    ide.open("01_superposicion_y_fase")
+    ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="a connected session")
+    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
+    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.qr2")))
+    check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the selector")
+    check(ide.text("#compile-info").startswith("✓"), "the first lesson should compile: " + ide.text("#compile-info"))
+
+
+@test
+def every_lesson_compiles_and_shows_its_panel(ide):
+    ide.open("01_superposicion_y_fase")
+    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
+    for lesson in lessons:
+        ide.open(lesson)
+        info = ide.text("#compile-info")
+        check(info.startswith("✓"), f"{lesson}: {info}")
+        check(ide.text("#lesson-card").strip() != "", f"{lesson}: empty lesson card")
+    check(not ide.collect_errors(), f"JavaScript errors while visiting lessons: {ide.errors}")
+
+
+@test
+def run_step_and_step_back(ide):
+    ide.open("02_bell_y_colapso_fantasmal")
+    ide.click("#btn-next")
+    ide.wait("document.getElementById('st-state').dataset.state === 'paused'", what="the first breakpoint")
+    ide.click("#btn-step")
+    at = ide.wait("window.qr2ide.app.frame.pc > 0 && window.qr2ide.app.frame.pc", what="a step forward")
+    ide.click("#btn-back")
+    ide.wait(f"window.qr2ide.app.frame.pc < {at}", what="a step back")
+    ide.click("#btn-run")
+    ide.wait("document.getElementById('st-state').dataset.state === 'finished'", what="the end of the program")
+    creg = ide.text("#creg-line")
+    check("00" in creg or "11" in creg, f"a Bell pair measures 00 or 11, the page shows: {creg!r}")
+    ide.click("#btn-reset")
+    ide.wait("window.qr2ide.app.frame.pc === 0", what="reset")
+
+
+@test
+def compile_errors_point_at_the_line(ide):
+    ide.open("01_superposicion_y_fase")
+    set_source(ide, "qreg q[2];\nh q[0];\ncnot q[0], q[0];\n")
+    compile_now(ide)
+    info = ide.wait("(t => t.startsWith('✗') && t)(document.getElementById('compile-info').textContent)", what="the error message")
+    check("line 3" in info, f"the error should name line 3: {info}")
+    set_source(ide, "qreg q[2];\nh q[0];\ncnot q[0], q[1];\n")
+    compile_now(ide)
+    ide.wait("document.getElementById('compile-info').textContent.startsWith('✓')", what="a clean compile after the fix")
+
+
+@test
+def help_palette_and_engine_drawer(ide):
+    ide.open("01_superposicion_y_fase")
+    ide.click("#btn-help")
+    check(not ide.js("document.getElementById('help').hidden"), "the Help dialog should open")
+    for tab in ("language", "shortcuts", "about"):
+        ide.click(f"[data-help={tab}]")
+    ide.wait("/^\\d+\\.\\d+\\.\\d+/.test(document.getElementById('about-version').textContent.replace(/^v/, ''))", what="the version in About")
+    ide.key("Escape", vk=27)
+    ide.wait("document.getElementById('help').hidden", what="Escape closing Help")
+    ide.key("k", "KeyK", modifiers=2, vk=75)
+    ide.wait("!document.getElementById('palette').hidden", what="the command palette")
+    ide.js("(() => { const i = document.getElementById('palette-input'); i.value = 'grover'; i.dispatchEvent(new Event('input')); })()")
+    check(ide.js("document.querySelectorAll('#palette-list > *').length") >= 1, "the palette should find the Grover lessons")
+    ide.key("Escape", vk=27)
+    ide.wait("document.getElementById('palette').hidden", what="Escape closing the palette")
+    ide.click("#btn-engine")
+    ide.wait("document.getElementById('btn-engine').getAttribute('aria-expanded') === 'true'", what="the engine drawer")
+    ide.key("Escape", vk=27)
+    ide.wait("document.getElementById('btn-engine').getAttribute('aria-expanded') === 'false'", what="Escape closing the drawer")
+
+
+@test
+def lesson_panel_runs_many_shots(ide):
+    ide.open("15_estimacion_de_fase")
+    panel = ide.panel()
+    panel.wait("!!document.querySelector('#go')", what="the panel's button")
+    panel.js("document.querySelector('#go').click()")
+    note = panel.wait("(t => t.includes('5/16') && t)(document.getElementById('nota').textContent)", timeout=30, what="the phase estimate")
+    panel.close()
+    check("0.3125" in note, f"phase estimation of 5/16 should read 0.3125: {note}")
+
+
+@test
+def ibm_connection_form(ide):
+    ide.open("02_bell_y_colapso_fantasmal")
+    ide.js("window.__ibm.connected = false")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-signin').hidden", what="the connection form")
+    check(ide.js("document.getElementById('ibm-key').type") == "password", "the API key field must hide what is typed")
+    fill = lambda key, crn: ide.js(f"document.getElementById('ibm-key').value = {json.dumps(key)}; document.getElementById('ibm-crn').value = {json.dumps(crn)}; document.getElementById('ibm-connect').click()")
+    fill("k" * 44, "not-a-crn")
+    ide.wait("!document.getElementById('ibm-error').hidden", what="the error for a bad CRN")
+    check("crn:" in ide.text("#ibm-error"), "the error should explain what a CRN looks like")
+    fill("k" * 44, "crn:v1:example")
+    ide.wait("!document.getElementById('ibm-main').hidden", what="the connected view")
+    check(ide.js("document.getElementById('ibm-key').value") == "", "the key must be cleared from the form once sent")
+    check("k" * 8 not in ide.js("document.documentElement.outerHTML"), "the key must not stay anywhere in the page")
+    check(ide.js("document.getElementById('btn-ibm').dataset.on") == "1", "the toolbar dot should turn on")
+
+
+@test
+def ibm_run_local_and_on_device(ide):
+    ide.open("02_bell_y_colapso_fantasmal")
+    ide.click("#btn-ibm")
+    ide.wait("document.querySelectorAll('.ibm-device').length === 2", what="the device cards")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation summary")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    ide.click("#ibm-local")
+    ide.wait("!!document.querySelector('.ibm-job.open .ibm-hist')", what="the local simulation result")
+    check("Simulated here" in ide.text(".ibm-job.open"), "a local run should be labelled as simulated here")
+    check("Nothing was sent to IBM" in ide.text(".ibm-job.open"), "a local run should say nothing was sent")
+    ide.click("[data-ibm-tab=run]")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button again")
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-chip').textContent === 'Completed'", timeout=15, what="the job completing")
+    body = ide.text(".ibm-job.open")
+    check("93.9 %" in body and "97.1 %" in body, f"device and model agreement should both be shown: {body[:200]}")
+    check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-row').length") == 4, "four outcomes expected")
+    check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-row:first-child .ibm-bars > div').length") == 3, "three series per outcome: device, local with noise, ideal")
+    ide.click(".ibm-job.open [data-forget]")
+    ide.wait("document.querySelectorAll('.ibm-job').length === 1", what="the job leaving the list")
+    ide.key("Escape", vk=27)
+    ide.wait("document.getElementById('ibm').hidden", what="Escape closing the dialog")
+
+
+@test
+def ibm_refuses_programs_without_measure(ide):
+    ide.open("02_bell_y_colapso_fantasmal")
+    set_source(ide, "qreg q[1];\nh q[0];\n")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-prep .ibm-warn')", what="the explanation")
+    check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled when the program cannot be sent")
+
+
+def main():
+    wanted = sys.argv[1:]
+    chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]
+    ide = Ide()
+    failed = 0
+    try:
+        for t in chosen:
+            start = time.time()
+            try:
+                t(ide)
+                errors = ide.collect_errors()
+                check(not errors, f"JavaScript errors: {errors}")
+                print(f"  ok    {t.__name__}  ({time.time() - start:.1f} s)")
+            except Exception as e:
+                failed += 1
+                ide.errors.clear()
+                print(f"  FAIL  {t.__name__}: {e}")
+                if not isinstance(e, (AssertionError, TimeoutError)):
+                    traceback.print_exc()
+    finally:
+        ide.stop()
+    print(f"\n{len(chosen) - failed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

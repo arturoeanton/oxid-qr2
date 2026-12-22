@@ -221,7 +221,7 @@ The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching 
 | `crates/qr2-crypto` | Shor post-processing, RSA helpers and resource estimates |
 | `crates/oxid-qr2d` | The server, the command line and the lessons |
 | `static/` | The web IDE |
-| `tools/` | Cross-validation against Qiskit, and the benchmark script |
+| `tools/` | Cross-validation against Qiskit, the benchmark script, and the IDE tests (`tools/ui/`) |
 | `docs/img/` | Screenshots used by the tutorial |
 
 ## Tests
@@ -232,9 +232,14 @@ cargo test --workspace
 # Agreement with Qiskit (needs Python with qiskit, qiskit-aer and qiskit-qasm3-import)
 cargo build --release
 python tools/validar_con_qiskit.py
+
+# The IDE itself, driven in a headless browser (needs Chrome, Chromium, Edge or Brave)
+python3 tools/ui/test_ui.py
 ```
 
-Both run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, then the comparison of state vectors and measurement statistics against Qiskit.
+All three run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.
+
+The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device.
 
 ## Roadmap
 

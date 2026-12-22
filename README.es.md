@@ -221,7 +221,7 @@ Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejer
 | `crates/qr2-crypto` | Post-procesamiento de Shor, utilidades de RSA y estimaciones de recursos |
 | `crates/oxid-qr2d` | El servidor, la línea de comandos y las lecciones |
 | `static/` | El IDE web |
-| `tools/` | Validación cruzada contra Qiskit, y el script de benchmarks |
+| `tools/` | Validación cruzada contra Qiskit, el script de benchmarks, y los tests del IDE (`tools/ui/`) |
 | `docs/img/` | Capturas de pantalla que usa el tutorial |
 
 ## Tests
@@ -232,9 +232,14 @@ cargo test --workspace
 # Coincidencia con Qiskit (necesita Python con qiskit, qiskit-aer y qiskit-qasm3-import)
 cargo build --release
 python tools/validar_con_qiskit.py
+
+# El IDE mismo, manejado en un navegador sin ventana (necesita Chrome, Chromium, Edge o Brave)
+python3 tools/ui/test_ui.py
 ```
 
-Las dos cosas corren en cada push y pull request (ver `.github/workflows/ci.yml`): los tests unitarios y de punta a punta, y después la comparación de vectores de estado y estadísticas de medición contra Qiskit.
+Las tres cosas corren en cada push y pull request (ver `.github/workflows/ci.yml`): los tests unitarios y de punta a punta, la comparación de vectores de estado y estadísticas de medición contra Qiskit, y los tests del IDE.
+
+Los tests del IDE abren cada lección, corren, avanzan y retroceden paso a paso, rompen y arreglan un programa, usan Help, la paleta de comandos y el cajón del motor, corren el panel de una lección, y recorren todo el diálogo de IBM Quantum. Levantan su propio servidor en un puerto libre con una carpeta de configuración vacía y responden cada pedido a IBM dentro de la página, así que nunca ven una clave guardada y no pueden enviar un trabajo a un dispositivo real.
 
 ## Hoja de ruta
 

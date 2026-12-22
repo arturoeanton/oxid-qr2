@@ -1,0 +1,68 @@
+// Stand-in for IBM Quantum, used by the UI tests and the tutorial screenshots.
+// Every request to /api/ibm/ is answered here, inside the page: nothing
+// reaches the local server's IBM code, IBM, or a real device.
+(() => {
+  const mode = '__MODE__'; // 'connected' | 'disconnected'
+  const state = { connected: mode === 'connected', jobs: [], sent: 0 };
+  const account = { key_hint: 'a1B2', instance: '1234abcd', region: 'us', stored_in: '~/.config/oxid-qr2/ibm.json' };
+  const devices = [
+    { name: 'ibm_example_a', qubits: 156, processor: 'Heron r2', online: true, queue: 0, status: 'online', reason: '', two_qubit_error: 0.0025, readout_error: 0.0107 },
+    { name: 'ibm_example_b', qubits: 156, processor: 'Heron r2', online: true, queue: 34, status: 'online', reason: '', two_qubit_error: 0.0018, readout_error: 0.0101 },
+  ];
+  const circuit = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[2] c;\nrz(1.570796326795) $0;\nsx $0;\nrz(1.570796326795) $0;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\ncz $0, $1;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\nc[0] = measure $0;\nc[1] = measure $1;\n';
+  const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
+  const job = (id, body, local) => ({
+    id, title: body.title, backend: body.backend, shots: body.shots, created: new Date().toISOString(),
+    status: local ? 'Simulated' : 'Queued', final: !!local, local: !!local, error: null,
+    has_counts: false, has_ideal: true, has_model: true, hidden_rows: 0,
+    rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
+    fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
+    qubits: 2, physical: [0, 1], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
+  });
+  const finish = (j) => Object.assign(j, {
+    status: 'Completed', final: true, has_counts: true, fidelity: 0.939, model_vs_device: 0.993,
+    rows: [row('00', 474, 515, 514), row('11', 488, 480, 510), row('10', 34, 15, 0), row('01', 28, 14, 0)],
+  });
+  const fail = (error) => ({ ok: false, error });
+  const ok = (value) => ({ ok: true, value });
+
+  function answer(path, method, body) {
+    const status = () => (state.connected ? { connected: true, ...account } : { connected: false, stored_in: account.stored_in });
+    if (path === 'status') return ok(status());
+    if (path === 'connect') {
+      if (!String(body.crn).startsWith('crn:')) return fail('The instance CRN starts with `crn:`. Copy it from the Instances page of IBM Quantum Platform.');
+      if (String(body.api_key).length !== 44) return fail('IBM did not accept the API key. Check that you copied all 44 characters.');
+      state.connected = true;
+      return ok(status());
+    }
+    if (path === 'disconnect') { state.connected = false; return ok(status()); }
+    if (!state.connected) return fail('Connect your IBM Quantum account first.');
+    if (path === 'devices') return ok({ devices, usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
+    if (path === 'prepare') {
+      if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
+      return ok({ qubits: 2, physical: [0, 1], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, qasm: circuit });
+    }
+    if (path === 'jobs' && method === 'GET') return ok(state.jobs);
+    if (path === 'jobs') {
+      const made = job((body.local ? 'local-' : 'example') + (++state.sent), body, body.local);
+      state.jobs.unshift(made);
+      return ok(made);
+    }
+    const [, id, action] = path.split('/');
+    const found = state.jobs.find((j) => j.id === decodeURIComponent(id));
+    if (!found) return fail('That job is not in the list any more.');
+    if (action === 'forget') { state.jobs = state.jobs.filter((j) => j !== found); return ok(state.jobs); }
+    if (action === 'cancel') return ok(Object.assign(found, { status: 'Cancelled', final: true }));
+    return ok(found.final ? found : finish(found)); // the first status check completes the job
+  }
+
+  const real = window.fetch.bind(window);
+  window.__ibm = state;
+  window.fetch = (input, init = {}) => {
+    const url = String(input.url || input);
+    const at = url.indexOf('/api/ibm/');
+    if (at < 0) return real(input, init);
+    const reply = answer(url.slice(at + 9), (init.method || 'GET').toUpperCase(), init.body ? JSON.parse(init.body) : {});
+    return Promise.resolve(new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  };
+})();

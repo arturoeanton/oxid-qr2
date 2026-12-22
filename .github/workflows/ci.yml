@@ -49,3 +49,17 @@ jobs:
         run: pip install qiskit qiskit-aer qiskit-qasm3-import
       - name: Compare state vectors and measurement statistics
         run: python tools/validar_con_qiskit.py
+
+  ui:
+    name: IDE in a headless browser
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: oxid-qr2d
+          path: target/release
+      - run: chmod +x target/release/oxid-qr2d
+      - name: Drive the IDE (private server, IBM Quantum replaced by a stand-in)
+        run: python3 tools/ui/test_ui.py
