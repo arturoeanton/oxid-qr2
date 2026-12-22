@@ -25,6 +25,9 @@ def check(condition, message):
 def set_source(ide, text):
     ide.js(f"(() => {{ const s = document.getElementById('src'); s.value = {json.dumps(text)}; s.dispatchEvent(new Event('input')); }})()")
 
+def open_entry(ide, entry):
+    ide.js(f"(() => {{ const s = document.getElementById('sel-example'); s.value = {json.dumps(entry)}; if (!s.value) throw new Error('there is no such entry'); s.dispatchEvent(new Event('change')); }})()")
+
 def compile_now(ide):
     ide.js("document.getElementById('src').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))")
 
@@ -293,6 +296,92 @@ def a_form_cannot_send_anything_out(ide):
     outside.shutdown()
     check(asked == [], f"the form reached the outside: {asked}")
     ide.collect_errors()
+
+
+@test
+def nothing_of_a_program_acts_on_the_next_one(ide):
+    ide.open("08_hello_form")
+    ide.wait("window.qr2ide.app.panels.length === 1", what="the form of the lesson")
+    # A form that is still working when another lesson is opened.
+    form = '<script>qr2.setParams({theta: 0.5}); setInterval(() => qr2.post("run"), 5)</script>'
+    set_source(ide, f'param theta = 1; qreg q[1]; creg c[1]; rx(theta) q[0]; measure q -> c; ui panel = html """{form}""";')
+    compile_now(ide)
+    ide.wait("window.qr2ide.app.runs.total > 3", what="the runs of the form")
+    open_entry(ide, "05_qft_waves_of_colour")
+    ide.wait("!window.qr2ide.app.fresh && window.qr2ide.app.compiled", what="the next lesson")
+    time.sleep(0.5)
+    check(ide.js("window.qr2ide.app.runs.total") == 0 and ide.js("document.getElementById('next-lesson').hidden"), "the next lesson should wait for the user")
+    check(ide.js("Object.keys(window.qr2ide.app.params).length") == 0, "values of the old form should be gone")
+    # A program that does not compile does not show the previous one.
+    open_entry(ide, "08_hello_form")
+    ide.wait("window.qr2ide.app.panels.length === 1", what="the form again")
+    ide.js("""(() => { const t = new DataTransfer(); t.items.add(new File(['qreg q[1]; nonsense q;'], 'bad.qr2')); window.dispatchEvent(new DragEvent('drop', {dataTransfer: t, cancelable: true})); })()""")
+    ide.wait("document.getElementById('compile-info').classList.contains('err')", what="the error")
+    check(ide.js("window.qr2ide.app.panels.length === 0 && !window.qr2ide.app.frame && document.getElementById('param-strip').hidden"), "the form and qubits of the previous program should be gone")
+    check(ide.js("document.getElementById('sel-example').selectedOptions[0].textContent") == "bad.qr2", "the selector should name the file")
+    # What was changed in a lesson is still there on the way back.
+    open_entry(ide, "01_superposition_and_phase")
+    set_source(ide, "qreg q[7]; h q; // mine")
+    open_entry(ide, "02_bell_and_spooky_collapse")
+    open_entry(ide, "01_superposition_and_phase")
+    check("// mine" in ide.js("document.getElementById('src').value"), "changes to a lesson should survive a visit to another one")
+    ide.js("document.getElementById('btn-reload').click()")
+    check("// mine" not in ide.js("document.getElementById('src').value"), "the original lesson should come back when asked for")
+
+
+@test
+def engine_settings_belong_to_each_program(ide):
+    ide.open("01_superposition_and_phase")
+    ide.js("window.prompt = () => 'noisy'; document.getElementById('btn-new').click()")
+    ide.wait("window.qr2ide.app.project === 'noisy' && window.qr2ide.app.compiled", what="the new project")
+    engine = lambda: ide.js("[document.getElementById('sel-backend').value, document.getElementById('eng-camps').checked, +document.getElementById('eng-n1').value]")
+    ide.js("(() => { const set = (id, k, v) => { const e = document.getElementById(id); e[k] = v; e.dispatchEvent(new Event('change')); }; set('sel-backend', 'value', 'mps'); set('eng-camps', 'checked', true); set('eng-n1', 'value', '2'); })()")
+    time.sleep(0.5)
+    ide.js("window.prompt = () => 'plain'; document.getElementById('btn-new').click()")
+    ide.wait("window.qr2ide.app.project === 'plain'", what="another project")
+    check(engine() == ["exact", False, 0], f"a new project starts from the exact, ideal engine: {engine()}")
+    open_entry(ide, "p:noisy")
+    check(engine() == ["mps", True, 2], f"a project keeps its engine: {engine()}")
+    open_entry(ide, "e:101_flip")
+    check(engine() == ["exact", False, 0], f"exercises are ideal: {engine()}")
+    ide.js("fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
+
+
+@test
+def the_program_compiles_while_it_is_written(ide):
+    ide.open("01_superposition_and_phase")
+    set_source(ide, "qreg q[3]; hhh q;")
+    ide.wait("document.getElementById('compile-info').textContent.includes('hhh')", what="the error of what is being typed")
+    set_source(ide, "qreg q[3]; /* \U0001F600\U0001F600 */ hhh q;")
+    ide.wait("window.qr2ide.app.compileError?.col === 21", what="the new position")
+    ide.js("document.getElementById('btn-error').click()")
+    check(ide.js("document.getElementById('src').value.slice(document.getElementById('src').selectionStart)") == "hhh q;", "the caret should land on the word")
+    set_source(ide, "qreg q[3]; h q;")
+    ide.wait("window.qr2ide.app.compiled?.qubits.length === 3", what="the corrected program")
+    # A long batch does not hold up another lesson.
+    set_source(ide, "qreg q[14]; creg c[14]; for i in 0..60 { h q; measure q -> c; }")
+    ide.js("window.qr2ide.app.dirty = true; document.getElementById('many-count').value = '1000000'")
+    ide.click("#btn-many")
+    ide.wait("document.getElementById('st-state').textContent.includes('runs')", what="the batch")
+    open_entry(ide, "02_bell_and_spooky_collapse")
+    ide.wait("window.qr2ide.app.compiled?.qubits.length === 2 && !document.getElementById('st-state').textContent.includes('runs')", timeout=5, what="the lesson chosen during the batch")
+
+
+@test
+def drawings_survive_any_result(ide):
+    ide.open("01_superposition_and_phase", mode="lab")
+    # As many different outcomes as an array cannot be spread over.
+    ide.js("(() => { const a = window.qr2ide.app; a.compiled.cregs = [{name: 'c', start: 0, size: 20}]; for (let i = 0; i < 400000; i++) a.runs.seen.set(String(i), {cregs: {c: i}, count: 1}); a.runs.total = 400000; })()")
+    ide.js("document.querySelector('[data-out=spectrum]').click(); document.querySelector('[data-spec=shots]').click()")
+    time.sleep(0.6)
+    ide.collect_errors()
+    check(not ide.errors, f"drawing should not fail: {ide.errors}")
+    set_source(ide, "qreg q[70]; creg c[1]; x q[69]; measure q[69] -> c[0];")
+    ide.js("(() => { const e = document.getElementById('sel-backend'); e.value = 'clifford'; e.dispatchEvent(new Event('change')); })()")
+    ide.wait("window.qr2ide.app.compiled?.qubits.length === 70", what="70 qubits")
+    ide.click("#btn-run")
+    ide.wait("window.qr2ide.app.runs.total === 1", what="the run")
+    check(ide.js("window.qr2ide.app.frame.top.length") == 0, "above 64 qubits no basis state should be made up")
 
 
 @test

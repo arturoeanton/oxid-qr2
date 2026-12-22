@@ -198,8 +198,8 @@ export function revealLine(line) {
 }
 
 export function tick(time) {
+  requestAnimationFrame(tick);   // first: a drawing that fails must not stop the others
   if (!Dock.isCollapsed('circuit')) drawCircuit();
   if (!Dock.isCollapsed('qubits')) drawQubits(time);
   if (app.out === 'spectrum' && !Dock.isHidden('output') && !Dock.isCollapsed('output')) drawSpectrum();
-  requestAnimationFrame(tick);
 }

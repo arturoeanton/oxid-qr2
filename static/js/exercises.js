@@ -1,7 +1,7 @@
 // Exercises: the task, the hints and the grader's verdict. The grading itself
 // happens on the server (exercises.rs).
 import { $, app } from './state.js';
-import { recompile } from './engine.js';
+import { chooseEngine, recompile } from './engine.js';
 import { markLines, setSource, showDoc } from './editor.js';
 import { say } from './log.js';
 import { openEntry, refreshSelector, showNextLesson } from './projects.js';
@@ -31,8 +31,7 @@ export function openExercise(id) {
   showNextLesson(false);
   setSource(`${id}.qr2`, allExercises()[id]?.source ?? e.source);
   // Exercises are about the ideal case.
-  $('sel-backend').value = 'exact';
-  for (const n of ['eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(n).value = 0;
+  chooseEngine();
   app.params = {};
   $('lesson-card').textContent = `${e.title}. ${e.task}`;
   $('log').innerHTML = '';

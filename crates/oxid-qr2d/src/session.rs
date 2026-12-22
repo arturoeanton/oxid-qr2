@@ -657,7 +657,8 @@ impl Session {
     fn frame(&mut self) {
         let Some(m) = self.machine.as_mut() else { return };
         let t0 = Instant::now();
-        let snap = m.backend.snapshot(TOP_K);
+        // Basis states travel as 64-bit numbers: beyond that they are not listed.
+        let snap = m.backend.snapshot(if m.program.n_qubits > 64 { 0 } else { TOP_K });
         self.snapshot_cost = t0.elapsed();
         let meta = FrameMeta {
             backend: m.backend.kind() as u8,

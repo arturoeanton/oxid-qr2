@@ -3,7 +3,7 @@ import { $, app, fmtBytes, fmtMs, fmtRate } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
 import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
-import { mountPanels, post, toPanels } from './panel.js';
+import { mountPanels, post, toPanels, unmountPanels } from './panel.js';
 import { cregValues, renderCregs } from './spectrum.js';
 import { layoutCircuit } from './circuit.js';
 import { log, logRun, say, showOutput } from './log.js';
@@ -16,7 +16,12 @@ import { addRuns, clearRuns } from './runs.js';
 export function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { app.ws = ws; app.everConnected = true; setState('idle'); app.dirty = true; setOffline(false); };
+  ws.onopen = () => {
+    app.ws = ws; app.everConnected = true; app.dirty = true;
+    setState('idle'); setOffline(false);
+    // After an interruption the server knows nothing about what is on screen.
+    if (app.docs[0].text) send(compileCmd());
+  };
   // A short interruption (reload, server restart) does not deserve a banner: wait a moment.
   ws.onclose = () => { app.ws = null; dropWaiting(); setState('off'); setOffline(true); setTimeout(connect, 1200); };
   ws.onmessage = (ev) => {
@@ -50,7 +55,10 @@ function setOffline(off) {
 export function send(obj) {
   if (!app.ws || app.ws.readyState !== 1) return;
   const text = JSON.stringify(obj);
-  if (obj.cmd === 'compile') { compilesSent++; compileSent = text; }
+  if (obj.cmd === 'compile') {
+    if (batches.size) app.ws.send('{"cmd":"pause"}');   // a long batch would keep it waiting
+    compilesSent++; compileSent = text;
+  }
   if (obj.cmd === 'shots') { batches.set(JSON.stringify(obj.id), obj.count); showBatches(); }
   app.ws.send(text);
 }
@@ -144,6 +152,36 @@ export function exec(cmd) {
   if (!waiting || JSON.stringify(compile) !== compileSent) send(compile);
 }
 
+/** Another program is opened: nothing of the previous one may act on it. */
+export function leaveProgram() {
+  app.opened++;
+  app.fresh = true;
+  app.pending = [];
+  app.params = {};
+  unmountPanels();
+}
+/** The program just opened does not compile: what is drawn belongs to another one. */
+function clearScene() {
+  app.frame = null; app.vars = []; app.disp = []; app.lastClbits = null;
+  clearRuns();
+  renderParams([]);
+  mountPanels([]);
+  renderCregs();
+  for (const id of ['m-qubits', 'm-ram', 'm-pc', 'm-norm', 'm-fid']) $(id).textContent = '–';
+}
+
+/** Compiles by itself what is being typed, after a pause. */
+let typingTimer = 0;
+export function compileSoon() {
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => {
+    if (!app.ws || !app.dirty) return;
+    // A run in progress is not interrupted.
+    if (batches.size || compilesSent > compilesDone || app.frame?.state === 'running') return compileSoon();
+    send(compileCmd());
+  }, Math.max(500, 2 * (app.compiled?.compile_ms || 0)));
+}
+
 function onEvent(ev) {
   switch (ev.type) {
     case 'compiled': return onCompiled(ev);
@@ -153,6 +191,7 @@ function onEvent(ev) {
       say(`Breakpoint · line ${ev.line}`, ev.msg);
       return log('bp current', `breakpoint · line ${ev.line}`, ev.msg);
     case 'finished': {
+      if (app.fresh) return;   // it was the previous program
       addRuns(ev.cregs || {});
       toPanels('finished', { cregs: ev.cregs || {}, elapsed_ms: ev.elapsed_ms, ops: ev.ops });
       const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
@@ -218,6 +257,7 @@ function onCompiled(ev) {
     info.className = 'compile-info err';
     info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
     markLines(true);
+    if (app.fresh && compilesDone >= compilesSent) { app.fresh = false; clearScene(); }
     toPanels('compiled', { ok: false, error: ev.error });
     if (compilesDone < compilesSent) return;
     for (const c of app.pending.splice(0)) if (c.id) onEvent({ type: 'result', id: c.id, ok: false, error: `line ${ev.error.line}: ${ev.error.msg}` });
@@ -228,6 +268,7 @@ function onCompiled(ev) {
   app.vars = [];
   // What was written while it compiled still has to be compiled.
   const last = compilesDone >= compilesSent;
+  if (last) app.fresh = false;
   app.dirty = !last || JSON.stringify(compileCmd()) !== compileSent;
   app.compiled = ev; app.errorLine = 0; app.activeLine = 0; app.disp = []; clearRuns(); app.lastClbits = null;
   const s = ev.stats;

@@ -16,6 +16,8 @@ export const app = {
   project: null,         // name of the open user project (null = lesson or loose file)
   docs: [],              // editor tabs: the .qr2 and the HTML of every `ui` panel that comes from a file
   doc: 0,                // visible tab
+  opened: 0,             // how many programs have been opened: tells whether the one on screen is still the same
+  fresh: false,          // a program was just opened and has not been compiled yet
   dirty: true,           // the source, the parameters or the engine changed since the last compilation
   pending: [],           // commands to send as soon as it compiles
   params: {},            // values injected by the panel (`set_params`)

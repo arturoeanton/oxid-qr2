@@ -40,4 +40,16 @@ export function syncBackendUi() {
   $('eng-fusion').disabled = $('eng-global').disabled = noFusion;
   $('eng-tile').disabled = b === 'mps' || b === 'clifford' || b === 'metal';
 }
+const NOISE = ['eng-n1', 'eng-n2', 'eng-nr', 'eng-nd'];   // in percent
+/** The part of the engine settings that belongs to a program, not to the machine. */
+export const engineChoice = () => ({ backend: $('sel-backend').value, camps: $('eng-camps').checked, noise: NOISE.map((id) => +$(id).value || 0) });
+/** Sets it; what is missing goes back to the exact, ideal simulation. */
+export const IDEAL = { backend: 'exact', camps: false, noise: [0, 0, 0, 0] };
+export function chooseEngine({ backend = 'exact', camps = false, noise = [] } = IDEAL) {
+  const usable = [...$('sel-backend').options].some((o) => o.value === backend && !o.disabled);
+  $('sel-backend').value = usable ? backend : 'exact';
+  $('eng-camps').checked = !!camps;
+  NOISE.forEach((id, i) => { $(id).value = +noise[i] || 0; });
+  syncBackendUi();
+}
 export function recompile() { app.dirty = true; syncBackendUi(); send(compileCmd()); }

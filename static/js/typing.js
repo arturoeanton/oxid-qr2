@@ -75,7 +75,7 @@ export function goToError() {
   if (app.doc !== 0) showDoc(0);
   const src = $('src'), rows = src.value.split('\n');
   const start = rows.slice(0, at.line - 1).reduce((n, r) => n + r.length + 1, 0);
-  const caret = Math.min(src.value.length, start + Math.min(at.col - 1, rows[at.line - 1]?.length ?? 0));
+  const caret = Math.min(src.value.length, start + [...(rows[at.line - 1] || '')].slice(0, at.col - 1).join('').length);
   revealLine(at.line);
   src.focus({ preventScroll: true });
   src.setSelectionRange(caret, caret);

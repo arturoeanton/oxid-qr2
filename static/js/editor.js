@@ -2,6 +2,7 @@
 import { $, app, saveFile } from './state.js';
 import { saveSetting } from './store.js';
 import { recompile } from './engine.js';
+import { leaveProgram } from './session.js';
 import { addForm, removeForm } from './projects.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -171,6 +172,7 @@ export function markLines(follow) {
 }
 export function setSource(name, text) {
   app.docs = [{ kind: 'qr2', name, text }];
+  leaveProgram();
   app.dirty = true; app.errorLine = 0; app.activeLine = 0;
   showDoc(0);
 }

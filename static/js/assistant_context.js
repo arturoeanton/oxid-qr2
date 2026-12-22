@@ -31,6 +31,7 @@ export function describeState() {
     lines.push(`Most likely basis states (${names[f.n - 1] ?? 'last qubit'} is the leftmost digit, ${names[0] ?? 'q0'} the rightmost):`);
     for (const t of f.top.slice(0, 16)) if (t.prob > 1e-6) lines.push(`|${t.index.toString(2).padStart(f.n, '0')}⟩ probability ${n(t.prob)}, phase ${n(t.phase / Math.PI)}π`);
   }
+  if (f.n > 64) lines.push('The basis states are not listed above 64 qubits.');
   if (app.vars.length) lines.push(`Run-time variables: ${JSON.stringify(app.vars)}`);
   const bits = $('creg-line').textContent.trim();
   if (bits) lines.push(`Classical registers: ${bits}`);

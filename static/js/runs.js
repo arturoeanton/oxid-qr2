@@ -78,6 +78,7 @@ export function amplitudesAsCsv() {
 function downloadCsv() {
   const shots = app.specMode === 'shots';
   if (shots ? !app.runs.total : !app.compiled || !app.frame) return log('info', 'csv', shots ? 'There are no runs to save yet.' : 'There is no state to save: the program does not compile.');
+  if (!shots && app.frame.n > 64) return log('info', 'csv', 'Amplitudes are listed up to 64 qubits. Measure into a creg and save the runs instead.');
   saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.${shots ? 'runs' : 'amplitudes'}.csv`, shots ? runsAsCsv() : amplitudesAsCsv(), 'text/csv');
 }
 
@@ -85,7 +86,7 @@ export function initRuns() {
   $('many-count').value = String(setting('many', 1000));
   if (!$('many-count').value) $('many-count').value = '1000';
   $('many-count').onchange = () => { saveSetting('many', +$('many-count').value); setBusy(false); };
-  $('btn-many').onclick = runMany;
+  $('btn-many').onclick = (ev) => { if (ev.detail < 2) runMany(); };   // a double click is not run and stop
   $('btn-csv').onclick = downloadCsv;
   clearRuns();
   setBusy(false);

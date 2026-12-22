@@ -1,6 +1,6 @@
 // The user's projects, the lessons and the thread between them.
 import { $, app } from './state.js';
-import { recompile } from './engine.js';
+import { IDEAL, chooseEngine, engineChoice, recompile } from './engine.js';
 import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
 import { setSpecMode } from './chrome.js';
@@ -11,7 +11,7 @@ import { allProjects, clearTable, isLeaving, onOtherTab, removeProjectData, save
 // The user's projects: program + forms, stored on the server (store.js)
 // ─────────────────────────────────────────────────────────────────────────
 //
-// A project is `{ main, backend, archived, files: { name: text } }`. Its forms
+// A project is `{ main, backend, camps, noise, archived, files: { name: text } }`. Its forms
 // travel to the simulator with every `compile` (the `assets` field), so
 // compiling never depends on what has been stored.
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/;
@@ -24,7 +24,7 @@ export function saveProject() {
   if (!app.project) return;
   const files = {};
   for (const d of app.docs) if (d.kind === 'qr2' || (d.kind === 'html' && d.local)) files[d.name] = d.text;
-  saveProjectData(app.project, { ...loadProjects()[app.project], main: app.docs[0].name, backend: $('sel-backend').value, files });
+  saveProjectData(app.project, { ...loadProjects()[app.project], main: app.docs[0].name, ...engineChoice(), files });
 }
 let saveTimer = 0;
 export function scheduleSave() {
@@ -44,7 +44,9 @@ function changedElsewhere(name, project) {
   const mine = app.docs.filter((d) => d.kind === 'qr2' || (d.kind === 'html' && d.local));
   const files = Object.keys(project.files);
   if (mine.length !== files.length || !mine.every((d) => d.name in project.files)) return openProject(name);
-  if (mine.every((d) => d.text === project.files[d.name])) return;
+  const engine = JSON.stringify(engineChoice());
+  chooseEngine(project);
+  if (mine.every((d) => d.text === project.files[d.name])) return JSON.stringify(engineChoice()) === engine ? undefined : recompile();
   for (const d of mine) d.text = project.files[d.name];
   const box = $('editor'), at = [box.scrollTop, box.scrollLeft], src = $('src'), caret = src.selectionStart;
   showDoc(app.doc);
@@ -55,16 +57,19 @@ function changedElsewhere(name, project) {
 export const initProjects = () => onOtherTab(changedElsewhere);
 
 /** Asks for a valid, free name. Returns null if cancelled. */
-function askName(message, suggestion, taken) {
+function askName(message, suggestion, taken, valid = NAME_RE, rule = 'letters, digits, hyphens and underscores (starting with a letter)') {
   for (let text = suggestion; ;) {
     text = prompt(message, text);
     if (text == null) return null;
     text = text.trim();
-    if (!NAME_RE.test(text)) message = 'Invalid name: use letters, digits, hyphens and underscores (starting with a letter).';
+    if (!valid.test(text)) message = `Invalid name: use ${rule}.`;
     else if (taken(text)) message = `“${text}” already exists. Pick another name.`;
     else return text;
   }
 }
+
+/** What is open, as the selector names it. */
+export const whatIsOpen = () => ($('sel-example').selectedOptions[0]?.textContent || app.docs[0].name).replace(/✓\s*$/, '').trim();
 
 export function refreshSelector(selected) {
   const sel = $('sel-example');
@@ -85,15 +90,31 @@ export function refreshSelector(selected) {
     group(`Exercises · ${topic}`, app.exercises.filter((e) => e.topic === topic).map((e) => [`e:${e.id}`, exerciseDone(e.id) ? `${e.title}  ✓` : e.title]));
   }
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
-  if (selected) sel.value = selected;
+  // A file from the disk is in no list: it goes first, with its own name.
+  if (!selected) sel.prepend(new Option(app.docs[0].name, ''));
+  sel.value = selected || '';
   const p = app.project && all[app.project];
   $('btn-archive').hidden = $('btn-delete').hidden = !p;
   $('btn-reload').hidden = !!app.project || !app.lesson;
   if (p) $('btn-archive').textContent = p.archived ? 'Restore' : 'Archive';
 }
 
+// Lessons are not saved, but what was changed in one is still there when the
+// user comes back to it. Until the page is reloaded.
+const edits = new Map();         // lesson id → { source, forms: { name: text } }
+function keepLesson() {
+  const ex = !app.project && !app.exercise && app.examples.find((e) => e.id === app.lesson);
+  if (!ex) return;
+  const forms = {};
+  for (const d of app.docs) if (d.kind === 'html' && d.text !== d.original) forms[d.name] = d.text;
+  if (app.docs[0].text !== ex.source || Object.keys(forms).length) edits.set(ex.id, { source: app.docs[0].text, forms });
+  else edits.delete(ex.id);
+}
+
 /** Opens what was chosen in the selector: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
-export function openEntry(value) {
+export function openEntry(value, again = false) {
+  keepLesson();
+  if (again) edits.delete(value);
   clearTimeout(saveTimer);
   saveTimer = 0;
   saveProject();
@@ -114,7 +135,7 @@ function openProject(name) {
     if (file !== p.main) app.docs.push({ kind: 'html', local: true, name: file, panel: file.replace(/\.html$/, ''), text, original: text });
   }
   renderTabs();
-  if (p.backend && [...$('sel-backend').options].some((o) => o.value === p.backend && !o.disabled)) $('sel-backend').value = p.backend;
+  chooseEngine(p);
   app.params = {};
   const card = $('lesson-card');
   card.innerHTML = '';
@@ -188,15 +209,15 @@ document.getElementById('go').onclick = async () => {
 <\/script>
 `;
 
-function createProject(name, main, files) {
+function createProject(name, main, files, engine) {
   saveProject();
-  saveProjectData(name, { main, backend: $('sel-backend').value, archived: false, files });
+  saveProjectData(name, { main, ...engine, archived: false, files });
   app.project = app.exercise = null; // what was open must not overwrite the new one
   openEntry(`p:${name}`);
 }
 export function newProject() {
   const name = askName('Name of the new project:', 'my_project', (n) => n in loadProjects());
-  if (name) createProject(name, `${name}.qr2`, { [`${name}.qr2`]: NEW_PROGRAM(name) });
+  if (name) createProject(name, `${name}.qr2`, { [`${name}.qr2`]: NEW_PROGRAM(name) }, IDEAL);
 }
 /** Saves what is open (lesson, file or project) as a new project. */
 export function saveCopy() {
@@ -205,14 +226,14 @@ export function saveCopy() {
   if (!name) return null;
   const files = {};
   for (const d of app.docs) if (d.kind === 'qr2' || d.kind === 'html') files[d.name] = d.text;
-  createProject(name, app.docs[0].name, files);
+  createProject(name, app.docs[0].name, files, engineChoice());
   return name;
 }
 export function addForm() {
   // A form belongs to a project: a lesson is copied first.
   if (!app.project && !saveCopy()) return;
   const taken = (n) => app.docs.some((d) => d.name === `${n}.html`) || new RegExp(`\\bui\\s+${n}\\b`).test(app.docs[0].text);
-  const name = askName('Name of the form (it will also be the panel name):', 'panel', (n) => !/^[A-Za-z_]\w*$/.test(n) || taken(n));
+  const name = askName('Name of the form (it will also be the panel name):', 'panel', taken, /^[A-Za-z_]\w{0,39}$/, 'letters, digits and underscores (starting with a letter)');
   if (!name) return;
   const main = app.docs[0];
   // The declaration is written in the program's language.
@@ -306,14 +327,12 @@ function loadExample(id) {
   app.lesson = id;
   showNextLesson(false);
   refreshSelector(id);
-  setSource(ex.file, ex.source);
-  // `camps` is the MPS backend with the "Absorb Cliffords" switch on.
-  $('sel-backend').value = ex.backend === 'camps' ? 'mps' : ex.backend;
-  if (ex.backend === 'camps' || ex.backend === 'mps') $('eng-camps').checked = ex.backend === 'camps';
-  if ($('sel-backend').selectedOptions[0]?.disabled) $('sel-backend').value = 'exact';
-  // A lesson may ask for noise (`//! noise: …`); the others return to the ideal case.
-  const noise = ex.noise || [0, 0, 0, 0];
-  ['eng-n1', 'eng-n2', 'eng-nr', 'eng-nd'].forEach((id, i) => { $(id).value = +(noise[i] * 100).toFixed(4); });
+  const edited = edits.get(id);
+  setSource(ex.file, edited?.source ?? ex.source);
+  for (const [name, text] of Object.entries(edited?.forms || {})) app.docs.push({ kind: 'html', name, panel: name.replace(/\.html$/, ''), text });
+  // `camps` is the MPS backend with the "Absorb Cliffords" switch on. A lesson
+  // may also ask for noise (`//! noise: …`).
+  chooseEngine({ backend: ex.backend === 'camps' ? 'mps' : ex.backend, camps: ex.backend === 'camps', noise: (ex.noise || []).map((p) => +(p * 100).toFixed(4)) });
   app.params = {};
   const card = $('lesson-card');
   card.innerHTML = '';
@@ -321,6 +340,7 @@ function loadExample(id) {
   card.append(h, document.createTextNode(ex.card));
   say(ex.title, ex.card);
   $('log').innerHTML = '';
+  if (edited) log('info', 'lesson', 'This is the lesson with your changes. Project ▾ → Restore the original lesson brings back the first version.');
   setSpecMode('state');
   recompile();
 }

@@ -5,8 +5,8 @@
 // specific to each demo lives in its .qr2.
 
 import { $, app, saveFile } from './js/state.js';
-import { compileCmd, connect, editedAssets, exec, send } from './js/session.js';
-import { recompile, syncBackendUi } from './js/engine.js';
+import { compileCmd, compileSoon, connect, editedAssets, exec, send } from './js/session.js';
+import { chooseEngine, recompile, syncBackendUi } from './js/engine.js';
 import { curDoc, esc, refreshEditor, renderTabs, setSource, setWrap } from './js/editor.js';
 import { onPanelMessage } from './js/panel.js';
 import { qubitAt } from './js/qubits.js';
@@ -49,13 +49,14 @@ async function openFile(file) {
   app.project = null;
   app.lesson = null;                // a file from disk is not part of the lesson path
   showNextLesson(false);
-  refreshSelector('');
   setSource(file.name, text);
+  refreshSelector('');
+  chooseEngine();
   app.params = {};
   $('lesson-card').innerHTML = '';
   $('log').innerHTML = '';
   say(file.name, 'Opened from your disk. Changes are not written back to the file: use Project ▾ → Download this file, or save a copy as a project.');
-  log('info', 'file opened', `${file.name} · compiled with the selected backend`);
+  log('info', 'file opened', `${file.name} · compiled with the exact simulator: change it under Engine`);
   recompile();
 }
 
@@ -85,7 +86,7 @@ function init() {
   $('btn-svg').onclick = saveCircuit;
   initProjects();
   $('btn-layout-reset').onclick = () => Dock.reset();
-  $('btn-reload').onclick = () => openEntry(app.lesson);
+  $('btn-reload').onclick = () => openEntry(app.lesson, true);
   $('btn-reset-settings').onclick = resetSettings;
   $('btn-delete-all').onclick = deleteAllProjects;
   $('btn-reset-exercises').onclick = resetExercises;
@@ -101,6 +102,7 @@ function init() {
     if (d.kind === 'html' && !d.local && wasEdited !== (d.text !== d.original)) renderTabs();
     refreshEditor();
     scheduleSave();
+    compileSoon();
   });
   src.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(compileCmd()); }
@@ -123,7 +125,7 @@ function init() {
   $('btn-copy').onclick = saveCopy;
   $('btn-archive').onclick = toggleArchive;
   $('btn-delete').onclick = deleteProject;
-  $('sel-backend').addEventListener('change', scheduleSave);
+  for (const id of ['sel-backend', 'eng-camps', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', scheduleSave);
   window.addEventListener('beforeunload', (ev) => { if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
   $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   $('btn-export').onclick = () => {

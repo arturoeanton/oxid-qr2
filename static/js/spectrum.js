@@ -35,6 +35,10 @@ export function drawSpectrum() {
   const pad = { l: 34, r: 8, t: 16, b: 30 };
   // --- top-K basis states: height = probability, colour = phase ---
   const top = f.top;
+  if (f.n > 64) {
+    ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center'; ctx.font = `10px ${mono}`;
+    ctx.fillText('Basis states are listed up to 64 qubits', wTop / 2, h / 2);
+  }
   const maxP = Math.max(1e-9, ...top.map((t) => t.prob));
   const scale = maxP > 0.5 ? 1 : maxP > 0.1 ? 0.5 : maxP > 0.02 ? 0.1 : Math.max(maxP * 1.2, 1e-6);
   const plotW = wTop - pad.l - pad.r, plotH = h - pad.t - pad.b;
@@ -54,7 +58,7 @@ export function drawSpectrum() {
     slotLabel(ctx, basisLabel(t.index), x + bw / 2, h - pad.b + 13, slot);
   });
   ctx.fillStyle = '#56657a'; ctx.textAlign = 'left'; ctx.font = `10px ${mono}`;
-  ctx.fillText(`top ${top.length} basis states · colour = phase`, pad.l, h - 4);
+  if (top.length) ctx.fillText(`top ${top.length} basis states · colour = phase`, pad.l, h - 4);
 
   // --- Schmidt spectrum (MPS only) ---
   if (hasSv) {
@@ -112,7 +116,8 @@ function drawShots(ctx, w, h, mono) {
     const y = reg.all ? inOrder(cregs).map(([k, v]) => `${k}=${v}`).join(' ') : cregs[reg.name];
     if (y != null) counts.set(y, (counts.get(y) || 0) + count);
   }
-  const maxC = Math.max(...counts.values());
+  let maxC = 0;
+  for (const c of counts.values()) maxC = Math.max(maxC, c);
   ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1; ctx.textAlign = 'right';
   for (const frac of [0, 0.5, 1]) {
     const y = pad.t + plotH * (1 - frac), pct = 100 * frac * maxC / total;

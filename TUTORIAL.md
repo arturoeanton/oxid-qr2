@@ -159,6 +159,7 @@ Things to know about projects:
 - A project is one program plus its forms. Each one is a tab in the editor.
 - The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
 - The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
+- A lesson is not saved, but what you change in it is still there when you come back from another one, until you reload the page. **Project ▾ → Restore the original lesson** undoes it.
 - Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Project ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
@@ -293,7 +294,7 @@ The gear `⚙` opens the **Engine** drawer, with the settings an expert would wa
 - **Playback** has the **animated run** option, which slows `▶` down so that you can watch the qubits move.
 - **Physical telemetry** shows memory in use, speed, numerical drift and fidelity.
 
-Every change recompiles the program immediately.
+Every change recompiles the program immediately. The backend, *Absorb Cliffords* and the noise are saved with each project; a new project starts with the exact simulator and no noise.
 
 ## 14. Arrange the panels
 

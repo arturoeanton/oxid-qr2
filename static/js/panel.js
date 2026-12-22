@@ -102,12 +102,19 @@ const panelDoc = (html) =>
   `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">` +
   `<style>${PANEL_STYLE}</style><script>(${panelBridge.toString()})();<\/script></head><body>${html}</body></html>`;
 
-let panelSeq = 0;
+let panelSeq = 0, unmounted = false;
+/** Stops the forms at once; the panel stays until `mountPanels` says what comes next. */
+export function unmountPanels() {
+  for (const p of app.panels) p.iframe.remove();
+  app.panels = [];
+  unmounted = true;
+}
 export function mountPanels(list) {
   // If the program declares the same panels, they are kept (with their state).
-  const same = list.length === app.panels.length && list.every((u, i) => u.name === app.panels[i].name && u.html === app.panels[i].html);
+  const same = !unmounted && list.length === app.panels.length && list.every((u, i) => u.name === app.panels[i].name && u.html === app.panels[i].html);
   if (same) return;
-  for (const p of app.panels) p.iframe.remove();
+  unmountPanels();
+  unmounted = false;
   app.panels = list.map((u) => {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-scripts');
