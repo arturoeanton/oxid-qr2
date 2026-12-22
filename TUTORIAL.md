@@ -200,6 +200,8 @@ Then experiment:
 - Set the 1-qubit error to 1 % and compare again. The advantage of the code grows.
 - Set it to 20 %. The code stops helping: error correction only works when the physical error rate is low enough.
 
+Lesson **14b · Surface code: the threshold** takes the same idea to the code used on real devices. Its **Compare d = 3 and d = 5** button runs a 17-qubit and a 49-qubit version 20,000 times each and decodes every run. At the suggested noise of 0.2 % the bigger code fails several times less often. Raise the three noise values to 2 % and compare again: now the bigger code is the worse one. The crossing point is the threshold.
+
 Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The banner shows how many errors were injected in the last run. Second, while noise is on the compiler does not fuse gates (each one must remain a place where an error can happen), so the simulation is somewhat slower.
 
 ## 10. Estimate the machine a program would need

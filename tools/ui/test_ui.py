@@ -32,8 +32,8 @@ def compile_now(ide):
 def loads_and_lists_every_lesson(ide):
     ide.open("01_superposition_and_phase")
     ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="a connected session")
-    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
-    on_disk = len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", "*.qr2")))
+    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d[a-z]?_/.test(v))")
+    on_disk = sum(len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", ext))) for ext in ("*.qr2", "*.qasm"))
     check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the selector")
     check(ide.text("#compile-info").startswith("✓"), "the first lesson should compile: " + ide.text("#compile-info"))
 
@@ -41,7 +41,7 @@ def loads_and_lists_every_lesson(ide):
 @test
 def every_lesson_compiles_and_shows_its_panel(ide):
     ide.open("01_superposition_and_phase")
-    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d_/.test(v))")
+    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d[a-z]?_/.test(v))")
     for lesson in lessons:
         ide.open(lesson)
         info = ide.text("#compile-info")
@@ -110,6 +110,20 @@ def lesson_panel_runs_many_shots(ide):
     note = panel.wait("(t => t.includes('5/16') && t)(document.getElementById('nota').textContent)", timeout=30, what="the phase estimate")
     panel.close()
     check("0.3125" in note, f"phase estimation of 5/16 should read 0.3125: {note}")
+
+
+@test
+def surface_code_panel_shows_the_threshold(ide):
+    ide.open("14b_surface_code")
+    panel = ide.panel()
+    panel.wait("!!document.querySelector('#go')", what="the panel's button")
+    panel.js("document.querySelector('#n').value = 100000; document.querySelector('#go').click()")
+    note = panel.wait("(t => /threshold|Error/.test(t) && t)(document.getElementById('note').textContent)", timeout=60, what="the comparison")
+    rates = [float(panel.js(f"document.getElementById('dec{d}').textContent").split()[0]) for d in (3, 5)]
+    panel.close()
+    # Reference values from an independent decoder: 0.56 % and 0.09 % at a noise of 0.2 %.
+    check(note.startswith("Below the threshold"), f"0.2 % of noise is below the threshold: {note}")
+    check(0.4 < rates[0] < 0.75 and 0.04 < rates[1] < 0.18, f"unexpected logical error rates: {rates}")
 
 
 @test

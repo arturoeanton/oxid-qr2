@@ -27,7 +27,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
 - **Forms declared by the program** — a `.qr2` can bring its own HTML panel, which runs isolated in a sandboxed iframe and talks to the IDE through a small message bridge.
 - **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored in the browser.
-- **Twenty-four guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
+- **Twenty-five guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
 - **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
 - **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
@@ -209,7 +209,7 @@ The lessons are in English. They are one path, not a list. When a lesson finishe
 11. The vault: factoring RSA keys of up to 26 bits
 12. OpenQASM as a common language
 13. Deciding on the fly: `while`, `if / else`, `switch`, `def` and `int`
-14. Noise and error correction with a three-qubit code
+14. Noise and error correction: a three-qubit code, and the threshold of the surface code
 15. Phase estimation: reading a phase as a number
 16. BB84: sharing a key that cannot be eavesdropped
 17. Simulating a material: a chain of spins, step by step (Trotter)
@@ -267,13 +267,11 @@ The IDE tests open every lesson, run, step and step back, break and fix a progra
 
 ## Roadmap
 
-**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo.
+**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo.
 
-**Next — a surface-code lesson.** Pauli frames now sample noisy Clifford circuits a million times in milliseconds; the lesson will use them to show the threshold of a surface code.
+**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same random flip to every qubit. Still to do there: amplitude damping and dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
 
-**Then — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same random flip to every qubit. Still to do there: amplitude damping and dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
-
-**After that — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
+**Then — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 
 **Later — more of the real hardware.** A transpiler that uses the whole chip instead of a row of qubits, run-time decisions on the device, and other providers.
 

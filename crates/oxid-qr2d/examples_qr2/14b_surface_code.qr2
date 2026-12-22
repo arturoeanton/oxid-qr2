@@ -1,0 +1,284 @@
+//! title: 14b · Surface code: the threshold
+//! backend: clifford
+//! noise: 0.002 0.002 0.002
+//! card: The code Google and IBM build on: data qubits on a grid, watched by X and Z stabilizers. With little noise a bigger code makes fewer mistakes; with a lot of noise it makes more. The crossing point is the threshold. The panel runs distance 3 and 5 tens of thousands of times in milliseconds (Pauli frames) and decodes every run. Change the noise in ⚙ → "Noise model" and compare again.
+//! next: Now you have seen why one logical qubit needs so many physical ones. Back to algorithms: phase estimation is the piece shared by Shor and quantum chemistry.
+// ═══════════════════════════════════════════════════════════════════════
+//  LESSON 14b — Surface code: the threshold
+//  "More qubits help… only if each one is good enough"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Lesson 14 protected a bit against one kind of error (X) with three
+// qubits. A real qubit suffers both X and Z, so both must be watched. The
+// SURFACE CODE does it with a d × d grid of data qubits (d is the
+// DISTANCE) and two kinds of watchers:
+//
+//      ·───·───·         · data qubit
+//      │ Z │ X │         Z  Z stabilizer: parity of 4 (or 2) data qubits;
+//      ·───·───·            it detects X errors
+//      │ X │ Z │         X  X stabilizer: the same in the X basis;
+//      ·───·───·            it detects Z errors
+//
+// Every stabilizer has its own helper qubit: a few CNOTs copy the parity
+// onto the helper, the helper is measured and recycled with
+// `measure_reset`. One round measures all of them; the data qubits are
+// never measured until the end.
+//
+// A single error lights up one or two stabilizers. A chain of errors that
+// crosses the grid from side to side lights up none: that is a LOGICAL
+// error. It takes at least (d+1)/2 errors to fool the DECODER, so with
+// noise p the logical error falls like p^((d+1)/2)… as long as p is below
+// the THRESHOLD. Above it, more qubits are just more places to go wrong,
+// and the big code loses.
+//
+// THE EXPERIMENT (a "memory"): the data starts in |0…0>, which is the
+// logical 0. `rounds` rounds of stabilizers are measured with noise on
+// every gate and every readout, and then the data is measured. The logical
+// value is the parity of the first row. The panel decodes: from the Z
+// stabilizer outcomes (the ones that see X errors) it looks for the
+// shortest explanation (minimum-weight matching) and decides whether the
+// data flipped.
+//
+// The errors are Paulis and the gates are Clifford gates, so the engine
+// does not simulate every run: it runs one reference and follows the others
+// as Pauli differences, 64 per machine word. 49 qubits and 20,000 runs take
+// milliseconds. (See "Many runs" in the README.)
+
+param d = 3;             // distance: 3 or 5 (odd)
+param rounds = 3;        // measurement rounds; with d = 5, 3 is the most (64 classical bits)
+
+let n_stab = (d * d - 1) / 2;   // stabilizers of each kind
+
+qreg data[d * d];        // data[row*d + col]
+qreg az[n_stab];         // helpers of the Z stabilizers
+qreg ax[n_stab];         // helpers of the X stabilizers
+creg sz[rounds * n_stab]; // what the Z stabilizers measured, round by round
+creg spare[1];           // the X stabilizers are measured too (that adds their noise), but unused here
+creg final[d * d];       // final readout of the data
+
+// The plaquettes sit at the corners (a, b) of the grid, 0 ≤ a, b ≤ d, and
+// touch the data qubits (a-1, b-1), (a-1, b), (a, b-1), (a, b) that exist.
+// Those with a+b odd are Z; those with a+b even, X. The two-qubit ones on
+// the edges are Z on the left and right, X on the top and bottom.
+for r in 0..rounds {
+  id data;               // waiting: another place where noise strikes
+
+  // Z stabilizers: rows 1..d-1 hold every plaquette with a+b odd.
+  for a in 1..d {
+    for b in 0..d+1 {
+      if ((a + b) % 2 == 1) {
+        let k = (a - 1) * (d + 1) / 2 + (b - b % 2) / 2;
+        if (b >= 1) { cnot data[(a-1)*d + b-1], az[k]; cnot data[a*d + b-1], az[k]; }
+        if (b <= d-1) { cnot data[(a-1)*d + b], az[k]; cnot data[a*d + b], az[k]; }
+        measure_reset az[k] -> sz[r*n_stab + k];
+      }
+    }
+  }
+
+  // X stabilizers: columns 1..d-1 hold every plaquette with a+b even.
+  // The CNOT order matters: an error halfway through is copied onto the
+  // data qubits still to come, and those should be two neighbours on the
+  // same row (so they do not shorten the path of a logical error, which
+  // runs from top to bottom).
+  for b in 1..d {
+    for a in 0..d+1 {
+      if ((a + b) % 2 == 0) {
+        let k = (b - 1) * (d + 1) / 2 + (a - a % 2) / 2;
+        h ax[k];
+        if (a >= 1) { cnot ax[k], data[(a-1)*d + b-1]; cnot ax[k], data[(a-1)*d + b]; }
+        if (a <= d-1) { cnot ax[k], data[a*d + b-1]; cnot ax[k], data[a*d + b]; }
+        h ax[k];
+        measure_reset ax[k] -> spare[0];
+      }
+    }
+  }
+  if (r == 0) {
+    breakpoint "First round measured. Look at `sz`: without noise it is all 0, because the data started in |0…0> and no Z stabilizer complains. The X stabilizers come out at random the first time: that is how the code enters its state.";
+  }
+}
+
+measure data -> final;
+breakpoint "Done. The logical 0 is the parity of the first row of `final`. One run says little: press \"Compare\" in the panel.";
+
+ui threshold = html """
+<h3 style="margin:0 0 6px">Does a bigger code help?</h3>
+<div class="row">
+  <label>Runs <input id="n" type="number" value="20000" min="1000" max="200000" step="1000"></label>
+  <button id="go" class="primary">Compare d = 3 and d = 5</button>
+</div>
+<table>
+  <tr><th>distance</th><th>qubits</th><th>not decoded</th><th>decoded</th><th>time</th></tr>
+  <tr><td>3</td><td>17</td><td id="raw3">–</td><td id="dec3">–</td><td id="t3">–</td></tr>
+  <tr><td>5</td><td>49</td><td id="raw5">–</td><td id="dec5">–</td><td id="t5">–</td></tr>
+</table>
+<p id="note" style="color:var(--dim)">"Decoded" is the share of runs where the logical 0 ended as 1 even after correction. Change the noise with ⚙ → "Noise model" (try 0.2 %, 0.5 %, 1 % and 2 % in all three boxes) and compare again.</p>
+<ol id="hist" style="color:var(--dim);margin:4px 0 0;padding-left:20px"></ol>
+<script>
+const $ = (id) => document.getElementById(id);
+const ROUNDS = 3;
+const bit = (v, i) => Math.floor(v / 2 ** i) % 2;
+
+// The same Z plaquettes as the program: which data qubits each one touches.
+function geometry(d) {
+  const nz = (d * d - 1) / 2, zs = [];
+  for (let a = 1; a < d; a++) for (let b = 0; b <= d; b++) if ((a + b) % 2 === 1) {
+    const k = (a - 1) * (d + 1) / 2 + Math.floor(b / 2), q = [];
+    if (b >= 1) q.push((a - 1) * d + b - 1, a * d + b - 1);
+    if (b <= d - 1) q.push((a - 1) * d + b, a * d + b);
+    zs[k] = q;
+  }
+  return { nz, zs };
+}
+
+// The program's circuit as a list of steps, keeping only what matters to X
+// errors: places where one can appear, CNOTs, measurements and resets.
+function circuit(d, R) {
+  const { nz, zs } = geometry(d), D = d * d, steps = [];
+  for (let r = 0; r < R; r++) {
+    for (let q = 0; q < D; q++) steps.push({ op: 'gate', qubits: [q] });
+    zs.forEach((qs, k) => {
+      for (const q of qs) steps.push({ op: 'cnot', qubits: [q, D + k] });
+      steps.push({ op: 'measure', qubits: [D + k], out: r * nz + k });
+    });
+    for (let b = 1; b < d; b++) for (let a = 0; a <= d; a++) if ((a + b) % 2 === 0) {
+      const h = D + nz + (b - 1) * (d + 1) / 2 + Math.floor(a / 2);
+      steps.push({ op: 'gate', qubits: [h] });
+      for (const row of [a - 1, a]) if (row >= 0 && row < d) {
+        steps.push({ op: 'cnot', qubits: [h, row * d + b - 1] }, { op: 'cnot', qubits: [h, row * d + b] });
+      }
+      steps.push({ op: 'reset', qubits: [h] });
+    }
+  }
+  return { nz, zs, steps };
+}
+
+// Minimum-weight matching decoder. The nodes are "detectors": a Z
+// stabilizer whose outcome changed since the previous round. The edges come
+// from the circuit itself: put one error in every possible place, push it
+// to the end and see which detectors it lights up. It is always one (an
+// edge to the boundary) or two. Every edge remembers whether that error
+// flips the logical value.
+function decoder(d, R) {
+  const { nz, zs, steps } = circuit(d, R);
+  const B = (R + 1) * nz, adj = Array.from({ length: B + 1 }, () => []), seen = new Set();
+  const addError = (from, qubit, misread) => {
+    const x = new Set(qubit === null ? [] : [qubit]), lit = new Set();
+    const toggle = (set, v) => { if (!set.delete(v)) set.add(v); };
+    const flipped = (out) => { toggle(lit, out); toggle(lit, out + nz); };
+    if (misread !== null) flipped(misread);
+    for (let i = from; i < steps.length; i++) {
+      const { op, qubits: [a, b], out } = steps[i];
+      if (!x.has(a)) continue;
+      if (op === 'cnot') toggle(x, b);
+      if (op === 'measure') flipped(out);
+      if (op === 'measure' || op === 'reset') x.delete(a);
+    }
+    zs.forEach((qs, k) => { if (qs.filter((q) => x.has(q)).length % 2) toggle(lit, R * nz + k); });
+    let logical = 0;
+    for (let q = 0; q < d; q++) logical ^= x.has(q) ? 1 : 0;
+    const [u, v = B] = [...lit], key = Math.min(u, v) + '-' + Math.max(u, v);
+    if (u === undefined || seen.has(key)) return;
+    seen.add(key); adj[u].push([v, logical]); adj[v].push([u, logical]);
+  };
+  steps.forEach(({ op, qubits, out }, i) => {
+    if (op === 'measure') addError(i + 1, null, out);
+    if (op === 'gate' || op === 'cnot') qubits.forEach((q) => addError(i + 1, q, null));
+  });
+  // Length and logical parity of the shortest path between every two nodes.
+  const dist = [], par = [];
+  for (let s = 0; s <= B; s++) {
+    const dd = new Array(B + 1).fill(-1), pp = new Array(B + 1).fill(0), queue = [s];
+    dd[s] = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const u = queue[i];
+      for (const [v, o] of adj[u]) if (dd[v] < 0) { dd[v] = dd[u] + 1; pp[v] = pp[u] ^ o; queue.push(v); }
+    }
+    dist.push(dd); par.push(pp);
+  }
+  // Exact: dynamic programming over subsets (every detector is paired with
+  // another one or with the boundary). With many defects, greedy.
+  const exact = (det) => {
+    const size = 1 << det.length, w = new Float64Array(size), p = new Uint8Array(size);
+    for (let m = 1; m < size; m++) {
+      const i = 31 - Math.clz32(m & -m), rest = m & ~(1 << i), di = dist[det[i]], pi = par[det[i]];
+      let bw = w[rest] + di[B], bp = p[rest] ^ pi[B];
+      for (let j = rest; j; j &= j - 1) {
+        const b = 31 - Math.clz32(j & -j), r2 = rest & ~(1 << b), c = w[r2] + di[det[b]];
+        if (c < bw) { bw = c; bp = p[r2] ^ pi[det[b]]; }
+      }
+      w[m] = bw; p[m] = bp;
+    }
+    return p[size - 1];
+  };
+  const greedy = (det) => {
+    let left = det.slice(), parity = 0;
+    while (left.length) {
+      let best = [Infinity, -1, -1];
+      for (let i = 0; i < left.length; i++) {
+        const di = dist[left[i]];
+        if (di[B] < best[0]) best = [di[B], i, -1];
+        for (let j = i + 1; j < left.length; j++) if (di[left[j]] < best[0]) best = [di[left[j]], i, j];
+      }
+      const [, i, j] = best;
+      parity ^= j < 0 ? par[left[i]][B] : par[left[i]][left[j]];
+      left = left.filter((_, k) => k !== i && k !== j);
+    }
+    return parity;
+  };
+  const memo = new Map();
+  return (sz, fin) => {
+    const det = [];
+    for (let t = 0; t < R; t++) for (let k = 0; k < nz; k++) {
+      if (bit(sz, t * nz + k) ^ (t ? bit(sz, (t - 1) * nz + k) : 0)) det.push(t * nz + k);
+    }
+    // Last layer: the parity given by the measured data, against the last round.
+    for (let k = 0; k < nz; k++) {
+      let p = bit(sz, (R - 1) * nz + k);
+      for (const q of zs[k]) p ^= bit(fin, q);
+      if (p) det.push(R * nz + k);
+    }
+    let logical = 0;
+    for (let q = 0; q < d; q++) logical ^= bit(fin, q);
+    const key = det.join(',');
+    if (!memo.has(key)) memo.set(key, det.length <= 12 ? exact(det) : greedy(det));
+    return [logical, logical ^ memo.get(key)];
+  };
+}
+
+const pct = (x) => (100 * x).toFixed(x < 0.01 ? 2 : 1) + ' %';
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  const n = Math.max(1000, Math.min(200000, +$('n').value || 20000));
+  const rates = {};
+  try {
+    for (const d of [3, 5]) {
+      qr2.setParams({ d, rounds: ROUNDS });
+      await qr2.compile();
+      const batch = await qr2.shots(n);
+      const decode = decoder(d, ROUNDS);
+      let raw = 0, wrong = 0;
+      for (const r of batch.results) {
+        const [undecoded, decoded] = decode(r.cregs.sz, r.cregs.final);
+        raw += undecoded * r.count;
+        wrong += decoded * r.count;
+      }
+      rates[d] = wrong / n;
+      $('raw' + d).textContent = pct(raw / n);
+      $('dec' + d).textContent = pct(wrong / n);
+      $('t' + d).textContent = batch.elapsed_ms.toFixed(0) + ' ms';
+    }
+    qr2.setParams({ d: 3, rounds: ROUNDS });
+    await qr2.compile();
+    $('note').textContent = rates[5] < rates[3]
+      ? `Below the threshold: d = 5 makes ${(rates[3] / Math.max(rates[5], 1 / n)).toFixed(1)} times fewer mistakes than d = 3. Raise the noise until they swap.`
+      : 'Above the threshold: the bigger code makes more mistakes. Lower the noise and compare them again.';
+    const li = document.createElement('li');
+    li.textContent = `d = 3: ${pct(rates[3])} · d = 5: ${pct(rates[5])} (${n} runs)`;
+    $('hist').appendChild(li);
+  } catch (e) {
+    $('note').textContent = 'Error: ' + e.message;
+  }
+  $('go').disabled = false;
+};
+</script>
+""";

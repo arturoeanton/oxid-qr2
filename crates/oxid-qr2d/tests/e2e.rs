@@ -33,6 +33,24 @@ fn load(id: &str, backend: &str, seed: u64) -> Machine {
     machine(compile_lesson(id, backend, &[]), backend, seed)
 }
 
+/// Without noise the Z stabilizers never complain and the logical 0 survives,
+/// although every data qubit on its own comes out at random.
+#[test]
+fn noiseless_surface_code_keeps_its_logical_zero() {
+    for d in [3.0, 5.0] {
+        let p = compile_lesson("14b_surface_code", "clifford", &[("d", d)]);
+        let cfg = engine_config(&EngineSettings::default());
+        let r = qr2_engine::run_shots(&p, BackendKind::Clifford, &cfg, None, 3, 20_000, 0, 1 << 30).unwrap();
+        assert_eq!(r.strategy, "frames");
+        assert!(r.counts.len() > 16);
+        for &bits in r.counts.keys() {
+            assert_eq!(p.creg_value("sz", bits), Some(0));
+            let first_row = p.creg_value("final", bits).unwrap() & ((1 << d as u32) - 1);
+            assert_eq!(first_row.count_ones() % 2, 0);
+        }
+    }
+}
+
 #[test]
 fn todas_las_lecciones_compilan_y_corren_en_su_backend() {
     let all = examples::all();
