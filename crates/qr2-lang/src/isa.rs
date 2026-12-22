@@ -182,6 +182,8 @@ pub struct IsaCircuit {
     pub two_qubit_gates: usize,
     /// How many of those are the fractional `rzz(θ)`.
     pub fractional_gates: usize,
+    /// One-qubit `rx(θ)` pulses (fractional too: IBM does not twirl a circuit with any of them).
+    pub fractional_pulses: usize,
     /// One-qubit pulses (`sx`, `x`); the `rz` do not count, they are virtual.
     pub one_qubit_pulses: usize,
     /// `swap`s added by routing (each one is 3 of the `cz` above).
@@ -336,6 +338,7 @@ struct Builder {
     /// `rzz` and `rx` may be used.
     fractional: bool,
     fractional_gates: usize,
+    fractional_pulses: usize,
     /// One instruction per element (empty = cancelled).
     body: Vec<String>,
     /// Each `cz` emitted: (line in `body`, positions). Used to cancel pairs and measure the depth.
@@ -435,6 +438,7 @@ impl Builder {
             self.body.push(format!("rx({gamma:.12}) {q};"));
             emit_rz(&mut self.body, beta + FRAC_PI_2);
             self.one_qubit_pulses += 1;
+            self.fractional_pulses += 1;
         } else {
             // General case: Rz(β)·Ry(γ)·Rz(δ) = Rz(β+π)·SX·Rz(γ+π)·SX·Rz(δ), up to a global phase.
             emit_rz(&mut self.body, delta);
@@ -758,7 +762,9 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
         for seats in &seatings {
             for route in ROUTES {
                 let isa = translate(program, &line, seats.clone(), route, fractional, physical_names, require_measure)?;
-                let cost = |c: &IsaCircuit| (c.two_qubit_gates, c.two_qubit_depth, c.one_qubit_pulses);
+                // Fractional gates only where they save two-qubit gates or layers:
+                // a circuit with any of them cannot be twirled on the device.
+                let cost = |c: &IsaCircuit| (c.two_qubit_gates, c.two_qubit_depth, c.fractional_gates + c.fractional_pulses > 0, c.one_qubit_pulses);
                 if best.as_ref().is_none_or(|b| cost(&isa) < cost(b)) {
                     best = Some(isa);
                 }
@@ -843,6 +849,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
         physical_names,
         fractional,
         fractional_gates: 0,
+        fractional_pulses: 0,
         body: Vec::new(),
         czs: Vec::new(),
         last_cz: vec![None; n],
@@ -1027,6 +1034,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
         physical: b.line.clone(),
         two_qubit_gates: b.two_qubit_gates,
         fractional_gates: b.fractional_gates,
+        fractional_pulses: b.fractional_pulses,
         one_qubit_pulses: b.one_qubit_pulses,
         swaps: b.swaps,
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
@@ -1130,6 +1138,10 @@ mod tests {
         let qft = compile("qreg q[6]; creg c[6]; x q[0]; qft q; measure q -> c;", &opts).unwrap();
         let frac = to_isa(&qft, &Target { fractional: true, ..Target::line(6) }, true, true).unwrap();
         assert!(frac.two_qubit_gates <= 44, "QFT: {}", frac.two_qubit_gates);
+        // Nothing to save on two-qubit gates: nothing fractional at all, not even `rx`.
+        let bell = compile("qreg q[2]; creg c[2]; ry(1.57) q[0]; cnot q[0], q[1]; measure q -> c;", &opts).unwrap();
+        let same = to_isa(&bell, &Target { fractional: true, ..Target::line(2) }, true, true).unwrap();
+        assert_eq!((same.fractional_gates, same.fractional_pulses), (0, 0), "{}", same.qasm);
         for (name, src, rzz_at_most, cz_before) in cases {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
