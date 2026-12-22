@@ -5,7 +5,8 @@
 // nothing else to do. The server (ai.rs) only talks to the provider.
 import { $, app } from './state.js';
 import { recompile } from './engine.js';
-import { openEntry } from './projects.js';
+import { send } from './session.js';
+import { openEntry, whatIsOpen } from './projects.js';
 import { saveSetting, setting } from './store.js';
 import { markdown } from './markdown.js';
 import { CONTEXTS, contextNamed } from './assistant_context.js';
@@ -61,9 +62,9 @@ const prose = (text) => markdown(text, { code: codeBlock, onLesson: (id) => { if
 
 /** Remembers a change to a file; several in one turn become a single card. */
 function recordChange(turn, { name, before, after, created }) {
-  const old = turn.parts.find((p) => p.type === 'change' && p.file === name && !p.state);
+  const old = turn.parts.find((p) => p.type === 'change' && p.file === name && !p.state && p.after === before && p.where === whatIsOpen());
   if (old) old.after = after;
-  else turn.parts.push({ type: 'change', file: name, before, after, created: !!created });
+  else turn.parts.push({ type: 'change', file: name, before, after, created: !!created, where: whatIsOpen() });
 }
 
 function changeCard(part) {
@@ -75,6 +76,7 @@ function changeCard(part) {
   else {
     const settle = (state) => { part.state = state; store(); draw(); };
     head.append(button('', 'Undo', 'Put the file back as it was', () => {
+      if (part.where && part.where !== whatIsOpen()) return alert(`This change was made in “${part.where}”. Open it to undo the change.`);
       const doc = app.docs.find((d) => d.name === part.file);
       if (!doc) return settle('undone');
       if (doc.text !== part.after && !confirm(`“${part.file}” changed after this edit. Undo anyway? The later changes are lost too.`)) return;
@@ -158,6 +160,7 @@ function drawLive() {
   if (frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
+    if (!chat.turns.length) return;
     const stick = nearEnd(), open = [...(list().lastElementChild?.querySelectorAll('details') || [])].map((d) => d.open);
     const fresh = drawTurn(chat.turns.at(-1), !!chat.busy);
     [...fresh.querySelectorAll('details')].forEach((d, i) => { d.open = !!open[i]; });
@@ -291,7 +294,7 @@ async function askModel(turn, signal) {
 }
 
 async function converse(turn) {
-  const stop = new AbortController();
+  const stop = new AbortController(), history = chat.history, opened = app.opened;
   chat.busy = stop;
   $('ai-send').hidden = true; $('ai-stop').hidden = false;
   $('ai-chat').setAttribute('aria-busy', 'true');
@@ -305,14 +308,14 @@ async function converse(turn) {
       settled = turn.parts.length;
       const done = await askModel(turn, stop.signal);
       if (done.reason === 'refusal') {
-        chat.history.length = turn.from;
+        history.length = turn.from;
         chat.sent = {};
         turn.parts.push({ type: 'notice', text: 'The model declined to answer this. Try asking in another way.' });
         break;
       }
       const message = { role: 'assistant', content: said(), raw: done.raw };
       if (done.tool_calls.length) message.tool_calls = done.tool_calls.map(({ id, name, args }) => ({ id, name, args }));
-      if (message.content || message.tool_calls) chat.history.push(message);
+      if (message.content || message.tool_calls) history.push(message);
       if (!done.tool_calls.length) {
         if (done.reason === 'length') turn.parts.push({ type: 'notice', text: 'The answer reached the length limit of the model. Write “go on” to continue.' });
         else if (!message.content) turn.parts.push({ type: 'notice', text: 'The model finished without saying anything. Try again, or choose another model.' });
@@ -326,9 +329,10 @@ async function converse(turn) {
         drawLive();
         const result = stop.signal.aborted ? { content: 'Not run: the user stopped the answer.', failed: true }
           : done.reason === 'length' ? { content: 'Not run: the call was cut off at the length limit. Do it in smaller parts.', failed: true }
+          : opened !== app.opened ? { content: 'Not run: the user has opened another program meanwhile. Stop here and tell them.', failed: true }
           : await runTool(call, { changed: (c) => recordChange(turn, c) });
         Object.assign(part, { label: toolLabel(call.name, call.args), result: result.content, failed: result.failed });
-        chat.history.push({ role: 'tool', id: call.id, name: call.name, content: result.content, failed: result.failed });
+        history.push({ role: 'tool', id: call.id, name: call.name, content: result.content, failed: result.failed });
         drawLive();
       }
       // What the assistant wrote is what it last saw: no need to send it again.
@@ -339,13 +343,14 @@ async function converse(turn) {
     turn.parts = turn.parts.filter((p) => p.type !== 'tool' || p.result);
     if (e.name === 'AbortError') {
       const text = said();
-      if (text && chat.history.at(-1)?.role !== 'assistant') chat.history.push({ role: 'assistant', content: text });
+      if (text && history.at(-1)?.role !== 'assistant') history.push({ role: 'assistant', content: text });
       turn.parts.push({ type: 'notice', text: 'Stopped.' });
     } else {
       turn.parts = [...turn.parts.slice(0, settled), ...turn.parts.slice(settled).filter((p) => p.type === 'change')];
       turn.parts.push({ type: 'error', text: e instanceof TypeError ? 'The simulator (oxid-qr2d) is not answering. Check that it is still running.' : e.message });
     }
   }
+  if (chat.busy !== stop) return;   // a new chat was started meanwhile
   chat.busy = null;
   $('ai-send').hidden = false; $('ai-stop').hidden = true;
   $('ai-chat').setAttribute('aria-busy', 'false');
@@ -373,8 +378,18 @@ export function submit(text) {
   converse(chat.turns.at(-1));
 }
 
+/** Stops the model, and the runs it asked for. */
+function stopAnswer() {
+  chat.busy?.abort();
+  send({ cmd: 'pause' });
+}
 function newChat() {
-  if (chat.busy) chat.busy.abort();
+  if (chat.busy) {
+    stopAnswer();
+    chat.busy = null;
+    $('ai-send').hidden = false; $('ai-stop').hidden = true;
+    $('ai-chat').setAttribute('aria-busy', 'false');
+  }
   Object.assign(chat, { history: [], turns: [], sent: {}, off: new Set(), extra: new Set(), undone: [], warned: false });
   store(); draw(); drawChips();
   $('ai-input').focus();
@@ -465,7 +480,7 @@ export function initAssistant() {
     input.setRangeText('@', input.selectionStart, input.selectionStart, 'end');
     input.focus(); atMenu();
   };
-  $('ai-stop').onclick = () => chat.busy?.abort();
+  $('ai-stop').onclick = stopAnswer;
   $('ai-composer').onsubmit = (ev) => { ev.preventDefault(); submit(input.value); };
   input.oninput = () => { grow(); at.cur = 0; atMenu(); };
   input.onclick = atMenu;

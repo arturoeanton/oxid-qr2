@@ -957,6 +957,57 @@ def assistant_context_menu_stop_and_errors(ide):
 
 
 @test
+def assistant_stays_in_the_program_it_was_asked_about(ide):
+    fake = FakeModel()
+    try:
+        with_assistant(ide, fake)
+        text = lambda: ide.js("document.getElementById('src').value")
+        name = ide.js("window.qr2ide.app.docs[0].name")
+        # Another lesson is opened while the model writes.
+        fake.delay = 0.3
+        fake.script = [{"text": "one two", "tools": [("write_file", {"file": name, "content": "qreg q[1]; // from the model"})]}, {"text": "Sorry."}]
+        ask(ide, "change it", wait=False)
+        ide.wait("document.getElementById('ai-chat').textContent.includes('one')", what="the first words")
+        open_entry(ide, "01_superposition_and_phase")
+        ide.wait("document.getElementById('ai-stop').hidden", what="the answer")
+        fake.delay = 0
+        check("from the model" not in text(), "the model must not write over another program")
+        check("another program" in fake.requests[-1][2]["messages"][-1]["content"], "the model should be told why")
+        fake.script = [{"tools": [("write_file", {"file": "other.qr2", "content": "qreg q[1]; // from the model"})]}, {"text": "Sorry."}]
+        ask(ide, "again")
+        check("from the model" not in text(), "an unknown file name is not the program")
+        # The user writes between two edits: undoing the second keeps what they wrote.
+        name = ide.js("window.qr2ide.app.docs[0].name")
+        fake.script = [{"tools": [("write_file", {"file": name, "content": "qreg q[1];\n"})]}, {"text": "ok"}]
+        ask(ide, "first")
+        set_source(ide, "qreg q[1];\n// by hand\n")
+        fake.script = [{"tools": [("write_file", {"file": name, "content": "qreg q[1];\n// by hand\nh q;\n"})]}, {"text": "ok"}]
+        ask(ide, "second")
+        undo = "[...document.querySelectorAll('.ai-change button')].filter(b => b.textContent === 'Undo').at(-1).click()"
+        # Not from another program.
+        open_entry(ide, "02_bell_and_spooky_collapse")
+        ide.js("window.alert = (m) => { window.told = m; }")
+        ide.js(undo)
+        check("Open it" in (ide.js("window.told") or ""), "undoing from another program should say where the change is")
+        open_entry(ide, "01_superposition_and_phase")
+        ide.js(undo)
+        check(text() == "qreg q[1];\n// by hand\n", f"only the last change should be undone: {text()!r}")
+        # Stop also stops the runs, and a new chat starts from nothing.
+        fake.script = [{"tools": [("write_file", {"file": name, "content": "qreg q[12]; creg c[12]; for i in 0..60 { h q; measure q -> c; }"}), ("run_program", {"shots": 100000})]}, {"text": "late"}]
+        ask(ide, "run it", wait=False)
+        ide.wait("document.getElementById('st-state').textContent.includes('runs')", what="the runs")
+        ide.click("#ai-new")
+        ide.wait("!document.getElementById('st-state').textContent.includes('runs')", timeout=5, what="the end of the runs")
+        fake.script = [{"text": "Hello."}]
+        ask(ide, "hello")
+        roles = [m["role"] for m in fake.requests[-1][2]["messages"] if m["role"] != "system"]
+        check(roles == ["user"], f"the new conversation should be empty: {roles}")
+    finally:
+        turned_off(ide)
+        fake.close()
+
+
+@test
 def answers_are_rendered_as_text_never_as_html(ide):
     ide.open("01_superposition_and_phase")
     render = lambda text: ide.js(f"import('/js/markdown.js').then(m => {{ const d = document.createElement('div'); d.append(m.markdown({json.dumps(text)})); return d.innerHTML; }})")

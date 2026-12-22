@@ -54,7 +54,7 @@ export function hideRing() { clearInterval(ringTimer); $('ai-ring').hidden = tru
 const fileNames = () => app.docs.filter((d) => d.kind !== 'export').map((d) => d.name).join(', ');
 function docNamed(name) {
   const docs = app.docs.filter((d) => d.kind !== 'export');
-  return docs.find((d) => d.name === name) || (/\.(qr2|qasm|inc)$/i.test(name || '') || !name || name === 'program' ? docs[0] : null);
+  return docs.find((d) => d.name === name) || (!name || name === 'program' ? docs[0] : null);
 }
 
 /** Puts `content` in a file of the editor (creating a form if needed). */
