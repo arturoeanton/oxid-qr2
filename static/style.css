@@ -42,6 +42,8 @@ kbd { color: var(--dim); margin-left: 10px; }
 .transport { gap: 3px; }
 .transport button { min-width: 34px; padding: 4px 8px; font-size: 14px; line-height: 18px; }
 .transport button.primary { min-width: 46px; }
+#btn-stop span { font-size: 12px; }
+#btn-stop.on { border-color: var(--err); color: var(--err); }
 .seg button { padding: 3px 10px; }
 #btn-engine { font-size: 15px; padding: 2px 8px; }
 #btn-engine.active { border-color: var(--accent); color: var(--accent); }
@@ -584,7 +586,9 @@ body[data-mode="lab"] .say { display: none; }
   .brand .logo { font-size: 13px; }
   header > .bar-group:first-child { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
   #sel-example { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
-  .transport button { min-width: 38px; min-height: 36px; }
+  .transport { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
+  .transport button, .transport button.primary { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 4px; }
+  #btn-stop span { display: none; }
   .metrics { gap: 4px 8px; }
   .metrics .metric:nth-of-type(3) { display: none; }
   .bar-group.right { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; max-width: 100%; }

@@ -5,7 +5,7 @@
 // specific to each demo lives in its .qr2.
 
 import { $, app, saveFile } from './js/state.js';
-import { compileCmd, compileSoon, connect, editedAssets, exec, send } from './js/session.js';
+import { compileCmd, compileSoon, connect, editedAssets, exec, send, stopAll } from './js/session.js';
 import { chooseEngine, recompile, syncBackendUi } from './js/engine.js';
 import { curDoc, esc, refreshEditor, renderTabs, setSource, setWrap } from './js/editor.js';
 import { onPanelMessage } from './js/panel.js';
@@ -117,6 +117,7 @@ function init() {
   $('btn-back').onclick = () => send({ cmd: 'step_back' });
   $('btn-prev').onclick = () => send({ cmd: 'prev_breakpoint' });
   $('btn-next').onclick = () => exec({ cmd: 'next_breakpoint' });
+  $('btn-stop').onclick = stopAll;
   $('btn-pause').onclick = () => send({ cmd: 'pause' });
   $('btn-reset').onclick = () => exec({ cmd: 'reset' });
   $('btn-log-clear').onclick = () => { $('log').innerHTML = ''; };

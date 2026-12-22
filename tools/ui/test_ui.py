@@ -183,13 +183,42 @@ def many_runs_are_counted_and_can_be_stopped(ide):
     set_source(ide, "qreg q[16]; creg c[1]; h q; measure q[0] -> c[0]; if (c[0] == 1) { h q; } measure q[1] -> c[0];")
     ide.js("(s => { s.value = '1000000'; s.dispatchEvent(new Event('change')); })(document.getElementById('many-count')); document.getElementById('btn-many').click()")
     ide.wait("document.getElementById('st-state').textContent.includes('1,000,000')", what="the sign that it is busy")
-    check("Stop" in ide.text("#btn-many"), "the button should offer to stop")
-    ide.js("document.getElementById('btn-many').click()")
+    check(ide.js("document.getElementById('btn-stop').classList.contains('on')"), "Stop should show that there is something to stop")
+    ide.click("#btn-stop")
     ide.wait("document.getElementById('btn-many').textContent === '×1M' && document.getElementById('st-state').dataset.state !== 'running'", what="the runs to stop")
     check(ide.js("window.qr2ide.app.runs.total") == 0, "stopped runs are not counted")
     set_source(ide, "qreg q[1]; h q;")
     ide.js("document.getElementById('btn-many').click()")
     ide.wait("document.getElementById('log').lastElementChild.textContent.includes('does not measure')", what="the advice to measure")
+
+
+@test
+def stop_ends_a_program_and_what_a_form_was_doing(ide):
+    # A program that never ends.
+    ide.open("01_superposition_and_phase")
+    set_source(ide, "qreg q[1]; int n = 0;\nwhile (n < 1) { h q[0]; n = 0; }")
+    ide.click("#btn-run")
+    ide.wait("document.getElementById('btn-stop').classList.contains('on')", what="the run")
+    ide.click("#btn-stop")
+    ide.wait("window.qr2ide.app.frame.pc === 0 && document.getElementById('st-state').dataset.state === 'idle'", timeout=3, what="the program back at the start")
+    check(not ide.js("document.getElementById('btn-stop').classList.contains('on')"), "nothing is left to stop")
+    # The attack on the vault: many long runs, asked for by the form.
+    ide.open("11_rsa_vault")
+    panel = ide.panel()
+    panel.wait("!!document.getElementById('lock')?.onclick", what="the form")
+    panel.js("(async () => { const b = document.getElementById('bits'); b.value = [...b.options].at(-1)?.value ?? b.max; b.dispatchEvent(new Event('change')); document.getElementById('lock').click(); })()")
+    panel.wait("!document.getElementById('crack').disabled", what="the new key")
+    panel.js("document.getElementById('crack').click()")
+    ide.wait("document.getElementById('st-state').dataset.state === 'running'", what="the attack")
+    ide.click("#btn-stop")
+    panel.wait("!document.getElementById('crack').disabled && !document.getElementById('lock').disabled", timeout=5, what="the form ready again")
+    check("stopped" in panel.js("document.getElementById('trace').textContent"), "the form should say that it was stopped")
+    # The operation in progress has to end first: with this many qubits, on a
+    # busy computer, that alone can take a while.
+    ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="the simulator to stop")
+    time.sleep(1)
+    state = ide.js("JSON.stringify([document.getElementById('st-state').dataset.state, window.qr2ide.app.frame?.state, window.qr2ide.app.frame?.pc, window.qr2ide.app.pending.length, document.getElementById('log').lastElementChild?.textContent])")
+    check(state.startswith('["idle"'), f"the form must not start another run: {state}")
 
 
 @test

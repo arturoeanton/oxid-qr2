@@ -41,7 +41,8 @@
     <button id="btn-prev" title="Back to the previous breakpoint (Shift F8)" aria-label="Previous breakpoint">⏪</button>
     <button id="btn-back" title="Step back: undo the last statement; measurements keep their outcome (Shift F10)" aria-label="Step back">⏮</button>
     <button id="btn-run" class="primary" title="Run to the end (Shift Enter in the editor)" aria-label="Run">▶</button>
-    <button id="btn-many" title="Run it many times and count the measurements. While it runs, this button stops it.">×1000</button>
+    <button id="btn-stop" title="Stop whatever is running (the program, many runs or a form) and go back to the start" aria-label="Stop">■ <span>Stop</span></button>
+    <button id="btn-many" title="Run it many times and count the measurements. Press it again, or Stop, to end them.">×1000</button>
     <button id="btn-step" title="Step: execute one statement (F10)" aria-label="Step">⏭</button>
     <button id="btn-next" title="Run to the next breakpoint (F8)" aria-label="Next breakpoint">⏩</button>
     <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
@@ -417,12 +418,13 @@ measure q -> c;         // measure both qubits</pre>
         <h3>Controls</h3>
         <table>
           <tr><td><kbd>▶</kbd></td><td>Run to the end. In the editor: <kbd>Shift Enter</kbd></td></tr>
-          <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; press it again to stop. The number of runs is chosen next to the histogram</td></tr>
+          <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; <kbd>■ Stop</kbd> ends them. The number of runs is chosen next to the histogram</td></tr>
           <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint, <kbd>F8</kbd></td></tr>
           <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement, <kbd>F10</kbd></td></tr>
           <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement, <kbd>Shift F10</kbd></td></tr>
           <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint, <kbd>Shift F8</kbd></td></tr>
-          <tr><td><kbd>⏸</kbd></td><td>Pause a run</td></tr>
+          <tr><td><kbd>■ Stop</kbd></td><td>Stop whatever is running (the program, many runs or a form) and go back to the start</td></tr>
+          <tr><td><kbd>⏸</kbd></td><td>Pause a run; <kbd>▶</kbd> continues it</td></tr>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
           <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>

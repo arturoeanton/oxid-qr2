@@ -3,7 +3,7 @@ import { $, app, fmtBytes, fmtMs, fmtRate, wake } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
 import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
-import { mountPanels, post, toPanels, unmountPanels } from './panel.js';
+import { mountPanels, post, stopPanels, toPanels, unmountPanels } from './panel.js';
 import { cregValues, renderCregs } from './spectrum.js';
 import { layoutCircuit } from './circuit.js';
 import { log, logRun, say, showOutput } from './log.js';
@@ -151,6 +151,17 @@ export function exec(cmd) {
   app.pending.push(cmd);
   // The program on its way may already be this one.
   if (!waiting || JSON.stringify(compile) !== compileSent) send(compile);
+}
+
+/** Ends whatever is running (the program, many runs, what a form was doing) and
+ *  goes back to the start. */
+export function stopAll() {
+  const busy = $('st-state').dataset.state === 'running';
+  for (const c of app.pending.splice(0)) if (c.id) onEvent({ type: 'result', id: c.id, ok: false, error: 'stopped' });
+  stopPanels();
+  send({ cmd: 'pause' });
+  if (app.compiled) send({ cmd: 'reset' });
+  if (busy) { say('Stopped', ''); log('info', 'stopped', 'The run ends with the operation in progress, and the qubits go back to the start.'); }
 }
 
 /** Another program is opened: nothing of the previous one may act on it. */
@@ -334,4 +345,5 @@ function onPerf(ev) {
 function setState(s, text) {
   const el = $('st-state');
   el.dataset.state = s; el.textContent = text || STATE_LABEL[s] || s;
+  $('btn-stop').classList.toggle('on', s === 'running');
 }

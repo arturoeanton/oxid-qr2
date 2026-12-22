@@ -17,7 +17,7 @@ const HOW = {
 let busy = false;
 function setBusy(on) {
   busy = on;
-  $('btn-many').textContent = on ? '■ Stop' : `×${label(+$('many-count').value)}`;
+  $('btn-many').textContent = `×${label(+$('many-count').value)}${on ? '…' : ''}`;
   $('btn-many').setAttribute('aria-label', on ? 'Stop the runs' : `Run ${(+$('many-count').value).toLocaleString('en')} times and count the measurements`);
   $('btn-many').classList.toggle('active', on);
   $('many-count').disabled = on;
@@ -34,7 +34,7 @@ export async function runMany() {
       return log('err', 'many runs', 'The program does not measure anything into a classical register. Add, for example: creg c[2]; measure q -> c;');
     }
     const program = app.compiled;
-    const value = await ask({ cmd: 'shots', count }, 24 * 3600);   // there is a Stop button
+    const value = await ask({ cmd: 'shots', count }, 24 * 3600);   // it can be stopped
     if (app.compiled !== program) return;                          // it was changed meanwhile
     for (const r of value.results) addRuns(r.cregs, r.count);
     setSpecMode('shots');

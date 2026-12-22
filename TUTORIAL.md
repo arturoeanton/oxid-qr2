@@ -52,7 +52,7 @@ Keep that terminal open: the page talks to the server all the time. If you stop 
 The IDE opens in the **Learn** view, which shows only what you need to follow a program. The top bar has three groups:
 
 - **Left: what is open.** The program selector lists the guided lessons and your own projects. The **Project ▾** menu next to it holds everything else you can do with a program: create, copy, open, export.
-- **Centre: the transport.** Seven buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
+- **Centre: the transport.** Eight buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ■ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
 - **Right: how it runs.** The backend selector chooses the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch changes the view, and the gear `⚙` opens the engine settings.
 
 There is no Compile button: the program is compiled automatically while you type.
@@ -87,7 +87,8 @@ What you should see:
 The other transport buttons:
 
 - `▶` (**run**) executes the program to the end without pausing.
-- `⏸` (**pause**) interrupts a long run.
+- `⏸` (**pause**) interrupts a long run; `▶` continues it.
+- `■ Stop` ends whatever is running and goes back to the start: the program, many runs, or what a form was doing (such as breaking a key in lesson 11). It turns red while there is something to stop.
 - `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
 - `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
 
@@ -260,7 +261,7 @@ The tabs of the Output panel:
 - **Log** keeps every breakpoint message, result and error of the session. **clear** empties it.
 - **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase; **CSV** saves them as a table (the 64 most likely). **Measurements** draws a histogram of the results of the runs so far.
 
-One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and the button turns into **■ Stop** while it works. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
+One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and **■ Stop** ends it. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
 
 ![A thousand runs of the Fourier transform lesson: only multiples of 32 come out](docs/img/35-many-runs.png)
 
@@ -494,6 +495,7 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `⏭` | Step: execute one statement |
 | `⏮` | Step back: undo the last statement |
 | `⏪` | Go back to the previous breakpoint |
+| `■ Stop` | Stop whatever is running and go back to the start |
 | `⏸` | Pause a run |
 | `↺` | Reset to `|00…0⟩` |
 | `×1000` | Run many times and count the measurements |

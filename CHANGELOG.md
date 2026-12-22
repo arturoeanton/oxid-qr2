@@ -38,4 +38,5 @@ Everything below is what the first release, 0.1.0, will contain.
 - 25 lessons and 31 exercises with a grader, which also works from the command line.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
+- A Stop button ends whatever is running: the program, many runs, or what a form was doing.
 - Works from the keyboard, with a screen reader, and on a narrow screen.

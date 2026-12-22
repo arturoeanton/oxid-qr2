@@ -19,10 +19,10 @@ import { log } from './log.js';
 //
 // Protocol (every message carries `qr2: 1`):
 //   panel → IDE   set_params {params}, compile, run, step, reset,
-//                 call {id, fn, args}, log {text}, failed {text}
+//                 call {id, fn, args}, log {text}, failed {text}, stopped
 //   IDE → panel   compiled {ok, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
-//                 result {id, ok, value | error}
+//                 result {id, ok, value | error}, stop
 //
 // The iframe also gets the `qr2` object, a wrapper of ~30 lines over this
 // protocol (promises for compile / run / call).
@@ -50,7 +50,11 @@ const PANEL_STYLE = `
 // Wrapper that runs INSIDE the iframe (it is serialized with toString()).
 function panelBridge() {
   const handlers = {}, calls = new Map();
-  let waiters = [], seq = 0;
+  let waiters = [], seq = 0, haltedUntil = 0;
+  // After Stop, a form that was in a loop must not start the next run. It can
+  // again as soon as somebody touches it.
+  const guard = () => { if (Date.now() < haltedUntil) throw new Error('stopped'); };
+  for (const what of ['pointerdown', 'keydown', 'input', 'change']) addEventListener(what, (ev) => { if (ev.isTrusted) haltedUntil = 0; }, true);
   const post = (type, data) => parent.postMessage({ qr2: 1, type, ...(data || {}) }, '*');
   // Mistakes in the form's own script would otherwise be invisible.
   addEventListener('error', (ev) => post('failed', { text: `${ev.message}${ev.lineno ? ` (line ${ev.lineno})` : ''}` }));
@@ -64,8 +68,9 @@ function panelBridge() {
       if (c) m.ok ? c.resolve(m.value) : c.reject(new Error(m.error));
       return;
     }
-    if (m.type === 'lost') {
-      const lost = new Error('the connection to the simulator was lost');
+    if (m.type === 'lost' || m.type === 'stop') {
+      if (m.type === 'stop') { haltedUntil = Date.now() + 2000; post('stopped'); }
+      const lost = new Error(m.type === 'stop' ? 'stopped' : 'the connection to the simulator was lost');
       calls.forEach((c) => c.reject(lost)); calls.clear();
       waiters.splice(0).forEach((w) => w.resolve({ type: 'error', msg: lost.message }));
       return;
@@ -88,13 +93,13 @@ function panelBridge() {
     post, next,
     on(type, handler) { (handlers[type] = handlers[type] || []).push(handler); },
     setParams(params) { post('set_params', { params }); },
-    compile() { post('compile'); return expect('compiled'); },
-    run() { post('run'); return expect('finished'); },
+    async compile() { guard(); post('compile'); return expect('compiled'); },
+    async run() { guard(); post('run'); return expect('finished'); },
     step() { post('step'); },
     reset() { post('reset'); },
     /** Many runs in one go: resolves to { shots, strategy, results: [{ cregs, count }] }. */
-    shots(count) { const id = ++seq; post('shots', { id, count }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
-    call(fn, ...args) { const id = ++seq; post('call', { id, fn, args }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
+    async shots(count) { guard(); const id = ++seq; post('shots', { id, count }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
+    async call(fn, ...args) { guard(); const id = ++seq; post('call', { id, fn, args }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
     log(text) { post('log', { text: String(text) }); },
   };
 }
@@ -148,12 +153,19 @@ export function post(panel, type, data) {
   // The iframe has an opaque origin: no targetOrigin other than '*' is possible.
   panel.iframe.contentWindow?.postMessage({ qr2: 1, type, ...data }, '*');
 }
+/** Tells the forms to stop. What they had already asked for may still be on its
+ *  way: nothing they say counts until they answer that they have stopped. */
+export function stopPanels() {
+  for (const p of app.panels) { p.stopping = true; post(p, 'stop', {}); }
+}
 export function toPanels(type, data) { for (const p of app.panels) post(p, type, data); }
 
 export function onPanelMessage(ev) {
   const panel = app.panels.find((p) => p.iframe.contentWindow === ev.source);
   const m = ev.data;
   if (!panel || !m || m.qr2 !== 1 || typeof m.type !== 'string') return;
+  if (m.type === 'stopped') { panel.stopping = false; return; }
+  if (panel.stopping && m.type !== 'log' && m.type !== 'failed') return;
   switch (m.type) {
     case 'set_params': {
       if (!m.params || typeof m.params !== 'object') return;

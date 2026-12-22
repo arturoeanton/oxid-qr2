@@ -21,6 +21,7 @@ function commands() {
     ['Step back: undo the last statement', click('btn-back')],
     ['Run to the next breakpoint', click('btn-next')],
     ['Back to the previous breakpoint', click('btn-prev')],
+    ['Stop: end whatever is running', click('btn-stop')],
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
     ...(app.compileError ? [['Go to the error', goToError]] : []),
