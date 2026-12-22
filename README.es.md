@@ -150,6 +150,7 @@ Para tener en cuenta:
 - **La clave de API queda en tu computadora.** Se verifica con IBM y se guarda en `~/.config/oxid-qr2/ibm.json`, legible sólo por tu usuario. Nunca se escribe en la carpeta del proyecto, nunca queda en el navegador y nunca se vuelve a mostrar. **Disconnect** borra el archivo.
 - **Las corridas gastan tu tiempo de cómputo de IBM.** El plan gratuito da diez minutos por mes; el diálogo muestra cuánto se usó.
 - **Sólo IBM recibe datos:** el circuito traducido y la cantidad de corridas. Ni el código fuente ni los comentarios.
+- **Los errores se explican.** Cuando IBM rechaza un trabajo o falla, el diálogo dice qué pasó y qué hacer (sin tiempo de dispositivo, dispositivo reservado, clave revocada, demasiados pedidos…) en vez de un código crudo. Lo que no reconoce se muestra con el código de IBM.
 - **Límites por ahora:** dispositivos cuyas compuertas nativas incluyen `cz` (la familia Heron), programas sin decisiones en ejecución (`if` / `while` sobre bits medidos), y hasta 64 bits clásicos.
 
 ## Rendimiento

@@ -377,6 +377,8 @@ A perfect Bell pair gives only `00` and `11`. The device also returned some `01`
 
 Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
 
+If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next.
+
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
 
 ## 19. Quick reference

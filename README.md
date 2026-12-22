@@ -150,6 +150,7 @@ What to know:
 - **The API key stays on your computer.** It is checked with IBM and stored in `~/.config/oxid-qr2/ibm.json`, readable only by your user. It is never written to the project folder, never kept in the browser and never shown again. **Disconnect** deletes the file.
 - **Runs use your IBM compute time.** The free plan gives ten minutes per month; the dialog shows how much is used.
 - **Only IBM receives data:** the translated circuit and the number of shots. Not the source code, not the comments.
+- **Errors are explained.** When IBM refuses or fails a job, the dialog says what happened and what to do (out of device time, device reserved, key revoked, too many requests…) instead of a raw error code. Anything it does not recognise is shown with IBM's own code.
 - **Limits for now:** devices whose native gates include `cz` (the Heron family), programs without run-time decisions (`if` / `while` on measured bits), and at most 64 classical bits.
 
 ## Performance

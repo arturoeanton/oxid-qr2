@@ -151,18 +151,57 @@ fn fingerprint(key: &str) -> u64 {
 }
 
 /// Mensaje legible de una respuesta de error de IBM: `{"errors": [{"message": …}]}`.
-fn error_text(code: u16, body: &str) -> String {
-    let detail = serde_json::from_str::<Value>(body).ok().and_then(|v| {
-        v["errors"][0]["message"].as_str().or(v["errorMessage"].as_str()).or(v["detail"].as_str()).or(v["message"].as_str()).map(str::to_string)
-    });
-    match (code, detail) {
-        (400, Some(d)) if d.contains("apikey") || d.contains("API key") => "IBM did not accept the API key. Check that you copied all 44 characters.".into(),
-        (401, _) => "IBM rejected the credentials (401). The API key may have been revoked.".into(),
-        (403, Some(d)) => format!("IBM refused the request (403): {d}"),
-        (404, Some(d)) => format!("Not found on IBM (404): {d}"),
-        (_, Some(d)) => format!("IBM answered {code}: {d}"),
-        (_, None) => format!("IBM answered {code}."),
+/// Explica un error de IBM en palabras llanas: qué pasó y qué hacer.
+/// `code` es el número del registro de errores de IBM Quantum (si vino),
+/// `http` el estado HTTP (0 si no aplica) y `message` el texto original.
+/// Lo que no se reconoce se muestra tal cual, con su código.
+pub fn explain(code: Option<i64>, http: u16, message: &str) -> String {
+    let known = match code {
+        Some(1200 | 1201 | 1219) => Some("IBM did not accept the API key: it may be mistyped, expired or revoked. Create a new key in IBM Quantum Platform, then Disconnect and connect again."),
+        Some(1202) => Some("Too many requests in a short time (IBM allows about five job submissions per minute). Wait a minute and try again."),
+        Some(1209 | 1214) => Some("This account is not allowed to run this kind of job. Ask the owner of the IBM Cloud account to give your user access to the Quantum instance."),
+        Some(1215 | 1249) => Some("This device is not part of your plan, or it no longer exists. Pick another device from the list."),
+        Some(1218 | 1250 | 1377) => Some("Your instance has used all the device time of its plan. It renews at the start of the next period; until then, use Simulate here first. A paid plan or the account administrator can raise the limit."),
+        Some(1232) => Some("This device is not accepting more jobs from your instance right now. Wait for your pending jobs to finish, or cancel them."),
+        Some(1233 | 1369) => Some("The device is reserved by another user for now. Pick another device or try again later."),
+        Some(1291) => Some("IBM no longer has this job (it may have been deleted, or it belongs to another instance). Remove it from the list."),
+        Some(1299 | 1306) => Some("The job already finished, so there is nothing to cancel."),
+        Some(1302 | 1317) => Some("IBM cancelled the job because it waited too long before running. Send it again, preferably to a device with a shorter queue."),
+        Some(1304 | 1320) => Some("The job ran longer than the time IBM allows and was stopped. Use fewer shots or a smaller circuit."),
+        Some(1336 | 1520) => Some("The circuit is too large for the device's limits. Use fewer shots, fewer qubits or a shorter program."),
+        Some(1370 | 1371) => Some("The plan of this instance is not active. Check the instance in IBM Quantum Platform, or connect a different one."),
+        Some(1506 | 1502 | 1515 | 1518 | 1600) => Some("IBM could not read the circuit this version sent. This is a problem in oxid-qr2, not in your program: please report it with the program that caused it."),
+        Some(1517) => Some("The device rejected a gate that is not native to it. This is a problem in oxid-qr2's translator, not in your program: please report it with the program that caused it."),
+        Some(1522 | 1524 | 1553) => Some("The device does not support the run-time decisions this circuit uses."),
+        _ => None,
+    };
+    if let Some(text) = known {
+        return text.to_string();
     }
+    let detail = message.trim();
+    let tag = code.map(|c| format!(" (IBM code {c})")).unwrap_or_default();
+    match http {
+        401 => "IBM rejected the credentials. The API key may have been revoked: Disconnect and connect again with a new key.".into(),
+        429 => "Too many requests in a short time. Wait a minute and try again.".into(),
+        500..=599 => format!("IBM Quantum is having trouble right now{tag}. Nothing was lost: try again in a few minutes."),
+        _ if detail.is_empty() => format!("IBM answered with an error{tag} and no explanation."),
+        // El mensaje original puede traer varias frases y enlaces: alcanza con la primera.
+        _ => format!("IBM reported: {}{tag}", detail.split(" -- ").next().unwrap_or(detail)),
+    }
+}
+
+fn error_text(code: u16, body: &str) -> String {
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let first = parsed.as_ref().map(|v| &v["errors"][0]);
+    let number = first.and_then(|e| e["code"].as_i64().or_else(|| e["code"].as_str().and_then(|s| s.parse().ok())));
+    let detail = parsed.as_ref().and_then(|v| v["errors"][0]["message"].as_str().or(v["errorMessage"].as_str()).or(v["detail"].as_str()).or(v["message"].as_str())).unwrap_or("");
+    if code == 400 && (detail.contains("apikey") || detail.contains("API key")) {
+        return "IBM did not accept the API key. Check that you copied all 44 characters.".into();
+    }
+    if detail == "device not found" {
+        return "That device does not exist in this instance. Pick one from the list.".into();
+    }
+    explain(number, code, detail)
 }
 
 fn token(creds: &Credentials) -> Result<String, String> {
@@ -772,7 +811,8 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     let creds = credentials()?;
     let remote = api(&creds, "GET", &format!("/v1/jobs/{id}?exclude_params=true"), None)?;
     let status = remote["state"]["status"].as_str().or(remote["status"].as_str()).unwrap_or("Queued").to_string();
-    let reason = remote["state"]["reason"].as_str().map(str::to_string);
+    let reason_code = remote["state"]["reason_code"].as_i64();
+    let reason = remote["state"]["reason"].as_str().map(|text| explain(reason_code, 0, text));
     let counts = if status == "Completed" {
         let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
         Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?)
@@ -833,12 +873,29 @@ mod tests {
     }
 
     #[test]
+    fn los_errores_de_ibm_se_explican() {
+        // Respuestas reales de la API (texto recortado).
+        let gone = error_text(404, r#"{"errors":[{"code":1291,"message":"Job not found. Job ID: abc","solution":"Verify the job ID"}],"trace":"x"}"#);
+        assert!(gone.contains("Remove it from the list"), "{gone}");
+        assert!(error_text(404, r#"{"errors":[{"code":"not_found","message":"device not found"}]}"#).contains("Pick one from the list"));
+        let native = explain(Some(1517), 0, "Failed to execute program: 'Circuit 0: The instruction h on qubits (0,) is not supported by the target system. -- Transpile your circuits");
+        assert!(native.contains("translator") && !native.contains("Transpile"), "{native}");
+        assert!(explain(Some(1250), 0, "Instance usage allocation exceeded").contains("Simulate here first"));
+        assert!(error_text(429, "").contains("Wait a minute"));
+        assert!(error_text(503, "<html>").contains("try again"));
+        // Lo desconocido se muestra con su código y sin la parte de enlaces.
+        let unknown = explain(Some(4242), 400, "Something new happened. -- see https://example.invalid");
+        assert_eq!(unknown, "IBM reported: Something new happened. (IBM code 4242)");
+        assert!(error_text(400, r#"{"errors":[{"message":"Provided API key could not be found."}]}"#).contains("44 characters"));
+    }
+
+    #[test]
     fn la_fecha_y_el_resumen_de_la_credencial() {
         assert!(iso_now().starts_with("20") && iso_now().ends_with('Z'));
         let creds = Credentials { api_key: "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH".into(), crn: "crn:v1:bluemix:public:quantum-computing:us-east:a/acct:1234-5678-instance::".into(), region: String::new() };
         let view = describe(&creds);
         assert_eq!(view["key_hint"], json!("EFGH"));
         assert!(!view.to_string().contains("abcdefgh"), "la clave nunca sale completa");
-        assert_eq!(error_text(401, "{}"), "IBM rejected the credentials (401). The API key may have been revoked.");
+        assert_eq!(error_text(401, "{}"), "IBM rejected the credentials. The API key may have been revoked: Disconnect and connect again with a new key.");
     }
 }
