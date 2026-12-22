@@ -537,7 +537,7 @@ Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, t
 
 When both use the same rates, IonQ and your computer should agree except for chance. For `forte-1` they can differ: IonQ changed that model in September 2025 and has not documented the new one. `forte-enterprise-1` has no published rates, so the local series appears only if your key can read the machine's characterization.
 
-IonQ does not run programs that decide while they run: teleportation with its corrections, or any `if` or `while` on measured bits, is refused with the reason before sending. Measuring in the middle of a program is allowed by IonQ's documentation, but the one we sent to a noisy simulator failed there without a reason; it always works in **Simulate here first**.
+IonQ does not run programs that decide while they run: teleportation with its corrections, or any `if` or `while` on measured bits, is refused with the reason before sending. Programs that measure in the middle work on `ideal`; IonQ's noisy simulator failed with all the ones we sent, so for those use **Simulate here first**, which runs them with noise.
 
 ## 21. Quick reference
 

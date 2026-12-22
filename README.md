@@ -186,7 +186,7 @@ The **IonQ** tab of the same dialog connects to [IonQ Quantum Cloud](https://clo
 - **What IonQ does not run** is said before sending: decisions and loops on measured bits (`if`, `while`, `int` variables), measuring twice into the same classical bit, and more qubits than the simulator has (29, or 25 for Aria).
 - **No time limit per job:** IonQ's API has none to ask for. The local part can be stopped, and a waiting job cancelled.
 - **The key** is stored in `~/.config/oxid-qr2/ionq.json`, like IBM's. IonQ receives the translated circuit, the noise model and the number of shots; no source, comments or title.
-- **What has been tried with a real account** (22 December 2026, API v0.4): a Bell pair on `forte-1` and on `aria-1`, in native gates, came back and agreed with the local model at 99.5 % and 99.8 %. A program that measures in the middle was compiled by IonQ and then failed in its `forte-1` simulator (`SimulationError`, with no reason given), although IonQ's documentation says the simulator supports it. The tests use a stand-in and no network.
+- **What has been tried with a real account** (22 December 2026, API v0.4): a Bell pair on `forte-1` and on `aria-1`, in native gates, came back and agreed with the local model at 99.5 % and 99.8 %. Programs that measure in the middle run on `ideal`, but on `forte-1` they fail at IonQ with `SimulationError` and no reason, including the example of IonQ's own documentation; the dialog warns before sending one, and the local model runs them with noise. The tests use a stand-in and no network.
 
 ## Performance
 

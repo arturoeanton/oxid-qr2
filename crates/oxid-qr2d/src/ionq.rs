@@ -200,8 +200,9 @@ fn explain_failure(failure: &Value) -> String {
         "QuotaExhaustedError" => "IonQ says the credit of this account or project is used up. Check it in IonQ Quantum Cloud.",
         "ContractExpiredError" => "IonQ says the contract of this account has expired. Check it in IonQ Quantum Cloud.",
         "SystemCancel" => "IonQ's staff cancelled the job. Send it again.",
-        // Seen on 2026-12-22 with a program that measured in the middle: IonQ compiled it and gave no reason.
-        "SimulationError" => "IonQ's simulator could not run this circuit, and IonQ gives no reason. Try once more; if the program measures in the middle, try measuring only at the end.",
+        // Seen on 2026-12-22 with every program that measures in the middle on `forte-1`, also the
+        // example of IonQ's documentation; the same programs ran on `ideal`.
+        "SimulationError" => "IonQ's simulator could not run this circuit, and IonQ gives no reason. Its noisy simulators fail like this with programs that measure in the middle: use `ideal`, or Simulate here first. Otherwise, try again in a few minutes.",
         "InternalError" | "UnknownBillingError" => "Something failed at IonQ, not in your program. Try again in a few minutes.",
         "" if message.is_empty() => "IonQ reported a failure without an explanation.",
         _ => return format!("IonQ reported: {message} ({code})"),
@@ -620,6 +621,9 @@ mod tests {
         // Registers: bit 0 on the left. `c` has one bit per measurement.
         let registers = json!({"probabilities": {"registers": {"c": {"110": 0.52, "111": 0.48}, "output_all": {"10": 0.52, "00": 0.48}}}});
         assert_eq!(read_probabilities(&registers, &[(0, 2), (0, 0), (1, 1)], 3, 100).unwrap(), [("101".into(), 52), ("111".into(), 48)].into());
+        // As IonQ answered on 2026-12-22 (`ideal`): c[2] is measured first and is always 1.
+        let real = json!({"probabilities": {"registers": {"output_all": {"11": 0.50390625, "00": 0.49609375}, "c": {"100": 0.49609375, "111": 0.50390625}}}});
+        assert_eq!(read_probabilities(&real, &[(0, 2), (0, 0), (1, 1)], 3, 1024).unwrap(), [("100".into(), 508), ("111".into(), 516)].into());
         let all = json!({"probabilities": {"registers": {"output_all": {"100": 1.0}}}});
         assert_eq!(read_probabilities(&all, &straight, 3, 10).unwrap(), [("001".into(), 10)].into());
         for bad in [json!({}), json!(null), json!({"x": 1.0}), json!({"probabilities": {"registers": {"output_all": {"2": 1.0}}}})] {

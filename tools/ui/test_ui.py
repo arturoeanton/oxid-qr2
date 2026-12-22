@@ -733,6 +733,13 @@ def ionq_says_what_it_does_not_run(ide):
     ide.js("window.openRemote('ionq', 'run')")
     ide.wait("document.getElementById('ionq-prep').textContent.includes('decides while it runs')", what="the reason")
     check(ide.js("document.getElementById('ionq-send').disabled && document.getElementById('ionq-local').disabled"), "a refused program cannot be sent")
+    # Measured in the middle: IonQ's noisy simulators fail, `ideal` does not.
+    ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];'")
+    ide.click("[data-device=forte-1]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('fail with programs that measure in the middle')", what="the warning")
+    ide.click("[data-device=ideal]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('OpenQASM 3')", what="the translation for ideal")
+    check("fail with programs" not in ide.text("#ionq-prep"), "ideal needs no warning")
     ide.js("window.openRemote('ibm')")
     ide.click("#ibm-close")
 

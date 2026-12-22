@@ -53,7 +53,7 @@
     if (path === 'prepare') {
       if (/if\s*\(/.test(body.source)) return fail('Line 3: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Loops with a fixed count (`for`) are fine.');
       if (!/measure/.test(body.source)) return fail('The program measures nothing. Add a `measure` so the device has something to return.');
-      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: false, circuit, rates: rates(body.backend), has_model: !!rates(body.backend) });
+      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: /measure[^;]*;\s*(h|x) /.test(body.source), circuit, rates: rates(body.backend), has_model: !!rates(body.backend) });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }
