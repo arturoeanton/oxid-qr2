@@ -1085,7 +1085,7 @@ fn noise_has_the_expected_statistics() {
     let src = "qreg q[1]; creg c[1]; id q[0]; measure q[0] -> c[0];";
     for kind in [BackendKind::ExactSoa, BackendKind::Clifford] {
         let flips = (0..3000).filter(|&s| {
-            let mut m = noisy(src, kind, s, NoiseModel { p1: 0.3, p2: 0.0, readout: 0.0 });
+            let mut m = noisy(src, kind, s, NoiseModel { p1: 0.3, p2: 0.0, readout: 0.0, damping: 0.0 });
             m.run_to_end().unwrap();
             m.clbits == 1
         }).count() as f64 / 3000.0;
@@ -1093,7 +1093,7 @@ fn noise_has_the_expected_statistics() {
     }
     // The readout error does not touch the state: only the recorded bit.
     let wrong = (0..3000).filter(|&s| {
-        let mut m = noisy(src, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.1 });
+        let mut m = noisy(src, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.1, damping: 0.0 });
         m.run_to_end().unwrap();
         assert!(m.backend.prob_one(0) < 1e-12);
         m.clbits == 1
@@ -1102,13 +1102,13 @@ fn noise_has_the_expected_statistics() {
     // 2-qubit gates use their own rate, per qubit.
     let pair = "qreg q[2]; creg c[2]; cnot q[0], q[1]; measure q -> c;";
     let hit = (0..3000).filter(|&s| {
-        let mut m = noisy(pair, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.3, readout: 0.0 });
+        let mut m = noisy(pair, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.3, readout: 0.0, damping: 0.0 });
         m.run_to_end().unwrap();
         m.clbits != 0
     }).count() as f64 / 3000.0;
     assert!((hit - (1.0 - 0.8 * 0.8)).abs() < 0.03, "{hit}");
     // Without noise (or with everything at zero) the machine is the usual one.
-    let mut m = noisy(src, BackendKind::ExactSoa, 1, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0 });
+    let mut m = noisy(src, BackendKind::ExactSoa, 1, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0, damping: 0.0 });
     assert!(m.noise().is_none());
     m.run_to_end().unwrap();
     assert_eq!((m.clbits, m.noise_events), (0, 0));
@@ -1117,7 +1117,7 @@ fn noise_has_the_expected_statistics() {
 #[test]
 fn going_back_with_noise_repeats_the_same_errors() {
     let src = "qreg q[3]; creg c[3]; for i in 0..6 { h q; cnot q[0], q[1]; cnot q[1], q[2]; measure q[i % 3] -> c[i % 3]; }";
-    let noise = NoiseModel { p1: 0.2, p2: 0.2, readout: 0.2 };
+    let noise = NoiseModel { p1: 0.2, p2: 0.2, readout: 0.2, damping: 0.0 };
     for seed in 1..6 {
         let mut m = noisy(src, BackendKind::ExactSoa, seed, noise);
         let mut history = Vec::new();
@@ -1147,7 +1147,7 @@ fn repetition_code_protects_below_the_threshold() {
     let rate = |p1: f64| {
         let (mut plain, mut coded) = (0, 0);
         for seed in 0..1500 {
-            let mut m = noisy(src, BackendKind::Clifford, seed, NoiseModel { p1, p2: 0.0, readout: 0.0 });
+            let mut m = noisy(src, BackendKind::Clifford, seed, NoiseModel { p1, p2: 0.0, readout: 0.0, damping: 0.0 });
             m.run_to_end().unwrap();
             plain += (m.creg("plain") != Some(1)) as u32;
             coded += (m.creg("logical") != Some(1)) as u32;
@@ -1199,7 +1199,7 @@ fn sampling_the_final_state_gives_the_same_statistics_as_repeating() {
 #[test]
 fn parallel_trajectories_do_not_change_the_statistics() {
     let src = include_str!("../../oxid-qr2d/examples_qr2/14_noise_and_correction.qr2");
-    let noise = Some(NoiseModel { p1: 0.04, p2: 0.0, readout: 0.0 });
+    let noise = Some(NoiseModel { p1: 0.04, p2: 0.0, readout: 0.0, damping: 0.0 });
     let p = Arc::new(compile(src, &CompileOptions::clifford()).unwrap());
     let rate = |r: &ShotsReport| {
         let total: u64 = r.counts.values().sum();
@@ -1327,11 +1327,12 @@ fn native_circuit_gives_the_same_state() {
 /// state. (The batch is cut where an error falls; see `Machine::exec_batch`.)
 #[test]
 fn with_noise_a_batch_equals_going_one_gate_at_a_time() {
-    let src = "qreg q[6]; creg c[6]; h q; \
+    // 12 qubits, so that the run-time fusion is on; the gates act on the first 6.
+    let src = "qreg q[6]; qreg idle[6]; creg c[6]; h q; \
         cnot q[0], q[1]; t q[1]; ry(0.3) q[2]; cz q[2], q[3]; rx(1.1) q[3]; rz(0.4) q[3]; ccx q[0], q[1], q[4]; \
         measure q[0] -> c[0]; if (c == 1) { x q[5]; } h q[5]; s q[5]; cnot q[5], q[2]; qft q; \
         swap q[1], q[4]; h q; measure q -> c;";
-    let noise = Some(qr2_engine::NoiseModel { p1: 0.03, p2: 0.06, readout: 0.02 });
+    let noise = Some(qr2_engine::NoiseModel { p1: 0.03, p2: 0.06, readout: 0.02, damping: 0.0 });
     let mut total_events = 0;
     for seed in 1..=200u64 {
         let mut one = machine(src, BackendKind::ExactSoa, seed);
@@ -1393,4 +1394,107 @@ fn per_operation_noise() {
     assert!((*r.counts.get(&1).unwrap_or(&0) as f64 / 20_000.0 - 0.25).abs() < 0.02);
     // 5. A model of another size is rejected.
     assert!(run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &[], 1, 10, 1 << 30).is_err());
+}
+
+/// Amplitude damping against the exact channel. After `k` waits of strength γ:
+/// P(1) of |1> is (1−γ)^k, and the coherence of |+> is (1−γ)^(k/2), so that
+/// `h · id^k · h` gives 0 with probability (1 + (1−γ)^(k/2))/2.
+#[test]
+fn amplitude_damping_follows_the_exact_channel() {
+    let noise = |damping| Some(qr2_engine::NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0, damping });
+    let opts = CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let (gamma, k, shots) = (0.1f64, 5, 40_000u64);
+    let wait = "id q[0]; ".repeat(k);
+    let mut kinds = vec![BackendKind::ExactSoa, BackendKind::HybridOracle, BackendKind::Mps, BackendKind::BlockFp16];
+    if qr2_engine::metal_available() {
+        kinds.push(BackendKind::Metal);
+    }
+    for kind in kinds {
+        // The GPU pays a round trip per gate: fewer runs, wider margin.
+        let (shots, margin) = if kind == BackendKind::Metal { (300, 0.12) } else { (shots, 0.012) };
+        let ones = |src: String| {
+            let program = Arc::new(compile(&src, &opts).unwrap());
+            let r = qr2_engine::run_shots(&program, kind, &EngineConfig::default(), noise(gamma), 7, shots, 0, 1 << 30).unwrap();
+            r.counts.iter().filter(|(bits, _)| *bits & 1 == 1).map(|(_, c)| *c).sum::<u64>() as f64 / shots as f64
+        };
+        // The preparing gate damps too: k + 1 times in all. (q[1] makes the MPS chain non-trivial.)
+        let p = ones(format!("qreg q[2]; creg c[1]; x q[0]; {wait} measure q[0] -> c[0];"));
+        let exact = (1.0 - gamma).powi(k as i32 + 1);
+        assert!((p - exact).abs() < margin, "{kind:?}: P(1) = {p}, exact {exact}");
+        // Coherence. The last h damps its result once more before the measurement.
+        let p = ones(format!("qreg q[2]; creg c[1]; h q[0]; {wait} h q[0]; measure q[0] -> c[0];"));
+        let exact = (1.0 - (1.0 - gamma).powf((k as f64 + 1.0) / 2.0)) / 2.0 * (1.0 - gamma);
+        assert!((p - exact).abs() < margin, "{kind:?}: after the echo P(1) = {p}, exact {exact}");
+        // On an entangled pair: every qubit of the gate decays on its own.
+        let p = ones("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;".into());
+        let exact = 0.5 * (1.0 - gamma).powi(2);
+        assert!((p - exact).abs() < margin, "{kind:?}: Bell pair P(1) = {p}, exact {exact}");
+    }
+    // The norm stays at 1, and stepping, batching and rewinding give the same run.
+    let src = "qreg q[3]; creg c[3]; h q; cnot q[0], q[1]; t q[1]; ry(0.7) q[2]; cz q[1], q[2]; id q; h q; measure q -> c;";
+    let all = Some(qr2_engine::NoiseModel { p1: 0.1, p2: 0.1, readout: 0.1, damping: 0.2 });
+    for seed in 1..60 {
+        let mut one = machine(src, BackendKind::ExactSoa, seed);
+        one.set_noise(all);
+        while !one.finished() {
+            one.exec_next().unwrap();
+        }
+        let mut batch = machine(src, BackendKind::ExactSoa, seed);
+        batch.set_noise(all);
+        batch.run_to_end().unwrap();
+        assert!((batch.backend.norm_sqr() - 1.0).abs() < 1e-5, "seed {seed}: norm {}", batch.backend.norm_sqr());
+        assert_eq!((one.clbits, one.noise_events), (batch.clbits, batch.noise_events), "seed {seed}");
+        let (end, bits) = (batch.ticks, batch.clbits);
+        batch.rewind_to(end / 2).unwrap();
+        batch.run_to_end().unwrap();
+        assert_eq!(batch.clbits, bits, "seed {seed}: rewinding must not change the run");
+    }
+    // The Clifford backends refuse it instead of ignoring it.
+    for kind in [BackendKind::Clifford, BackendKind::Camps] {
+        let program = Arc::new(compile("qreg q[1]; creg c[1]; x q[0]; measure q -> c;", &CompileOptions::clifford()).unwrap());
+        let e = qr2_engine::run_shots(&program, kind, &EngineConfig::default(), noise(0.1), 1, 10, 0, 1 << 30).unwrap_err();
+        assert!(e.0.contains("damping"), "{e}");
+    }
+}
+
+/// Fusing at run time does not change the state: 80 random circuits on 5
+/// qubits, with every kind of gate, compared amplitude by amplitude.
+#[test]
+fn run_time_fusion_keeps_the_state() {
+    let mut rng = qr2_engine::rng::Rng64::new(99);
+    let opts = CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let (mut before, mut after) = (0, 0);
+    for case in 0..80 {
+        let mut src = String::from("qreg q[5]; ");
+        for _ in 0..40 {
+            let a = rng.next_u64() % 5;
+            let b = (a + 1 + rng.next_u64() % 4) % 5;
+            let c = (0..5).find(|x| *x != a && *x != b).unwrap();
+            let t = rng.next_f64() * 6.0 - 3.0;
+            src += &match rng.next_u64() % 9 {
+                0 => format!("h q[{a}]; "),
+                1 => format!("ry({t}) q[{a}]; "),
+                2 => format!("rz({t}) q[{a}]; "),
+                3 | 4 => format!("cnot q[{a}], q[{b}]; "),
+                5 => format!("ctrl(q[{a}]) ry({t}) q[{b}]; "),
+                6 => format!("swap q[{a}], q[{b}]; "),
+                7 => format!("cphase({t}) q[{a}], q[{b}]; "),
+                _ => format!("ccx q[{a}], q[{b}], q[{c}]; "),
+            };
+        }
+        let program = compile(&src, &opts).unwrap();
+        let ops: Vec<&OpKind> = program.ops.iter().map(|o| &o.kind).collect();
+        let fused = qr2_engine::pairs::fuse(&ops, 5);
+        (before, after) = (before + ops.len(), after + fused.len());
+        let mut plain = create_backend(BackendKind::ExactSoa, 5, &EngineConfig::default()).unwrap();
+        let mut quick = create_backend(BackendKind::ExactSoa, 5, &EngineConfig::default()).unwrap();
+        plain.apply_batch(&ops).unwrap();
+        quick.apply_batch(&fused.iter().collect::<Vec<_>>()).unwrap();
+        for x in 0..32 {
+            let d = (plain.amplitude(x) - quick.amplitude(x)).abs();
+            assert!(d < 1e-5, "case {case}, amplitude {x} differs by {d}:\n{src}");
+        }
+    }
+    println!("{before} gates became {after} blocks");
+    assert!(after * 10 < before * 7, "fusion should save a good part of the sweeps: {before} → {after}");
 }

@@ -7,7 +7,7 @@
 
 use crate::rng::Rng64;
 use crate::{BackendKind, CpuSoaBackend, EngineError, HybridOracleBackend, MpsSvdBackend, StateBackend};
-use qr2_lang::math::{gate_x, mat2_mul};
+use qr2_lang::math::{gate_x, mat2_mul, C64};
 use qr2_lang::{Cond, OpKind, Program};
 use std::sync::Arc;
 
@@ -192,11 +192,23 @@ pub struct NoiseModel {
     pub p2: f64,
     /// Readout error: probability of recording the opposite of the measured bit.
     pub readout: f64,
+    /// Amplitude damping: probability that a qubit in `|1>` decays to `|0>`
+    /// during a gate that touches it (`1 − e^(−t/T1)` for a gate that lasts `t`).
+    pub damping: f64,
 }
 
 impl NoiseModel {
     pub fn is_ideal(&self) -> bool {
-        self.p1 <= 0.0 && self.p2 <= 0.0 && self.readout <= 0.0
+        self.p1 <= 0.0 && self.p2 <= 0.0 && self.readout <= 0.0 && self.damping <= 0.0
+    }
+
+    /// Decay is not a Pauli error: the backends that only follow Clifford
+    /// circuits cannot represent the state it leaves.
+    pub fn check_backend(&self, kind: BackendKind) -> Result<(), EngineError> {
+        if self.damping > 0.0 && matches!(kind, BackendKind::Clifford | BackendKind::Camps) {
+            return Err(EngineError("Amplitude damping does not work on the Clifford and CAMPS backends, because decay is not a Clifford operation. Set it to 0 or choose another backend, such as CPU SoA or MPS.".into()));
+        }
+        Ok(())
     }
 }
 
@@ -281,7 +293,38 @@ impl Machine {
 
     fn inject(&mut self, qubits: &[u32]) -> Result<(), EngineError> {
         let errors = self.draw_errors(qubits);
-        self.apply_errors(&errors)
+        self.apply_errors(&errors)?;
+        self.damp(qubits)
+    }
+
+    /// Amplitude damping on each of `qubits`, as a quantum trajectory. The
+    /// qubit emits (and falls to `|0>`) with probability `γ·P(1)`. If it does
+    /// not, the state changes too: seeing no emission makes `|1>` less likely,
+    /// so its amplitude shrinks by `√(1−γ)` and everything is renormalized.
+    fn damp(&mut self, qubits: &[u32]) -> Result<(), EngineError> {
+        let gamma = self.noise.map_or(0.0, |n| n.damping);
+        if gamma <= 0.0 {
+            return Ok(());
+        }
+        for &q in qubits {
+            // Always one draw, so that the sequence does not depend on the state.
+            let draw = self.noise_rng.next_f64();
+            let emits = gamma * self.backend.prob_one(q as usize);
+            if emits <= 0.0 {
+                continue;
+            }
+            let (name, m) = if draw < emits {
+                self.backend.collapse(q as usize, 1);
+                self.noise_events += 1;
+                ("x", gate_x())
+            } else {
+                let norm = (1.0 - emits).sqrt();
+                let keep = |a: f64| C64::new(a / norm, 0.0);
+                ("damp", [[keep(1.0), C64::ZERO], [C64::ZERO, keep((1.0 - gamma).sqrt())]])
+            };
+            self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
+        }
+        Ok(())
     }
 
     pub fn reset(&mut self) {
@@ -491,9 +534,12 @@ impl Machine {
     /// With noise: after each gate in the batch its errors are drawn, just as when
     /// executing one at a time. The batch is cut at the first gate that was hit by
     /// an error, which is applied right away. Since almost all gates come out
-    /// clean, almost everything runs in batches.
+    /// clean, almost everything runs in batches. Amplitude damping acts after
+    /// every gate and depends on the state, so with it each batch is one gate.
     pub(crate) fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
         let noisy = self.noise.is_some();
+        let damped = self.noise.is_some_and(|n| n.damping > 0.0);
+        let mut touched: Vec<u32> = Vec::new();
         let mut errors: Vec<(u32, u8)> = Vec::new();
         let program = Arc::clone(&self.program);
         let ops = &program.ops;
@@ -510,6 +556,11 @@ impl Machine {
             }
             if noisy {
                 errors = self.draw_errors(&op.qubits());
+            }
+            if damped {
+                touched = op.qubits();
+                order.push(Ok(end - 1));
+                break;
             }
             let free_1q = |kind: &OpKind| match kind {
                 OpKind::Gate { m, target, controls, .. } if controls.is_empty() => Some((*m, *target)),
@@ -548,12 +599,21 @@ impl Machine {
                 Ok(i) => &ops[*i].kind,
                 Err(i) => &merged[*i],
             }).collect();
-            self.backend.apply_batch(&batch)?;
+            // The dense backends pay one sweep of the state per gate: the clean
+            // stretch of a noisy run is worth fusing (the others need to see every gate).
+            let dense = matches!(self.backend.kind(), BackendKind::ExactSoa | BackendKind::HybridOracle | BackendKind::Metal | BackendKind::BlockFp16);
+            if noisy && dense && batch.len() > 1 && self.program.n_qubits >= crate::pairs::MIN_QUBITS {
+                let fused = crate::pairs::fuse(&batch, self.program.n_qubits);
+                self.backend.apply_batch(&fused.iter().collect::<Vec<_>>())?;
+            } else {
+                self.backend.apply_batch(&batch)?;
+            }
             self.ops_done += count as u64;
             self.ticks += count as u64;
             self.last_line = ops[end - 1].line;
             self.pc = end;
             self.apply_errors(&errors)?;
+            self.damp(&touched)?;
         }
         Ok(count)
     }

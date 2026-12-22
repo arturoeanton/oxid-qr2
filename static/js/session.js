@@ -54,6 +54,7 @@ function engineSettings() {
     noise_1q: (+$('eng-n1').value || 0) / 100,
     noise_2q: (+$('eng-n2').value || 0) / 100,
     noise_readout: (+$('eng-nr').value || 0) / 100,
+    noise_damping: (+$('eng-nd').value || 0) / 100,
   };
 }
 /** Panel HTML the server does not have: the project's and the ones edited here. */
@@ -167,11 +168,11 @@ function onCompiled(ev) {
     : `no fused blocks · fusion ${level}${e.kind === 'Camps' || e.kind === 'Clifford' ? ' (this backend needs to see every gate)' : ''}`;
   const pct = (v) => `${+(v * 100).toFixed(3)} %`;
   $('eng-noise-info').textContent = e.noise
-    ? `noisy run: 1q ${pct(e.noise.p1)} · 2q ${pct(e.noise.p2)} · readout ${pct(e.noise.readout)}\nerrors are sampled per run (quantum trajectories); gate fusion is off`
+    ? `noisy run: 1q ${pct(e.noise.p1)} · 2q ${pct(e.noise.p2)} · readout ${pct(e.noise.readout)} · decay ${pct(e.noise.damping)}\nerrors are sampled per run (quantum trajectories); gate fusion is off`
     : 'ideal: no errors';
   const chip = $('st-noise');
   chip.hidden = !e.noise;
-  if (e.noise) chip.textContent = `noise ${pct(Math.max(e.noise.p1, e.noise.p2, e.noise.readout))}`;
+  if (e.noise) chip.textContent = `noise ${pct(Math.max(e.noise.p1, e.noise.p2, e.noise.readout, e.noise.damping))}`;
   renderParams(ev.params);
   syncDocs(ev.ui);
   mountPanels(ev.ui);

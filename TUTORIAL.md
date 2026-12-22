@@ -182,11 +182,12 @@ The run-time constructs are `int` variables and arrays, assignment, `while`, `if
 
 ## 9. Turn on noise
 
-Real qubits make mistakes. Click the gear `⚙` to open the engine settings; the **Noise model** box has three settings, in percent:
+Real qubits make mistakes. Click the gear `⚙` to open the engine settings; the **Noise model** box has four settings, in percent:
 
 - **1-qubit error**: after each one-qubit gate, the qubit receives a random X, Y or Z with this probability.
 - **2-qubit error**: the same, for each qubit of a gate that acts on two or more qubits.
 - **readout error**: the probability of writing down the opposite bit when measuring.
+- **decay |1⟩ → |0⟩**: amplitude damping, the loss of energy that hardware calls T1. At every gate that touches it (`id`, waiting, included) a qubit in `|1⟩` falls to `|0⟩` with this probability. It does not work on the Clifford and CAMPS backends.
 
 With every value at 0 the simulation is ideal. Lesson 14 turns the noise on for you:
 
@@ -202,7 +203,7 @@ Then experiment:
 - Set the 1-qubit error to 1 % and compare again. The advantage of the code grows.
 - Set it to 20 %. The code stops helping: error correction only works when the physical error rate is low enough.
 
-Lesson **14b · Surface code: the threshold** takes the same idea to the code used on real devices. Its **Compare d = 3 and d = 5** button runs a 17-qubit and a 49-qubit version 20,000 times each and decodes every run. At the suggested noise of 0.2 % the bigger code fails several times less often. Raise the three noise values to 2 % and compare again: now the bigger code is the worse one. The crossing point is the threshold.
+Lesson **14b · Surface code: the threshold** takes the same idea to the code used on real devices. Its **Compare d = 3 and d = 5** button runs a 17-qubit and a 49-qubit version 20,000 times each and decodes every run. At the suggested noise of 0.2 % the bigger code fails several times less often. Raise the first three noise values to 2 % and compare again: now the bigger code is the worse one. The crossing point is the threshold.
 
 Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The banner shows how many errors were injected in the last run. Second, while noise is on the compiler does not fuse gates (each one must remain a place where an error can happen), so the simulation is somewhat slower.
 

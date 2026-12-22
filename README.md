@@ -23,7 +23,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Fits the window you have** — from a wide monitor to a 1024-pixel laptop without scrolling, and on a tablet or phone as a single column with the qubits first and the run controls always in view.
 - **It always says what is going on** — placeholders while something loads, an explanation and a next step when a list is empty or a request fails, a progress line during a long run, and a notice (with automatic reconnection) if the simulator stops.
 - **A debugger that goes backwards** — step back one statement or jump to the previous breakpoint, on every backend. Measurements keep the outcome they had.
-- **A noise model** — depolarizing errors after gates and readout errors, sampled run by run, so you can see why error correction is needed.
+- **A noise model** — depolarizing errors after gates, energy decay (amplitude damping) and readout errors, sampled run by run, so you can see why error correction is needed.
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
 - **Forms declared by the program** — a `.qr2` can bring its own HTML panel, which runs isolated in a sandboxed iframe and talks to the IDE through a small message bridge.
 - **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored on your computer, in a SQLite file (`~/.config/oxid-qr2/oxid-qr2.db`), so they are the same from any browser. The same menu restores a lesson to its original text, resets the settings or deletes every project.
@@ -108,7 +108,7 @@ oxid-qr2d export program.qr2 > program.qasm
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT`, `--timing`, `--fusion off|1q|2q|4q`, `--threads N`, `--error-rate P`, `--budget E`.
+All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT[,DECAY]`, `--timing`, `--fusion off|1q|2q|4q`, `--threads N`, `--error-rate P`, `--budget E`.
 
 ## Language reference in one page
 
@@ -136,7 +136,7 @@ A mistyped name gets a suggestion: `cnto` → "did you mean `cnot`?". It covers 
 
 ## Noise
 
-The `Noise model` box in the engine settings (the `⚙` button) has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Every gate you wrote stays a place where an error can happen, so the compiler does not fuse gates while noise is on. The engine still runs them in batches: it draws the errors gate by gate and only stops a batch at a gate that got one, which gives exactly the same run as going one gate at a time (a test checks it over 200 seeds). On a 20-qubit circuit that made noisy runs about 1.5× faster; fusing into two-qubit matrices under noise is not done yet. Amplitude damping is not modelled yet.
+The `Noise model` box in the engine settings (the `⚙` button) has four numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, when reading a measurement, and the decay of `|1⟩` during a gate. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The decay is amplitude damping, the loss of energy that hardware calls T1: a qubit in `|1⟩` falls to `|0⟩` with that probability at every gate that touches it, `id` (waiting) included. The test compares it with the exact formulas for populations, coherence and entangled pairs on every backend that supports it. The Clifford and CAMPS backends refuse it, because decay is not a Clifford operation. The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Every gate you wrote stays a place where an error can happen, so the compiler does not fuse gates while noise is on. The engine still runs them in batches: it draws the errors gate by gate and only stops a batch at a gate that got one, which gives exactly the same run as going one gate at a time (a test checks it over 200 seeds). From 8 qubits up, the gates between two errors are also multiplied into two-qubit blocks while the program runs. On random circuits of 14 to 22 qubits with 1 % of two-qubit error that made noisy runs 1.5 to 1.6 times faster than batches alone. With decay the engine goes gate by gate, since each step depends on the state.
 
 ## Many runs
 
@@ -269,7 +269,7 @@ The IDE tests open every lesson, run, step and step back, break and fix a progra
 
 **Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo.
 
-**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same random flip to every qubit. Still to do there: amplitude damping and dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
+**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
 
 **Then — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 

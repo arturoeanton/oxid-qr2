@@ -6,7 +6,7 @@
 //! ```text
 //! //! title: 2 · Bell pairs and spooky collapse
 //! //! backend: exact
-//! //! noise: 0.04 0 0          (optional: 1 qubit, 2 qubits, readout)
+//! //! noise: 0.04 0 0          (optional: 1 qubit, 2 qubits, readout and, if wanted, damping)
 //! //! card: Text shown in the log when the lesson opens.
 //! //! next: Why the next lesson follows this one.
 //! ```
@@ -24,8 +24,8 @@ pub struct Example {
     pub title: String,
     /// Recommended backend (one of the names `parse_backend` accepts).
     pub backend: String,
-    /// Noise the lesson suggests (`//! noise: p1 p2 readout`), if it asks for any.
-    pub noise: Option<[f64; 3]>,
+    /// Noise the lesson suggests (`//! noise: p1 p2 readout [damping]`), if it asks for any.
+    pub noise: Option<[f64; 4]>,
     /// Explanatory card shown in the log.
     pub card: String,
     /// The thread of the path: what was learnt and why the next lesson follows.
@@ -51,10 +51,7 @@ pub fn all() -> Vec<Example> {
                 file: name.to_string(),
                 title: header(source, "title").unwrap_or_else(|| id.to_string()),
                 backend: header(source, "backend").unwrap_or_else(|| "exact".into()),
-                noise: header(source, "noise").and_then(|text| {
-                    let v: Vec<f64> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
-                    <[f64; 3]>::try_from(v).ok()
-                }),
+                noise: header(source, "noise").and_then(|text| noise_numbers(text.split_whitespace())),
                 card: header(source, "card").unwrap_or_default(),
                 next: header(source, "next").unwrap_or_default(),
                 source: source.to_string(),
@@ -74,6 +71,17 @@ pub fn panel_asset(path: &str) -> Option<String> {
     }
     let base = std::env::var("OXID_UI_DIR").unwrap_or_else(|_| ".".into());
     std::fs::read_to_string(std::path::Path::new(&base).join(path)).ok()
+}
+
+/// Three probabilities (1-qubit gate, 2-qubit gate, readout) and an optional
+/// fourth (amplitude damping, 0 if it is missing).
+pub fn noise_numbers<'a>(parts: impl Iterator<Item = &'a str>) -> Option<[f64; 4]> {
+    let v: Vec<f64> = parts.map(|x| x.trim().parse().ok().filter(|p| (0.0..=1.0).contains(p))).collect::<Option<_>>()?;
+    match v[..] {
+        [a, b, r] => Some([a, b, r, 0.0]),
+        [a, b, r, d] => Some([a, b, r, d]),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

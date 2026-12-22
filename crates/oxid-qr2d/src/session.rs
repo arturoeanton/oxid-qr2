@@ -49,12 +49,14 @@ pub struct EngineSettings {
     pub noise_1q: f64,
     pub noise_2q: f64,
     pub noise_readout: f64,
+    /// Amplitude damping: probability that a qubit in |1> decays during a gate.
+    pub noise_damping: f64,
 }
 
 /// The requested noise model, or `None` if the simulation is ideal.
 pub fn noise_model(settings: &EngineSettings) -> Option<qr2_engine::NoiseModel> {
     let p = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    let n = qr2_engine::NoiseModel { p1: p(settings.noise_1q), p2: p(settings.noise_2q), readout: p(settings.noise_readout) };
+    let n = qr2_engine::NoiseModel { p1: p(settings.noise_1q), p2: p(settings.noise_2q), readout: p(settings.noise_readout), damping: p(settings.noise_damping) };
     (!n.is_ideal()).then_some(n)
 }
 
@@ -452,6 +454,9 @@ impl Session {
         // Release the previous state BEFORE allocating the new one (they can be GBs).
         self.machine = None;
 
+        if let Some(Err(e)) = noise_model(settings).map(|n| n.check_backend(kind)) {
+            return self.send(fail(1, 1, e.0, Value::Null));
+        }
         // RAM Guard: 2^n × bytes per amplitude, computed before allocating anything.
         let config = engine_config(settings);
         let estimate = estimate_bytes(kind, program.n_qubits, &config);
@@ -481,7 +486,7 @@ impl Session {
                     "tile_bits": config.tile_bits,
                     "chi_max": config.chi_max,
                     "svd_cutoff": config.svd_cutoff,
-                    "noise": noise_model(settings).map(|n| json!({"p1": n.p1, "p2": n.p2, "readout": n.readout})),
+                    "noise": noise_model(settings).map(|n| json!({"p1": n.p1, "p2": n.p2, "readout": n.readout, "damping": n.damping})),
                 });
                 self.send(ev);
                 self.perf_ops = machine.ops_done;

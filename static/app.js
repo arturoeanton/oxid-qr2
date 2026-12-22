@@ -120,7 +120,7 @@ function init() {
   };
 
   // Any engine change recompiles on the fly: nothing has to be restarted.
-  for (const id of ['sel-backend', 'eng-fusion', 'eng-global', 'eng-tile', 'eng-chi', 'eng-cut', 'eng-camps', 'eng-ram', 'eng-n1', 'eng-n2', 'eng-nr']) $(id).addEventListener('change', recompile);
+  for (const id of ['sel-backend', 'eng-fusion', 'eng-global', 'eng-tile', 'eng-chi', 'eng-cut', 'eng-camps', 'eng-ram', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', recompile);
   $('eng-chi').addEventListener('input', () => { $('eng-chi-val').textContent = $('eng-chi').value; });
   $('eng-cut').addEventListener('input', () => { $('eng-cut-val').textContent = `1e-${$('eng-cut').value}`; });
   syncBackendUi();

@@ -33,7 +33,8 @@ options:
   --fusion LEVEL          run: gate fusion: off, 1q, 2q, 4q (default: the backend's)
   --threads N             run: number of compute threads (default: all cores)
   --timing                run: adds compile_ms and run_ms (simulation time) to the result
-  --noise P1,P2,PR        run: noise per 1-qubit gate, per 2+ qubit gate and per readout (e.g. 0.01,0.02,0)
+  --noise P1,P2,PR[,G]    run: noise per 1-qubit gate, per 2+ qubit gate and per readout (e.g. 0.01,0.02,0),
+                          and optionally amplitude damping: probability that |1> decays during a gate
   --error-rate P          estimate: error per physical operation (default 1e-3)
   --budget E              estimate: tolerated total failure probability (default 1e-2)";
 
@@ -45,7 +46,7 @@ struct Args {
     shots: Option<u64>,
     amplitudes: bool,
     error_rate: Option<f64>,
-    noise: Option<[f64; 3]>,
+    noise: Option<[f64; 4]>,
     timing: bool,
     fusion: Option<String>,
     threads: Option<usize>,
@@ -72,8 +73,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` expects an integer".to_string())?),
             "--noise" => {
                 let text = value("--noise")?;
-                let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                out.noise = Some(<[f64; 3]>::try_from(v).map_err(|_| format!("`--noise {text}`: expected three comma-separated numbers"))?);
+                out.noise = Some(crate::examples::noise_numbers(text.split(',')).ok_or_else(|| format!("`--noise {text}`: expected three or four comma-separated probabilities, from 0 to 1"))?);
             }
             "--error-rate" => out.error_rate = Some(value("--error-rate")?.parse().map_err(|_| "`--error-rate` expects a number".to_string())?),
             "--budget" => out.budget = Some(value("--budget")?.parse().map_err(|_| "`--budget` expects a number".to_string())?),
@@ -121,10 +121,13 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     }
     // The thread pool is created only once per process: do not count it as simulation.
     qr2_engine::warm_up();
-    if let Some([p1, p2, readout]) = args.noise {
-        (settings.noise_1q, settings.noise_2q, settings.noise_readout) = (p1, p2, readout);
+    if let Some([p1, p2, readout, damping]) = args.noise {
+        (settings.noise_1q, settings.noise_2q, settings.noise_readout, settings.noise_damping) = (p1, p2, readout, damping);
     }
     let kind = parse_backend(&args.backend).ok_or_else(|| format!("unknown backend `{}`", args.backend))?;
+    if let Some(noise) = crate::session::noise_model(&settings) {
+        noise.check_backend(kind).map_err(|e| e.0)?;
+    }
     let t_compile = std::time::Instant::now();
     let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
     let compile_ms = t_compile.elapsed().as_secs_f64() * 1e3;

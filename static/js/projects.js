@@ -277,8 +277,8 @@ function loadExample(id) {
   if (ex.backend === 'camps' || ex.backend === 'mps') $('eng-camps').checked = ex.backend === 'camps';
   if ($('sel-backend').selectedOptions[0]?.disabled) $('sel-backend').value = 'exact';
   // A lesson may ask for noise (`//! noise: …`); the others return to the ideal case.
-  const noise = ex.noise || [0, 0, 0];
-  ['eng-n1', 'eng-n2', 'eng-nr'].forEach((id, i) => { $(id).value = +(noise[i] * 100).toFixed(4); });
+  const noise = ex.noise || [0, 0, 0, 0];
+  ['eng-n1', 'eng-n2', 'eng-nr', 'eng-nd'].forEach((id, i) => { $(id).value = +(noise[i] * 100).toFixed(4); });
   app.params = {};
   const card = $('lesson-card');
   card.innerHTML = '';

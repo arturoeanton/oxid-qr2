@@ -22,6 +22,7 @@ pub mod machine;
 #[cfg(target_os = "macos")]
 pub mod metal;
 pub mod mps;
+pub mod pairs;
 pub mod pauli;
 pub mod rng;
 pub mod shots;

@@ -553,7 +553,7 @@ fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
 /// comes with, on average, two `rz`.
 fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64) -> BTreeMap<String, u64> {
     let (two_qubit, readout) = rates;
-    let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout };
+    let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout, damping: 0.0 };
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(isa_virtual, &options, CompileEnv::default()) else { return BTreeMap::new() };
     let n = program.n_clbits;

@@ -38,13 +38,13 @@ fn error_rate_matches_the_formula() {
     // P(odd number of flips) = (1 − (1 − 4p/3)^k) / 2.
     let (p, k, n) = (0.03, 10, 400_000u64);
     let src = format!("qreg q[1]; creg c[1]; for i in 0..{k} {{ id q[0]; }} measure q[0] -> c[0];");
-    let r = shots(&src, BackendKind::Clifford, Some(NoiseModel { p1: p, p2: 0.0, readout: 0.0 }), n, 0);
+    let r = shots(&src, BackendKind::Clifford, Some(NoiseModel { p1: p, p2: 0.0, readout: 0.0, damping: 0.0 }), n, 0);
     assert_eq!(r.strategy, "frames");
     let got = *r.counts.get(&1).unwrap_or(&0) as f64 / n as f64;
     let expected = (1.0 - (1.0 - 4.0 * p / 3.0).powi(k)) / 2.0;
     assert!((got - expected).abs() < 0.003, "{got} vs {expected}");
     // A readout error adds on top: p_total = e + r − 2·e·r.
-    let r = shots(&src, BackendKind::Clifford, Some(NoiseModel { p1: p, p2: 0.0, readout: 0.05 }), n, 0);
+    let r = shots(&src, BackendKind::Clifford, Some(NoiseModel { p1: p, p2: 0.0, readout: 0.05, damping: 0.0 }), n, 0);
     let got = *r.counts.get(&1).unwrap_or(&0) as f64 / n as f64;
     let expected = expected + 0.05 - 2.0 * expected * 0.05;
     assert!((got - expected).abs() < 0.003, "with readout: {got} vs {expected}");
@@ -53,7 +53,7 @@ fn error_rate_matches_the_formula() {
 #[test]
 fn result_does_not_depend_on_the_threads() {
     let src = "qreg q[4]; creg c[4]; h q[0]; cnot q[0], q[1]; measure q[1] -> c[0]; if (c[0] == 1) x q[2]; h q[3]; measure_reset q[3] -> c[1]; measure q[2] -> c[2]; measure q[0] -> c[3];";
-    let noise = Some(NoiseModel { p1: 0.02, p2: 0.05, readout: 0.01 });
+    let noise = Some(NoiseModel { p1: 0.02, p2: 0.05, readout: 0.01, damping: 0.0 });
     let one = shots(src, BackendKind::Clifford, noise, 300_000, 1);
     let many = shots(src, BackendKind::Clifford, noise, 300_000, 0);
     assert_eq!(one.strategy, "frames");
@@ -107,7 +107,7 @@ fn random_program(rng: &mut Rng64) -> String {
 #[test]
 fn random_circuits_give_the_same_statistics_as_the_statevector() {
     let mut rng = Rng64::new(2026);
-    let noises = [None, Some(NoiseModel { p1: 0.05, p2: 0.0, readout: 0.0 }), Some(NoiseModel { p1: 0.0, p2: 0.08, readout: 0.0 }), Some(NoiseModel { p1: 0.02, p2: 0.04, readout: 0.03 })];
+    let noises = [None, Some(NoiseModel { p1: 0.05, p2: 0.0, readout: 0.0, damping: 0.0 }), Some(NoiseModel { p1: 0.0, p2: 0.08, readout: 0.0, damping: 0.0 }), Some(NoiseModel { p1: 0.02, p2: 0.04, readout: 0.03, damping: 0.0 })];
     let n = 20_000;
     for case in 0..24 {
         let src = random_program(&mut rng);

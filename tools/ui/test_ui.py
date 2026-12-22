@@ -131,6 +131,26 @@ def surface_code_panel_shows_the_threshold(ide):
 
 
 @test
+def noise_settings_reach_the_engine(ide):
+    ide.open("01_superposition_and_phase")
+    set_noise = lambda id, v: ide.js(f"(() => {{ const e = document.getElementById('{id}'); e.value = '{v}'; e.dispatchEvent(new Event('change', {{bubbles: true}})); }})()")
+    set_noise("eng-nd", 100)
+    ide.wait("document.getElementById('eng-noise-info').textContent.includes('decay 100 %')", what="the decay in the engine's answer")
+    # With certain decay nothing stays in |1>.
+    set_source(ide, "qreg q[1];\ncreg c[1];\nx q[0];\nmeasure q -> c;\n")
+    compile_now(ide)
+    ide.wait("window.qr2ide.app.compiled.stats && document.getElementById('compile-info').textContent.startsWith('✓') && window.qr2ide.app.compiled.qubits.length === 1", what="the program")
+    ide.click("#btn-run")
+    ide.wait("document.getElementById('st-state').dataset.state === 'finished'", what="the end of the run")
+    check("c = 0" in ide.text("#creg-line"), f"|1> should have decayed: {ide.text('#creg-line')}")
+    # The Clifford backend explains why it cannot do it.
+    ide.js("(() => { const e = document.getElementById('sel-backend'); e.value = 'clifford'; e.dispatchEvent(new Event('change', {bubbles: true})); })()")
+    ide.wait("document.getElementById('compile-info').textContent.includes('damping')", what="the explanation")
+    set_noise("eng-nd", 0)
+    ide.wait("document.getElementById('compile-info').textContent.startsWith('✓')", what="a clean compile without decay")
+
+
+@test
 def ibm_connection_form(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")

@@ -56,6 +56,7 @@ pub fn terminal_measurements(program: &Program) -> Option<usize> {
 /// its own state, and `ram_budget` is the total allowed).
 pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64) -> Result<ShotsReport, EngineError> {
     let noise = noise.filter(|n| !n.is_ideal());
+    noise.map_or(Ok(()), |n| n.check_backend(kind))?;
     // Clifford: one reference run and 64 runs per word (see `frames`).
     if kind == BackendKind::Clifford {
         if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads) {
