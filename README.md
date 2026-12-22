@@ -29,6 +29,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored on your computer, in a SQLite file (`~/.config/oxid-qr2/oxid-qr2.db`), so they are the same from any browser. The same menu restores a lesson to its original text, resets the settings or deletes every project.
 - **Twenty-five guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
 - **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
+- **An AI assistant at your side.** It sees the program, the error, the exercise or the qubits you attach with `@`, answers questions, fixes code, builds the HTML form of a program, runs it to check, and points at the control you are looking for. Every change is shown as a difference you keep or undo. Bring your own model: Ollama on your computer or in its cloud, any OpenAI-compatible service, or the Anthropic API.
 - **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
 - **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
@@ -239,6 +240,25 @@ oxid-qr2d check 201_bell bell.qr2            # exit code 0 only if it is correct
 
 They follow the idea of Microsoft's [Quantum Katas](https://github.com/microsoft/QuantumKatas) (MIT). The texts, the solutions and the grader were written for this project; the credit and the format of the files are in [`crates/oxid-qr2d/exercises/README.md`](crates/oxid-qr2d/exercises/README.md).
 
+## The assistant
+
+The `AI` button (or Ctrl+I) opens a chat at the right of the window. The first time, it asks for a provider, and then fills the list of models with what that provider offers:
+
+| Provider | Base URL | Key |
+|---|---|---|
+| Ollama on this computer | `http://localhost:11434` | not needed |
+| Ollama Cloud | `https://ollama.com` | yes |
+| OpenAI and compatible services (OpenRouter, Groq, Mistral, LM Studio, vLLM…) | `https://api.openai.com/v1`, or theirs | depends on the service |
+| Anthropic | `https://api.anthropic.com` | yes |
+
+Section 19 of the [tutorial](TUTORIAL.md#19-work-with-the-assistant) shows what it can do. It is optional: nothing else in oxid-qr2 needs it.
+
+**What leaves your computer.** Your message, and the parts of the IDE shown as chips above it, go to the provider you chose and nowhere else. With Ollama on your own computer, nothing leaves it. **What the assistant can do** is limited to the lab: read and edit the open program and its forms, compile, run, move the debugger, check an exercise and highlight a control. It has no access to other files, and it cannot send jobs to IBM.
+
+**Keys** are stored by the local server in `~/.config/oxid-qr2/ai.json`, readable only by your user. The page sends a key once and never gets it back. A key is tied to its server: change the base URL to another host and the key is not sent there. It is never sent over plain `http` to another computer either.
+
+A language model can be wrong, also about quantum mechanics. Run the program and look at the qubits: that is what the lab is for.
+
 ## About breaking RSA
 
 The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching exercise, not an attack. RSA-2048 is not broken: published estimates put the requirement at roughly one million to twenty million error-corrected physical qubits, far beyond any machine that exists. Lesson 10 explains the numbers.
@@ -276,11 +296,11 @@ tools/check.sh
 
 All three run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.
 
-The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device.
+The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device. The assistant is tested against a stand-in for each kind of provider (`tools/ui/fake_model.py`), so no test needs an account or a network.
 
 ## Roadmap
 
-**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo.
+**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo. Exercises with a grader, and an AI assistant that works with local and cloud models.
 
 **Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
 

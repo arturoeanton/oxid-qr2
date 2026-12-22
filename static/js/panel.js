@@ -19,7 +19,7 @@ import { log } from './log.js';
 //
 // Protocol (every message carries `qr2: 1`):
 //   panel → IDE   set_params {params}, compile, run, step, reset,
-//                 call {id, fn, args}, log {text}
+//                 call {id, fn, args}, log {text}, failed {text}
 //   IDE → panel   compiled {ok, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
 //                 result {id, ok, value | error}
@@ -52,6 +52,9 @@ function panelBridge() {
   const handlers = {}, calls = new Map();
   let waiters = [], seq = 0;
   const post = (type, data) => parent.postMessage({ qr2: 1, type, ...(data || {}) }, '*');
+  // Mistakes in the form's own script would otherwise be invisible.
+  addEventListener('error', (ev) => post('failed', { text: `${ev.message}${ev.lineno ? ` (line ${ev.lineno})` : ''}` }));
+  addEventListener('unhandledrejection', (ev) => post('failed', { text: String(ev.reason?.message || ev.reason) }));
   addEventListener('message', (ev) => {
     const m = ev.data;
     if (ev.source !== parent || !m || m.qr2 !== 1) return;
@@ -155,6 +158,11 @@ export function onPanelMessage(ev) {
     case 'call':
       if (typeof m.fn !== 'string' || m.fn.length > 64) return;
       return send({ cmd: 'call', id: [panel.key, m.id], fn: m.fn, args: Array.isArray(m.args) ? m.args.slice(0, 16) : [] });
+    case 'failed': {
+      const text = String(m.text).slice(0, 500);
+      app.formErrors.push(text);
+      return log('err', `form · ${panel.name}`, text);
+    }
     case 'log': return log('info', `panel · ${panel.name}`, String(m.text).slice(0, 4000));
   }
 }

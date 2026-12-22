@@ -93,7 +93,7 @@ pub(crate) fn config_dir() -> PathBuf {
 }
 
 /// Writes a file that only its owner can read.
-fn write_private(name: &str, content: &str) -> Result<(), String> {
+pub(crate) fn write_private(name: &str, content: &str) -> Result<(), String> {
     let dir = config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = dir.join(name);

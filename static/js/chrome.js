@@ -5,6 +5,7 @@ import { setMode, showOutput, toggleDrawer } from './log.js';
 import { lessonThread, openEntry } from './projects.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
+import { newChat, openAiSettings, openAssistant } from './assistant.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Project menu, engine drawer, view modes and command palette
@@ -32,6 +33,9 @@ function commands() {
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
     ['IBM Quantum: run on a real quantum computer', () => window.openIbm('run')],
     ['IBM Quantum: jobs and results', () => window.openIbm('jobs')],
+    ['AI assistant: open', openAssistant],
+    ['AI assistant: new chat', () => { openAssistant(); newChat(); }],
+    ['AI assistant: provider, key and model', openAiSettings],
     ['Help: getting started', () => openHelp('start')],
     ['Help: the .qr2 language', () => openHelp('language')],
     ['Help: controls and shortcuts', () => openHelp('shortcuts')],

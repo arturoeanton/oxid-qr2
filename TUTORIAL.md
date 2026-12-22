@@ -24,12 +24,13 @@ The interface, the lessons and the compiler messages are in English.
 16. [A tour of the algorithm lessons](#16-a-tour-of-the-algorithm-lessons)
 17. [A tour of the post-quantum lessons](#17-a-tour-of-the-post-quantum-lessons)
 18. [Practise with the exercises](#18-practise-with-the-exercises)
-19. [Run on a real quantum computer](#19-run-on-a-real-quantum-computer)
-20. [Quick reference](#20-quick-reference)
+19. [Work with the assistant](#19-work-with-the-assistant)
+20. [Run on a real quantum computer](#20-run-on-a-real-quantum-computer)
+21. [Quick reference](#21-quick-reference)
 
 ---
 
-> The screenshots in this tutorial are generated from the running IDE with `python3 tools/ui/screenshots.py`. The IBM Quantum pictures use example devices and results, not a real account.
+> The screenshots in this tutorial are generated from the running IDE with `python3 tools/ui/screenshots.py`. The IBM Quantum pictures use example devices and results, not a real account, and the assistant's answers come from a script, not from a model.
 
 ## 1. Start the IDE
 
@@ -384,7 +385,54 @@ oxid-qr2d check 201_bell bell.qr2            # the verdict
 
 `check` ends with exit code 0 only if the answer is correct, so a script or a CI job can grade a whole class. To add an exercise of your own, see [`crates/oxid-qr2d/exercises/README.md`](crates/oxid-qr2d/exercises/README.md).
 
-## 19. Run on a real quantum computer
+## 19. Work with the assistant
+
+The assistant is an AI expert that sits next to your program. It is optional, and you bring the model: a free one on your own computer, or one from a cloud provider.
+
+### Connect a model, once
+
+1. Click `AI` at the right of the top bar (or press Ctrl+I), then **Connect a model**.
+2. Choose the provider:
+   - **Ollama**, for a model on this computer (install it from `ollama.com` and download one, for example `ollama pull gpt-oss:20b`) or for Ollama Cloud, which needs a key.
+   - **OpenAI-compatible**, for OpenAI and the many services and local servers that speak its API. The buttons under **Base URL** fill in the usual ones.
+   - **Anthropic**, for Claude models.
+3. Paste the key, if the provider needs one. The list of models fills itself with what the provider offers. Type to search it, or write a name that is not in it.
+4. Press **Save**.
+
+![The settings: provider, address, key, and the models the provider offers](docs/img/32-assistant-settings.png)
+
+The key is stored in a file on your computer that only your user can read. From then on the dialog shows only its last four characters. To use another model later, click its name under the message box; the `⚙` at the top of the chat comes back to this dialog.
+
+### Ask
+
+Open lesson 2 and ask something, or click one of the suggestions. The assistant already sees your program: the chips above the message box are what goes with it. Take one out with its `✕`, or type `@` to attach something else: the compile error, the selected text, the state of the qubits, the circuit, the results, the form, the log or the settings.
+
+![Typing @ shows everything that can be attached](docs/img/33-assistant-context.png)
+
+### Let it change the program
+
+Ask for a change in your own words. It edits the program, compiles it, corrects itself if something broke, and runs it when the result matters. Each file it touches appears as a card with the lines that changed: **Keep** accepts them and **Undo** puts the file back.
+
+![A change made by the assistant, with Undo and Keep, and the control it is pointing at](docs/img/34-assistant-change.png)
+
+Things to try:
+
+- Break a line on purpose (`cnto`) and press **Fix with AI**, next to the error.
+- “Make a form with a slider for the angle and a bar chart of 1000 runs.” It writes the HTML, declares the form in the program and checks that it works. In a lesson, use **Project ▾ → Save a copy…** to keep it.
+- “Where do I turn on noise?” It highlights the control.
+- In an exercise, **Ask the assistant** gives a hint based on what you have written so far. It keeps the answer to itself unless you ask for it.
+- “Walk me through it, step by step.” It moves the debugger while it explains.
+
+**Stop** ends an answer at once. **＋ New** starts from nothing, which also makes answers faster after a long conversation. The chat stays while the tab is open and is not stored anywhere else.
+
+Good to know:
+
+- What you attach goes to the provider you chose. With Ollama on your computer, nothing leaves it.
+- Small models may answer well but edit badly, or not be able to edit at all; the chat says so. Code in an answer always has a **Copy** button, and **Use this** when it is a whole program or form.
+- It can be wrong. It works in a lab where you can check: run the program and look at the qubits.
+- It can only act on what is open in the lab. It cannot read other files, and it cannot send jobs to IBM.
+
+## 20. Run on a real quantum computer
 
 Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform.
 
@@ -427,7 +475,7 @@ If something goes wrong (no device time left, the device is reserved, the key wa
 
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
 
-## 20. Quick reference
+## 21. Quick reference
 
 | Control | What it does |
 |---|---|
@@ -442,6 +490,8 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
 | `Ctrl+K` / `⌘K` | Command palette |
 | `?` or `F1` | Help, language reference and About |
+| `AI`, or `Ctrl+I` / `⌘I` | Open or close the assistant |
+| `@` in the message box | Attach the error, the qubits, the circuit, the results… |
 | `IBM` | Run the open program on a real quantum computer |
 | **Learn / Lab** | Essentials only / everything |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |

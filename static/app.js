@@ -15,6 +15,7 @@ import { circuitItemAt, revealLine, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { initAssistant } from './js/assistant.js';
 import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
@@ -64,6 +65,7 @@ function init() {
   $('btn-delete-all').onclick = deleteAllProjects;
   $('btn-reset-exercises').onclick = resetExercises;
   initExercises();
+  initAssistant();
 
   const src = $('src');
   src.addEventListener('input', () => {

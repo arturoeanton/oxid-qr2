@@ -17,10 +17,17 @@ export function connect() {
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { app.ws = ws; app.everConnected = true; setState('idle'); app.dirty = true; setOffline(false); };
   // A short interruption (reload, server restart) does not deserve a banner: wait a moment.
-  ws.onclose = () => { app.ws = null; setState('off'); setOffline(true); setTimeout(connect, 1200); };
+  ws.onclose = () => { app.ws = null; dropWaiting(); setState('off'); setOffline(true); setTimeout(connect, 1200); };
   ws.onmessage = (ev) => {
-    if (typeof ev.data === 'string') onEvent(JSON.parse(ev.data));
-    else { const f = decodeFrame(ev.data); if (f) onFrame(f); }
+    if (typeof ev.data === 'string') {
+      const event = JSON.parse(ev.data);
+      if (event.type === 'compiled') compilesDone++;
+      onEvent(event);
+      notify(event);
+    } else {
+      const f = decodeFrame(ev.data);
+      if (f) { onFrame(f); notify({ type: 'frame', frame: f }); }
+    }
   };
 }
 /** "No connection to the simulator" banner, with the run controls switched off. */
@@ -39,7 +46,50 @@ function setOffline(off) {
   };
   if (off) offlineTimer = setTimeout(show, 1500); else show();
 }
-export function send(obj) { if (app.ws && app.ws.readyState === 1) app.ws.send(JSON.stringify(obj)); }
+export function send(obj) {
+  if (!app.ws || app.ws.readyState !== 1) return;
+  if (obj.cmd === 'compile') compilesSent++;
+  app.ws.send(JSON.stringify(obj));
+}
+
+// ── Commands whose answer is awaited (the assistant's tools) ──
+let compilesSent = 0, compilesDone = 0, askSeq = 0;
+const waiting = new Set();       // { done(event), fail(error), wants(event) }
+function dropWaiting() {
+  compilesSent = compilesDone = 0;
+  for (const w of [...waiting]) w.fail(new Error('the connection to the simulator was lost'));
+}
+function answerTo(wants, act, seconds) {
+  return new Promise((resolve, reject) => {
+    const end = (fn) => (value) => { clearTimeout(timer); waiting.delete(w); fn(value); };
+    const w = { wants, done: end(resolve), fail: end(reject) };
+    const timer = setTimeout(() => w.fail(new Error(`no answer from the simulator in ${seconds} s`)), seconds * 1000);
+    waiting.add(w);
+    if (!app.ws) return w.fail(new Error('the simulator is not connected'));
+    act();
+  });
+}
+const notify = (ev) => { for (const w of [...waiting]) if (w.wants(ev)) w.done(ev); };
+/** Compiles what is in the editor and returns the `compiled` event. */
+export function compileNow() {
+  let mine = Infinity;
+  // Answers come in order: an earlier compilation must not pass for this one.
+  return answerTo((ev) => ev.type === 'compiled' && compilesDone >= mine, () => { app.dirty = true; send(compileCmd()); mine = compilesSent; }, 60);
+}
+/** Sends a command that answers with a `result` (shots, call) and returns its value. */
+export async function ask(cmd) {
+  const id = ['ask', ++askSeq];
+  const ev = await answerTo((e) => (e.type === 'result' && e.id?.[0] === 'ask' && e.id[1] === id[1]) || e.type === 'error', () => send({ ...cmd, id }), 120);
+  if (ev.type === 'error') throw new Error(ev.msg);
+  if (!ev.ok) throw new Error(ev.error);
+  return ev.value;
+}
+/** Runs `act` (a run command) and waits until the debugger stops again. */
+export async function afterCommand(act) {
+  const old = app.frame;
+  const ev = await answerTo((e) => e.type === 'error' || (e.type === 'frame' && e.frame !== old && e.frame.state !== 'running'), act, 120);
+  if (ev.type === 'error') throw new Error(ev.msg);
+}
 
 /** Engine settings as they are in the panel: they travel with every `compile`. */
 function engineSettings() {

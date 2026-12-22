@@ -223,6 +223,76 @@ def phone(ide):
         ide.resize(1600, 1000)
 
 
+# ── The assistant, answered from a script (fake_model.py) ──
+
+def script_assistant(ide):
+    """Connects a stand-in provider and opens lesson 2 with an empty chat."""
+    from fake_model import FakeModel
+    fake = FakeModel()
+    ide.open("02_bell_and_spooky_collapse")
+    body = json.dumps({"provider": "ollama", "base_url": fake.url, "model": "example-large"})
+    ide.js(f"fetch('/api/ai/configure', {{ method: 'POST', headers: {{ 'content-type': 'application/json' }}, body: JSON.stringify({body}) }}).then(() => {{ sessionStorage.clear(); location.reload(); }})")
+    time.sleep(0.6)
+    ide.wait("window.qr2ide?.app.compiled && document.getElementById('btn-ai').dataset.on === '1'", what="the connected assistant")
+    if ide.js("document.getElementById('ai').hidden"):
+        ide.click("#btn-ai")
+    return fake
+
+def close_assistant(ide, fake):
+    ide.js("fetch('/api/ai/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{\"provider\":\"ollama\"}' }).then(() => sessionStorage.clear())")
+    ide.click("#ai-close")
+    fake.close()
+
+
+@shot("32-assistant-settings")
+def assistant_settings(ide):
+    fake = script_assistant(ide)
+    try:
+        ide.click("#ai-config")
+        ide.wait("document.getElementById('ai-models-note').textContent.startsWith('3 models')", what="the models")
+        # The usual address instead of the one of the stand-in, and the usual place of the file.
+        ide.js("(() => { const u = document.getElementById('ai-url'); u.value = 'http://localhost:11434'; u.dispatchEvent(new Event('input')); document.getElementById('ai-where').textContent = '~/.config/oxid-qr2/ai.json'; document.getElementById('ai-model').value = ''; document.getElementById('ai-model').click(); })()")
+        time.sleep(0.3)
+        save(ide, "32-assistant-settings")
+        ide.key("Escape", vk=27)
+        ide.click("#ai-dialog-close")
+    finally:
+        close_assistant(ide, fake)
+
+
+@shot("33-assistant-context")
+def assistant_context(ide):
+    fake = script_assistant(ide)
+    try:
+        ide.js("(() => { const i = document.getElementById('ai-input'); i.focus(); i.value = 'Why do both qubits lose their needle? @'; i.selectionStart = i.value.length; i.dispatchEvent(new Event('input')); })()")
+        time.sleep(0.5)
+        save(ide, "33-assistant-context")
+    finally:
+        close_assistant(ide, fake)
+
+
+@shot("34-assistant-change")
+def assistant_change(ide):
+    fake = script_assistant(ide)
+    try:
+        ide.click("#btn-reset")
+        name = "02_bell_and_spooky_collapse.qr2"
+        fake.script = [
+            {"text": "I will replace the first gate with a rotation, so the balance between the two results depends on an angle.",
+             "tools": [("edit_file", {"file": name, "old_text": "h alice[0];", "new_text": "param theta = pi/3;\nry(theta) alice[0];"})]},
+            {"tools": [("run_program", {"shots": 1000})]},
+            {"text": "Done. With `theta = π/3` the state is √3/2 |00⟩ + 1/2 |11⟩, so in 1000 runs:\n\n| result | expected |\n|---|---|\n| 00 | 75 % |\n| 11 | 25 % |\n\nThe qubits still agree every time: they are entangled, but no longer half and half. With `theta = π/2` you get the original pair back.",
+             "tools": [("point_at", {"target": "next_breakpoint", "note": "Press it to watch the needles"})]},
+            {"text": "Press ⏩ three times and compare the length of the needles."}]
+        ide.js("(() => { document.getElementById('ai-input').value = 'I want one result to be more likely than the other. How?'; document.getElementById('ai-send').click(); })()")
+        time.sleep(0.5)
+        ide.wait("document.getElementById('ai-stop').hidden && document.getElementById('ai-chat').textContent.includes('three times')", what="the answer")
+        time.sleep(0.4)
+        save(ide, "34-assistant-change")
+    finally:
+        close_assistant(ide, fake)
+
+
 def main():
     wanted = sys.argv[1:]
     ide = Ide()

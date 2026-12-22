@@ -65,6 +65,7 @@
       <button data-mode="lab">Lab</button>
     </span>
     <button id="btn-ibm" title="IBM Quantum: run this program on a real quantum computer" aria-label="IBM Quantum"><i></i>IBM</button>
+    <button id="btn-ai" title="AI assistant: ask, fix and change the program (Ctrl I)" aria-expanded="false" aria-controls="ai"><i></i>AI</button>
     <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
@@ -72,7 +73,38 @@
 
 <div class="offline" id="offline" role="alert" hidden><i></i><span id="offline-text"></span></div>
 
-<main id="dock"></main>
+<div class="work">
+  <main id="dock"></main>
+  <div class="split v" id="ai-split" role="separator" aria-orientation="vertical" aria-label="Width of the assistant" tabindex="0" hidden></div>
+  <aside id="ai" aria-label="AI assistant" hidden>
+    <div class="ai-head">
+      <b>Assistant</b>
+      <button id="ai-new" title="New chat" aria-label="New chat">＋ New</button>
+      <button id="ai-config" title="AI settings: provider, address, key and model" aria-label="AI settings">⚙</button>
+      <button id="ai-close" title="Close the assistant (Ctrl I)" aria-label="Close the assistant">✕</button>
+    </div>
+    <div id="ai-chat" role="log" aria-label="Conversation" aria-live="off" tabindex="0"></div>
+    <div id="ai-said" class="sr-only" role="status" aria-live="polite"></div>
+    <form id="ai-composer" autocomplete="off">
+      <div class="ai-pop" id="ai-at" role="listbox" aria-label="What to attach" hidden></div>
+      <div class="ai-pop" id="ai-switch" hidden>
+        <input id="ai-switch-input" type="text" placeholder="Search a model…" spellcheck="false" aria-label="Model">
+        <small id="ai-switch-note" role="status"></small>
+        <div class="ai-models" id="ai-switch-list" role="listbox" aria-label="Models" hidden></div>
+        <button id="ai-switch-settings" type="button">Provider and key…</button>
+      </div>
+      <div id="ai-chips" aria-label="Attached context"></div>
+      <textarea id="ai-input" rows="1" placeholder="Ask anything, @ to attach" aria-label="Message to the assistant" aria-controls="ai-at" aria-autocomplete="list"></textarea>
+      <div class="ai-row">
+        <button id="ai-attach" type="button" title="Attach something: errors, qubits, circuit, results…" aria-label="Attach context">@</button>
+        <button id="ai-model-btn" type="button" aria-expanded="false" aria-haspopup="listbox">Choose a model</button>
+        <button id="ai-send" class="primary" type="submit" title="Send (Enter)">Send</button>
+        <button id="ai-stop" type="button" title="Stop the answer" hidden>Stop</button>
+      </div>
+    </form>
+  </aside>
+</div>
+<div id="ai-ring" hidden><span></span></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
 <!-- The panels are declared here and layout.js arranges them in zones. -->
@@ -91,7 +123,7 @@
           <textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="Source code"></textarea>
         </div>
       </div>
-      <div class="compile-info" id="compile-info">Not compiled.</div>
+      <div class="compile-row"><div class="compile-info" id="compile-info">Not compiled.</div><button id="btn-ai-fix" class="mini" title="Let the assistant correct it: you review the change" hidden>Fix with AI</button></div>
     </div>
   </section>
 
@@ -114,6 +146,7 @@
           <button id="btn-ex-check" class="primary" title="Grade what is in the editor">Check</button>
           <button id="btn-ex-hint">Hint</button>
           <button id="btn-ex-solution">Show a solution</button>
+          <button id="btn-ex-ai" title="The assistant looks at your answer and gives you a hint" hidden>Ask the assistant</button>
           <button id="btn-ex-restart" title="Back to the starting code">Start over</button>
         </div>
         <ol id="ex-hints"></ol>
@@ -286,6 +319,8 @@
         <p>Each horizontal line is a qubit and time runs from left to right. A box is a gate, a dot joined to <code>⊕</code> is a controlled-NOT, <code>M</code> is a measurement that writes into the classical line at the bottom, a dotted line is a breakpoint and violet brackets are run-time <code>while</code> / <code>if</code> blocks. Click any element to jump to its line.</p>
         <h4>Two views</h4>
         <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model.</p>
+        <h4>The assistant</h4>
+        <p>The <kbd>AI</kbd> button opens a chat at the right. It sees your program, answers questions, fixes errors, changes the code, builds forms and shows you where things are. You keep or undo every change. Type <kbd>@</kbd> to show it something else: the qubits, the circuit, the results. The first time, choose where the model runs: on this computer with Ollama, or at a provider you have a key for.</p>
         <h4>A real quantum computer</h4>
         <p>The <kbd>IBM</kbd> button connects the IDE to IBM Quantum Platform. With a free account you can send the open program to an actual device and see its answer next to the ideal simulation. The difference between the two is the noise of today's machines.</p>
         <p>A longer walk-through with screenshots is in <code>TUTORIAL.md</code>, in the project repository.</p>
@@ -375,6 +410,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
           <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>
           <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
+          <tr><td><kbd>Ctrl I</kbd> / <kbd>⌘ I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
           <tr><td><kbd>IBM</kbd></td><td>Run the open program on a real quantum computer, and see past jobs</td></tr>
           <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
@@ -464,6 +500,44 @@ measure q -> c;         // measure both qubits</pre>
 
         <div id="ibm-jobs" hidden><div id="ibm-joblist"></div></div>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- AI assistant: provider, address, key and model. -->
+<div class="palette help" id="ai-dialog" hidden>
+  <div class="help-box ibm-box" role="dialog" aria-label="AI settings">
+    <div class="help-head">
+      <div class="ibm-title"><b>AI assistant</b></div>
+      <button id="ai-dialog-close" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div class="help-body ibm-body">
+      <p class="ibm-error" id="ai-error" role="alert" hidden></p>
+      <form id="ai-form" autocomplete="off">
+        <div class="ai-providers" role="radiogroup" aria-label="Provider">
+          <button type="button" role="radio" data-provider="ollama"><b>Ollama</b><span>Models on this computer, free and private, or in Ollama Cloud</span></button>
+          <button type="button" role="radio" data-provider="openai"><b>OpenAI-compatible</b><span>OpenAI and every service or local server that speaks its API</span></button>
+          <button type="button" role="radio" data-provider="anthropic"><b>Anthropic</b><span>Claude models, from the Anthropic API</span></button>
+        </div>
+        <label for="ai-url">Base URL</label>
+        <div class="ai-presets" id="ai-presets"></div>
+        <input id="ai-url" type="text" spellcheck="false" autocomplete="off" inputmode="url">
+        <label for="ai-key">API key</label>
+        <input id="ai-key" type="password" spellcheck="false" autocomplete="off" aria-describedby="ai-key-note">
+        <p class="ibm-muted" id="ai-key-note"></p>
+        <label for="ai-model">Model</label>
+        <div class="ai-model-field">
+          <input id="ai-model" type="text" placeholder="Choose a model" spellcheck="false" autocomplete="off" aria-describedby="ai-models-note">
+          <button id="ai-reload" type="button" title="Ask the provider for its models again" aria-label="Reload the list of models">↻</button>
+          <div class="ai-models" id="ai-model-list" role="listbox" aria-label="Models" hidden></div>
+        </div>
+        <p class="ibm-muted" id="ai-models-note" role="status"></p>
+        <div class="ai-row">
+          <button id="ai-save" class="primary" type="submit">Save</button>
+          <button id="ai-forget" class="ibm-link" type="button" hidden>Forget this provider</button>
+        </div>
+        <p class="ibm-muted">Your question and what you attach to it (the program, by default) go to this provider and nowhere else. The key is stored only on this computer, in a file that only your user can read (<code id="ai-where"></code>), and it is never shown again.</p>
+      </form>
     </div>
   </div>
 </div>

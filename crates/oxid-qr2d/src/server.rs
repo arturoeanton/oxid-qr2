@@ -19,6 +19,11 @@ const IBM_JS: &str = include_str!("../../../static/ibm.js");
 const A11Y_JS: &str = include_str!("../../../static/a11y.js");
 /// The modules of `app.js` (`static/js/`), served at `/js/<name>`.
 const JS_MODULES: &[(&str, &str)] = &[
+    ("assistant.js", include_str!("../../../static/js/assistant.js")),
+    ("assistant_context.js", include_str!("../../../static/js/assistant_context.js")),
+    ("assistant_settings.js", include_str!("../../../static/js/assistant_settings.js")),
+    ("assistant_tools.js", include_str!("../../../static/js/assistant_tools.js")),
+    ("markdown.js", include_str!("../../../static/js/markdown.js")),
     ("chrome.js", include_str!("../../../static/js/chrome.js")),
     ("circuit.js", include_str!("../../../static/js/circuit.js")),
     ("exercises.js", include_str!("../../../static/js/exercises.js")),
@@ -62,6 +67,11 @@ pub fn router() -> Router {
         }).delete(|h: HeaderMap, Path((t, k)): Path<(String, String)>| {
             guarded(h, |b| saved(crate::store::delete(&config_dir(), text(b, "table"), text(b, "key"))), json!({"table": t, "key": k}))
         }))
+        .route("/api/ai/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ai::status()), Value::Null)))
+        .route("/api/ai/configure", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, crate::ai::configure, b)))
+        .route("/api/ai/forget", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, crate::ai::forget, b)))
+        .route("/api/ai/models", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, crate::ai::models, b)))
+        .route("/api/ai/chat", post(chat))
         .route("/api/ibm/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::status()), Value::Null)))
         .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
         .route("/api/ibm/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
@@ -97,6 +107,27 @@ async fn guarded(headers: HeaderMap, work: impl FnOnce(&Value) -> Result<Value, 
         Err(error) => json!({"ok": false, "error": error}),
     })
     .into_response()
+}
+
+/// One turn of the assistant, streamed as one JSON event per line. When the
+/// browser goes away (Stop), the channel closes and the provider is hung up on.
+async fn chat(headers: HeaderMap, Json(body): Json<Value>) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
+    tokio::task::spawn_blocking(move || crate::ai::chat(&body, &mut |event| tx.blocking_send(format!("{event}\n")).is_ok()));
+    ([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(Lines(rx))).into_response()
+}
+
+/// A channel of text as the body of a response.
+struct Lines(tokio::sync::mpsc::Receiver<String>);
+
+impl futures_core::Stream for Lines {
+    type Item = Result<String, std::convert::Infallible>;
+    fn poll_next(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx).map(|line| line.map(Ok))
+    }
 }
 
 fn saved(outcome: Result<(), String>) -> Result<Value, String> {

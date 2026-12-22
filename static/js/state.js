@@ -32,6 +32,7 @@ export const app = {
   shots: [],             // creg values at the end of every run
   hover: -1,
   panels: [],            // mounted `ui` panels: {name, html, iframe}
+  formErrors: [],        // JavaScript errors of the mounted panels since the last compilation by the assistant
   lastClbits: null,
   perf: null,
 };

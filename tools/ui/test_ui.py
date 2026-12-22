@@ -11,6 +11,7 @@ browser.py.
 """
 import glob, json, os, sys, time, traceback
 from browser import Ide, ROOT
+from fake_model import FakeModel
 
 TESTS = []
 def test(fn):
@@ -466,6 +467,202 @@ def exercises_are_graded_and_remembered(ide):
     ide.open("e:102_plus")
     check(ide.js("document.getElementById('src').value") == "qreg q[1];\nh q[0];", "the answer should come back")
     check("✓" in ide.text("#ex-title"), "it should be marked as solved")
+
+
+# ── The assistant, against a provider that runs in this process (fake_model.py) ──
+
+def ai_api(ide, path, body):
+    return ide.js(f"fetch('/api/ai/{path}', {{ method: 'POST', headers: {{ 'content-type': 'application/json' }}, body: JSON.stringify({json.dumps(body)}) }}).then(r => r.json())")
+
+def ask(ide, text, wait=True):
+    ide.js(f"(() => {{ const i = document.getElementById('ai-input'); i.focus(); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input')); }})()")
+    ide.click("#ai-send")
+    if wait:
+        ide.wait("document.getElementById('ai-stop').hidden", what=f"the answer to “{text}”")
+
+def with_assistant(ide, fake, lesson="02_bell_and_spooky_collapse", provider="ollama", base=None):
+    """Connects the server to the fake provider and opens a lesson with an empty chat."""
+    ide.open(lesson)
+    reply = ai_api(ide, "configure", {"provider": provider, "base_url": base or fake.url, "model": "example-large"})
+    check(reply["ok"], f"configure: {reply}")
+    ide.js("sessionStorage.clear()")
+    ide.js("location.reload()")
+    time.sleep(0.5)
+    ide.wait("window.qr2ide?.app.compiled && document.getElementById('btn-ai').dataset.on === '1'", what="the connected assistant")
+    if ide.js("document.getElementById('ai').hidden"):
+        ide.click("#btn-ai")
+
+def turned_off(ide):
+    for provider in ("ollama", "openai", "anthropic"):
+        ai_api(ide, "forget", {"provider": provider})
+    ide.js("sessionStorage.clear()")
+    if not ide.js("document.getElementById('ai').hidden"):
+        ide.click("#ai-close")
+
+
+@test
+def assistant_connects_to_every_provider(ide):
+    fake = FakeModel()
+    key = "test-" + "k" * 20 + "wxyz"
+    try:
+        ide.open("01_superposition_and_phase")
+        ide.click("#btn-ai")
+        check("Connect a model" in ide.text("#ai-chat"), "without a provider the chat should offer to connect one")
+        for provider, base in (("ollama", fake.url), ("openai", fake.url + "/v1"), ("anthropic", fake.url)):
+            fake.requests.clear()
+            ide.click("#ai-config")
+            ide.click(f"[data-provider={provider}]")
+            ide.js(f"""(() => {{ for (const [id, v] of [['ai-url', '{base}'], ['ai-key', '{key}']]) {{
+                const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }} }})()""")
+            ide.wait("document.getElementById('ai-models-note').textContent.startsWith('3 models')", what=f"the models of {provider}")
+            ide.click("#ai-model")
+            ide.wait("document.querySelectorAll('#ai-model-list button').length === 3", what="the list of models")
+            ide.js("(() => { const e = document.getElementById('ai-model'); e.focus(); e.value = 'coder'; e.dispatchEvent(new Event('input')); })()")
+            check(ide.js("document.querySelector('#ai-model-list button').textContent") == "example-coder", "typing should filter the models")
+            ide.key("Enter", vk=13)
+            ide.click("#ai-save")
+            ide.wait("document.getElementById('ai-dialog').hidden && document.getElementById('ai-model-btn').textContent === 'example-coder'", what="the saved model")
+            headers = {k.lower(): v for k, v in fake.requests[-1][1].items()}
+            check((headers.get("x-api-key") if provider == "anthropic" else headers.get("authorization")) in (key, f"Bearer {key}"), f"{provider}: the key should reach the provider")
+            fake.script = [{"text": "Hello from the model.", "tools": [("inspect_state", {})]}, {"text": "Everything is **fine**."}]
+            ask(ide, "Is it fine?")
+            check("Hello from the model." in ide.text("#ai-chat") and "Everything is fine." in ide.text("#ai-chat"), f"{provider}: {ide.text('#ai-chat')}")
+            sent = fake.requests[-1][2]
+            check("P(1)" in json.dumps(sent["messages"], ensure_ascii=False), f"{provider}: the tool result should go back to the model")
+            check(sent["model"] == "example-coder", f"{provider}: model {sent['model']}")
+            ide.click("#ai-new")
+        # The page never gets a key back, and the file is private.
+        status = ide.js("fetch('/api/ai/status').then(r => r.text())")
+        check(key not in status and "wxyz" in status, "the status shows only the end of the key")
+        stored = os.path.join(ide.tmp, "config", "ai.json")
+        check(os.stat(stored).st_mode & 0o777 == 0o600, "the file with the keys must be private")
+        # A key belongs to one server: another address does not inherit it.
+        fake.requests.clear()
+        ai_api(ide, "models", {"provider": "openai", "base_url": fake.url.replace("127.0.0.1", "localhost") + "/v1"})
+        check("Authorization" not in fake.requests[-1][1], "the key must not follow to another address")
+        # The model can be changed from the chat, with the list the provider gives.
+        ide.click("#ai-model-btn")
+        ide.wait("document.querySelectorAll('#ai-switch-list button').length === 3", what="the models in the chat")
+        ide.js("[...document.querySelectorAll('#ai-switch-list button')].find(b => b.textContent === 'example-small').click()")
+        ide.wait("document.getElementById('ai-switch').hidden && document.getElementById('ai-model-btn').textContent === 'example-small'", what="the changed model")
+    finally:
+        turned_off(ide)
+        fake.close()
+
+
+@test
+def assistant_edits_the_program_and_the_form(ide):
+    fake = FakeModel()
+    source = lambda: ide.js("window.qr2ide.app.docs[0].text")
+    try:
+        with_assistant(ide, fake)
+        before = source()
+        set_source(ide, before.replace("cnot alice", "cnto alice"))
+        compile_now(ide)
+        ide.wait("!document.getElementById('btn-ai-fix').hidden", what="the “Fix with AI” button")
+        name = "02_bell_and_spooky_collapse.qr2"
+        fake.script = [{"tools": [("edit_file", {"file": name, "old_text": "not there", "new_text": "x"})]},
+                       {"tools": [("edit_file", {"file": name, "old_text": "cnto", "new_text": "cnot"})]}, {"text": "It was a typing mistake."}]
+        ide.click("#btn-ai-fix")
+        ide.wait("document.getElementById('ai-stop').hidden && !!document.querySelector('.ai-change')", what="the fix")
+        check(source() == before, "the assistant should have fixed the program")
+        first = fake.requests[0][2]["messages"]
+        check("cnto" in first[1]["content"] and "✗ line" in first[1]["content"], "the program and the error should be attached")
+        check("not in" in fake.requests[1][2]["messages"][-1]["content"], "a failed edit is explained to the model")
+        check("compiles" in fake.requests[2][2]["messages"][-1]["content"], "the model should be told that it compiles")
+        check(ide.js("document.querySelectorAll('.ai-diff .add').length + '/' + document.querySelectorAll('.ai-diff .del').length") == "1/1", "the difference is one line")
+        ide.js("[...document.querySelectorAll('.ai-change button')].find(b => b.textContent === 'Undo').click()")
+        check("cnto" in source(), "Undo should bring back the previous text")
+        # A form: the file, the declaration, and what goes wrong in its script.
+        set_source(ide, before)
+        ide.click("#ai-new")
+        html = "<button id=\"go\">Go</button><script>missing.call();</script>"
+        fake.script = [{"tools": [("write_file", {"file": "dial.html", "content": html})]},
+                       {"tools": [("edit_file", {"file": name, "old_text": "creg c[2];", "new_text": "creg c[2];\nui dial = html \"dial.html\";"})]},
+                       {"tools": [("run_program", {"shots": 200})]}, {"text": "Your form is ready."}]
+        ask(ide, "Make a form")
+        results = [r[2]["messages"][-1]["content"] for r in fake.requests[-3:]]
+        check("ui dial = html" in results[0], results[0])
+        check("missing is not defined" in results[1], f"errors of the form should reach the model: {results[1]}")
+        check("200 runs" in results[2] and "c = 3" in results[2], results[2])
+        check(ide.js("window.qr2ide.app.panels.map(p => p.name).join()") == "dial", "the form should be on screen")
+        ide.js("[...document.querySelectorAll('.ai-change button')].filter(b => b.textContent === 'Undo').reverse().forEach(b => b.click())")
+        ide.wait("window.qr2ide.app.docs.length <= 2", what="undone changes")
+        # The chat survives a reload; a new chat starts from nothing.
+        ide.js("location.reload()")
+        time.sleep(0.5)
+        ide.wait("document.getElementById('ai-chat')?.textContent.includes('Your form is ready.')", what="the chat after a reload")
+        ide.click("#ai-new")
+        check("Your form is ready." not in ide.text("#ai-chat"), "New should empty the chat")
+    finally:
+        ide.collect_errors(); ide.errors.clear()      # the form above fails on purpose
+        turned_off(ide)
+        fake.close()
+
+
+@test
+def assistant_context_menu_stop_and_errors(ide):
+    fake = FakeModel()
+    chips = lambda: ide.js("[...document.querySelectorAll('.ai-chip')].map(c => c.firstChild.data).join(' ')")
+    type_ = lambda t: ide.js(f"(() => {{ const i = document.getElementById('ai-input'); i.focus(); i.value = {json.dumps(t)}; i.selectionStart = i.value.length; i.dispatchEvent(new Event('input')); }})()")
+    try:
+        with_assistant(ide, fake)
+        ide.wait("document.querySelectorAll('.ai-chip').length === 2", what="the default context")
+        check(chips() == "@Code @Lesson", chips())
+        type_("look at @qub")
+        ide.wait("!document.getElementById('ai-at').hidden", what="the @ menu")
+        ide.key("Enter", vk=13)
+        check(chips() == "@Code @Lesson @Qubits" and ide.js("document.getElementById('ai-input').value") == "look at ", f"{chips()} / {ide.js('document.getElementById(`ai-input`).value')}")
+        ide.js("document.querySelector('.ai-chip button').click()")
+        fake.script = [{"text": "One."}, {"text": "Two."}]
+        ask(ide, "first")
+        said = fake.requests[-1][2]["messages"][-1]["content"]
+        check('name="qubits"' in said and 'name="code"' not in said, f"only what is attached is sent: {said[:200]}")
+        ask(ide, "second")
+        said = fake.requests[-1][2]["messages"][-1]["content"]
+        check("Unchanged since" in said and "qubits" not in said, f"what the model already has is not repeated: {said[:300]}")
+        # An error of the provider is explained, and it can be tried again.
+        fake.script = [{"status": 429, "error": "slow down"}, {"text": "Now it works."}]
+        ask(ide, "third")
+        check("slow down" in ide.text(".ai-error"), ide.text(".ai-error"))
+        ide.js("document.querySelector('.ai-error button').click()")
+        ide.wait("document.getElementById('ai-chat').textContent.includes('Now it works.')", what="the second attempt")
+        check(sum(m["content"].endswith("third") for m in fake.requests[-1][2]["messages"]) == 1, "trying again must not repeat the question")
+        # Stop hangs up on the provider.
+        fake.delay, fake.script = 0.05, [{"text": "word " * 400}]
+        ask(ide, "long", wait=False)
+        ide.wait("document.getElementById('ai-chat').textContent.includes('word word')", what="the first words")
+        ide.click("#ai-stop")
+        ide.wait("document.getElementById('ai-chat').textContent.includes('Stopped.')", what="the stopped answer")
+        end = time.time() + 5
+        while not fake.hung_up and time.time() < end:
+            time.sleep(0.05)
+        check(fake.hung_up, "the provider should notice that nobody is listening")
+        # A small model without tools still answers.
+        fake.delay, fake.script = 0, [{"status": 400, "error": "example-large does not support tools"}, {"text": "Only words."}]
+        ask(ide, "tools?")
+        check("cannot use tools" in ide.text("#ai-chat") and "Only words." in ide.text("#ai-chat"), "a model without tools should still answer")
+        check("tools" not in fake.requests[-1][2], "the second request goes without tools")
+    finally:
+        turned_off(ide)
+        fake.close()
+
+
+@test
+def answers_are_rendered_as_text_never_as_html(ide):
+    ide.open("01_superposition_and_phase")
+    render = lambda text: ide.js(f"import('/js/markdown.js').then(m => {{ const d = document.createElement('div'); d.append(m.markdown({json.dumps(text)})); return d.innerHTML; }})")
+    for attack in ("<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "[x](data:text/html,hi)", "![x](https://evil.example/a.png)", "**<script>alert(1)</script>**", "| <b>a</b> |\n|---|\n| <i>b</i> |"):
+        html = render(attack)
+        check(not any(t in html for t in ("<img", "<script", "<b>", "<i>", 'href="javascript', 'href="data')), f"{attack} → {html}")
+    check(render("| state | p |\n|---|---|\n| |00⟩ | 50% |").count("<td>") == 2, "a ket inside a table is not a cell border")
+    check(render(r"\(\frac{|0\rangle + i|1\rangle}{\sqrt 2}\)") == "<p>(|0⟩ + i|1⟩)/√2</p>", render(r"\(\frac{|0\rangle + i|1\rangle}{\sqrt 2}\)"))
+    check(render(r"$$\cos^2(\theta/2)$$") == "<p>cos²(θ/2)</p>", render(r"$$\cos^2(\theta/2)$$"))
+    check(render("It costs $5 and `$x_1$` stays") == "<p>It costs $5 and <code>$x_1$</code> stays</p>", render("It costs $5 and `$x_1$` stays"))
+    check(render("1. one\n   - inner\n2. two") == "<ol start=\"1\"><li>one<ul><li>inner</li></ul></li><li>two</li></ol>", render("1. one\n   - inner\n2. two"))
+    check(render("a *b* **c** `d*e*`") == "<p>a <em>b</em> <strong>c</strong> <code>d*e*</code></p>", render("a *b* **c** `d*e*`"))
+    # Whatever arrives, half-written included, it must finish quickly.
+    ide.js("import('/js/markdown.js').then(m => { for (const t of ['*'.repeat(5000), '['.repeat(5000), '`'.repeat(4999), '|'.repeat(3000) + '\\n' + '|-'.repeat(1500), '> '.repeat(300), '- '.repeat(500), '\\\\frac{'.repeat(800)]) m.markdown(t); })")
 
 
 def main():

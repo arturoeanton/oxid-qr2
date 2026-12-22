@@ -15,7 +15,7 @@ const visible = (e) => !e.disabled && e.getClientRects().length > 0;
 
 let lastOutside = null;
 document.addEventListener('focusin', (ev) => {
-  if (!ev.target.closest('#help, #ibm, #palette')) lastOutside = ev.target;
+  if (!ev.target.closest('#help, #ibm, #palette, #ai-dialog')) lastOutside = ev.target;
 });
 
 function watchDialog(overlay) {
@@ -109,7 +109,7 @@ function describeDrawings() {
 // ───────────────────────────── Start ────────────────────────────────
 
 $('skip-editor').onclick = () => $('src').focus();
-for (const id of ['help', 'ibm', 'palette']) watchDialog($(id));
+for (const id of ['help', 'ibm', 'palette', 'ai-dialog']) watchDialog($(id));
 for (const id of ['cv-qubits', 'cv-circ', 'cv-spec']) $(id)?.setAttribute('role', 'img');
 watchCompile();
 watchState();
