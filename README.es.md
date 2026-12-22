@@ -154,7 +154,9 @@ Para tener en cuenta:
 
 ## Rendimiento
 
-[BENCHMARKS.md](BENCHMARKS.md) compara el backend de CPU con Qiskit Aer en circuitos QFT, aleatorios, QAOA y GHZ de 12 a 28 qubits, en una máquina Apple Silicon, con el script para reproducirlo. Leé las notas de ese archivo antes de citar un número: es una sola máquina y cuatro familias de circuitos.
+[BENCHMARKS.md](BENCHMARKS.md) compara el backend de CPU con Qiskit Aer en circuitos QFT, aleatorios, QAOA y GHZ de 12 a 28 qubits, en una máquina Apple Silicon, con el script para reproducirlo. Leé las notas de ese archivo antes de citar un número: es una sola máquina y cuatro familias de circuitos. El script anota la versión y el commit que midió, y se niega a arrancar si la máquina está ocupada.
+
+La cantidad de hilos sigue al tamaño del estado: dos hasta 16 qubits, cuatro hasta 19, todos los núcleos de 20 en adelante. Los estados chicos entran en la caché de un núcleo y cada compuerta dura microsegundos, así que despertar a todos los núcleos (y esperar a los de eficiencia) cuesta más que el trabajo. `--threads N` lo cambia.
 
 ## Estimación de recursos
 

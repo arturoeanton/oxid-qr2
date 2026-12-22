@@ -149,7 +149,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             result["layout"] = program.cregs.iter().map(|r| json!({"name": r.name, "start": r.start, "size": r.size})).collect();
         }
         None => {
-            machine.run_to_end().map_err(|e| e.to_string())?;
+            qr2_engine::sized_for(program.n_qubits, || machine.run_to_end()).map_err(|e| e.to_string())?;
             result["cregs"] = cregs(machine.clbits);
             if !program.vars.is_empty() {
                 result["vars"] = program.vars.iter().map(|v| (v.name.clone(), if v.array { json!(machine.vars[v.slot as usize..(v.slot + v.len) as usize]) } else { json!(machine.vars[v.slot as usize]) })).collect::<Map<_, _>>().into();

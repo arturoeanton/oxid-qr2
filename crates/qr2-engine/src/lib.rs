@@ -108,6 +108,40 @@ pub fn set_threads(n: usize) {
     let _ = rayon::ThreadPoolBuilder::new().num_threads(n.max(1)).build_global();
 }
 
+/// Corre `f` con la cantidad de hilos que conviene a un estado de `n_qubits`.
+///
+/// En estados chicos cada compuerta dura decenas de microsegundos: despertar
+/// a todos los hilos (y esperar a los núcleos de eficiencia) cuesta más que
+/// el trabajo. Medido en un M4 (4 núcleos rápidos + 6 lentos) con un circuito
+/// aleatorio de profundidad 20:
+///
+/// | qubits | 1 hilo | 2 hilos | 4 hilos | todos |
+/// |-------:|-------:|--------:|--------:|------:|
+/// | 16     | 8,4 ms | 5,1 ms  | 6,3 ms  | 8,3 ms |
+/// | 18     | 35 ms  | 22 ms   | 19 ms   | 22 ms  |
+/// | 22     | 645 ms | 405 ms  | 270–430 ms | 230–390 ms |
+///
+/// Por eso: 15–16 qubits → 2 hilos, 17–19 → 4, y de 20 en adelante el pool
+/// global con todos los núcleos. Si el pool global ya es chico (`--threads`),
+/// se respeta.
+pub fn sized_for<R: Send>(n_qubits: usize, f: impl FnOnce() -> R + Send) -> R {
+    use std::sync::OnceLock;
+    static TWO: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    static FOUR: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
+    let (slot, want) = match n_qubits {
+        15..=16 => (&TWO, 2),
+        17..=19 => (&FOUR, 4),
+        _ => return f(),
+    };
+    if rayon::current_num_threads() <= want {
+        return f();
+    }
+    match slot.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(want).build().ok()) {
+        Some(pool) => pool.install(f),
+        None => f(),
+    }
+}
+
 /// Crea el pool de hilos ahora, para que su costo (único por proceso) no se
 /// mezcle con el de la primera compuerta.
 pub fn warm_up() {

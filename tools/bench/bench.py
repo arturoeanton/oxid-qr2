@@ -104,6 +104,7 @@ def main():
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--metal", action="store_true", help="medir también el backend Metal (GPU, sólo macOS)")
     ap.add_argument("--out", help="archivo Markdown a escribir")
+    ap.add_argument("--busy", action="store_true", help="medir aunque la máquina esté ocupada (los números no sirven para publicar)")
     args = ap.parse_args()
     if not os.path.exists(BIN):
         sys.exit("falta el binario: corré `cargo build --release` primero")
@@ -113,6 +114,15 @@ def main():
     except ImportError:
         aer = None
         print("aviso: no encuentro qiskit-aer; sólo se mide oxid-qr2", file=sys.stderr)
+    # Una corrida que se publica necesita la máquina en reposo: con otra cosa
+    # usando los núcleos los tiempos cambian 2× o más.
+    load = os.getloadavg()[0]
+    if load > 1.5 and not args.busy:
+        sys.exit(f"la máquina está ocupada (carga {load:.1f}): cerrá lo que esté corriendo, esperá un minuto y reintentá, o pasá --busy")
+    cargo = open(os.path.join(ROOT, "Cargo.toml")).read()
+    version = next((l.split('"')[1] for l in cargo.splitlines() if l.strip().startswith("version")), "?")
+    commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "?"
+    dirty = bool(subprocess.run(["git", "-C", ROOT, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip())
     sizes = [int(x) for x in args.qubits.split(",")]
     backends = ["exact"] + (["metal"] if args.metal else [])
     rows = []
@@ -128,11 +138,16 @@ def main():
                 theirs = run_aer(path, args.repeat, "single") if aer else None
                 rows.append((name, n, gates, ours, theirs))
                 print(f"{name:18} n={n:2}  gates={gates:5}  oxid={fmt(ours['exact']):>10}  aer={fmt(theirs):>10}", file=sys.stderr)
+    metal_note = []
+    if args.metal:
+        wins = [f"{name} {n}q" for name, n, _, ours, _ in rows if ours.get("metal") and ours["metal"] < ours["exact"]]
+        metal_note = [f"- `Metal` (GPU) was faster than the CPU backend in {len(wins)} of {len(rows)} rows" + (f" ({', '.join(wins)})" if wins else "") + ". On this machine the CPU backend is the one to use; Metal is kept for comparison."]
     cpu = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip() or platform.processor()
     lines = [
         "# Benchmarks", "",
         "Simulation time of the same OpenQASM 2 circuit in oxid-qr2 and in Qiskit Aer. Lower is better.", "",
         f"- Machine: {cpu}, {os.cpu_count()} cores, {platform.system()} {platform.machine()}",
+        f"- oxid-qr2 {version}, commit `{commit}`{' plus uncommitted changes' if dirty else ''}, measured on {time.strftime('%Y-%m-%d')} with the machine idle (load average {load:.1f} at the start)",
         f"- oxid-qr2: `CPU SoA` backend (single precision){' and `Metal` (GPU)' if args.metal else ''}, default gate fusion",
         f"- Reference: {aer or 'not installed'}, `statevector` method, single precision, default settings",
         f"- Best of {args.repeat} runs; only simulation time is counted (no process start-up, no parsing)",
@@ -152,7 +167,8 @@ def main():
         "- Aer runs with its default settings. On Apple Silicon it has no hand-written SIMD kernels, which it does have on x86 (AVX2). On an Intel or AMD machine expect Aer to do better than here.",
         "- qsim is not in the table: its Python package could not be loaded on this machine (arm64, Python 3.9), so it was not measured.",
         "- Both simulators use single precision. oxid-qr2 fuses neighbouring gates into two-qubit matrices (`--fusion 2q`, the command-line default) and corrects the rounding drift of the norm every 1024 gates.",
-        "- Other programs running on the machine change these times a lot; compare columns within one run, not across runs.", "",
+        "- Other programs running on the machine change these times a lot, which is why the script refuses to start on a busy machine. Compare columns within one run, not across runs.",
+        *metal_note, "",
     ]
     text = "\n".join(lines)
     if args.out:

@@ -54,7 +54,7 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
     let noise = noise.filter(|n| !n.is_ideal());
     if noise.is_none() {
         if let Some(first) = terminal_measurements(program) {
-            if let Some(report) = sampled(program, kind, cfg, seed, shots, first)? {
+            if let Some(report) = crate::sized_for(program.n_qubits, || sampled(program, kind, cfg, seed, shots, first))? {
                 return Ok(report);
             }
         }
