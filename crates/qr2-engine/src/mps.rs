@@ -30,6 +30,9 @@
 //! possible approximation of rank `χ`; the discarded weight `ε_trunc = Σ_disc λ_i²`
 //! accumulates in the **retained fidelity** `F = Π (1 − ε_trunc)`.
 //!
+//! Only one of the two factors of the SVD is needed, and it comes from a smaller
+//! problem (see `left_half`).
+//!
 //! ## Canonical form
 //! An *orthogonality center* is maintained: the sites to its left are
 //! left-isometries and those to its right are right-isometries. With that, (1)
@@ -43,6 +46,7 @@ use qr2_lang::math::{mat4_controlled, mat4_swap, mat4_swap_qubits, Mat2, Mat4, C
 use crate::pauli::{literal_matrix, PauliString};
 use crate::rng::Rng64;
 use qr2_lang::OpKind;
+use rayon::prelude::*;
 
 type C = Complex<f64>;
 
@@ -105,6 +109,140 @@ fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
     let u2 = DMatrix::from_fn(u.nrows(), s.len(), |i, j| u[(i, order[j])]);
     let vt2 = DMatrix::from_fn(s.len(), vt.ncols(), |i, j| vt[(order[i], j)]);
     (u2, order.iter().map(|&o| s[o]).collect(), vt2)
+}
+
+/// `A · B`. The library does it on one core and with little use of the vector
+/// registers, and here products are half of the work.
+fn product(a: &DMatrix<C>, b: &DMatrix<C>) -> DMatrix<C> {
+    let (rows, inner) = (a.nrows(), a.ncols());
+    let mut out = DMatrix::<C>::zeros(rows, b.ncols());
+    // Each column of the result is a combination of columns of `A`, taken four at a time.
+    let column = |(out, b): (&mut [C], &[C])| {
+        for (four, x) in a.as_slice().chunks(4 * rows).zip(b.chunks(4)) {
+            if let &[x0, x1, x2, x3] = x {
+                let (a0, rest) = four.split_at(rows);
+                let (a1, rest) = rest.split_at(rows);
+                let (a2, a3) = rest.split_at(rows);
+                for ((((o, p), q), r), s) in out.iter_mut().zip(a0).zip(a1).zip(a2).zip(a3) {
+                    o.re += p.re * x0.re - p.im * x0.im + q.re * x1.re - q.im * x1.im + r.re * x2.re - r.im * x2.im + s.re * x3.re - s.im * x3.im;
+                    o.im += p.re * x0.im + p.im * x0.re + q.re * x1.im + q.im * x1.re + r.re * x2.im + r.im * x2.re + s.re * x3.im + s.im * x3.re;
+                }
+            } else {
+                for (col, x) in four.chunks(rows).zip(x) {
+                    out.iter_mut().zip(col).for_each(|(o, p)| *o += p * x);
+                }
+            }
+        }
+    };
+    if rows * inner * b.ncols() < 1 << 18 {
+        out.as_mut_slice().chunks_mut(rows).zip(b.as_slice().chunks(inner)).for_each(column);
+    } else {
+        out.as_mut_slice().par_chunks_mut(rows).zip(b.as_slice().par_chunks(inner)).with_min_len(4).for_each(column);
+    }
+    out
+}
+
+/// The left half of the SVD: `U` and the singular values of `M`, sorted from
+/// largest to smallest. It is all that is needed to split a matrix in two:
+/// the other factor is `U† · M`.
+///
+/// They are the eigenvectors of `M · M†`, several times cheaper to find than an
+/// SVD. The price is that singular values below `1e-8` of the largest come out
+/// as noise: with `eps` (relative weight, that is, squared) that low, or if the
+/// result does not hold, the SVD is computed.
+fn left_half(m: &DMatrix<C>, eps: f64) -> (DMatrix<C>, Vec<f64>) {
+    if eps >= 1e-13 && m.nrows() > 2 {
+        let gram = product(m, &m.adjoint());
+        if let Some((values, u)) = eigen(gram, m.ncols()) {
+            let s: Vec<f64> = values.iter().map(|v| v.max(0.0).sqrt()).collect();
+            if half_holds(m, &u, &s) {
+                return (u, s);
+            }
+        }
+    }
+    let (u, s, _) = svd_sorted(m.clone());
+    (u, s)
+}
+
+/// The `count` largest eigenvalues of a Hermitian matrix, in order, and their
+/// eigenvectors (columns). `None` if it does not converge.
+///
+/// The library reduces the matrix to a real tridiagonal one, and the implicit QL
+/// iteration ends the job. The iteration is written here because it takes most
+/// of the time: its rotations are real and act on rows that are contiguous in
+/// memory, while the library's act on the complex eigenvectors.
+fn eigen(m: DMatrix<C>, count: usize) -> Option<(Vec<f64>, DMatrix<C>)> {
+    let n = m.nrows();
+    let (q, mut d, off) = m.symmetric_tridiagonalize().unpack();
+    let mut e: Vec<f64> = off.iter().copied().chain([0.0]).collect();
+    // Row `i`: the eigenvector of `d[i]` in the basis of the columns of `q`.
+    let mut z = vec![0f64; n * n];
+    (0..n).for_each(|i| z[i * n + i] = 1.0);
+    for l in 0..n {
+        for round in 0.. {
+            // First negligible coupling from `l` on: the block up to it is independent.
+            let end = (l..n - 1).find(|&k| e[k].abs() <= f64::EPSILON * (d[k].abs() + d[k + 1].abs())).unwrap_or(n - 1);
+            if end == l {
+                break;
+            }
+            if round == 60 {
+                return None;
+            }
+            // Wilkinson's shift, and the chase of the bulge from the bottom up.
+            let g = (d[l + 1] - d[l]) / (2.0 * e[l]);
+            let mut g = d[end] - d[l] + e[l] / (g + g.hypot(1.0).copysign(g));
+            let (mut sin, mut cos, mut shift) = (1.0, 1.0, 0.0);
+            let mut whole = true;
+            for i in (l..end).rev() {
+                let (f, b) = (sin * e[i], cos * e[i]);
+                let r = f.hypot(g);
+                e[i + 1] = r;
+                if r == 0.0 {
+                    d[i + 1] -= shift;
+                    e[end] = 0.0;
+                    whole = false;
+                    break;
+                }
+                (sin, cos) = (f / r, g / r);
+                g = d[i + 1] - shift;
+                let r = (d[i] - g) * sin + 2.0 * cos * b;
+                shift = sin * r;
+                d[i + 1] = g + shift;
+                g = cos * r - b;
+                let (upper, lower) = z[i * n..(i + 2) * n].split_at_mut(n);
+                for (x, y) in upper.iter_mut().zip(lower) {
+                    (*x, *y) = (cos * *x - sin * *y, sin * *x + cos * *y);
+                }
+            }
+            if whole {
+                d[l] -= shift;
+                e[l] = g;
+                e[end] = 0.0;
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| d[b].total_cmp(&d[a]));
+    order.truncate(count);
+    // Back to the original basis: each eigenvector is a combination of columns of `q`.
+    let z = DMatrix::from_fn(n, order.len(), |k, j| C::new(z[order[j] * n + k], 0.0));
+    let u = product(&q, &z);
+    Some((order.iter().map(|&o| d[o]).collect(), u))
+}
+
+/// Checks [`left_half`] on one arbitrary vector: `U` is an isometry and
+/// `U · diag(s²) · U† = M · M†`.
+fn half_holds(m: &DMatrix<C>, u: &DMatrix<C>, s: &[f64]) -> bool {
+    let mut rng = Rng64::new(0x5EED);
+    let mut arbitrary = |n: usize| DVector::from_fn(n, |_, _| C::new(rng.next_f64() - 0.5, rng.next_f64() - 0.5));
+    let x = arbitrary(m.nrows());
+    let y = u.ad_mul(&x);
+    let y = DVector::from_iterator(s.len(), y.iter().zip(s).map(|(v, s)| v * (*s * *s)));
+    let residual = (m * m.ad_mul(&x) - u * y).norm();
+    let z = arbitrary(s.len());
+    let skew = (u.ad_mul(&(u * &z)) - &z).norm();
+    // Written so that a NaN counts as a failure.
+    residual <= 1e-13 * m.norm_squared().max(1e-300) * x.norm() && skew <= 1e-12 * z.norm()
 }
 
 /// Is `M = U · diag(s) · V†`, with `U` an isometry? Both sides are applied to
@@ -248,15 +386,15 @@ impl MpsSvdBackend {
     /// (left-isometry) and `diag(λ)·V†` is absorbed into `A_{i+1}`.
     fn shift_right(&mut self) {
         let i = self.center;
-        let (u, s, vt) = svd_sorted(self.sites[i].mat_left());
+        let m = self.sites[i].mat_left();
+        let (u, s) = left_half(&m, self.eps);
         let (r, kept, total) = self.truncation(&s, usize::MAX);
         // What is cut is accounted for, and the rest keeps the norm.
         let grow = self.cut(kept, total);
         let norm = kept.sqrt().max(1e-300);
         let u = u.columns(0, r).into_owned();
-        let sv = DMatrix::from_fn(r, vt.ncols(), |a, b| vt[(a, b)] * (s[a] * grow));
+        let next = product(&product(&u.adjoint(), &m).scale(grow), &self.sites[i + 1].mat_right());
         self.sites[i] = Site::from_left(&u);
-        let next = sv * self.sites[i + 1].mat_right();
         self.sites[i + 1] = Site::from_right(&next);
         self.lambdas[i] = s[..r].iter().map(|x| x / norm).collect();
         self.center = i + 1;
@@ -265,15 +403,15 @@ impl MpsSvdBackend {
     /// Mirror image: `A_i = V†` (right-isometry) and `U·diag(λ)` goes into `A_{i-1}`.
     fn shift_left(&mut self) {
         let i = self.center;
-        let (u, s, vt) = svd_sorted(self.sites[i].mat_right());
+        let m = self.sites[i].mat_right().adjoint();
+        let (v, s) = left_half(&m, self.eps);
         let (r, kept, total) = self.truncation(&s, usize::MAX);
         // What is cut is accounted for, and the rest keeps the norm.
         let grow = self.cut(kept, total);
         let norm = kept.sqrt().max(1e-300);
-        let vt = vt.rows(0, r).into_owned();
-        let us = DMatrix::from_fn(u.nrows(), r, |a, b| u[(a, b)] * (s[b] * grow));
-        self.sites[i] = Site::from_right(&vt);
-        let prev = self.sites[i - 1].mat_left() * us;
+        let v = v.columns(0, r).into_owned();
+        let prev = product(&self.sites[i - 1].mat_left(), &product(&m.adjoint(), &v).scale(grow));
+        self.sites[i] = Site::from_right(&v.adjoint());
         self.sites[i - 1] = Site::from_left(&prev);
         self.lambdas[i - 1] = s[..r].iter().map(|x| x / norm).collect();
         self.center = i - 1;
@@ -290,7 +428,7 @@ impl MpsSvdBackend {
     fn shift_right_qr(&mut self) {
         let i = self.center;
         let qr = self.sites[i].mat_left().qr();
-        let next = qr.r() * self.sites[i + 1].mat_right();
+        let next = product(&qr.r(), &self.sites[i + 1].mat_right());
         self.sites[i] = Site::from_left(&qr.q());
         self.sites[i + 1] = Site::from_right(&next);
         self.center = i + 1;
@@ -300,7 +438,7 @@ impl MpsSvdBackend {
     fn shift_left_qr(&mut self) {
         let i = self.center;
         let qr = self.sites[i].mat_right().adjoint().qr();
-        let prev = self.sites[i - 1].mat_left() * qr.r().adjoint();
+        let prev = product(&self.sites[i - 1].mat_left(), &qr.r().adjoint());
         self.sites[i] = Site::from_right(&qr.q().adjoint());
         self.sites[i - 1] = Site::from_left(&prev);
         self.center = i - 1;
@@ -344,7 +482,7 @@ impl MpsSvdBackend {
         }
         let (dl, dr) = (self.sites[i].dl, self.sites[i + 1].dr);
         // θ[(l, s1), (s2, r)] = Σ_m A[l, s1, m] · B[m, s2, r]
-        let mut theta = self.sites[i].mat_left() * self.sites[i + 1].mat_right();
+        let mut theta = product(&self.sites[i].mat_left(), &self.sites[i + 1].mat_right());
         let g: Vec<C> = m.iter().flatten().map(|c| C::new(c.re, c.im)).collect();
         for l in 0..dl {
             for r in 0..dr {
@@ -361,18 +499,27 @@ impl MpsSvdBackend {
                 }
             }
         }
-        let (u, s, vt) = svd_sorted(theta);
+        // From the narrow side: the matrix to diagonalize is smaller.
+        let leftwards = dr < dl;
+        let theta = if leftwards { theta.adjoint() } else { theta };
+        let (u, s) = left_half(&theta, self.eps);
         let (keep, kept, total) = self.truncation(&s, self.chi_max);
         if total > 0.0 {
             self.fidelity *= kept / total;
         }
         let norm = kept.sqrt().max(1e-300);
         let u = u.columns(0, keep).into_owned();
-        let sv = DMatrix::from_fn(keep, vt.ncols(), |a, b| vt[(a, b)] * (s[a] / norm));
-        self.sites[i] = Site::from_left(&u);
-        self.sites[i + 1] = Site::from_right(&sv);
+        // The rest of the state, in the new basis: it becomes the center.
+        let rest = product(&u.adjoint(), &theta).unscale(norm);
+        if leftwards {
+            self.sites[i] = Site::from_left(&rest.adjoint());
+            self.sites[i + 1] = Site::from_right(&u.adjoint());
+        } else {
+            self.sites[i] = Site::from_left(&u);
+            self.sites[i + 1] = Site::from_right(&rest);
+        }
         self.lambdas[i] = s[..keep].iter().map(|x| x / norm).collect();
-        self.center = i + 1;
+        self.center = if leftwards { i } else { i + 1 };
         self.peak_chi = self.peak_chi.max(keep);
     }
 
@@ -553,15 +700,16 @@ impl MpsSvdBackend {
         // the truncation is optimal (Eckart–Young).
         while self.center > first {
             let i = self.center;
-            let (u, s, vt) = svd_sorted(self.sites[i].mat_right());
+            let m = self.sites[i].mat_right().adjoint();
+            let (v, s) = left_half(&m, self.eps);
             let (keep, kept, total) = self.truncation(&s, self.chi_max);
             if total > 0.0 {
                 self.fidelity *= kept / total;
             }
             let norm = kept.sqrt().max(1e-300);
-            let us = DMatrix::from_fn(u.nrows(), keep, |a, b| u[(a, b)] * (s[b] / norm));
-            self.sites[i] = Site::from_right(&vt.rows(0, keep).into_owned());
-            let prev = self.sites[i - 1].mat_left() * us;
+            let v = v.columns(0, keep).into_owned();
+            let prev = product(&self.sites[i - 1].mat_left(), &product(&m.adjoint(), &v).unscale(norm));
+            self.sites[i] = Site::from_right(&v.adjoint());
             self.sites[i - 1] = Site::from_left(&prev);
             self.lambdas[i - 1] = s[..keep].iter().map(|x| x / norm).collect();
             self.peak_chi = self.peak_chi.max(keep);
@@ -810,6 +958,25 @@ mod tests {
         let us = DMatrix::from_fn(u.nrows(), s.len(), |i, j| u[(i, j)] * s[j]);
         let near_identity = |x: DMatrix<C>| (&x - DMatrix::<C>::identity(x.nrows(), x.ncols())).norm() < 1e-10;
         (us * vt - m).norm() <= 1e-11 * m.norm().max(1e-300) && near_identity(u.adjoint() * u) && near_identity(vt * vt.adjoint()) && s.windows(2).all(|w| w[0] >= w[1])
+    }
+
+    /// The product and the left half of the SVD, for shapes on both sides of every
+    /// threshold, against the library.
+    #[test]
+    fn fast_product_and_left_half() {
+        let mut rng = Rng64::new(5);
+        for (rows, cols, rank) in [(2, 2, 2), (3, 7, 3), (4, 8, 1), (8, 4, 4), (16, 16, 5), (33, 30, 30), (64, 64, 64), (90, 70, 12), (128, 128, 128)] {
+            let mut random = |r: usize, c: usize| DMatrix::from_fn(r, c, |_, _| C::new(rng.next_f64() - 0.5, rng.next_f64() - 0.5));
+            let (a, b) = (random(rows, rank), random(rank, cols));
+            let m = product(&a, &b);
+            assert!((&m - &a * &b).norm() < 1e-12 * m.norm(), "product {rows}x{rank}x{cols}");
+            let (u, s) = left_half(&m, 1e-12);
+            let (_, exact, _) = svd_sorted(m.clone());
+            assert!(s.iter().zip(&exact).all(|(x, y)| (x - y).abs() < 1e-7 * exact[0]), "singular values, {rows}x{cols}");
+            let keep = u.columns(0, rank).into_owned();
+            assert!((&keep * (keep.adjoint() * &m) - &m).norm() < 1e-7 * m.norm(), "the first {rank} columns contain everything, {rows}x{cols}");
+            assert!((u.adjoint() * &u - DMatrix::<C>::identity(s.len(), s.len())).norm() < 1e-11, "isometry, {rows}x{cols}");
+        }
     }
 
     /// Matrices of every rank, with singular values that fall off to almost
