@@ -556,6 +556,14 @@ fn invalid_inputs_are_rejected_with_a_message() {
     assert_eq!(parse_backend("nope"), None::<BackendKind>);
     assert!(examples::panel_asset("does_not_exist.html").is_none());
     assert!(examples::panel_asset("09_rsa_cracker.html").unwrap().contains("<script>"));
+    // Only HTML outside hidden folders: never a key or any other file. (The tests run in the crate's folder.)
+    assert!(examples::panel_asset("examples_qr2/09_rsa_cracker.html").is_some());
+    let hidden = std::path::Path::new("../../target/.hidden-test");
+    std::fs::create_dir_all(hidden).unwrap();
+    std::fs::write(hidden.join("x.html"), "secret").unwrap();
+    for path in ["Cargo.toml", "src/ai_prompt.md", "../../target/.hidden-test/x.html"] {
+        assert!(examples::panel_asset(path).is_none(), "{path}");
+    }
     // A `ui` pointing to a nonexistent file fails with line and column.
     let env = CompileEnv { params: &[], assets: Some(&examples::panel_asset) };
     let err = compile_with("qreg q[1];\nui x = html \"ghost.html\";", &compile_options(BackendKind::ExactSoa, &EngineSettings::default()), env).unwrap_err();

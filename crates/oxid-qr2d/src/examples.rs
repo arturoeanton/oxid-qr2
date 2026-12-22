@@ -68,6 +68,8 @@ const MAX_PANEL: u64 = 4 << 20;
 /// Embedded panels first; then files of the working directory (or of
 /// `OXID_UI_DIR`), for the user's own programs. The compiler has already
 /// rejected absolute paths and `..`; a link that leads outside is refused here.
+/// Only `.html` files outside hidden folders: a program from somebody else must
+/// not be able to read a key when the lab is started from the home directory.
 pub fn panel_asset(path: &str) -> Option<String> {
     if let Some((_, html)) = FILES.iter().find(|(name, _)| *name == path) {
         return Some(html.to_string());
@@ -75,8 +77,14 @@ pub fn panel_asset(path: &str) -> Option<String> {
     let base = std::env::var("OXID_UI_DIR").unwrap_or_else(|_| ".".into());
     let base = std::path::Path::new(&base).canonicalize().ok()?;
     let file = base.join(path).canonicalize().ok()?;
+    let inside = file.strip_prefix(&base).ok()?;
+    let hidden = inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    let html = inside.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
+    if hidden || !html {
+        return None;
+    }
     let size = file.metadata().ok().filter(|m| m.is_file())?.len();
-    (file.starts_with(&base) && size <= MAX_PANEL).then(|| std::fs::read_to_string(&file).ok())?
+    (size <= MAX_PANEL).then(|| std::fs::read_to_string(&file).ok())?
 }
 
 /// Three probabilities (1-qubit gate, 2-qubit gate, readout) and an optional
