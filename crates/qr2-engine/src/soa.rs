@@ -27,8 +27,13 @@ pub struct CpuSoaBackend {
     re: Vec<f32>,
     im: Vec<f32>,
     /// Work buffers for the oracle permutation (reused).
-    scratch_re: Vec<f32>,
-    scratch_im: Vec<f32>,
+    /// Probabilities of the qubit just looked at: a measurement asks for them
+    /// and collapses right after. Forgotten as soon as the state changes.
+    known: Option<(usize, [f64; 2])>,
+    /// Collapses not yet written to memory.
+    pending: Projection,
+    /// Copy of the amplitudes that `apply_modmul` moves, as (re, im) pairs.
+    scratch: Vec<[f32; 2]>,
     /// log2 of the cache-blocking tile, in amplitudes (0 = disabled).
     tile_bits: usize,
     /// Gates applied since the last norm correction.
@@ -59,7 +64,14 @@ impl CpuSoaBackend {
         let len = 1usize << n;
         let mut re = vec![0f32; len];
         re[0] = 1.0;
-        Ok(CpuSoaBackend { n, re, im: vec![0f32; len], scratch_re: Vec::new(), scratch_im: Vec::new(), tile_bits, since_renorm: 0 })
+        Ok(CpuSoaBackend { n, re, im: vec![0f32; len], known: None, pending: Projection::default(), scratch: Vec::new(), tile_bits, since_renorm: 0 })
+    }
+
+    /// Writes the pending collapses to memory. Everything that reads or changes the
+    /// amplitudes calls it first.
+    fn settle(&mut self) {
+        self.known = None;
+        std::mem::take(&mut self.pending).write(&mut self.re, &mut self.im);
     }
 
     /// Corrects the norm drift every [`RENORM_EVERY`] gates.
@@ -76,7 +88,7 @@ impl CpuSoaBackend {
             return;
         }
         self.since_renorm = 0;
-        let [p0, p1, ..] = reduced_density(&self.re, &self.im, 0, true);
+        let [p0, p1] = populations(&self.re, &self.im, 0, true);
         let norm = p0 + p1;
         if norm > 0.0 && (norm - 1.0).abs() > 1e-7 {
             let k = (1.0 / norm.sqrt()) as f32;
@@ -96,59 +108,145 @@ impl CpuSoaBackend {
     /// are still those of the full statevector.
     ///
     /// It is built by *gather*: the destination amplitude `j` comes from `π⁻¹(j)`,
-    /// with `x_source = a⁻¹ · x_dest mod N`. Each thread writes its own chunk of the
-    /// new array and only reads from the old one: no races.
+    /// with `x_source = a⁻¹ · x_dest mod N`. Only the amplitudes with the controls
+    /// at 1 can move: they are copied to a scratch area and read from there, so
+    /// the rest of the state is not touched. The reads are scattered all over the
+    /// memory and dominate the time: as (re, im) pairs there is one per amplitude.
     pub fn apply_modmul(&mut self, a: u64, n: u64, targets: &[u32], cmask: usize) -> Result<(), EngineError> {
         let a_inv = mod_inv(a, n).ok_or_else(|| EngineError(format!("mod_mul: gcd({a}, {n}) != 1")))?;
         if a % n == 1 {
             return Ok(());
         }
-        let len = self.re.len();
-        self.scratch_re.resize(len, 0.0);
-        self.scratch_im.resize(len, 0.0);
+        self.settle();
+        // Amplitudes are numbered without the control bits: `spread(j)` is the real index.
+        let controls: Vec<usize> = (0..self.n).filter(|q| cmask >> q & 1 == 1).collect();
+        let len = self.re.len() >> controls.len();
+        let spread = |j: usize| insert_zero_bits(j, &controls) | cmask;
+        let next = |idx: usize| (idx + 1) | cmask;
+        let targets: Vec<usize> = targets.iter().map(|&t| t as usize - (cmask & ((1 << t) - 1)).count_ones() as usize).collect();
         let contiguous = targets.windows(2).all(|w| w[1] == w[0] + 1);
-        let shift = targets[0] as usize;
-        let nt = targets.len();
-        let tmask = mask_of(targets);
+        let shift = targets[0];
+        let tmask = targets.iter().fold(0usize, |m, t| m | 1 << t);
         let small = n < (1 << 32);
-        let targets: Vec<usize> = targets.iter().map(|&t| t as usize).collect();
+
+        self.scratch.resize(len, [0.0; 2]);
         let (re, im) = (&self.re, &self.im);
-        self.scratch_re.par_chunks_mut(CHUNK).zip(self.scratch_im.par_chunks_mut(CHUNK)).enumerate().for_each(|(ci, (r, i))| {
-            let base = ci * CHUNK;
-            // Last (x, a⁻¹·x mod n) computed: if the next x is the following integer,
-            // the product takes one addition instead of a `%` (expensive).
-            let mut last: Option<(u64, u64)> = None;
-            for j in 0..r.len() {
-                let idx = base + j;
-                let mut src = idx;
-                if idx & cmask == cmask {
-                    let x = if contiguous {
-                        ((idx & tmask) >> shift) as u64
-                    } else {
-                        targets.iter().enumerate().fold(0u64, |x, (k, &t)| x | (((idx >> t) & 1) as u64) << k)
-                    };
-                    if x < n {
-                        let y64 = match last {
-                            Some((px, py)) if x == px + 1 => {
-                                let y = py + a_inv;
-                                if y >= n { y - n } else { y }
-                            }
-                            _ if small => (a_inv * x) % n,
-                            _ => mul_mod(a_inv, x, n),
-                        };
-                        last = Some((x, y64));
-                        let y = y64 as usize;
-                        let bits = if contiguous { y << shift } else { (0..nt).fold(0usize, |b, k| b | ((y >> k) & 1) << targets[k]) };
-                        src = (idx & !tmask) | bits;
-                    }
-                }
-                r[j] = re[src];
-                i[j] = im[src];
+        self.scratch.par_chunks_mut(CHUNK).enumerate().for_each(|(c, chunk)| {
+            let mut idx = spread(c * CHUNK);
+            for pair in chunk {
+                *pair = [re[idx], im[idx]];
+                idx = next(idx);
             }
         });
-        std::mem::swap(&mut self.re, &mut self.scratch_re);
-        std::mem::swap(&mut self.im, &mut self.scratch_im);
+        let scratch = &self.scratch;
+        let (pr, pi) = (DisjointPtr::new(&mut self.re), DisjointPtr::new(&mut self.im));
+        (0..len.div_ceil(CHUNK)).into_par_iter().for_each(|c| {
+            let mut idx = spread(c * CHUNK);
+            // Last (x, a⁻¹·x mod n) computed: if x repeats there is nothing to do, and if
+            // it is the following integer an addition replaces the `%` (expensive).
+            let (mut px, mut py) = (0u64, 0u64);
+            for j in c * CHUNK..((c + 1) * CHUNK).min(len) {
+                let x = if contiguous {
+                    ((j & tmask) >> shift) as u64
+                } else {
+                    targets.iter().enumerate().fold(0u64, |x, (k, &t)| x | (((j >> t) & 1) as u64) << k)
+                };
+                if x < n {
+                    if x == px + 1 {
+                        py += a_inv;
+                        py -= if py >= n { n } else { 0 };
+                    } else if x != px {
+                        py = if small { (a_inv * x) % n } else { mul_mod(a_inv, x, n) };
+                    }
+                    px = x;
+                    let y = py as usize;
+                    let bits = if contiguous { y << shift } else { targets.iter().enumerate().fold(0usize, |b, (k, &t)| b | ((y >> k) & 1) << t) };
+                    let [r, i] = scratch[(j & !tmask) | bits];
+                    // SAFETY: `spread` is injective and stays below `2^n`, so each
+                    // index is written by a single iteration, and nobody reads the state.
+                    unsafe {
+                        *pr.at(idx) = r;
+                        *pi.at(idx) = i;
+                    }
+                }
+                idx = next(idx);
+            }
+        });
         Ok(())
+    }
+}
+
+/// Collapses that are known but not yet written to memory.
+///
+/// Programs usually measure many qubits in a row. Each measurement halves the
+/// amplitudes that are left, so instead of rewriting the whole state every time
+/// it is enough to remember which ones survive: the next measurement only
+/// reads those, and a single pass at the end erases the others.
+#[derive(Default)]
+struct Projection {
+    /// Measured qubits, and their values.
+    mask: usize,
+    value: usize,
+    /// Probability of what is left (sum of `|amplitude|²`).
+    weight: f64,
+}
+
+impl Projection {
+    fn add(&mut self, q: usize, outcome: u8, weight: f64) {
+        self.mask |= 1 << q;
+        self.value = self.value & !(1 << q) | (outcome as usize & 1) << q;
+        self.weight = weight;
+    }
+
+    /// The mask and the value: within a chunk, and of the number of the chunk.
+    fn split(&self) -> [(usize, usize); 2] {
+        [(self.mask % CHUNK, self.value % CHUNK), (self.mask / CHUNK, self.value / CHUNK)]
+    }
+
+    /// Like [`populations`], over what is left.
+    fn populations(&self, re: &[f32], im: &[f32], q: usize) -> [f64; 2] {
+        if self.mask == 0 {
+            return populations(re, im, q, true);
+        }
+        let [(mask, value), (high, wanted)] = self.split();
+        let chunk = |(c, (r, i)): (usize, (&[f32], &[f32]))| {
+            let mut p = [0f64; 2];
+            let mut j = if c & high == wanted { value } else { r.len() };
+            while j < r.len() {
+                p[(c * CHUNK + j) >> q & 1] += (r[j] as f64).powi(2) + (i[j] as f64).powi(2);
+                // Next index with the measured bits in place: they let the carry through.
+                j = (((j | mask) + 1) & !mask) | value;
+            }
+            p
+        };
+        let add = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
+        if re.len() <= SEQ_MAX {
+            return chunk((0, (re, im)));
+        }
+        re.par_chunks(CHUNK).zip(im.par_chunks(CHUNK)).enumerate().map(chunk).reduce(|| [0.0; 2], add)
+    }
+
+    fn write(self, re: &mut [f32], im: &mut [f32]) {
+        if self.mask == 0 {
+            return;
+        }
+        let scale = if self.weight > 0.0 { (1.0 / self.weight.sqrt()) as f32 } else { 0.0 };
+        let [(mask, value), (high, wanted)] = self.split();
+        let chunk = |(c, (r, i)): (usize, (&mut [f32], &mut [f32]))| {
+            if c & high != wanted {
+                r.fill(0.0);
+                i.fill(0.0);
+                return;
+            }
+            for (j, (a, b)) in r.iter_mut().zip(i).enumerate() {
+                let k = if j & mask == value { scale } else { 0.0 };
+                (*a, *b) = (*a * k, *b * k);
+            }
+        };
+        if re.len() <= SEQ_MAX {
+            return chunk((0, (re, im)));
+        }
+        re.par_chunks_mut(CHUNK).zip(im.par_chunks_mut(CHUNK)).enumerate().for_each(chunk);
     }
 }
 
@@ -170,8 +268,13 @@ impl StateBackend for CpuSoaBackend {
         self.n
     }
     fn reset(&mut self) {
-        self.re.par_iter_mut().for_each(|v| *v = 0.0);
-        self.im.par_iter_mut().for_each(|v| *v = 0.0);
+        (self.known, self.pending) = (None, Projection::default());
+        if self.re.len() <= SEQ_MAX {
+            self.re.fill(0.0);
+            self.im.fill(0.0);
+        } else {
+            self.re.par_chunks_mut(CHUNK).chain(self.im.par_chunks_mut(CHUNK)).for_each(|c| c.fill(0.0));
+        }
         self.re[0] = 1.0;
         self.since_renorm = 0;
     }
@@ -179,6 +282,7 @@ impl StateBackend for CpuSoaBackend {
         if !fits(op, self.n) {
             return Err(reject_non_gate(op));
         }
+        self.settle();
         apply_unitary(&mut self.re, &mut self.im, op, true);
         self.renormalize(1);
         Ok(())
@@ -187,33 +291,42 @@ impl StateBackend for CpuSoaBackend {
         if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
+        self.settle();
         crate::sweep::apply_all(&mut self.re, &mut self.im, ops, self.tile_bits);
         self.renormalize(ops.len());
         Ok(())
     }
     fn prob_one(&mut self, q: usize) -> f64 {
-        let [p0, p1, ..] = reduced_density(&self.re, &self.im, q, true);
+        let [p0, p1] = self.pending.populations(&self.re, &self.im, q);
+        self.known = Some((q, [p0, p1]));
         p1 / (p0 + p1).max(1e-300)
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
-        let [p0, p1, ..] = reduced_density(&self.re, &self.im, q, true);
-        collapse(&mut self.re, &mut self.im, q, outcome, if outcome == 0 { p0 } else { p1 }, true);
+        let p = match self.known.take() {
+            Some((of, p)) if of == q => p,
+            _ => self.pending.populations(&self.re, &self.im, q),
+        };
+        self.pending.add(q, outcome, p[outcome as usize & 1]);
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
+        self.settle();
         snapshot_slices(&self.re, &self.im, self.n, top_k)
     }
     fn norm_sqr(&mut self) -> f64 {
-        let [p0, p1, ..] = reduced_density(&self.re, &self.im, 0, true);
+        self.settle();
+        let [p0, p1] = populations(&self.re, &self.im, 0, true);
         p0 + p1
     }
     fn amplitude(&mut self, basis: u64) -> C64 {
+        self.settle();
         C64::new(self.re[basis as usize] as f64, self.im[basis as usize] as f64)
     }
     fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        self.settle();
         Some(crate::kernels::sample_sorted(&self.re, &self.im, draws))
     }
     fn memory_bytes(&self) -> usize {
-        (self.re.len() + self.im.len() + self.scratch_re.len() + self.scratch_im.len()) * 4
+        (self.re.len() + self.im.len()) * 4 + self.scratch.len() * 8
     }
 }
 

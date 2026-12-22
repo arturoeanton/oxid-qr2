@@ -551,7 +551,7 @@ fn exchange(re: &mut [f32], im: &mut [f32], a: usize, b: usize, par: bool) {
 /// from the driver is precisely `(ψ(0,rest), ψ(1,rest))` for a fixed `rest`,
 /// so it is enough to accumulate `|lo|²`, `|hi|²` and `conj(lo)·hi`.
 pub fn reduced_density(re: &[f32], im: &[f32], k: usize, par: bool) -> Sum4 {
-    fold_pairs(re, im, k, par, |rl, il, rh, ih| {
+    let rest = |rl: &[f32], il: &[f32], rh: &[f32], ih: &[f32]| {
         let (mut p0, mut p1, mut re10, mut im10) = (0f64, 0f64, 0f64, 0f64);
         for (((a, b), c), d) in rl.iter().zip(il).zip(rh).zip(ih) {
             let (ar, ai, br, bi) = (*a as f64, *b as f64, *c as f64, *d as f64);
@@ -561,7 +561,57 @@ pub fn reduced_density(re: &[f32], im: &[f32], k: usize, par: bool) -> Sum4 {
             im10 += ar * bi - ai * br; // Im(conj(a)·b)
         }
         [p0, p1, re10, im10]
+    };
+    if k < 3 {
+        return fold_pairs(re, im, k, par, rest);
+    }
+    // Eight sums side by side: a single one has to wait for each addition.
+    fold_pairs(re, im, k, par, |rl, il, rh, ih| {
+        let mut acc = [[0f64; 8]; 4];
+        for (((a, b), c), d) in rl.as_chunks::<8>().0.iter().zip(il.as_chunks::<8>().0).zip(rh.as_chunks::<8>().0).zip(ih.as_chunks::<8>().0) {
+            for l in 0..8 {
+                let (ar, ai, br, bi) = (a[l] as f64, b[l] as f64, c[l] as f64, d[l] as f64);
+                acc[0][l] += ar * ar + ai * ai;
+                acc[1][l] += br * br + bi * bi;
+                acc[2][l] += ar * br + ai * bi;
+                acc[3][l] += ar * bi - ai * br;
+            }
+        }
+        acc.map(|lanes| lanes.iter().sum())
     })
+}
+
+/// `|re|² + |im|²` of eight amplitudes at a time, added up side by side: a single
+/// sum would have to wait for each addition.
+fn weights(re: &[f32], im: &[f32]) -> [f64; 8] {
+    let mut acc = [0f64; 8];
+    for (a, b) in re.as_chunks::<8>().0.iter().zip(im.as_chunks::<8>().0) {
+        for l in 0..8 {
+            acc[l] += a[l] as f64 * a[l] as f64 + b[l] as f64 * b[l] as f64;
+        }
+    }
+    acc
+}
+
+/// Probability of 0 and of 1 in qubit `k` (not normalized): like
+/// [`reduced_density`], without the coherences.
+pub fn populations(re: &[f32], im: &[f32], k: usize, par: bool) -> [f64; 2] {
+    if re.len() < 8 {
+        let [p0, p1, ..] = reduced_density(re, im, k, par);
+        return [p0, p1];
+    }
+    if k >= 3 {
+        let [p0, p1, ..] = fold_pairs(re, im, k, par, |rl, il, rh, ih| [weights(rl, il).iter().sum(), weights(rh, ih).iter().sum(), 0.0, 0.0]);
+        return [p0, p1];
+    }
+    // The lowest qubits tell apart the eight sums.
+    let add = |a: [f64; 8], b: [f64; 8]| std::array::from_fn(|l| a[l] + b[l]);
+    let lanes: [f64; 8] = if par && re.len() > SEQ_MAX {
+        re.par_chunks(CHUNK).zip(im.par_chunks(CHUNK)).map(|(r, i)| weights(r, i)).reduce(|| [0.0; 8], add)
+    } else {
+        weights(re, im)
+    };
+    [0, 1].map(|bit| (0..8).filter(|l| l >> k & 1 == bit).map(|l| lanes[l]).sum())
 }
 
 

@@ -324,6 +324,66 @@ fn every_position_and_shape_of_a_gate() {
     }
 }
 
+/// Many measurements in a row are written to memory only once: with qubits inside
+/// and outside a chunk, repeated ones and reads in between.
+#[test]
+fn measurements_in_a_row_match_the_reference() {
+    for n in [5usize, 16] {
+        let mut rng = Rng64::new(n as u64);
+        for round in 0..6 {
+            let ops = random_ops(n as u32, 40, 100 + round);
+            let (mut fast, mut slow) = (CpuSoaBackend::new(n, 16).unwrap(), Naive::new(n));
+            fast.apply_batch(&ops.iter().collect::<Vec<_>>()).unwrap();
+            ops.iter().for_each(|op| slow.apply(op));
+            for step in 0..12 {
+                let q = (rng.next_u64() % n as u64) as usize;
+                let weight = |s: &Naive, bit: usize| s.0.iter().enumerate().filter(|(i, _)| i >> q & 1 == bit).map(|(_, a)| a.norm_sqr()).sum::<f64>();
+                let p1 = weight(&slow, 1);
+                assert!((fast.prob_one(q) - p1).abs() < 1e-5, "n={n} round {round} step {step}: P(1) of qubit {q}");
+                let outcome = (rng.next_f64() < p1) as usize;
+                let scale = 1.0 / weight(&slow, outcome).sqrt();
+                slow.0.iter_mut().enumerate().for_each(|(i, a)| *a = if i >> q & 1 == outcome { *a * C64::new(scale, 0.0) } else { C64::ZERO });
+                fast.collapse(q, outcome as u8);
+                match rng.next_u64() % 4 {
+                    0 => {
+                        let op = OpKind::Gate { name: "h", m: gate_h(), target: q as u32, controls: vec![] };
+                        fast.apply(&op).unwrap();
+                        slow.apply(&op);
+                    }
+                    1 => assert!((fast.norm_sqr() - 1.0).abs() < 1e-5),
+                    _ => {}
+                }
+            }
+            let worst = slow.0.iter().enumerate().map(|(i, s)| (fast.amplitude(i as u64) - *s).abs()).fold(0f64, f64::max);
+            assert!(worst < 2e-5, "n={n} round {round}: maximum difference {worst}");
+        }
+    }
+}
+
+/// `x -> a·x mod N` on registers of every kind: scattered, reversed, with
+/// controls below, inside and above.
+#[test]
+fn modular_multiplication_moves_the_right_amplitudes() {
+    let n = 16u32;
+    for (targets, controls) in [((0..14).collect::<Vec<u32>>(), vec![15u32]), ((2..16).collect(), vec![0]), ((0..14).rev().collect(), vec![]), ((0..16).filter(|q| ![3, 9].contains(q)).collect(), vec![9, 3]), (vec![1, 15, 4, 8], vec![0, 14])] {
+        let (size, a) = if targets.len() == 4 { (15u64, 7u64) } else { (15_251, 1234) };
+        let ops = random_ops(n, 30, 5);
+        let mut fast = HybridOracleBackend::new(n as usize, 16).unwrap();
+        fast.apply_batch(&ops.iter().collect::<Vec<_>>()).unwrap();
+        let before: Vec<C64> = (0..1u64 << n).map(|i| fast.amplitude(i)).collect();
+        fast.apply(&OpKind::ModMul { a, n: size, targets: targets.clone(), controls: controls.clone() }).unwrap();
+        for (i, old) in before.iter().enumerate() {
+            let x = targets.iter().enumerate().fold(0u64, |x, (k, t)| x | ((i >> t & 1) as u64) << k);
+            let mut to = i;
+            if x < size && controls.iter().all(|c| i >> c & 1 == 1) {
+                let y = a * x % size;
+                targets.iter().enumerate().for_each(|(k, t)| to = to & !(1 << t) | ((y >> k & 1) as usize) << t);
+            }
+            assert_eq!(fast.amplitude(to as u64), *old, "{targets:?} {controls:?}: {i} -> {to}");
+        }
+    }
+}
+
 #[test]
 fn dense_k_qubit_kernel() {
     // Blocks of 3 and 4 qubits at low, high and mixed positions, sequential and parallel n.

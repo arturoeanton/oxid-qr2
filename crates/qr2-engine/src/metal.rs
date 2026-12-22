@@ -242,7 +242,7 @@ impl MetalZeroCopyBackend {
     /// Measures `||ψ||²` on the CPU (f64) and rescales if the GPU's f32 arithmetic shifted it.
     fn renormalize(&mut self) {
         self.since_renorm = 0;
-        let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), 0, true);
+        let [p0, p1] = populations(self.re.slice(), self.im.slice(), 0, true);
         let norm = p0 + p1;
         if norm > 0.0 && (norm - 1.0).abs() > 1e-7 {
             let s = (1.0 / norm.sqrt()) as f32;
@@ -351,11 +351,11 @@ impl StateBackend for MetalZeroCopyBackend {
         Ok(())
     }
     fn prob_one(&mut self, q: usize) -> f64 {
-        let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), q, true);
+        let [p0, p1] = populations(self.re.slice(), self.im.slice(), q, true);
         p1 / (p0 + p1).max(1e-300)
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
-        let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), q, true);
+        let [p0, p1] = populations(self.re.slice(), self.im.slice(), q, true);
         // The collapse renormalizes by 1/√p: it also absorbs the accumulated drift.
         collapse(self.re.slice_mut(), self.im.slice_mut(), q, outcome, if outcome == 0 { p0 } else { p1 }, true);
         self.since_renorm = 0;
@@ -364,7 +364,7 @@ impl StateBackend for MetalZeroCopyBackend {
         snapshot_slices(self.re.slice(), self.im.slice(), self.n, top_k)
     }
     fn norm_sqr(&mut self) -> f64 {
-        let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), 0, true);
+        let [p0, p1] = populations(self.re.slice(), self.im.slice(), 0, true);
         p0 + p1
     }
     fn amplitude(&mut self, basis: u64) -> C64 {
