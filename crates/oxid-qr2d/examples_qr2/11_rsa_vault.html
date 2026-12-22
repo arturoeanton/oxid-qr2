@@ -80,7 +80,7 @@ const grouped = (v) => Math.round(v).toLocaleString('en');
 const secs = (s) => s.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
 function power10(log10) {            // readable 10^x even if it does not fit in an f64
   const e = Math.floor(log10);
-  return `${(10 ** (log10 - e)).toFixed(1).replace('.', '.')} × 10^${e}`;
+  return `${(10 ** (log10 - e)).toFixed(1)} × 10^${e}`;
 }
 function bytes(log2) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
@@ -238,7 +238,7 @@ $('crack').onclick = async () => {
     const total = (performance.now() - t0) / 1000;
     timings[b.bits] = s.perMeasurement;
     $('factors').textContent = `N = ${grouped(b.n)} = ${grouped(s.p)} × ${grouped(s.q)}`;
-    $('summary').textContent = `Private key rebuilt: d = ${grouped(priv.d)} · ${s.measurements} ${s.measurements === 1 ? 'quantum measurement' : 'quantum measurements'} · ${s.qubits} qubits · ${secs(total)} in total`;
+    $('summary').textContent = `Private key rebuilt: d = ${grouped(priv.d)} · ${s.measurements} quantum measurement${s.measurements === 1 ? '' : 's'} · ${s.qubits} qubits · ${secs(total)} in total`;
     $('opened').hidden = false;
     typeOut($('plaintext'), plaintext);
     ladder(b);

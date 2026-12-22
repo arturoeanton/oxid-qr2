@@ -16,7 +16,7 @@
 // U|x> = |a·x mod N>, whose eigenvalues are e^{2πi·s/r}.
 //
 // Semiclassical trick: instead of a counting register of 2n qubits, ONE
-// single control qubit is used, measured and recycled 2n times. The bits
+// control qubit is used, measured and recycled 2n times. The bits
 // already measured correct the phase of the next one (classical control
 // with `if`). Total: n + 1 qubits for an n-bit modulus.
 
@@ -29,7 +29,7 @@ let n = floor(log2(N)) + 1;   // bits of N
 let m = 2 * n;                // phase bits: 2n guarantees |y/2^m − s/r| < 1/(2r²)
 
 qreg work[n];      // holds a^x mod N
-qreg ctrl[1];      // ONE single control qubit, recycled m times
+qreg ctrl[1];      // just ONE control qubit, recycled m times
 creg phase_bits[m];  // the m measured bits form y ≈ s·2^m / r
 
 // |work> = |1>. The 1 is a uniform sum of ALL the eigenvectors of U,

@@ -14,7 +14,7 @@
 // THIS CIRCUIT makes that visible with 5 qubits:
 //
 //   noise = 0   the register holds only the numbers 3, 7, 11, 15, ...
-//               (period 4). After the QFT, 4 even peaks remain.
+//               (period 4). After the QFT, 4 equal peaks remain.
 //   noise = 1   the same register, "scrambled" with patternless
 //               rotations. After the QFT the probability is smeared
 //               out: there are no peaks.
@@ -68,7 +68,7 @@ if (noise == 1) {
 }
 
 qft x;
-breakpoint "After the QFT. With noise = 0: four even peaks at 0, 8, 16 and 24 (32 / period). With noise = 1: probability smeared out, with no structure.";
+breakpoint "After the QFT. With noise = 0: four equal peaks at 0, 8, 16 and 24 (32 / period). With noise = 1: probability smeared out, with no structure.";
 
 measure x -> c;
 
