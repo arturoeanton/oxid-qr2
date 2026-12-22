@@ -90,7 +90,7 @@ while (c[0] == 0) {
 | CAMPS (`camps`) | MPS that absorbs Clifford gates in a tableau | Clifford-heavy circuits with a few other gates |
 | Clifford (`clifford`) | Stabilizer tableau | Hundreds of qubits, Clifford gates only |
 
-The compiler fuses gates into blocks of up to four qubits and applies them in cache-sized tiles. Fusion level, tile size, MPS bond dimension and a RAM guard can all be changed from the IDE while you work.
+The compiler fuses gates into blocks of up to four qubits and applies many of them in each trip through memory, on pieces of the state that fit in the cache. Fusion level, tile size, MPS bond dimension and a RAM guard can all be changed from the IDE while you work.
 
 ## Command line
 

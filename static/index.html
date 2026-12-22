@@ -235,7 +235,7 @@
           </select>
         </label>
         <label class="check" title="Fuse across statements: more compression, but Step no longer advances one statement at a time"><input type="checkbox" id="eng-global"> global fusion</label>
-        <label title="Cache blocking: runs of gates on low qubits are applied tile by tile, inside the L2 cache">Cache tile
+        <label title="Cache blocking: groups of gates are applied together on small pieces of the state that fit in the cache. The size is per thread; Auto (512 KB) was the fastest in our measurements">Cache tile
           <select id="eng-tile">
             <option value="auto">Auto</option>
             <option value="4mb">4 MB</option>

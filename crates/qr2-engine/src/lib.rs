@@ -28,6 +28,7 @@ pub mod rng;
 pub mod shots;
 pub(crate) mod simd;
 pub mod soa;
+pub mod sweep;
 pub mod telemetry;
 
 pub use camps::CampsBackend;

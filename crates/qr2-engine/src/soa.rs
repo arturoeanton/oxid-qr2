@@ -38,32 +38,6 @@ pub struct CpuSoaBackend {
 /// How often, in gates, the norm is corrected (see [`CpuSoaBackend::renormalize`]).
 const RENORM_EVERY: usize = 1024;
 
-/// Applies a batch of unitaries to `(re, im)`, grouping local streaks into tiles.
-pub fn apply_batch_tiled(re: &mut [f32], im: &mut [f32], ops: &[&OpKind], tile_bits: usize) {
-    let n_bits = re.len().trailing_zeros() as usize;
-    let local = |op: &OpKind| tile_bits > 0 && tile_bits < n_bits && (max_qubit(op) as usize) < tile_bits;
-    let mut i = 0;
-    while i < ops.len() {
-        let mut j = i;
-        while j < ops.len() && local(ops[j]) {
-            j += 1;
-        }
-        if j - i >= 2 {
-            let run = &ops[i..j];
-            let tile = 1usize << tile_bits;
-            re.par_chunks_mut(tile).zip(im.par_chunks_mut(tile)).for_each(|(r, m)| {
-                for op in run {
-                    apply_unitary(r, m, op, false);
-                }
-            });
-            i = j;
-        } else {
-            apply_unitary(re, im, ops[i], true);
-            i += 1;
-        }
-    }
-}
-
 /// Full telemetry from a pair of slices (shared with Metal).
 pub fn snapshot_slices(re: &[f32], im: &[f32], n: usize, top_k: usize) -> Snapshot {
     let mut norm = 1.0;
@@ -213,7 +187,7 @@ impl StateBackend for CpuSoaBackend {
         if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
-        apply_batch_tiled(&mut self.re, &mut self.im, ops, self.tile_bits);
+        crate::sweep::apply_all(&mut self.re, &mut self.im, ops, self.tile_bits);
         self.renormalize(ops.len());
         Ok(())
     }

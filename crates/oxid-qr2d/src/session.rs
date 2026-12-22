@@ -221,11 +221,13 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
     EngineConfig {
         chi_max: if settings.chi_max == 0 { defaults.chi_max } else { settings.chi_max.clamp(1, 512) },
         svd_cutoff: if settings.svd_cutoff > 0.0 { settings.svd_cutoff.clamp(1e-14, 1e-2) } else { defaults.svd_cutoff },
-        // A tile must fit in the L2 cache: 2^19 amplitudes × 8 B = 4 MB, 2^21 = 16 MB.
+        // One buffer per thread, and all of them must fit in the L2 cache: 2^16
+        // amplitudes × 8 B = 512 KB (the default), 2^19 = 4 MB, 2^21 = 16 MB.
         tile_bits: match settings.tile.as_str() {
             "off" => 0,
+            "4mb" => 19,
             "16mb" => 21,
-            _ => 19,
+            _ => defaults.tile_bits,
         },
         camps: settings.camps,
     }
