@@ -254,15 +254,15 @@ The IDE tests open every lesson, run, step and step back, break and fix a progra
 
 ## Roadmap
 
-**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms and post-quantum cryptography.
+**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo.
 
 **Next — speed for error correction.** A Clifford simulator based on Pauli frames, to sample large error-correcting codes millions of times, and a surface-code lesson on top of it.
 
-**Then — more realistic noise.** Amplitude damping and dephasing with T1 / T2 times, noise per qubit and per gate, and device profiles.
+**Then — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same random flip to every qubit. Still to do there: amplitude damping and dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
 
 **After that — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 
-**Later — more of the real hardware.** A first bridge to IBM Quantum Platform is in place. Still to do: a transpiler that uses the whole chip instead of a row of qubits, run-time decisions on the device, and other providers.
+**Later — more of the real hardware.** A transpiler that uses the whole chip instead of a row of qubits, run-time decisions on the device, and other providers.
 
 ## License
 

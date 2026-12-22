@@ -254,15 +254,15 @@ Los tests del IDE abren cada lección, corren, avanzan y retroceden paso a paso,
 
 ## Hoja de ruta
 
-**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás, el estimador de recursos, muchas corridas baratas, kernels en precisión simple con un benchmark contra Qiskit Aer, y lecciones de algoritmos y criptografía post-cuántica.
+**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás, el estimador de recursos, muchas corridas baratas, kernels en precisión simple con un benchmark contra Qiskit Aer, y lecciones de algoritmos y criptografía post-cuántica. Un puente con IBM Quantum Platform: un traductor a las compuertas nativas del dispositivo que elige sus qubits según la última calibración, una predicción local con el ruido propio del dispositivo (errores por qubit, T1 y T2) y errores explicados en palabras simples. Un IDE que se usa con el teclado y con lector de pantalla, y un compilador que sugiere el nombre válido más parecido ante un error de tipeo.
 
 **Próximo — velocidad para corrección de errores.** Un simulador Clifford basado en marcos de Pauli, para muestrear códigos de corrección grandes millones de veces, y una lección de código de superficie encima.
 
-**Luego — ruido más realista.** Amortiguamiento de amplitud y desfasaje con tiempos T1 / T2, ruido por qubit y por compuerta, y perfiles de dispositivos.
+**Luego — ruido más realista en el simulador.** La predicción de IBM ya modela errores por qubit y T1 / T2; el modelo de ruido de la configuración del motor todavía aplica el mismo error aleatorio a todos los qubits. Falta ahí: amortiguamiento de amplitud y desfasaje, ruido por qubit y por compuerta, y perfiles de dispositivos que se puedan elegir sin cuenta de IBM.
 
 **Después — un lenguaje más rico.** Subrutinas que devuelven valores, `break` y `continue`, y variables `float` en ejecución.
 
-**Más adelante — más del hardware real.** Ya hay un primer puente con IBM Quantum Platform. Falta: un transpilador que use todo el chip en vez de una fila de qubits, decisiones en ejecución en el dispositivo, y otros proveedores.
+**Más adelante — más del hardware real.** Un transpilador que use todo el chip en vez de una fila de qubits, decisiones en ejecución en el dispositivo, y otros proveedores.
 
 ## Licencia
 
