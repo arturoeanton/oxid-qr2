@@ -1,5 +1,7 @@
 # oxid-qr2
 
+[![CI](https://github.com/arturoeanton/oxid-qr2/actions/workflows/ci.yml/badge.svg)](https://github.com/arturoeanton/oxid-qr2/actions/workflows/ci.yml)
+
 > 🇪🇸 [Leer en español](README.es.md) · 📘 [Step-by-step IDE tutorial](TUTORIAL.md)
 
 ![The oxid-qr2 IDE paused in the middle of the teleportation lesson](docs/img/03-step-back.png)
@@ -226,7 +228,13 @@ The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching 
 
 ```bash
 cargo test --workspace
+
+# Agreement with Qiskit (needs Python with qiskit, qiskit-aer and qiskit-qasm3-import)
+cargo build --release
+python tools/validar_con_qiskit.py
 ```
+
+Both run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, then the comparison of state vectors and measurement statistics against Qiskit.
 
 ## Roadmap
 

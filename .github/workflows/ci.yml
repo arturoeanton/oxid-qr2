@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Unit and end-to-end tests
+        run: cargo test --workspace --locked
+      - name: Keep the binary for the next job
+        uses: actions/upload-artifact@v4
+        with:
+          name: oxid-qr2d
+          path: target/release/oxid-qr2d
+          retention-days: 1
+
+  qiskit:
+    name: Agreement with Qiskit
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: oxid-qr2d
+          path: target/release
+      - run: chmod +x target/release/oxid-qr2d
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Qiskit
+        run: pip install qiskit qiskit-aer qiskit-qasm3-import
+      - name: Compare state vectors and measurement statistics
+        run: python tools/validar_con_qiskit.py

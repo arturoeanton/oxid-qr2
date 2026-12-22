@@ -1,5 +1,7 @@
 # oxid-qr2
 
+[![CI](https://github.com/arturoeanton/oxid-qr2/actions/workflows/ci.yml/badge.svg)](https://github.com/arturoeanton/oxid-qr2/actions/workflows/ci.yml)
+
 > 🇬🇧 [Read in English](README.md) · 📘 [Tutorial del IDE paso a paso (en inglés)](TUTORIAL.md)
 
 ![El IDE de oxid-qr2 en pausa en medio de la lección de teleportación](docs/img/03-step-back.png)
@@ -226,7 +228,13 @@ Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejer
 
 ```bash
 cargo test --workspace
+
+# Coincidencia con Qiskit (necesita Python con qiskit, qiskit-aer y qiskit-qasm3-import)
+cargo build --release
+python tools/validar_con_qiskit.py
 ```
+
+Las dos cosas corren en cada push y pull request (ver `.github/workflows/ci.yml`): los tests unitarios y de punta a punta, y después la comparación de vectores de estado y estadísticas de medición contra Qiskit.
 
 ## Hoja de ruta
 
