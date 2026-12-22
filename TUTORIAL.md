@@ -28,6 +28,8 @@ The lesson texts inside the IDE are written in Spanish. The interface itself is 
 
 ---
 
+> The screenshots in this tutorial are generated from the running IDE with `python3 tools/ui/screenshots.py`. The IBM Quantum pictures use example devices and results, not a real account.
+
 ## 1. Start the IDE
 
 Build and start the server:
