@@ -17,6 +17,8 @@ async function ibmCall(path, body, method) {
   return out.value;
 }
 const ibmEl = (id) => document.getElementById(id);
+/** 754 → "12 min 34 s". */
+const clock = (s) => { s = Math.round(s); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
 const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
 function ago(iso) {
@@ -136,9 +138,11 @@ function renderRun() {
   local.title = !ibm.busy ? 'Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.'
     : ibm.busy === 'local' ? 'Stop the simulation' : 'Stop before the job is sent to IBM: first its local prediction is computed here';
   const u = ibm.usage;
-  ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached
+  const left = u && u.limit_seconds ? Math.max(0, u.limit_seconds - (u.used_seconds || 0)) : null;
+  ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached || left === 0
     ? 'This instance has used all its compute time for this period.'
-    : `Runs use your instance's compute time: ${u.used_seconds} s of ${Math.round((u.limit_seconds || 0) / 60)} min used this period.`;
+    : left == null ? `Runs use your instance's compute time: ${clock(u.used_seconds || 0)} used this period.`
+    : `Runs use your instance's compute time: ${clock(left)} left of ${clock(u.limit_seconds)} this period. Each job stops at its time limit.`;
 }
 
 /** One sentence on how good the chosen qubits are, from the device's last calibration. */
@@ -187,7 +191,8 @@ function renderJobs() {
 function jobDetail(j) {
   let body;
   if (j.status === 'Failed') body = `<p class="ibm-warn">${esc(j.error || 'The device reported a failure.')}</p>`;
-  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'The device is running your circuit.' : 'Waiting in the queue of the device.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'The device is running your circuit.' : 'Waiting in the queue of the device.'}${j.estimated_seconds != null ? ` IBM estimates ${clock(j.estimated_seconds)} of device time.` : ''} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const top = Math.max(1, ...j.rows.map((r) => Math.max(r.device, r.ideal, r.model)));
@@ -215,7 +220,7 @@ function jobDetail(j) {
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
   }
   return `<div class="ibm-job-body">${body}
-    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}
+    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
       ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
 }
 
@@ -274,7 +279,8 @@ const sendIbm = async (local) => {
   ibm.busy = local ? 'local' : 'send'; ibm.stopping = false; ibm.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   ibmError(''); renderRun();
   try {
-    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, title: ibmTitle(), local, ticket: ibm.ticket });
+    localStorage.setItem('qr2.ibm.limit', ibmEl('ibm-limit').value);
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, title: ibmTitle(), local, ticket: ibm.ticket });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     ibm.tab = 'jobs';
@@ -292,6 +298,8 @@ ibmEl('ibm-send').onclick = () => sendIbm(false);
 ibmEl('ibm-local').onclick = (ev) => {   // a double click is not start and stop
   if (ibm.busy) { if (ev.detail < 2) stopIbm(); } else sendIbm(true);
 };
+// The time limit is a habit: the last one used comes back.
+if (localStorage.getItem('qr2.ibm.limit')) ibmEl('ibm-limit').value = localStorage.getItem('qr2.ibm.limit');
 window.openIbm = openIbm;
 window.closeIbm = closeIbm;
 // The dot on the toolbar button reflects the stored connection from the start.

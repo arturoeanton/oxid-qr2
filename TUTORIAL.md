@@ -477,6 +477,7 @@ The key is checked with IBM and then stored in a file on your computer that only
 - **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
 - **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
 - **Shots** is how many times the device runs the circuit.
+- **Time limit** is the most device time the job may use, in seconds. If the device works on it for longer, IBM cancels it, so a mistake cannot use up your month. A small program like a Bell pair uses a few seconds; the dialog remembers the last limit you chose.
 
 Press **Run on …**. The dialog switches to **Jobs**. A job waits in the queue of the device, runs, and completes; the dialog checks every few seconds, and you can close it and come back later.
 
@@ -496,7 +497,7 @@ Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the 
 
 If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next. If the list of devices cannot be loaded, **Try again** asks IBM once more.
 
-Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
+Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
 
 ## 21. Quick reference
 

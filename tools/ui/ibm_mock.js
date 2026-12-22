@@ -12,7 +12,7 @@
   const circuit = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[2] c;\nrz(1.570796326795) $0;\nsx $0;\nrz(1.570796326795) $0;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\ncz $0, $1;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\nc[0] = measure $0;\nc[1] = measure $1;\n';
   const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
   const job = (id, body, local) => ({
-    id, title: body.title, backend: body.backend, shots: body.shots, created: new Date().toISOString(),
+    id, title: body.title, backend: body.backend, shots: body.shots, max_seconds: local ? null : body.max_seconds, used_seconds: null, estimated_seconds: local ? null : 2.5, created: new Date().toISOString(),
     status: local ? 'Simulated' : 'Queued', final: !!local, local: !!local, error: null,
     has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
@@ -20,7 +20,7 @@
     qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
   });
   const finish = (j) => Object.assign(j, {
-    status: 'Completed', final: true, has_counts: true, fidelity: 0.939, model_vs_device: 0.993,
+    status: 'Completed', final: true, has_counts: true, fidelity: 0.939, model_vs_device: 0.993, used_seconds: 3,
     rows: [row('00', 474, 515, 514), row('11', 488, 480, 510), row('10', 34, 15, 0), row('01', 28, 14, 0)],
   });
   const fail = (error) => ({ ok: false, error });
@@ -49,6 +49,8 @@
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }
     if (path === 'jobs') {
+      if (!(body.max_seconds >= 1 && body.max_seconds <= 10800)) return fail('The time limit must be between 1 and 10800 seconds.');
+      state.lastBody = body;
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body, body.local);
       state.jobs.unshift(made);
       return ok(made);

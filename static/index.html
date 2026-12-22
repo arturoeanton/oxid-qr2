@@ -515,6 +515,7 @@ measure q -> c;         // measure both qubits</pre>
           <div class="ibm-prep" id="ibm-prep"></div>
           <div class="ibm-send-row">
             <label>Shots <input id="ibm-shots" type="number" min="1" max="100000" value="1024"></label>
+            <label title="IBM cancels the job if the device works on it for longer than this. A typical small job uses a few seconds.">Time limit, seconds <input id="ibm-limit" type="number" min="1" max="10800" value="60"></label>
             <button id="ibm-send" class="primary" disabled>Run</button>
             <button id="ibm-local" disabled title="Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.">Simulate here first</button>
           </div>

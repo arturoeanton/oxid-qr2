@@ -16,6 +16,11 @@
 //! Qiskit Runtime REST: `POST /v1/jobs` with the `sampler` primitive
 //! (version 2). Authentication is an IBM Cloud IAM token, which lasts one
 //! hour and is renewed automatically.
+//!
+//! ## What a job may cost
+//! Every job carries a time limit (`cost`, in seconds of the device, which
+//! is what Qiskit sends for `max_execution_time`): IBM cancels a job that
+//! goes past it, so a mistake cannot use up the instance's time.
 
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -33,6 +38,8 @@ const API_VERSION: &str = "2026-04-15";
 const USER_AGENT: &str = "quantum-rest-client/0.1";
 /// How many jobs the local history remembers.
 const MAX_JOBS: usize = 50;
+/// Longest time limit IBM accepts for one job, in seconds (three hours).
+pub const MAX_SECONDS: u64 = 10_800;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Credentials {
@@ -83,6 +90,15 @@ pub struct JobRecord {
     pub counts: Option<BTreeMap<String, u64>>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Time limit the job was sent with, in seconds (0: jobs from before there was one).
+    #[serde(default)]
+    pub max_seconds: u64,
+    /// Device time that IBM billed for the job, once it is known.
+    #[serde(default)]
+    pub used_seconds: Option<f64>,
+    /// IBM's estimate of the device time, given while the job waits.
+    #[serde(default)]
+    pub estimated_seconds: Option<f64>,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -494,10 +510,15 @@ fn calibration_of(creds: &Credentials, backend: &str, n_qubits: usize) -> Option
 }
 
 /// Compiles for hardware: everything in gates on at most two qubits, no fusion.
+/// The `ui` panels of a program do not travel to the device, and the dialog
+/// only sends the `.qr2`: each file a panel asks for is a stand-in. It cannot
+/// be empty, because the compiler refuses a panel without HTML.
+fn no_panel(_: &str) -> Option<String> {
+    Some("<!-- panels are not sent to the device -->".into())
+}
+
 fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
-    // The `ui` panels do not travel to the device: any file they ask for can be served empty.
-    let assets = |_: &str| Some(String::new());
-    let env = CompileEnv { params, assets: Some(&assets) };
+    let env = CompileEnv { params, assets: Some(&no_panel) };
     let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 127, ..CompileOptions::exact() };
     compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
 }
@@ -555,9 +576,8 @@ fn too_much_work(program: &Program, shots: u64) -> bool {
 
 /// The same, on the ideal simulator: the reference the device is compared against.
 fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
-    let assets = |_: &str| Some(String::new());
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
-    let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&assets) }) else { return BTreeMap::new() };
+    let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }) else { return BTreeMap::new() };
     // One simulation is enough if everything is measured at the end.
     if qr2_engine::terminal_measurements(&program).is_none() && too_much_work(&program, shots) {
         return BTreeMap::new();
@@ -742,21 +762,24 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 }
 
 /// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
-pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
     let work = Arc::new(Work::default());
     WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
     // Also after a panic: the ticket must not outlive the work.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, title, local, &work)));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, max_seconds, title, local, &work)));
     WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
     outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
 }
 
 /// Submits the program to `backend` (uses up the instance's compute time)
 /// or, with `local`, only simulates it here with that device's noise.
-fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
+fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
     let creds = credentials()?;
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
+    }
+    if !(1..=MAX_SECONDS).contains(&max_seconds) {
+        return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
     }
     let program = compile_for_hardware(source, params)?;
     if program.n_clbits > 64 {
@@ -794,7 +817,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, tit
         }
         format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
     } else {
-        let body = json!({"program_id": "sampler", "backend": backend, "params": {"pubs": [[isa.qasm, Value::Null, shots]], "options": {}, "version": 2}});
+        let body = job_body(backend, &isa.qasm, shots, max_seconds);
         let answer = api(&creds, "POST", "/v1/jobs", Some(&body))?;
         answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
     };
@@ -819,6 +842,9 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, tit
         status: if local { "Simulated".into() } else { "Queued".into() },
         counts: None,
         error: None,
+        max_seconds,
+        used_seconds: None,
+        estimated_seconds: None,
     };
     {
         let _guard = locked(&STORE);
@@ -830,6 +856,17 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, tit
         }
     }
     Ok(job_json(&record))
+}
+
+/// What is posted to IBM for one job. `cost` is the time limit: IBM cancels
+/// the job if the device works on it for longer.
+fn job_body(backend: &str, qasm: &str, shots: u64, max_seconds: u64) -> Value {
+    json!({
+        "program_id": "sampler",
+        "backend": backend,
+        "cost": max_seconds,
+        "params": {"pubs": [[qasm, Value::Null, shots]], "options": {}, "version": 2},
+    })
 }
 
 // ───────────────────────────── Jobs ─────────────────────────────
@@ -880,6 +917,7 @@ fn job_json(job: &JobRecord) -> Value {
         "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
         "local": job.local, "model_calibrated": job.model_calibrated, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
         "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
+        "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds,
     })
 }
 
@@ -911,6 +949,9 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     let status = remote["state"]["status"].as_str().or(remote["status"].as_str()).unwrap_or("Queued").to_string();
     let reason_code = remote["state"]["reason_code"].as_i64();
     let reason = remote["state"]["reason"].as_str().map(|text| explain(reason_code, 0, text));
+    let estimate = remote["estimated_running_time_seconds"].as_f64();
+    // What was billed is in the job's metrics, once the device is done with it.
+    let used = if is_final(&status) { api(&creds, "GET", &format!("/v1/jobs/{id}/metrics"), None).ok().and_then(|m| used_seconds(&m)) } else { None };
     let counts = if status == "Completed" {
         let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
         Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?)
@@ -919,12 +960,31 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     };
     let updated = update_job(id, |job| {
         job.status = status.clone();
-        job.error = if status == "Failed" { reason.clone().or(Some("The device reported a failure.".into())) } else { None };
+        job.error = if status == "Failed" {
+            reason.clone().or(Some("The device reported a failure.".into()))
+        } else if status.contains("Ran too long") {
+            Some(format!("IBM stopped it at the time limit{}. Send it again with a higher limit, or with fewer shots.", if job.max_seconds > 0 { format!(" of {} s", job.max_seconds) } else { String::new() }))
+        } else {
+            None
+        };
+        if used.is_some() {
+            job.used_seconds = used;
+        }
+        if estimate.is_some() {
+            job.estimated_seconds = estimate;
+        }
         if counts.is_some() {
             job.counts = counts.clone();
         }
     });
     updated.map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
+}
+
+/// Device time billed for a job, from `GET /v1/jobs/{id}/metrics`
+/// (`usage.qpu_charge_time_seconds`, or the older names of that figure).
+fn used_seconds(metrics: &Value) -> Option<f64> {
+    let usage = &metrics["usage"];
+    ["qpu_charge_time_seconds", "quantum_seconds", "seconds"].iter().find_map(|k| usage[*k].as_f64())
 }
 
 pub fn cancel(id: &str) -> Result<Value, String> {
@@ -984,7 +1044,7 @@ mod tests {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
             two_qubit_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
-            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None,
+            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None,
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -1001,7 +1061,7 @@ mod tests {
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
             two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
-            status: "Completed".into(), counts: Some(counts), error: None,
+            status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None,
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -1009,6 +1069,28 @@ mod tests {
         // Partial overlap: √(0.5·0.5) + √(0.25·0.5), squared.
         let expected = (0.5f64 + (0.125f64).sqrt()).powi(2);
         assert!((view["fidelity"].as_f64().unwrap() - expected).abs() < 1e-9);
+    }
+
+    /// The limit travels where Qiskit puts `max_execution_time`, and the time
+    /// billed is read from either place the API has used for it.
+    /// Lesson 11 has a form in another file, which the dialog does not send.
+    #[test]
+    fn a_program_with_a_form_can_go_to_the_device() {
+        let source = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c; ui vault = html \"11_rsa_vault.html\";";
+        assert!(compile_for_hardware(source, &[]).is_ok());
+        assert!(!ideal_counts(source, &[], 10, &AtomicBool::new(false)).is_empty());
+    }
+
+    #[test]
+    fn every_job_carries_a_time_limit() {
+        let body = job_body("ibm_x", "OPENQASM 3.0;", 100, 60);
+        assert_eq!(body["cost"], json!(60));
+        assert_eq!(body["params"]["pubs"][0][2], json!(100));
+        // As ibm_kingston answered on 2026-12-22 (trimmed).
+        let metrics = json!({"usage": {"qpu_charge_time_seconds": 3, "value": 0.035466, "unit": "resource_units", "status": "complete"}, "circuits_execution_time_ns": 25867776});
+        assert_eq!(used_seconds(&metrics), Some(3.0));
+        assert_eq!(used_seconds(&json!({"usage": {"quantum_seconds": 5.5}})), Some(5.5));
+        assert_eq!(used_seconds(&json!({"timestamps": {}})), None);
     }
 
     #[test]
