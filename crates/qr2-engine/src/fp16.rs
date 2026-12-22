@@ -303,9 +303,23 @@ impl StateBackend for BlockFp16Backend {
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
         let mut norm = 1.0;
-        let qubits = (0..self.n)
-            .map(|k| {
-                let [p0, p1, re10, im10] = self.rho(k);
+        // The qubits inside a block come all from the same decompression, and the
+        // others a few at a time.
+        let bb = self.block.trailing_zeros() as usize;
+        let add = |mut a: Vec<Sum4>, b: Vec<Sum4>| {
+            a.iter_mut().zip(b).for_each(|(x, y)| *x = add4(*x, y));
+            a
+        };
+        let view = |high: &[usize], from: usize, to: usize| {
+            self.fold_groups(high, |_, r, i| (from..to).map(|k| reduced_density(r, i, k, false)).collect(), add, || vec![[0.0; 4]; to - from])
+        };
+        let mut densities: Vec<Sum4> = view(&[], 0, bb);
+        for high in (bb..self.n).collect::<Vec<_>>().chunks(MAX_HIGH) {
+            densities.extend(view(high, bb, bb + high.len()));
+        }
+        let qubits = densities
+            .into_iter()
+            .map(|[p0, p1, re10, im10]| {
                 norm = p0 + p1;
                 QubitTelemetry::from_rho(p0, p1, re10, im10)
             })

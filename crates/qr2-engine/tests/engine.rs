@@ -360,6 +360,36 @@ fn measurements_in_a_row_match_the_reference() {
     }
 }
 
+/// Bloch vectors of every qubit against the definition, for states of one piece
+/// and of many (each qubit takes a different path).
+#[test]
+fn telemetry_of_every_qubit_matches_the_definition() {
+    for (n, kind) in [(2u32, BackendKind::ExactSoa), (4, BackendKind::ExactSoa), (6, BackendKind::ExactSoa), (18, BackendKind::ExactSoa), (6, BackendKind::BlockFp16), (15, BackendKind::BlockFp16)] {
+        let ops: Vec<OpKind> = if n == 2 { vec![OpKind::Gate { name: "h", m: gate_h(), target: 0, controls: vec![] }, OpKind::Gate { name: "g", m: gate_ry(0.7), target: 1, controls: vec![0] }] } else { random_ops(n, 60, n as u64) };
+        let mut backend = create_backend(kind, n as usize, &EngineConfig::default()).unwrap();
+        let mut slow = Naive::new(n as usize);
+        backend.apply_batch(&ops.iter().collect::<Vec<_>>()).unwrap();
+        ops.iter().for_each(|op| slow.apply(op));
+        let snap = backend.snapshot(4);
+        assert!((snap.norm_sqr - 1.0).abs() < 2e-3 && snap.qubits.len() == n as usize);
+        let tolerance = if kind == BackendKind::ExactSoa { 1e-5 } else { 2e-3 };
+        for (q, seen) in snap.qubits.iter().enumerate() {
+            let (mut p1, mut c) = (0.0, C64::ZERO);
+            for (i, a) in slow.0.iter().enumerate() {
+                if i >> q & 1 == 1 {
+                    p1 += a.norm_sqr();
+                } else {
+                    let b = slow.0[i | 1 << q];
+                    c = c + C64::new(a.re * b.re + a.im * b.im, a.re * b.im - a.im * b.re);
+                }
+            }
+            for (got, want) in [(seen.p1, p1), (seen.x, 2.0 * c.re), (seen.y, 2.0 * c.im), (seen.z, 1.0 - 2.0 * p1)] {
+                assert!((got as f64 - want).abs() < tolerance, "{kind:?}, {n} qubits, qubit {q}: {got} and not {want}");
+            }
+        }
+    }
+}
+
 /// `x -> a·x mod N` on registers of every kind: scattered, reversed, with
 /// controls below, inside and above.
 #[test]

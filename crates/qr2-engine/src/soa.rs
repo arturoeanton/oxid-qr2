@@ -44,11 +44,11 @@ pub struct CpuSoaBackend {
 const RENORM_EVERY: usize = 1024;
 
 /// Full telemetry from a pair of slices (shared with Metal).
-pub fn snapshot_slices(re: &[f32], im: &[f32], n: usize, top_k: usize) -> Snapshot {
+pub fn snapshot_slices(re: &[f32], im: &[f32], top_k: usize) -> Snapshot {
     let mut norm = 1.0;
-    let qubits = (0..n)
-        .map(|k| {
-            let [p0, p1, re10, im10] = reduced_density(re, im, k, true);
+    let qubits = crate::sweep::densities(re, im)
+        .into_iter()
+        .map(|[p0, p1, re10, im10]| {
             norm = p0 + p1;
             QubitTelemetry::from_rho(p0, p1, re10, im10)
         })
@@ -310,7 +310,7 @@ impl StateBackend for CpuSoaBackend {
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
         self.settle();
-        snapshot_slices(&self.re, &self.im, self.n, top_k)
+        snapshot_slices(&self.re, &self.im, top_k)
     }
     fn norm_sqr(&mut self) -> f64 {
         self.settle();

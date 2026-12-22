@@ -111,11 +111,53 @@ thread_local! {
     static BUFFER: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
+/// Size of the pieces for [`densities`] (log2).
+const VIEW: usize = 16;
+
+/// [`reduced_density`] of every qubit. The low ones are computed piece by piece,
+/// each piece in cache, and the high ones several at a time with a buffer, like
+/// the gates: the state is read a couple of times and not once per qubit.
+pub fn densities(re: &[f32], im: &[f32]) -> Vec<Sum4> {
+    let n = re.len().trailing_zeros() as usize;
+    let below = n.min(VIEW);
+    let add = |mut a: Vec<Sum4>, b: Vec<Sum4>| {
+        a.iter_mut().zip(b).for_each(|(x, y)| *x = add4(*x, y));
+        a
+    };
+    let piece = |(r, i): (&[f32], &[f32])| (0..below).map(|k| reduced_density(r, i, k, false)).collect::<Vec<_>>();
+    if re.len() <= SEQ_MAX {
+        return piece((re, im));
+    }
+    let mut out = re.par_chunks(1 << below).zip(im.par_chunks(1 << below)).map(piece).reduce(|| vec![[0.0; 4]; below], add);
+    for high in (below..n).collect::<Vec<_>>().chunks(VIEW - LOW) {
+        let (h, len) = (high.len(), 1usize << LOW);
+        let offsets = offsets(high);
+        out.extend((0..re.len() >> (LOW + h)).into_par_iter().map(|g| {
+            BUFFER.with_borrow_mut(|(br, bi)| {
+                br.resize(len << h, 0.0);
+                bi.resize(len << h, 0.0);
+                let base = insert_zero_bits(g << LOW, high);
+                for (j, off) in offsets.iter().enumerate() {
+                    br[j * len..][..len].copy_from_slice(&re[base | off..][..len]);
+                    bi[j * len..][..len].copy_from_slice(&im[base | off..][..len]);
+                }
+                (0..h).map(|k| reduced_density(br, bi, LOW + k, false)).collect::<Vec<_>>()
+            })
+        }).reduce(|| vec![[0.0; 4]; h], add));
+    }
+    out
+}
+
+/// Every combination of the high qubits, in the order of the buffer.
+fn offsets(high: &[usize]) -> Vec<usize> {
+    (0..1usize << high.len()).map(|j| high.iter().enumerate().fold(0, |o, (r, &q)| o | (j >> r & 1) << q)).collect()
+}
+
 /// Applies the gates of one sweep (more than one) group by group.
 fn apply_sweep(re: &mut [f32], im: &mut [f32], sweep: &Sweep, low: usize) {
     let (piece, h) = (1usize << low, sweep.high.len());
     let local: Vec<OpKind> = sweep.ops.iter().map(|op| remap(op, &|q| sweep.high.iter().position(|&x| x == q as usize).map_or(q, |r| (low + r) as u32))).collect();
-    let offsets: Vec<usize> = (0..1usize << h).map(|j| sweep.high.iter().enumerate().fold(0, |o, (r, &q)| o | (j >> r & 1) << q)).collect();
+    let offsets = offsets(&sweep.high);
     let groups = re.len() >> (low + h);
     let (pr, pi) = (DisjointPtr::new(re), DisjointPtr::new(im));
     (0..groups).into_par_iter().for_each(|g| {

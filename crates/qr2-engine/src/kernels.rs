@@ -551,33 +551,54 @@ fn exchange(re: &mut [f32], im: &mut [f32], a: usize, b: usize, par: bool) {
 /// from the driver is precisely `(ψ(0,rest), ψ(1,rest))` for a fixed `rest`,
 /// so it is enough to accumulate `|lo|²`, `|hi|²` and `conj(lo)·hi`.
 pub fn reduced_density(re: &[f32], im: &[f32], k: usize, par: bool) -> Sum4 {
-    let rest = |rl: &[f32], il: &[f32], rh: &[f32], ih: &[f32]| {
-        let (mut p0, mut p1, mut re10, mut im10) = (0f64, 0f64, 0f64, 0f64);
-        for (((a, b), c), d) in rl.iter().zip(il).zip(rh).zip(ih) {
-            let (ar, ai, br, bi) = (*a as f64, *b as f64, *c as f64, *d as f64);
-            p0 += ar * ar + ai * ai;
-            p1 += br * br + bi * bi;
-            re10 += ar * br + ai * bi; // Re(conj(a)·b)
-            im10 += ar * bi - ai * br; // Im(conj(a)·b)
-        }
-        [p0, p1, re10, im10]
-    };
-    if k < 3 {
-        return fold_pairs(re, im, k, par, rest);
-    }
-    // Eight sums side by side: a single one has to wait for each addition.
-    fold_pairs(re, im, k, par, |rl, il, rh, ih| {
-        let mut acc = [[0f64; 8]; 4];
-        for (((a, b), c), d) in rl.as_chunks::<8>().0.iter().zip(il.as_chunks::<8>().0).zip(rh.as_chunks::<8>().0).zip(ih.as_chunks::<8>().0) {
-            for l in 0..8 {
-                let (ar, ai, br, bi) = (a[l] as f64, b[l] as f64, c[l] as f64, d[l] as f64);
-                acc[0][l] += ar * ar + ai * ai;
-                acc[1][l] += br * br + bi * bi;
-                acc[2][l] += ar * br + ai * bi;
-                acc[3][l] += ar * bi - ai * br;
+    /// Adds up in `f32`, eight sums side by side, and passes to `f64` often enough
+    /// not to lose digits.
+    #[inline(always)]
+    fn total<const N: usize>(items: impl Iterator<Item = [V; 4]>, zero: V) -> Sum4 {
+        let mut out = [0f64; 4];
+        let mut acc = [zero; 4];
+        let mut left = N;
+        for [ar, ai, br, bi] in items {
+            acc[0] = acc[0].plus_product(ar, ar).plus_product(ai, ai);
+            acc[1] = acc[1].plus_product(br, br).plus_product(bi, bi);
+            acc[2] = acc[2].plus_product(ar, br).plus_product(ai, bi); // Re(conj(a)·b)
+            acc[3] = acc[3].plus_product(ar, bi).minus_product(ai, br); // Im(conj(a)·b)
+            left -= 1;
+            if left == 0 {
+                out = add4(out, acc.map(V::sum));
+                (acc, left) = ([zero; 4], N);
             }
         }
-        acc.map(|lanes| lanes.iter().sum())
+        add4(out, acc.map(V::sum))
+    }
+    fn near<const K: usize>(re: &[f32], im: &[f32]) -> Sum4 {
+        let pairs = re.as_chunks::<8>().0.as_chunks::<2>().0.iter().zip(im.as_chunks::<8>().0.as_chunks::<2>().0);
+        total::<16>(pairs.map(|(r, i)| {
+            let ((ar, br), (ai, bi)) = (V::split::<K>(V::load(&r[0]), V::load(&r[1])), V::split::<K>(V::load(&i[0]), V::load(&i[1])));
+            [ar, ai, br, bi]
+        }), V::load(&[0.0; 8]))
+    }
+    if re.len() < TINY {
+        return fold_pairs(re, im, k, false, |rl, il, rh, ih| {
+            let mut acc = [0f64; 4];
+            for (((a, b), c), d) in rl.iter().zip(il).zip(rh).zip(ih) {
+                let (ar, ai, br, bi) = (*a as f64, *b as f64, *c as f64, *d as f64);
+                acc = add4(acc, [ar * ar + ai * ai, br * br + bi * bi, ar * br + ai * bi, ar * bi - ai * br]);
+            }
+            acc
+        });
+    }
+    if k < 3 {
+        let near = [near::<0>, near::<1>, near::<2>][k];
+        return if par && re.len() > SEQ_MAX {
+            re.par_chunks(CHUNK).zip(im.par_chunks(CHUNK)).map(|(r, i)| near(r, i)).reduce(|| [0.0; 4], add4)
+        } else {
+            near(re, im)
+        };
+    }
+    fold_pairs(re, im, k, par, |rl, il, rh, ih| {
+        let eights = rl.as_chunks::<8>().0.iter().zip(il.as_chunks::<8>().0).zip(rh.as_chunks::<8>().0.iter().zip(ih.as_chunks::<8>().0));
+        total::<16>(eights.map(|((a, b), (c, d))| [V::load(a), V::load(b), V::load(c), V::load(d)]), V::load(&[0.0; 8]))
     })
 }
 

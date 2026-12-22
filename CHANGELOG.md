@@ -23,6 +23,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Vector kernels for every pair of qubits, and many gates in each trip through memory.
 - Many runs from a single simulation on every backend but CAMPS.
 - Measuring a whole register takes about as long as measuring one qubit.
+- The Bloch spheres of all the qubits come from two or three trips through memory.
 
 ### The IDE
 

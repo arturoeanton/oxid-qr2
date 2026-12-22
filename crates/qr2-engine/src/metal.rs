@@ -361,7 +361,7 @@ impl StateBackend for MetalZeroCopyBackend {
         self.since_renorm = 0;
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
-        snapshot_slices(self.re.slice(), self.im.slice(), self.n, top_k)
+        snapshot_slices(self.re.slice(), self.im.slice(), top_k)
     }
     fn norm_sqr(&mut self) -> f64 {
         let [p0, p1] = populations(self.re.slice(), self.im.slice(), 0, true);

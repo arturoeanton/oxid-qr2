@@ -40,6 +40,24 @@ mod imp {
         pub fn minus(self, x: V, k: f32) -> V {
             unsafe { V(vfmsq_n_f32(self.0, x.0, k), vfmsq_n_f32(self.1, x.1, k)) }
         }
+        /// `self + x · y`, number by number.
+        #[inline(always)]
+        pub fn plus_product(self, x: V, y: V) -> V {
+            unsafe { V(vfmaq_f32(self.0, x.0, y.0), vfmaq_f32(self.1, x.1, y.1)) }
+        }
+        /// `self − x · y`, number by number.
+        #[inline(always)]
+        pub fn minus_product(self, x: V, y: V) -> V {
+            unsafe { V(vfmsq_f32(self.0, x.0, y.0), vfmsq_f32(self.1, x.1, y.1)) }
+        }
+        /// The sum of the eight numbers.
+        #[inline(always)]
+        pub fn sum(self) -> f64 {
+            unsafe {
+                let wide = |x| vaddq_f64(vcvt_f64_f32(vget_low_f32(x)), vcvt_high_f64_f32(x));
+                vaddvq_f64(vaddq_f64(wide(self.0), wide(self.1)))
+            }
+        }
         /// Of 16 consecutive numbers, those whose index has bit `T` = 0 and those
         /// with bit `T` = 1.
         #[inline(always)]
@@ -104,6 +122,18 @@ mod portable {
             V(std::array::from_fn(|i| self.0[i] - x.0[i] * k))
         }
         #[inline(always)]
+        pub fn plus_product(self, x: V, y: V) -> V {
+            V(std::array::from_fn(|i| self.0[i] + x.0[i] * y.0[i]))
+        }
+        #[inline(always)]
+        pub fn minus_product(self, x: V, y: V) -> V {
+            V(std::array::from_fn(|i| self.0[i] - x.0[i] * y.0[i]))
+        }
+        #[inline(always)]
+        pub fn sum(self) -> f64 {
+            self.0.iter().map(|x| *x as f64).sum()
+        }
+        #[inline(always)]
         pub fn split<const T: usize>(a: V, b: V) -> (V, V) {
             let at = |i: usize| if i < 8 { a.0[i] } else { b.0[i - 8] };
             let wide = |i: usize| (i >> T) << (T + 1) | (i & ((1 << T) - 1));
@@ -143,6 +173,9 @@ mod tests {
             assert_eq!([out[2], out[3]].concat(), x, "join {}", $t);
             a.plus(b, 2.0).minus(a, 3.0).times(0.5).store(&mut out[0]);
             assert_eq!(out[0], std::array::from_fn(|i| (x[i] + 2.0 * x[i + 8] - 3.0 * x[i]) * 0.5));
+            a.plus_product(a, b).minus_product(b, b).store(&mut out[0]);
+            assert_eq!(out[0], std::array::from_fn(|i| x[i] + x[i] * x[i + 8] - x[i + 8] * x[i + 8]));
+            assert_eq!(a.sum(), 28.0);
         }};
     }
 
