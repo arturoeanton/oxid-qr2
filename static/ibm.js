@@ -4,6 +4,7 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
+import { rewrites } from './js/remote.js';
 import { RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
@@ -179,6 +180,7 @@ function renderRun() {
       (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
       (p.conditionals ? ` · decides while it runs: ${p.conditionals} <code>if</code> block${p.conditionals === 1 ? '' : 's'} on measured bits (a dynamic circuit; twirling and dynamical decoupling do not apply)` : '') +
       qualityLine(p.quality, practice) +
+      rewrites(p) +
       (p.fractional_offered ? `<label class="ibm-fractional" title="The device can run rzz(θ) and rx(θ) directly. A controlled rotation then takes one rzz instead of two cz, and a one-qubit rotation one pulse instead of two. Not used in circuits that decide while they run, nor with zero-noise extrapolation."><input type="checkbox" id="ibm-fractional"${ibm.fractional ? ' checked' : ''}><span>Fractional gates <code>rzz(θ)</code> and <code>rx(θ)</code>${ibm.fractional && !p.fractional_gates ? ' <span class="ibm-muted">(this program gains nothing from them)</span>' : ''}</span></label>` : '') +
       `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>`;
   }

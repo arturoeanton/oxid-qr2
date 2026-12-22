@@ -5,7 +5,7 @@
 // The API key is typed here once and sent to this computer's own server, which
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
-import { ago, call, histogram, pct, plural, programTitle, setupDialog, wait } from './js/remote.js';
+import { ago, call, histogram, pct, plural, programTitle, rewrites, setupDialog, wait } from './js/remote.js';
 import { RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
@@ -126,6 +126,7 @@ function renderRun() {
       `<div class="ibm-muted ibm-quality">${p.mid_measurements
         ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.' + (d.kind === 'simulator' && d.name !== 'ideal' ? '</div><div class="ibm-warn">IonQ\'s noisy simulators fail with programs that measure in the middle (seen in December 2026, also with IonQ\'s own example). Use <code>ideal</code>, or simulate it here with noise.' : '')
         : 'Sent in native gates, which IonQ runs as they are: what is simulated here and there is the same circuit.'}</div>` +
+      rewrites(p) +
       `<details><summary>${practice ? 'Circuit for this copy' : 'Circuit sent to IonQ'}</summary><pre>${esc(p.circuit)}</pre></details>`;
   const ready = d && p && !p.error && !ionq.busy;
   const send = el('send'), local = el('local');

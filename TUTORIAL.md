@@ -515,7 +515,9 @@ Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the 
 
 If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next. If the list of devices cannot be loaded, **Try again** asks IBM once more.
 
-Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time can be sent too: lesson 3's corrections (`if (mx[0] == 1) x bob[0];`) reach the device as `if` blocks, and the line under the program says how many decisions the circuit takes. The device cannot run loops or one `if` inside another, so a `while`, an `int` variable or nested decisions are refused with the reason. For these circuits IBM uses neither twirling nor dynamical decoupling, and the job says so.
+Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time can be sent too: lesson 3's corrections (`if (mx[0] == 1) x bob[0];`) reach the device as `if` blocks, and the line under the program says how many decisions the circuit takes. For these circuits IBM uses neither twirling nor dynamical decoupling, and the job says so.
+
+The device cannot run loops, `int` variables or one `if` inside another, so the translation writes them out first, and a box under the program says what it rewrote and what it costs. Open lesson 13: its `while` tries until the witness says yes, at most eight times, and counts the attempts in an `int`. On the device it becomes eight rounds of flat `if` blocks on the witness's earlier answers. Every measurement writes its own bit, and the results are read back into the program's own registers, so the job shows the same `ok` and `final` as a run here. A program that measures nothing is measured at the end, into a new register `meas`. Only a loop that could go on forever is refused: `while (c[0] == 0)` with nothing else has no last round, so give it a limit (`while (c[0] == 0 && i < 8)`) or write a `for`.
 
 **Expectation values.** Many research programs (VQE, chemistry, simulations of physics) do not want the counts but the average of an observable, such as the energy of a molecule. Next to the program's name, switch from **Measured counts** to **Expectation values** and write the observables, one per line: a Pauli label with one letter per qubit and qubit 0 on the right (`ZZ`, as in Qiskit), or the qubits by number (`0.5 X0 X1 - Z1`). The program's final measurements are left out, and the device measures the observables instead (IBM's Estimator). Two more corrections appear under **Error mitigation**:
 
@@ -583,7 +585,22 @@ Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, t
 
 When both use the same rates, IonQ and your computer should agree except for chance. For `forte-1` they can differ: IonQ changed that model in September 2025 and has not documented the new one. `forte-enterprise-1` has no published rates, so the local series appears only if your key can read the machine's characterization.
 
-IonQ does not run programs that decide while they run: teleportation with its corrections, or any `if` or `while` on measured bits, is refused with the reason before sending. Programs that measure in the middle work on `ideal`; IonQ's noisy simulator failed with all the ones we sent, so for those use **Simulate here first**, which runs them with noise.
+IonQ runs no decisions on measured bits, so a program that decides is rewritten before sending, and the box under the program says how. Open lesson 3: the corrections `if (mx[0] == 1) x bob[0];` become a `cx` from `mx[0]` to `bob[0]`, and `mx[0]` is measured at the end (deferred measurement: the result is the same whether the qubit is measured before the gate or after). When a measured qubit is used again, its value is first copied to a new qubit, which is what the extra qubits pay for. The results are read back into the program's registers as usual.
+
+![Teleportation rewritten for IonQ, with what it costs](docs/img/42-ionq-rewritten.png)
+
+Programs that measure in the middle and decide nothing are sent as they are; they work on `ideal`, but IonQ's noisy simulator failed with all the ones we sent, so for those use **Simulate here first**, which runs them with noise.
+
+**Which lessons go to each provider**, translated for the practice copies (measured on 22 December 2026):
+
+| | IBM (`fake_kingston`) | IonQ (`fake_forte`) |
+|---|---|---|
+| Before these rewrites | 21 of 25 | 13 of 25 |
+| Now | 24 of 25 | 22 of 25 |
+| Left out | 6b: 200 qubits, and a translation for hardware takes at most 127 | 6 and 6b: 60 and 200 qubits, for 36. 11, the vault: its phase estimation decides on 28 measured bits, which written out need 58 qubits |
+| Rewritten | 10 (measured at the end), 13 and 14 (loops and `int` written out) | 3, 9, 12, 13, 14, 16 (controlled gates), 5 and 14b (a bit measured twice), 10 (measured at the end) |
+
+`cargo test --release -p oxid-qr2d --test lessons_on_devices -- --nocapture` prints this table and checks that every rewritten lesson, simulated without noise, gives the same distribution as the lesson itself.
 
 **Jobs made elsewhere.** In the **Jobs** tab, **Jobs at IBM…** asks IBM for the jobs of this instance, newest first, twenty at a time. Jobs sent from here say *in the list*; the others, made with Qiskit, a script or another computer, have **Bring in**. It reads the job's circuits and results and adds it to the list, without using device time; a job still in the queue is followed like the ones sent from here. A job with several circuits is shown like a sweep, one point per circuit.
 

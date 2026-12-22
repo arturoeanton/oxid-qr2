@@ -2157,3 +2157,83 @@ fn openqasm_3_as_others_write_it() {
         assert!(e.contains(words), "{src}\n→ {e}");
     }
 }
+
+/// Counts of every classical bit of the program.
+fn bits_of(program: &qr2_lang::Program, shots: u64, seed: u64) -> std::collections::BTreeMap<u64, u64> {
+    qr2_engine::run_shots(&Arc::new(program.clone()), BackendKind::ExactSoa, &EngineConfig::default(), None, seed, shots, 0, 1 << 30).unwrap().counts
+}
+
+/// Total variation distance between two histograms of `shots` runs each.
+fn spread(want: &std::collections::BTreeMap<u64, u64>, got: &std::collections::BTreeMap<u64, u64>, shots: u64) -> f64 {
+    let keys: std::collections::BTreeSet<u64> = want.keys().chain(got.keys()).copied().collect();
+    keys.iter().map(|k| (*want.get(k).unwrap_or(&0) as f64 - *got.get(k).unwrap_or(&0) as f64).abs()).sum::<f64>() / (2.0 * shots as f64)
+}
+
+/// The rewrites for devices keep the ideal result: the program, the program
+/// with its classical part worked out, and that with its decisions turned
+/// into controlled gates give the same distribution of the program's bits.
+#[test]
+fn rewrites_for_devices_keep_the_ideal_result() {
+    use qr2_lang::device::{defer, unroll};
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let programs = [
+        // Teleportation with its corrections.
+        "qreg q[3]; creg c[3]; ry(1.1) q[0]; h q[1]; cnot q[1], q[2]; cnot q[0], q[1]; h q[0]; measure q[0] -> c[0]; measure q[1] -> c[1]; if (c[1] == 1) { x q[2]; } if (c[0] == 1) { z q[2]; } ry(-1.1) q[2]; measure q[2] -> c[2];",
+        // `if / else` on the whole register, and the qubits measured again.
+        "qreg q[2]; creg c[2]; h q; measure q -> c; if (c == 3) { x q[0]; } else { x q[1]; h q[0]; } measure q -> c;",
+        // Several bits of two registers, a reset, and a bit that stays 0.
+        "qreg q[3]; creg a[1]; creg b[2]; h q[0]; h q[1]; measure q[0] -> a[0]; measure_reset q[1] -> b[0]; if (a[0] == 1 && b[0] == 0) { x q[2]; } else { h q[2]; } if (a == 0) { x q[1]; } measure q[2] -> b[1];",
+        // The same bit measured twice: the program keeps the second one.
+        "qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; ry(0.7) q[0]; cnot q[0], q[1]; measure q[0] -> c[0]; measure q[1] -> c[1];",
+        // A `while` with a limit, and an `int` that decides afterwards.
+        "qreg q[2]; creg ok[1]; creg f[1]; int n = 0; while (ok[0] == 0 && n < 4) { h q[0]; measure_reset q[0] -> ok[0]; n = n + 1; } x q[1]; if (n == 2) { x q[1]; } measure q[1] -> f[0];",
+        // An `int` that adds measured bits, and a bit assigned from it (majority).
+        "qreg q[3]; creg out[3]; creg maj[1]; int ones = 0; int spent = 0; h q[0]; ry(1.0) q[1]; ry(2.0) q[2]; measure q -> out; spent = spent + 1; ones = (out & 1) + ((out >> 1) & 1) + ((out >> 2) & 1); if (ones >= 2) { maj[0] = 1; } else { maj[0] = 0; }",
+        // A two-qubit gate and a measurement under a decision of two bits.
+        "qreg q[4]; creg c[3]; h q[0]; h q[1]; measure q[0] -> c[0]; measure q[1] -> c[1]; if (c[0] == 1 && c[1] == 1) { h q[2]; cnot q[2], q[3]; measure q[3] -> c[2]; }",
+    ];
+    let shots = 6000;
+    for src in programs {
+        let program = compile(src, &opts).unwrap_or_else(|e| panic!("`{src}`: {}", e.msg));
+        let want = bits_of(&program, shots, 5);
+        let unrolled = unroll(&program).unwrap_or_else(|e| panic!("`{src}`: {e}"));
+        assert!(unrolled.program.ops.iter().all(|o| !o.is_classical()), "`{src}`: the classical part is left");
+        let read = |fd: &qr2_lang::device::ForDevice| {
+            let mut out = std::collections::BTreeMap::new();
+            for (bits, n) in bits_of(&fd.program, shots, 9) {
+                *out.entry(fd.readout.program_bits(bits)).or_insert(0) += n;
+            }
+            out
+        };
+        let got = read(&unrolled);
+        let d = spread(&want, &got, shots);
+        assert!(d < 0.04, "`{src}` unrolled: distributions differ by {d}: {want:?} vs {got:?}");
+        let deferred = defer(unrolled).unwrap_or_else(|e| panic!("`{src}`: {e}"));
+        assert!(deferred.program.ops.iter().all(|o| o.cond.is_none() && !o.is_classical()), "`{src}`: a decision is left");
+        let mut written = vec![false; deferred.program.n_clbits];
+        for op in &deferred.program.ops {
+            if let OpKind::Measure { c, .. } = op.kind {
+                assert!(!std::mem::replace(&mut written[c as usize], true), "`{src}`: two measurements write one bit");
+            }
+        }
+        let got = read(&deferred);
+        let d = spread(&want, &got, shots);
+        assert!(d < 0.04, "`{src}` deferred: distributions differ by {d}: {want:?} vs {got:?}");
+    }
+    // A loop with no limit cannot be written out, and the reason says what to change.
+    let endless = compile("qreg q[1]; creg c[1]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }", &opts).unwrap();
+    let why = unroll(&endless).err().unwrap();
+    assert!(why.contains("Line 1") && why.contains("fixed limit"), "{why}");
+}
+
+/// A program that measures nothing gets every qubit measured at the end.
+#[test]
+fn measuring_everything_when_nothing_is_measured() {
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let mut program = compile("qreg q[2]; x q[1];", &opts).unwrap();
+    let note = qr2_lang::device::measure_everything(&mut program).unwrap();
+    assert!(note.contains("`meas`"), "{note}");
+    assert_eq!(program.cregs.last().map(|r| (r.name.as_str(), r.size)), Some(("meas", 2)));
+    assert_eq!(bits_of(&program, 100, 1).into_iter().collect::<Vec<_>>(), vec![(0b10, 100)]);
+    assert!(qr2_lang::device::measure_everything(&mut program).is_none(), "it measures now");
+}

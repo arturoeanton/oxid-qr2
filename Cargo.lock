@@ -856,6 +856,9 @@ dependencies = [
 [[package]]
 name = "qr2-lang"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "quote"

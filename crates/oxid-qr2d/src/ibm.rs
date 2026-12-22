@@ -69,6 +69,7 @@
 //! compute time: a program is translated for them and simulated here with
 //! their noise, exactly as "Simulate here first" does for the real device.
 
+use qr2_lang::device::{decides, defer, measure_everything, unroll, ForDevice, Readout};
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use serde::{Deserialize, Serialize};
@@ -192,6 +193,10 @@ pub struct JobRecord {
     /// Made outside oxid-qr2 (Qiskit, another program) and brought into the list.
     #[serde(default)]
     pub imported: bool,
+    /// The circuit was rewritten for the device: how to rebuild the program's
+    /// bits from the ones it returns (`None`: they are the program's own).
+    #[serde(default)]
+    pub readout: Option<Readout>,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -524,6 +529,42 @@ fn translate_for(program: &Program, backend: &str, device: &Device, quality: Opt
         return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device."));
     }
     Ok(isa)
+}
+
+/// What goes to `device` for `program`: the program itself when it translates
+/// as it is; otherwise its classical part worked out (and, on a device that
+/// decides nothing while the circuit runs, its decisions as controlled gates).
+/// See `qr2_lang::device`.
+fn for_device(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>) -> Result<(Program, IsaCircuit, Option<ForDevice>), String> {
+    let first = match translate_for(program, backend, device, quality, true) {
+        Ok(isa) => return Ok((program.clone(), isa, None)),
+        Err(e) => e,
+    };
+    if !decides(program) {
+        return Err(first);
+    }
+    // When it is the classical part that does not fit, the rewrite says best why not.
+    let classical = ["`int`", "`while`", "inside another `if`", "does not run circuits that decide"].iter().any(|w| first.contains(w));
+    let unrolled = unroll(program).map_err(|why| if classical { why } else { first.clone() })?;
+    if device.dynamic {
+        if let Ok(isa) = translate_for(&unrolled.program, backend, device, quality, true) {
+            return Ok((unrolled.program.clone(), isa, Some(unrolled)));
+        }
+    }
+    let deferred = defer(unrolled)?;
+    let isa = translate_for(&deferred.program, backend, device, quality, true)?;
+    Ok((deferred.program.clone(), isa, Some(deferred)))
+}
+
+/// The rewrite in the terms the dialog shows.
+pub(crate) fn rewrite_json(notes: &[String], rewrite: Option<&ForDevice>) -> Value {
+    let mut all = notes.to_vec();
+    all.extend(rewrite.into_iter().flat_map(|r| r.notes.iter().cloned()));
+    json!({
+        "rewrites": all,
+        "extra_qubits": rewrite.map_or(0, |r| r.extra_qubits),
+        "extra_two_qubit_gates": rewrite.map_or(0, |r| r.extra_two_qubit_gates),
+    })
 }
 
 fn target_of(creds: &Credentials, backend: &str) -> Result<Device, String> {
@@ -869,13 +910,22 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
     let mut program = compile_for_hardware(source, params)?;
     let (offered, cal) = device_for(backend)?;
     let device = offered.with_fractional(fractional);
+    let quality = cal.as_deref().map(|c| &c.quality);
+    let (mut notes, mut rewrite) = (Vec::new(), None);
     let isa = if expectation {
         program = crate::estimator::without_measurements(&program)?;
-        to_isa_with(&program, &device.target, cal.as_deref().map(|c| &c.quality), true, false)?
+        to_isa_with(&program, &device.target, quality, true, false)?
     } else {
-        translate_for(&program, backend, &device, cal.as_deref().map(|c| &c.quality), true)?
+        notes.extend(measure_everything(&mut program));
+        let (sent, isa, r) = for_device(&program, backend, &device, quality)?;
+        rewrite = r;
+        program.n_qubits = sent.n_qubits;
+        isa
     };
     let mut out = summary(&program, &isa, backend, cal.as_deref());
+    for (k, v) in rewrite_json(&notes, rewrite.as_ref()).as_object().into_iter().flatten() {
+        out[k] = v.clone();
+    }
     out["qasm"] = json!(isa.qasm);
     out["fractional_offered"] = json!(offered.fractional);
     // What can be swept: the program's `param`s and the value each has now.
@@ -891,10 +941,15 @@ pub(crate) fn bit_string(value: u64, n: usize) -> String {
 /// Would repeating the whole simulation `shots` times take too long?
 /// The program's own bits in a run of its translated circuit read back:
 /// each `reset` there adds a hidden register (`_reset`) before the array `c`.
-fn program_bits(native: &Program) -> impl Fn(u64) -> u64 {
+/// With a `readout`, those bits are the hidden ones of a rewritten circuit.
+fn program_bits(native: &Program, readout: Option<&Readout>) -> impl Fn(u64) -> u64 {
     let (start, size) = native.cregs.iter().find(|r| r.name == "c").map_or((0, 64), |r| (r.start, r.size));
     let mask = u64::MAX.checked_shr(64 - size.min(64)).unwrap_or(0);
-    move |bits| (bits >> start) & mask
+    let readout = readout.cloned();
+    move |bits| {
+        let own = (bits >> start) & mask;
+        readout.as_ref().map_or(own, |r| r.program_bits(own))
+    }
 }
 
 /// Adds up the counts of outcomes that became the same once hidden bits were dropped.
@@ -913,7 +968,9 @@ pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
 /// The same, on the ideal simulator: the reference the device is compared against.
 pub(crate) fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
-    let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }) else { return BTreeMap::new() };
+    let Ok(mut program) = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }) else { return BTreeMap::new() };
+    // A program that measures nothing is measured whole on the device too.
+    measure_everything(&mut program);
     // One simulation is enough if everything is measured at the end.
     if qr2_engine::terminal_measurements(&program).is_none() && too_much_work(&program, shots) {
         return BTreeMap::new();
@@ -943,16 +1000,16 @@ fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
 /// The `rz` are virtual on the hardware (they do not fail) but here they count
 /// as gates; that is why the error of a qubit is spread out: a real `sx` pulse
 /// comes with, on average, two `rz`.
-fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
-    let (two_qubit, readout) = rates;
-    let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout, damping: 0.0 };
+fn model_counts(program: &Program, isa_virtual: &str, readout: Option<&Readout>, rates: (f64, f64), shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
+    let (two_qubit, misread) = rates;
+    let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout: misread, damping: 0.0 };
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(isa_virtual, &options, CompileEnv::default()) else { return BTreeMap::new() };
     if too_much_work(&native, shots) {
         return BTreeMap::new();
     }
     let n = program.n_clbits;
-    let read = program_bits(&native);
+    let read = program_bits(&native, readout);
     let report = qr2_engine::run_shots_unless(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes(), stop);
     report.map(|r| merge(r.counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count)))).unwrap_or_default()
 }
@@ -1038,7 +1095,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
 }
 
 /// Simulates the native circuit here with the calibrated noise of its qubits.
-fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCal, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
+fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, readout: Option<&Readout>, cal: &DeviceCal, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
     // Each shot is a full simulation: if it is too much work, there is no model.
@@ -1047,7 +1104,7 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
     }
     let sites = model_sites(&native, &isa_virtual.physical, cal);
     let n = program.n_clbits;
-    let read = program_bits(&native);
+    let read = program_bits(&native, readout);
     let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
     report.map(|r| merge(r.counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count)))).unwrap_or_default()
 }
@@ -1216,25 +1273,30 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     let (device, cal) = device_for(backend)?;
     let device = device.with_fractional(mitigation.fractional);
     let quality = cal.as_deref().map(|c| &c.quality);
-    let mut first: Option<(Program, IsaCircuit)> = None;
+    let mut first: Option<(Program, IsaCircuit, Option<Readout>)> = None;
     let mut points = Vec::new();
     let mut circuits = Vec::new();
     let (mut rates, mut calibrated) = (None, false);
     for (value, at) in &runs {
-        let program = compile_for_hardware(source, at)?;
+        let mut program = compile_for_hardware(source, at)?;
+        measure_everything(&mut program);
         if program.n_clbits > 64 {
             return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
         }
-        if let Some((p, _)) = &first {
+        let (sent, isa, rewrite) = for_device(&program, backend, &device, quality)?;
+        let readout = rewrite.map(|r| r.readout);
+        if let Some((p, _, r)) = &first {
             if p.n_clbits != program.n_clbits {
                 return Err(format!("At {} = {value} the program has a different number of classical bits: every value of a sweep must measure the same bits.", sweep.map_or("", |s| &s.0)));
             }
+            if *r != readout {
+                return Err(format!("At {} = {value} the program had to be rewritten differently for the device: sweep a parameter that does not change its decisions, or send each value on its own.", sweep.map_or("", |s| &s.0)));
+            }
         }
-        let isa = translate_for(&program, backend, &device, quality, true)?;
         // The same circuit with `q[i]` names, to simulate it here with noise.
         // With per-qubit calibration, the model uses the rates of the chosen
         // qubits; if IBM did not provide it, the chip medians.
-        let virtual_isa = if program.n_qubits <= 24 { translate_for(&program, backend, &device, quality, false).ok() } else { None };
+        let virtual_isa = if sent.n_qubits <= 24 { translate_for(&sent, backend, &device, quality, false).ok() } else { None };
         let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
         let model = match (&virtual_isa, cal.as_deref()) {
             (Some(v), Some(cal)) => {
@@ -1242,12 +1304,12 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
                 let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
                 rates = read.map(|r| (two.unwrap_or(0.0), r));
                 calibrated = true;
-                calibrated_counts(&program, v, cal, shots, &work.stop)
+                calibrated_counts(&program, v, readout.as_ref(), cal, shots, &work.stop)
             }
             (Some(v), None) => {
                 let median = creds.as_ref().and_then(|creds| device_rates(creds, backend));
                 rates = median;
-                median.map(|r| model_counts(&program, &v.qasm, r, shots, &work.stop)).unwrap_or_default()
+                median.map(|r| model_counts(&program, &v.qasm, readout.as_ref(), r, shots, &work.stop)).unwrap_or_default()
             }
             _ => BTreeMap::new(),
         };
@@ -1259,10 +1321,10 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, ideal, model, ..Default::default() });
         circuits.push(isa.clone());
         if first.is_none() {
-            first = Some((program, isa));
+            first = Some((Program { n_qubits: sent.n_qubits, ..program }, isa, readout));
         }
     }
-    let (program, isa) = first.ok_or("Nothing to send.")?;
+    let (program, isa, readout) = first.ok_or("Nothing to send.")?;
     work.commit()?;
     // What the circuits cannot take is left out of them all.
     let worst = circuits.iter().max_by_key(|c| (c.conditionals, c.fractional_gates + c.fractional_pulses, c.mid_measurements)).unwrap_or(&isa).clone();
@@ -1309,6 +1371,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         estimator: None,
         sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
         imported: false,
+        readout,
     };
     store_new(&record, local)?;
     Ok(job_json(&record))
@@ -1393,7 +1456,7 @@ fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal,
         let mut counts = Vec::new();
         for &f in factors {
             let folded = IsaCircuit { qasm: fold(&isa.qasm, f), ..isa.clone() };
-            let c = calibrated_counts(&read, &folded, cal, shots, stop);
+            let c = calibrated_counts(&read, &folded, None, cal, shots, stop);
             if c.is_empty() {
                 return (Vec::new(), Vec::new(), Vec::new());
             }
@@ -1579,6 +1642,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         }),
         sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
         imported: false,
+        readout: None,
     };
     store_new(&record, local)?;
     Ok(job_json(&record))
@@ -1716,12 +1780,13 @@ pub fn jobs() -> Value {
 }
 
 /// Sampler samples of result `pub_index`: one hexadecimal string per shot (`"0x3"`).
-fn decode_samples(results: &Value, n_clbits: usize, pub_index: usize) -> Option<BTreeMap<String, u64>> {
+fn decode_samples(results: &Value, n_clbits: usize, readout: Option<&Readout>, pub_index: usize) -> Option<BTreeMap<String, u64>> {
     let data = results["results"][pub_index]["data"].as_object()?;
     let samples = data.get("c").or_else(|| data.values().next())?["samples"].as_array()?;
     let mut counts = BTreeMap::new();
     for s in samples {
         let value = u64::from_str_radix(s.as_str()?.trim_start_matches("0x"), 16).ok()?;
+        let value = readout.map_or(value, |r| r.program_bits(value));
         *counts.entry(bit_string(value, n_clbits)).or_insert(0) += 1;
     }
     Some(counts)
@@ -1761,7 +1826,7 @@ pub fn refresh(id: &str) -> Result<Value, String> {
                     found_registers = registers;
                 }
             } else {
-                counts.push(decode_samples(&results, known.n_clbits, k).ok_or_else(unknown)?);
+                counts.push(decode_samples(&results, known.n_clbits, known.readout.as_ref(), k).ok_or_else(unknown)?);
             }
         }
     }
@@ -2110,6 +2175,7 @@ mod tests {
             ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
             imported: false,
+            readout: None,
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -2118,7 +2184,7 @@ mod tests {
     #[test]
     fn samples_are_counted_and_split_into_registers() {
         let results = json!({"results": [{"data": {"c": {"samples": ["0x3", "0x0", "0x3", "0x5"], "num_bits": 3}}}]});
-        let counts = decode_samples(&results, 3, 0).unwrap();
+        let counts = decode_samples(&results, 3, None, 0).unwrap();
         assert_eq!(counts.get("011"), Some(&2));
         assert_eq!(counts.get("101"), Some(&1));
         let job = JobRecord {
@@ -2129,6 +2195,7 @@ mod tests {
             status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
             imported: false,
+            readout: None,
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -2209,7 +2276,7 @@ mod tests {
         let device = Device { target: Arc::new(Target::line(2)), dynamic: true, fractional: false };
         let isa = translate_for(&program, "ibm_x", &device, None, false).unwrap();
         assert!(isa.qasm.contains("reset"), "{}", isa.qasm);
-        let counts = model_counts(&program, &isa.qasm, (0.0, 0.0), 50, &AtomicBool::new(false));
+        let counts = model_counts(&program, &isa.qasm, None, (0.0, 0.0), 50, &AtomicBool::new(false));
         assert_eq!(counts, [("11".to_string(), 50u64)].into_iter().collect());
     }
 
@@ -2232,7 +2299,7 @@ mod tests {
         let program = compile_for_hardware(source, &[]).unwrap();
         let (device, cal) = device_for("fake_kingston").unwrap();
         let isa = translate_for(&program, "fake_kingston", &device, cal.as_deref().map(|c| &c.quality), false).unwrap();
-        let counts = calibrated_counts(&program, &isa, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
+        let counts = calibrated_counts(&program, &isa, None, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
         let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "", None).unwrap_err();
@@ -2302,7 +2369,7 @@ mod tests {
         for wanted in [false, true] {
             let d = device.with_fractional(wanted);
             let v = translate_for(&program, "fake_kingston", &d, Some(&cal.quality), false).unwrap();
-            let m = calibrated_counts(&program, &v, &cal, 20_000, &stop);
+            let m = calibrated_counts(&program, &v, None, &cal, 20_000, &stop);
             seen.push(agree(&m));
         }
         println!("agreement with the ideal: cz {:.4}, rzz {:.4}", seen[0], seen[1]);
@@ -2351,7 +2418,7 @@ mod tests {
         assert!(none.contains("no `param phi`"), "{none}");
         // One result per circuit, in order.
         let results = json!({"results": [{"data": {"c": {"samples": ["0x0", "0x0"]}}}, {"data": {"c": {"samples": ["0x3"]}}}]});
-        assert_eq!(decode_samples(&results, 2, 1).unwrap().get("11"), Some(&1));
+        assert_eq!(decode_samples(&results, 2, None, 1).unwrap().get("11"), Some(&1));
         assert_eq!(decode_values(&json!({"results": [{"data": {"evs": [1.0]}}, {"data": {"evs": [0.2, 0.3]}}]}), 1), Some((vec![0.2, 0.3], None)));
     }
 

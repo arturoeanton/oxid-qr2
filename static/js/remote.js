@@ -9,6 +9,16 @@ const REMEMBERED = 'qr2.remote.provider';
 
 export const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
 export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** What was rewritten so that the program runs on the device, and what it costs, or nothing. */
+export function rewrites(p) {
+  if (!p?.rewrites?.length) return '';
+  const cost = [p.extra_qubits ? `+${plural(p.extra_qubits, 'qubit')}` : '', p.extra_two_qubit_gates ? `about +${plural(p.extra_two_qubit_gates, 'two-qubit gate')}` : ''].filter(Boolean).join(', ');
+  const note = (n) => esc(n).replace(/`([^`]+)`/g, '<code>$1</code>');
+  return `<div class="remote-rewrites"><b>Rewritten to run on this device</b>${cost ? ` <span class="remote-cost">${cost}</span>` : ''}` +
+    `<ul>${p.rewrites.map((n) => `<li>${note(n)}</li>`).join('')}</ul>` +
+    '<span class="ibm-muted">The results are read back into the program\'s own registers, as here.</span></div>';
+}
 /** The open program, without the tick of a solved exercise. */
 export const programTitle = () => ($('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
 

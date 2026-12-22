@@ -51,9 +51,12 @@
     if (path === 'devices' && state.devicesError) return fail(state.devicesError);
     if (path === 'devices') return ok({ devices: state.connected ? [...simulators, ...practice, ...machines] : practice });
     if (path === 'prepare') {
-      if (/if\s*\(/.test(body.source)) return fail('Line 3: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Loops with a fixed count (`for`) are fine.');
-      if (!/measure/.test(body.source)) return fail('The program measures nothing. Add a `measure` so the device has something to return.');
-      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: /measure[^;]*;\s*(h|x) /.test(body.source), circuit, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
+      // As the server: decisions on measured bits become controlled gates, a loop
+      // on them with no limit cannot be written out, and a program that measures
+      // nothing is measured at the end.
+      if (/while\s*\(/.test(body.source)) return fail('Line 1: this `while` can repeat 64 times or more, whatever is measured. A device cannot repeat a loop that depends on measurements: give it a fixed limit (`while (… && i < 8)`), or write a `for`.');
+      const rewrites = [...(/measure/.test(body.source) ? [] : ['The program measures nothing, so every qubit is measured at the end, into a new register `meas`.']), ...(/if\s*\(/.test(body.source) ? ['The decisions on measured bits became controlled gates (deferred measurement): the measured qubits themselves keep their values, and it takes about 2 more two-qubit gates before routing.'] : [])];
+      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: /measure[^;]*;\s*(h|x) /.test(body.source) && !/if\s*\(/.test(body.source), circuit, rewrites, extra_qubits: 0, extra_two_qubit_gates: rewrites.length > 0 && /if\s*\(/.test(body.source) ? 2 : 0, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }

@@ -269,6 +269,18 @@ def ionq(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("42-ionq-rewritten")
+def ionq_rewritten(ide):
+    # Teleportation decides on measured bits: what IonQ gets instead, and its cost.
+    ide.open("03_quantum_teleportation")
+    ide.js("window.openRemote('ionq', 'run')")
+    ide.wait("!!document.querySelector('#ionq-prep .remote-rewrites')", what="the rewrite")
+    ide.js("document.querySelector('#ionq-prep .remote-rewrites').scrollIntoView({block: 'center'})")
+    save(ide, "42-ionq-rewritten")
+    ide.js("window.openRemote('ibm')")
+    ide.key("Escape", vk=27)
+
+
 @shot("30-next-lesson")
 def next_lesson(ide):
     ide.open("01_superposition_and_phase")

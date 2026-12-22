@@ -728,10 +728,17 @@ def ionq_send_and_compare(ide):
 
 
 @test
-def ionq_says_what_it_does_not_run(ide):
+def ionq_says_what_it_rewrites_and_what_it_does_not_run(ide):
     ide.open("03_quantum_teleportation")
     ide.js("window.openRemote('ionq', 'run')")
-    ide.wait("document.getElementById('ionq-prep').textContent.includes('decides while it runs')", what="the reason")
+    # Teleportation decides on measured bits: IonQ gets controlled gates instead.
+    ide.wait("!!document.querySelector('#ionq-prep .remote-rewrites')", what="the rewrite")
+    check("deferred measurement" in ide.text("#ionq-prep .remote-rewrites"), ide.text("#ionq-prep"))
+    check(not ide.js("document.getElementById('ionq-local').disabled"), "a rewritten program can be simulated")
+    # A loop that runs as long as the coin says cannot be written out.
+    ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }'")
+    ide.click("[data-device=forte-1]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('fixed limit')", what="the reason")
     check(ide.js("document.getElementById('ionq-send').disabled && document.getElementById('ionq-local').disabled"), "a refused program cannot be sent")
     # Measured in the middle: IonQ's noisy simulators fail, `ideal` does not.
     ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];'")
@@ -976,11 +983,19 @@ def remote_dialog_without_a_form_shows_the_parameters(ide):
 
 
 @test
-def ibm_refuses_programs_without_measure(ide):
+def ibm_measures_programs_that_measure_nothing(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")
     ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-prep .remote-rewrites')", what="the rewrite")
+    check("measured at the end" in ide.text("#ibm-prep .remote-rewrites"), ide.text("#ibm-prep"))
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    # What cannot be written out keeps Run disabled, and says why.
+    set_source(ide, "qreg q[1];\ncreg c[1];\nmeasure q[0] -> c[0];\nwhile (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }\n")
+    ide.click("#ibm-close")
+    ide.click("#btn-ibm")
     ide.wait("!!document.querySelector('#ibm-prep .ibm-warn')", what="the explanation")
+    check("fixed limit" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
     check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled when the program cannot be sent")
 
 

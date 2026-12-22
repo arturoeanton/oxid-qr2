@@ -12,6 +12,7 @@
 //! | QBC | [`ir`] | linear bytecode that the backends run |
 
 pub mod dag;
+pub mod device;
 pub mod elab;
 pub mod ion;
 pub mod ir;

@@ -80,12 +80,15 @@
     if (path === 'devices') return ok({ devices: [...devices, ...practice], usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
       state.lastPrepare = body;
-      if (!body.estimator && !/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
+      // As the server: a loop on measured bits with no limit cannot be written out,
+      // and a program that measures nothing is measured at the end.
+      if (!body.estimator && /while\s*\(/.test(body.source)) return fail('Line 1: this `while` can repeat 64 times or more, whatever is measured. A device cannot repeat a loop that depends on measurements: give it a fixed limit (`while (… && i < 8)`), or write a `for`.');
+      const rewrites = !body.estimator && !/measure/.test(body.source) ? ['The program measures nothing, so every qubit is measured at the end, into a new register `meas`.'] : [];
       if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
       // A controlled rotation (`ctrl(…) ry`) is where `rzz` saves a gate.
       const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] }));
       const rotates = /ctrl\([^)]*\)\s*r[xyz]|cphase|crz/.test(body.source), frac = body.fractional && rotates && !/if\s*\(/.test(body.source);
-      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: rotates && !frac ? 2 : 1, fractional_gates: frac ? 1 : 0, fractional_offered: true, params, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
+      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: rotates && !frac ? 2 : 1, fractional_gates: frac ? 1 : 0, fractional_offered: true, params, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'), rewrites, extra_qubits: 0, extra_two_qubit_gates: 0,
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
