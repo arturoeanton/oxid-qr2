@@ -14,7 +14,7 @@ Usage (from the root of the repo, with the release binary already built):
     cargo build --release
     .venv/bin/python tools/compare_with_qiskit.py
 """
-import json, math, os, subprocess, sys, tempfile, warnings
+import json, math, os, random, subprocess, sys, tempfile, warnings
 
 warnings.filterwarnings("ignore")
 import numpy as np
@@ -158,6 +158,86 @@ for fmt, dump in [("OpenQASM 2", qasm2.dumps), ("OpenQASM 3", qasm3.dumps)]:
     report(not errors and worst > 1 - 1e-6, fmt, f"{total}/40 random circuits, worst fidelity {worst:.9f}")
     for e in errors[:6]:
         print("      ", e)
+
+# ── 2c. The language of OpenQASM 3: modifiers, `gate`, slices, expressions ─
+# Known differences, left out of the generator on purpose:
+#   * `inv` / `pow` outside a `negctrl`: Qiskit loses the negation of the control
+#     (checked against the exact matrices, which agree with ours);
+#   * fractional powers of rotations: Qiskit divides the angle, we take the
+#     principal power as the standard says;
+#   * `pow(1/2) @ x`: the standard defines `sx` with it, Qiskit reads `pow(0)`;
+#   * a negative integer divided by an integer: Qiskit rounds down, we truncate.
+def random_program(seed):
+    r = random.Random(seed)
+    fixed = ["h", "x", "y", "z", "s", "sdg", "t", "tdg", "sx", "id"]
+    gates = [(g, 0, 1) for g in fixed] + [(g, 1, 1) for g in ("rx", "ry", "rz", "p", "phase", "u1")]
+    gates += [("U", 3, 1), ("u2", 2, 1), ("u3", 3, 1), ("cp", 1, 2), ("crx", 1, 2), ("cry", 1, 2), ("crz", 1, 2), ("cu", 4, 2), ("ccx", 0, 3), ("cswap", 0, 3), ("gphase", 1, 0)]
+    gates += [(g, 0, 2) for g in ("cx", "cy", "cz", "ch", "swap")]
+
+    def expression(names, depth=2):
+        if depth == 0 or r.random() < 0.35:
+            return r.choice([f"{r.uniform(-3, 3):.3f}", "pi", "pi/2", "tau", "euler", str(r.randint(1, 4)), f"{r.randint(1, 9)}/{r.randint(1, 4)}", *names, *names])
+        a, b = expression(names, depth - 1), expression(names, depth - 1)
+        return r.choice([f"({a}+{b})", f"{a}*({b})", f"-({a})", f"({a})-{b}", f"({a})/{r.randint(2, 5)}.0"])
+
+    def call(qubits, names):
+        name, params, size = r.choice([g for g in gates if g[2] <= len(qubits)])
+        modifiers, controls, powered = "", 0, False
+        for _ in range(r.choice([0, 0, 0, 1, 1, 2, 3])):
+            kind, n = r.choice(["inv", "pow", "ctrl", "negctrl"]), r.choice([1, 1, 1, 2])
+            if kind == "inv":
+                modifiers += "inv @ "
+                powered = True
+            elif kind == "pow":
+                modifiers += f"pow({r.choice(['2', '3', '-1', '-2', '0'] + ['0.5'] * (name in fixed))}) @ "
+                powered = True
+            elif controls + size + n <= len(qubits) and not (kind == "negctrl" and powered):
+                modifiers += f"{kind}({n}) @ "
+                controls += n
+        if name == "gphase" and not controls:
+            modifiers = ""
+        angles = f"({', '.join(expression(names) for _ in range(params))})" if params else ""
+        return f"{modifiers}{name}{angles} {', '.join(r.sample(qubits, size + controls))}".strip() + ";"
+
+    lines = ["OPENQASM 3.0;", 'include "stdgates.inc";']
+    for g in range(r.randint(0, 3)):
+        names, qubits = [f"a{i}" for i in range(r.randint(0, 2))], [f"b{i}" for i in range(r.randint(1, 3))]
+        body = " ".join(call(qubits, names) for _ in range(r.randint(1, 4)))
+        lines.append(f"gate g{g}{'(' + ', '.join(names) + ')' if names else ''} {', '.join(qubits)} {{ {body} }}")
+        gates += [(f"g{g}", len(names), len(qubits))] * 6
+    sizes = {"a": r.randint(1, 3), "b": r.randint(1, 3)}
+    lines += [f"qubit[{n}] {name};" for name, n in sizes.items()]
+    qubits = [f"{name}[{i}]" for name, n in sizes.items() for i in range(n)]
+    for _ in range(r.randint(3, 14)):
+        name = r.choice("ab")
+        first, last = sorted(r.choices(range(sizes[name]), k=2))
+        whole = [f"{r.choice(fixed)} {name};", f"{r.choice(fixed)} {name}[{first}:{last}];", f"h {name}[-1];"]
+        lines.append(r.choice(whole) if r.random() < 0.25 else call(qubits, []))
+    return "\n".join(lines) + "\n"
+
+
+LANGUAGE = int(os.environ.get("QASM_PROGRAMS", 120))
+worst, total, skipped, errors = 1.0, 0, 0, []
+for seed in range(LANGUAGE):
+    text = random_program(seed)
+    try:
+        expected = Statevector(qasm3.loads(text)).data
+    except Exception:
+        skipped += 1  # valid, but beyond what Qiskit's importer reads
+        continue
+    try:
+        f = fidelity(oxid_state(write_file(f"language_{seed}.qasm", text)), expected)
+        worst, total = min(worst, f), total + 1
+        if f < 1 - 1e-6:
+            errors.append(f"seed {seed}: fidelity {f:.6f}")
+    except Exception as e:
+        if "a fractional power" in str(e):
+            skipped += 1  # of a gate on several qubits: outside our subset
+        else:
+            errors.append(f"seed {seed}: {str(e).splitlines()[0][:150]}")
+report(not errors and total > LANGUAGE // 2, "language features", f"{total} random programs ({skipped} beyond one of the two), worst fidelity {worst:.9f}")
+for e in errors[:6]:
+    print("      ", e)
 
 print("\nEverything matches Qiskit." if not failures else f"\n{failures} check(s) failed.")
 sys.exit(1 if failures else 0)

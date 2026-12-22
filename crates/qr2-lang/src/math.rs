@@ -149,6 +149,25 @@ pub fn mat2_sqrt(u: &Mat2) -> Mat2 {
     ]
 }
 
+/// `U^k` for any real `k`: the principal power (the phases of the eigenvalues
+/// are taken in `(-π, π]`). By interpolation, `U^k = a·I + b·U`.
+pub fn mat2_pow(u: &Mat2, k: f64) -> Mat2 {
+    let power = |l: C64| {
+        let angle = if l.arg() < -std::f64::consts::PI + 1e-9 { -l.arg() } else { l.arg() };
+        C64::from_polar(l.abs().powf(k), angle * k)
+    };
+    let half = (u[0][0] + u[1][1]).scale(0.5);
+    let det = u[0][0] * u[1][1] - u[0][1] * u[1][0];
+    let root = (half * half - det).sqrt();
+    let (l1, l2) = (half + root, half - root);
+    if root.abs() < 1e-9 {
+        return [[power(half), Z0], [Z0, power(half)]];   // a multiple of the identity
+    }
+    let b = (power(l1) - power(l2)) * root.scale(2.0).inv();
+    let a = power(l1) - b * l1;
+    [[a + b * u[0][0], b * u[0][1]], [b * u[1][0], a + b * u[1][1]]]
+}
+
 pub fn mat4_identity() -> Mat4 {
     let mut r = [[Z0; 4]; 4];
     for (i, row) in r.iter_mut().enumerate() {
@@ -384,6 +403,17 @@ pub fn mod_inv(a: u64, n: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powers_of_unitaries() {
+        let close = |a: &Mat2, b: &Mat2| a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (*x - *y).abs() < 1e-9);
+        for u in [gate_x(), gate_z(), gate_h(), gate_y(), gate_phase(0.3), gate_rx(1.1), gate_u(0.4, 1.9, -0.8), mat2_identity()] {
+            let third = mat2_pow(&u, 1.0 / 3.0);
+            assert!(close(&mat2_mul(&third, &mat2_mul(&third, &third)), &u));
+            assert!(close(&mat2_pow(&u, -1.0), &mat2_dagger(&u)) && close(&mat2_pow(&u, 1.0), &u));
+        }
+        assert!(close(&mat2_pow(&gate_x(), 0.5), &gate_sx()));
+    }
 
     #[test]
     fn sqrt_of_unitaries() {

@@ -36,6 +36,7 @@ pub enum Expr {
     Neg(Box<Expr>),
     /// `!expr`: logical negation.
     Not(Box<Expr>),
+    /// The operator `div` (division of integers) is only written by the OpenQASM importer.
     Bin(Box<Expr>, &'static str, Box<Expr>, Pos),
     Call(String, Vec<Expr>, Pos),
 }
@@ -84,6 +85,9 @@ pub enum StmtKind {
     Def { name: String, params: Vec<String>, qargs: Vec<String>, body: Vec<Stmt> },
     Ctrl { controls: Vec<QArg>, body: Vec<Stmt> },
     Inv { body: Vec<Stmt> },
+    /// The body `k` times (its inverse if `k < 0`), or a fractional power of a
+    /// one-qubit gate. Only OpenQASM writes it: `pow(k) @`.
+    Power { k: Expr, body: Vec<Stmt> },
     Compute { compute: Vec<Stmt>, action: Vec<Stmt> },
     Measure { q: QArg, c: QArg, reset: bool },
     Breakpoint(String),

@@ -36,7 +36,7 @@ pub(crate) const KNOWN_GATES: &[&str] = &[
     "qft", "iqft", "aqft", "mod_mul", "measure", "reset", "breakpoint", "qreg", "creg", "let", "param", "def", "ctrl", "if", "while", "for", "switch",
 ];
 /// Functions that can be used in an expression.
-const KNOWN_FUNCTIONS: &[&str] = &["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "floor", "ceil", "round", "min", "max", "pow", "gcd", "mod_inv", "len"];
+const KNOWN_FUNCTIONS: &[&str] = &["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "floor", "ceil", "round", "trunc", "min", "max", "pow", "gcd", "mod_inv", "len"];
 /// Names people bring from other languages → how it is written here.
 const OTHER_NAMES: &[(&str, &str)] = &[
     ("hadamard", "h"), ("not", "x"), ("pauli_x", "x"), ("pauli_y", "y"), ("pauli_z", "z"), ("cnot_gate", "cnot"), ("ccnot", "ccx"), ("ccz", "ctrl(a, b) z c"),
@@ -222,6 +222,7 @@ impl<'a> Elab<'a> {
                 if *op == "**" {
                     return Err(Diag::new(*bpos, "`**` is not available on run time values"));
                 }
+                let op = if *op == "div" { "/" } else { *op };
                 CExpr::Bin(op, Box::new(self.cexpr(a, *bpos)?), Box::new(self.cexpr(b, *bpos)?))
             }
             Expr::Call(name, _, cpos) => return Err(Diag::new(*cpos, format!("`{name}(…)` cannot be applied to run time values"))),
@@ -291,11 +292,11 @@ impl<'a> Elab<'a> {
                     "+" => x + y,
                     "-" => x - y,
                     "*" => x * y,
-                    "/" => {
+                    "/" | "div" => {
                         if y == 0.0 {
                             return Err(Diag::new(*pos, "division by zero"));
                         }
-                        x / y
+                        if *op == "div" { (x / y).trunc() } else { x / y }
                     }
                     "%" => {
                         if y == 0.0 {
@@ -356,6 +357,7 @@ impl<'a> Elab<'a> {
                     "exp" => (arity(1)?, vals[0].exp()).1,
                     "ln" => (arity(1)?, vals[0].ln()).1,
                     "floor" => (arity(1)?, vals[0].floor()).1,
+                    "trunc" => (arity(1)?, vals[0].trunc()).1,
                     "ceil" => (arity(1)?, vals[0].ceil()).1,
                     "round" => (arity(1)?, vals[0].round()).1,
                     "log2" => (arity(1)?, vals[0].log2()).1,
@@ -811,6 +813,22 @@ impl<'a> Elab<'a> {
                 let ops = self.block(body)?;
                 out.extend(self.invert(ops, pos)?);
             }
+            StmtKind::Power { k, body } => {
+                let k = self.eval(k)?;
+                if (k - k.round()).abs() > 1e-9 {
+                    let ops = self.block(body)?;
+                    out.extend(self.fractional_power(ops, k, pos)?);
+                } else {
+                    // (an endless count stops at the limit of steps)
+                    let mut left = k.round().abs();
+                    while left > 0.0 {
+                        self.count_step(pos)?;
+                        let ops = self.block(body)?;
+                        out.extend(if k < 0.0 { self.invert(ops, pos)? } else { ops });
+                        left -= 1.0;
+                    }
+                }
+            }
             StmtKind::Compute { compute, action } => {
                 let mut c = self.block(compute)?;
                 for op in &mut c {
@@ -923,6 +941,39 @@ impl<'a> Elab<'a> {
             out.push(op);
         }
         Ok(out)
+    }
+
+    /// `U^k` for a gate on one qubit, whatever its controls.
+    fn fractional_power(&mut self, mut ops: Vec<Op>, k: f64, pos: Pos) -> EResult<Vec<Op>> {
+        // `V† U V` to the `k` is `V† U^k V`: the flips around a negated control stay outside.
+        if let [Op { kind: OpKind::Gate { m: first, target: t1, controls: c1, .. }, .. }, .., Op { kind: OpKind::Gate { m: last, target: t2, controls: c2, .. }, .. }] = ops.as_slice() {
+            let product = mat2_mul(last, first);
+            let undone = product.iter().flatten().zip(mat2_identity().iter().flatten()).all(|(a, b)| (*a - *b).abs() < 1e-12);
+            if t1 == t2 && c1 == c2 && undone {
+                let last = ops.pop();
+                let inside = self.fractional_power(ops.split_off(1), k, pos)?;
+                ops.extend(inside);
+                ops.extend(last);
+                return Ok(ops);
+            }
+        }
+        let mut whole: Option<Op> = None;
+        for op in ops {
+            let OpKind::Gate { m, target, controls, .. } = &op.kind else { return Err(self.no_power(k, pos)) };
+            match &mut whole {
+                None => whole = Some(op),
+                Some(Op { kind: OpKind::Gate { m: all, target: t, controls: c, .. }, .. }) if t == target && c == controls => *all = mat2_mul(m, all),
+                Some(_) => return Err(self.no_power(k, pos)),
+            }
+        }
+        if let Some(Op { kind: OpKind::Gate { name, m, .. }, .. }) = &mut whole {
+            *m = mat2_pow(m, k);
+            *name = "u";
+        }
+        Ok(whole.into_iter().collect())
+    }
+    fn no_power(&self, k: f64, pos: Pos) -> Diag {
+        Diag::new(pos, format!("a fractional power (`pow({k})`) is only available for gates on one qubit, with or without controls"))
     }
 
     // ------------------------------------------------------------ gates

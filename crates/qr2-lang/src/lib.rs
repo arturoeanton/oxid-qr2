@@ -549,6 +549,50 @@ if (c[0] == 1) { z q[1]; } else { x q[1]; }
         assert_eq!(compile_with(src, &CompileOptions::exact(), CompileEnv { params: &inj, assets: None }).unwrap().params[0].value, 1.25);
     }
 
+    /// Pairs of OpenQASM 3 that must mean the same.
+    #[test]
+    fn qasm3_modifiers_indices_and_divisions() {
+        let ops = |body: &str| {
+            let src = format!("OPENQASM 3.0;\nqubit[4] q;\nint n = 5;\n{body}");
+            let program = compile(&src, &CompileOptions::exact()).unwrap_or_else(|e| panic!("{body}: {e}"));
+            program.ops.iter().filter_map(|o| match &o.kind {
+                OpKind::Gate { m, target, controls, .. } => Some(format!("{target} {controls:?} {:.6?}", m.map(|r| r.map(|z| (z.re + 0.0, z.im + 0.0))))),
+                _ => None,
+            }).collect::<Vec<_>>().join("\n").replace("-0.000000", "0.000000")
+        };
+        for (a, b) in [
+            ("x q[-1];", "x q[3];"),
+            ("h q[-3:-2];", "h q[1:2];"),
+            // The quotient of two integers is an integer, unless one of them is not.
+            ("rx(5 / 2) q[0];", "rx(2) q[0];"),
+            ("rx(n / 2) q[0];", "rx(2) q[0];"),
+            ("rx(5 / 2.0) q[0];", "rx(2.5) q[0];"),
+            ("rx(float(n) / 2) q[0];", "rx(2.5) q[0];"),
+            ("rx(pi / 2) q[0];", "rx(1.5707963267948966) q[0];"),
+            ("rx(int(2.9)) q[0];", "rx(2) q[0];"),
+            ("gate r(n) a { rx(n / 2) a; } r(5) q[0];", "rx(2.5) q[0];"),
+            // Powers.
+            ("pow(1/2) @ x q[0];", "sx q[0];"),
+            ("pow(0.5) @ s q[0];", "t q[0];"),
+            ("pow(-2) @ t q[0];", "tdg q[0]; tdg q[0];"),
+            ("pow(0.5) @ negctrl @ s q[0], q[1];", "negctrl @ t q[0], q[1];"),
+            ("ctrl @ pow(0) @ x q[0], q[1];", ""),
+            // A global phase is a phase on its controls.
+            ("inv @ ctrl @ gphase(0.3) q[2];", "p(-0.3) q[2];"),
+            ("ctrl @ pow(3) @ gphase(0.5) q[2];", "p(1.5) q[2];"),
+            ("ctrl(2) @ gphase(0.3) q[1], q[2];", "cp(0.3) q[1], q[2];"),
+            ("negctrl @ gphase(0.3) q[2];", "x q[2]; p(0.3) q[2]; x q[2];"),
+            ("gate g a { ctrl @ gphase(0.3) a; } g q[1];", "p(0.3) q[1];"),
+        ] {
+            assert_eq!(ops(a), ops(b), "{a}  ≠  {b}");
+        }
+        // In OpenQASM 2 the same expression is a real number.
+        let two = compile("OPENQASM 2.0;\nqreg q[1];\nrx(5/2) q[0];", &CompileOptions::exact()).unwrap();
+        assert!(matches!(&two.ops[0].kind, OpKind::Gate { m, .. } if (m[0][0].re - 1.25f64.cos()).abs() < 1e-9));
+        let e = compile("OPENQASM 3.0;\nqubit[2] q;\npow(0.5) @ swap q[0], q[1];", &CompileOptions::exact()).unwrap_err();
+        assert!(e.msg.contains("fractional power") && e.line == 3, "{e}");
+    }
+
     #[test]
     fn qasm_outside_the_subset_gives_line_and_column() {
         let cases: [(&str, (u32, u32), &str); 11] = [

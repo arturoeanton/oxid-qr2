@@ -19,7 +19,9 @@
 //! | `const`/`int`/`uint`/`float`/`angle`/`bool` with an initial value | compile-time constants |
 //! | `input float theta;` | equivalent to `param` (a form can inject it) |
 //! | `gate name(params) qubits { … }` | expanded at the point of use |
-//! | `ctrl @`, `ctrl(n) @`, `negctrl @`, `inv @`, `pow(k) @` | integer `k` |
+//! | `ctrl @`, `ctrl(n) @`, `negctrl @`, `inv @`, `pow(k) @` | any real `k` on one-qubit gates, integer `k` on the others |
+//! | `q[-1]`, `q[-3:-1]` | literal negative indices count from the end |
+//! | `5 / 2` | in OpenQASM 3 the quotient of two integers is an integer (2); in 2.0 it is not |
 //! | gates from `stdgates.inc` and `qelib1.inc` | `U`, `u1/u2/u3`, `p`, `sx`, `cx`, `ccx`, `crz`, `cswap`, `rzz`… |
 //! | `c = measure q;`, `measure q -> c;`, `reset q;`, `barrier` | |
 //! | `if (c == v) … else …`, `if (c[0] == 1 && c[1] == 0)` | condition on measured bits, or static |
@@ -63,7 +65,8 @@ pub fn is_qasm(src: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 enum T {
     Id(String),
-    Num(f64),
+    /// Value, and whether it was written as an integer (`2`, not `2.0`).
+    Num(f64, bool),
     Str(String),
     Sym(&'static str),
     /// `pragma …` / `#pragma …`: the rest of the line, uninterpreted.
@@ -168,7 +171,8 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                 }
             };
             let Some(value) = value else { return Err(Diag::new(pos, "malformed number")) };
-            out.push((T::Num(value), pos));
+            let whole = radix != 10 || c[start..i].iter().all(|d| d.is_ascii_digit() || *d == '_');
+            out.push((T::Num(value, whole), pos));
         } else if ch.is_alphabetic() || ch == '_' || ch == '#' {
             let start = i;
             adv!();
@@ -256,6 +260,10 @@ struct Importer {
     /// Classical variables the program assigns to after declaring
     /// them: those live at run time (`int`), the rest are constants.
     mutable: std::collections::HashSet<String>,
+    /// Names that hold integers, to tell `n / 2` (an integer) from `x / 2`.
+    ints: std::collections::HashSet<String>,
+    /// OpenQASM 3: dividing two integers truncates.
+    whole_division: bool,
     /// `def` subroutines: for each argument, whether it is a qubit.
     defs: HashMap<String, Vec<bool>>,
 }
@@ -275,7 +283,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), defs: HashMap::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, defs: HashMap::new() }
     }
 }
 
@@ -296,7 +304,7 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     let start = p.pos();
     p.expect_id("OPENQASM")?;
     match p.bump() {
-        T::Num(v) if (2.0..4.0).contains(&v) => {}
+        T::Num(v, _) if (2.0..4.0).contains(&v) => p.whole_division = v >= 3.0,
         _ => return Err(Diag::new(start, "expected the version: `OPENQASM 2.0;` or `OPENQASM 3.0;`")),
     }
     p.expect(";")?;
@@ -351,7 +359,7 @@ impl Importer {
     fn describe(&self) -> String {
         match self.peek() {
             T::Id(s) => format!("`{s}`"),
-            T::Num(n) => format!("`{n}`"),
+            T::Num(n, _) => format!("`{n}`"),
             T::Str(_) => "a string".into(),
             T::Sym(s) => format!("`{s}`"),
             T::Pragma(_) => "a `pragma`".into(),
@@ -391,59 +399,72 @@ impl Importer {
     }
 
     // ------------------------------------------------------------ expressions
-    fn expr(&mut self) -> PResult<Expr> {
+    /// An expression, and whether it is an integer.
+    fn typed(&mut self) -> PResult<(Expr, bool)> {
         self.nesting.open_expr(self.pos())?;
         let e = self.binary(0)?;
         self.nesting.close_expr();
         Ok(e)
     }
+    fn expr(&mut self) -> PResult<Expr> {
+        Ok(self.typed()?.0)
+    }
+    /// Records the type of a name, for the divisions that use it.
+    fn declare_int(&mut self, name: &str, whole: bool) {
+        if whole { self.ints.insert(name.to_string()); } else { self.ints.remove(name); }
+    }
 
     /// Increasing precedence: || < && < comparison < bits < shift < sum < product.
-    fn binary(&mut self, level: usize) -> PResult<Expr> {
+    fn binary(&mut self, level: usize) -> PResult<(Expr, bool)> {
         const LEVELS: &[&[&str]] = &[&["||"], &["&&"], &["==", "!="], &["<", ">", "<=", ">="], &["|", "^"], &["&"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
         if level == LEVELS.len() {
             return self.unary();
         }
-        let mut lhs = self.binary(level + 1)?;
+        let (mut lhs, mut whole) = self.binary(level + 1)?;
         loop {
             let pos = self.pos();
             let Some(op) = LEVELS[level].iter().find(|op| self.is(op)).copied() else { break };
             self.bump();
             self.nesting.operator(pos)?;
-            lhs = bin(lhs, op, self.binary(level + 1)?, pos);
+            let (rhs, also) = self.binary(level + 1)?;
+            let both = whole && also;
+            // Comparisons, logic and bits always give an integer.
+            whole = both || !matches!(op, "+" | "-" | "*" | "/" | "%");
+            lhs = bin(lhs, if op == "/" && both && self.whole_division { "div" } else { op }, rhs, pos);
         }
-        Ok(lhs)
+        Ok((lhs, whole))
     }
 
-    fn unary(&mut self) -> PResult<Expr> {
+    fn unary(&mut self) -> PResult<(Expr, bool)> {
         let pos = self.pos();
         self.nesting.operator(pos)?;
         if self.eat("-") {
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            let (e, whole) = self.unary()?;
+            return Ok((Expr::Neg(Box::new(e)), whole));
         }
         if self.eat("+") {
             return self.unary();
         }
         if self.eat("!") {
-            let _ = pos;
-            return Ok(Expr::Not(Box::new(self.unary()?)));
+            return Ok((Expr::Not(Box::new(self.unary()?.0)), true));
         }
-        let base = self.primary()?;
+        let (base, whole) = self.primary()?;
         if self.is("**") {
             let pos = self.pos();
             self.bump();
             // `**` is right-associative and binds tighter than the unary minus of its exponent.
-            return Ok(bin(base, "**", self.unary()?, pos));
+            let (exponent, also) = self.unary()?;
+            return Ok((bin(base, "**", exponent, pos), whole && also));
         }
-        Ok(base)
+        Ok((base, whole))
     }
 
-    fn primary(&mut self) -> PResult<Expr> {
+    fn primary(&mut self) -> PResult<(Expr, bool)> {
         let pos = self.pos();
         match self.bump() {
-            T::Num(v) => Ok(num(v)),
+            T::Num(v, whole) => Ok((num(v), whole)),
             T::Sym("(") => {
-                let e = self.expr()?;
+                let e = self.typed()?;
                 self.expect(")")?;
                 Ok(e)
             }
@@ -457,23 +478,29 @@ impl Importer {
                     _ => None,
                 };
                 if let Some(e) = constant {
-                    return Ok(e);
+                    return Ok((e, matches!(name.as_str(), "true" | "false")));
                 }
-                // Type conversions (`int(x)`, `float[64](x)`): the value passes through as is.
+                // Type conversions (`int(x)`, `float[64](x)`): only the one to an integer changes the value.
                 if matches!(name.as_str(), "int" | "uint" | "float" | "angle" | "bool") {
                     if self.eat("[") {
                         self.expr()?;
                         self.expect("]")?;
                     }
                     self.expect("(")?;
-                    let e = self.expr()?;
+                    let (e, whole) = self.typed()?;
                     self.expect(")")?;
-                    return Ok(e);
+                    return Ok(match name.as_str() {
+                        "int" | "uint" if !whole => (Expr::Call("trunc".into(), vec![e], pos), true),
+                        "float" | "angle" => (e, false),
+                        _ => (e, true),
+                    });
                 }
                 if self.eat("(") {
-                    let mut args = Vec::new();
+                    let (mut args, mut whole) = (Vec::new(), true);
                     while !self.is(")") {
-                        args.push(self.expr()?);
+                        let (arg, also) = self.typed()?;
+                        args.push(arg);
+                        whole &= also;
                         if !self.eat(",") {
                             break;
                         }
@@ -486,25 +513,41 @@ impl Importer {
                         "ceiling" => "ceil",
                         "mod" => {
                             let [a, b] = <[Expr; 2]>::try_from(args).map_err(|_| Diag::new(pos, "`mod` expects 2 arguments"))?;
-                            return Ok(bin(a, "%", b, pos));
+                            return Ok((bin(a, "%", b, pos), whole));
                         }
                         other => other,
                     };
-                    return Ok(Expr::Call(native.to_string(), args, pos));
+                    let whole = whole && matches!(native, "pow" | "min" | "max" | "pow_mod" | "gcd");
+                    return Ok((Expr::Call(native.to_string(), args, pos), whole));
                 }
                 if self.eat("[") {
                     let index = self.expr()?;
                     self.expect("]")?;
-                    return Ok(Expr::Index(name, Box::new(index), pos));
+                    let whole = self.is_int(&name);
+                    let index = self.from_the_end(&name, index, pos);
+                    return Ok((Expr::Index(name, Box::new(index), pos), whole));
                 }
-                Ok(Expr::Ident(name, pos))
+                let whole = self.is_int(&name);
+                Ok((Expr::Ident(name, pos), whole))
             }
             T::Sym("$") => self.unsupported(pos, "a physical qubit (`$n`)"),
             _ => Err(Diag::new(pos, "expected an expression")),
         }
     }
 
+    fn is_int(&self, name: &str) -> bool {
+        self.ints.contains(name) || self.cregs.contains_key(name)
+    }
+
     // ------------------------------------------------------------ operands
+    /// `q[-1]` is the last one: a literal negative index counts from the end.
+    fn from_the_end(&self, name: &str, index: Expr, pos: Pos) -> Expr {
+        match (&index, self.qregs.get(name).or_else(|| self.cregs.get(name))) {
+            (Expr::Neg(n), Some(Some(size))) if matches!(**n, Expr::Num(v) if v > 0.0) => bin(size.clone(), "+", index, pos),
+            _ => index,
+        }
+    }
+
     /// `q`, `q[i]` or `q[a:b]` (**inclusive** range, as in OpenQASM).
     fn qarg(&mut self) -> PResult<QArg> {
         let pos = self.pos();
@@ -514,8 +557,10 @@ impl Importer {
         let name = self.ident("a qubit or register")?;
         let sel = if self.eat("[") {
             let lo = self.expr()?;
+            let lo = self.from_the_end(&name, lo, pos);
             let sel = if self.eat(":") {
                 let hi = self.expr()?;
+                let hi = self.from_the_end(&name, hi, pos);
                 Sel::Range(lo, bin(hi, "+", num(1.0), pos))
             } else {
                 Sel::Index(lo)
@@ -636,7 +681,7 @@ impl Importer {
                         // Initial value: only zero makes sense (bits start at 0).
                         let zero = match self.bump() {
                             T::Str(s) => s.chars().all(|c| c == '0'),
-                            T::Num(v) => v == 0.0,
+                            T::Num(v, _) => v == 0.0,
                             T::Id(w) => w == "false",
                             _ => false,
                         };
@@ -649,15 +694,14 @@ impl Importer {
             }
             "const" | "int" | "uint" | "float" | "angle" | "bool" => {
                 self.bump();
-                if word == "const" {
-                    self.ident("the constant's type")?;
-                }
+                let kind = if word == "const" { self.ident("the constant's type")? } else { word.clone() };
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
                 }
                 let name = self.ident("the variable name")?;
                 let init = if self.eat("=") { Some(self.expr()?) } else { None };
+                self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
                 self.expect(";")?;
                 // Is it assigned to later on? Then it lives at run time.
                 let runtime = word != "const" && (init.is_none() || self.mutable.contains(&name));
@@ -674,7 +718,7 @@ impl Importer {
                 // `array[int[32], n] name;` or `… = {1, 2, 3};`
                 self.bump();
                 self.expect("[")?;
-                self.ident("the element type")?;
+                let kind = self.ident("the element type")?;
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
@@ -686,6 +730,7 @@ impl Importer {
                 }
                 self.expect("]")?;
                 let name = self.ident("the array name")?;
+                self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
                 push(out, StmtKind::Int { name: name.clone(), size: Some(size), init: None });
                 if self.eat("=") {
                     self.expect("{")?;
@@ -704,12 +749,13 @@ impl Importer {
             }
             "input" => {
                 self.bump();
-                self.ident("the parameter type")?;
+                let kind = self.ident("the parameter type")?;
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
                 }
                 let name = self.ident("the parameter name")?;
+                self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
                 self.expect(";")?;
                 let default = self.defaults.get(&name).copied().unwrap_or(0.0);
                 push(out, StmtKind::Param { name, value: num(default) });
@@ -1000,6 +1046,7 @@ impl Importer {
                     signature.push(true);
                 }
                 "int" | "uint" | "float" | "angle" | "bool" | "const" => {
+                    self.declare_int(&arg, matches!(kind.as_str(), "int" | "uint" | "bool"));
                     params.push(arg);
                     signature.push(false);
                 }
@@ -1033,6 +1080,7 @@ impl Importer {
             }
         }
         let var = self.ident("the `for` variable")?;
+        self.declare_int(&var, true);
         self.expect_id("in")?;
         if self.eat("{") {
             // Discrete set: one copy of the body per value.
@@ -1112,9 +1160,15 @@ impl Importer {
         if qubits.is_empty() {
             return Err(Diag::new(pos, format!("gate `{name}` declares no qubits")));
         }
+        // The parameters of a gate are angles, whatever a variable of that name is.
+        let outside = self.ints.clone();
+        for p in &params {
+            self.declare_int(p, false);
+        }
         self.formals = Some(qubits.clone());
         let body = self.body();
         self.formals = None;
+        self.ints = outside;
         self.gates.insert(name, GateDef { params, qubits, body: body? });
         Ok(())
     }
@@ -1129,7 +1183,10 @@ impl Importer {
             };
             self.bump();
             let arg = if self.eat("(") {
+                // `pow(1/2) @ x` is how the standard defines `sx`: a real quotient.
+                let whole_division = std::mem::replace(&mut self.whole_division, false);
                 let e = self.expr()?;
+                self.whole_division = whole_division;
                 self.expect(")")?;
                 Some(e)
             } else {
@@ -1155,7 +1212,7 @@ impl Importer {
     /// `[modifiers @] name[(params)] operands;`
     fn gate_call(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
         let pos = self.pos();
-        let mods = self.modifiers()?;
+        let mut mods = self.modifiers()?;
         let name = self.ident("a gate")?;
         let mut params = Vec::new();
         if self.eat("(") {
@@ -1191,31 +1248,21 @@ impl Importer {
         if wanted > args.len() {
             return Err(Diag::new(pos, format!("the modifiers require {wanted} control qubit(s) and there are only {} operand(s)", args.len())));
         }
-        let mut rest = args.split_off(wanted);
+        let rest = args.split_off(wanted);
         if rest.is_empty() && name != "gphase" {
             return Err(Diag::new(pos, format!("`{name}` was left without qubits: check the operands and the control qubits the modifiers require")));
         }
+        // Modifiers are applied from the inside out (the rightmost one first);
+        // controls are handed out from left to right.
         let mut controls = args.into_iter();
+        let mut groups: Vec<Vec<QArg>> = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { controls.by_ref().take(*n).collect() } else { Vec::new() }).collect();
 
-        let mut stmts = if name == "gphase" && self.formals.is_none() {
-            // Global phase: unobservable without controls; controlled, it is a phase on the control.
-            if params.len() != 1 || !rest.is_empty() {
-                return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits"));
-            }
-            if mods.iter().any(|m| !matches!(m, Modifier::Ctrl { negated: false, .. })) {
-                return self.unsupported(pos, "`gphase` with `inv`, `pow` or `negctrl`");
-            }
-            let mut all: Vec<QArg> = controls.by_ref().collect();
-            let Some(target) = all.pop() else { return Ok(()) };
-            let phase = Stmt { kind: StmtKind::Gate { name: "p".into(), params, args: vec![target] }, pos };
-            let stmts = if all.is_empty() { vec![phase] } else { vec![Stmt { kind: StmtKind::Ctrl { controls: all, body: vec![phase] }, pos }] };
-            rest.clear();
-            stmts
-        } else {
-            let base = self.apply(&name, params, std::mem::take(&mut rest), pos)?;
-            // Modifiers are applied from the inside out (the rightmost one first);
-            // controls are handed out from left to right.
-            let mut groups: Vec<Vec<QArg>> = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { controls.by_ref().take(*n).collect() } else { Vec::new() }).collect();
+        let mut stmts = {
+            let base = if name == "gphase" {
+                self.global_phase(params, &rest, &mut mods, &mut groups, pos)?
+            } else {
+                self.apply(&name, params, rest, pos)?
+            };
             let mut stmts = base;
             for m in mods.iter().rev() {
                 let group = groups.pop().unwrap_or_default();
@@ -1224,24 +1271,9 @@ impl Importer {
                 self.grow(size.nodes, pos)?;
                 stmts = match m {
                     Modifier::Inv => vec![Stmt { kind: StmtKind::Inv { body: stmts }, pos }],
-                    Modifier::Pow(k) => {
-                        // k ≥ 0: repeat k times; k < 0: repeat the inverse |k| times.
-                        let times = |e: Expr| Expr::Call("max".into(), vec![e, num(0.0)], pos);
-                        let inverse = vec![Stmt { kind: StmtKind::Inv { body: stmts.clone() }, pos }];
-                        vec![
-                            Stmt { kind: StmtKind::For { var: self.fresh("p"), lo: num(0.0), hi: times(k.clone()), body: stmts }, pos },
-                            Stmt { kind: StmtKind::For { var: self.fresh("p"), lo: num(0.0), hi: times(Expr::Neg(Box::new(k.clone()))), body: inverse }, pos },
-                        ]
-                    }
+                    Modifier::Pow(k) => vec![Stmt { kind: StmtKind::Power { k: k.clone(), body: stmts }, pos }],
                     Modifier::Ctrl { negated, .. } => {
-                        let controlled = Stmt { kind: StmtKind::Ctrl { controls: group.clone(), body: stmts }, pos };
-                        if *negated {
-                            // Control on |0>: X before and after each control.
-                            let flip = Stmt { kind: StmtKind::Gate { name: "x".into(), params: vec![], args: group }, pos };
-                            vec![flip.clone(), controlled, flip]
-                        } else {
-                            vec![controlled]
-                        }
+                        controlled(group, *negated, stmts, pos)
                     }
                 };
             }
@@ -1253,6 +1285,34 @@ impl Importer {
             None => out.append(&mut stmts),
         }
         Ok(())
+    }
+
+    /// `gphase(γ)`: unobservable without controls. Its innermost control turns it
+    /// into a phase on that control, which is a gate like any other for the
+    /// modifiers left in `mods`.
+    fn global_phase(&mut self, params: Vec<Expr>, rest: &[QArg], mods: &mut Vec<Modifier>, groups: &mut Vec<Vec<QArg>>, pos: Pos) -> PResult<Vec<Stmt>> {
+        let Ok([mut angle]) = <[Expr; 1]>::try_from(params) else { return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits")) };
+        if !rest.is_empty() {
+            return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits"));
+        }
+        while let Some(m) = mods.pop() {
+            let mut group = groups.pop().unwrap_or_default();
+            match m {
+                Modifier::Inv => angle = Expr::Neg(Box::new(angle)),
+                Modifier::Pow(k) => angle = bin(angle, "*", k, pos),
+                Modifier::Ctrl { negated, .. } => {
+                    let all = group.clone();
+                    let Some(target) = group.pop() else { break };
+                    let phase = vec![Stmt { kind: StmtKind::Gate { name: "p".into(), params: vec![angle], args: vec![target] }, pos }];
+                    let phase = if group.is_empty() { phase } else { controlled(group, false, phase, pos) };
+                    return Ok(if negated { between_flips(all, phase, pos) } else { phase });
+                }
+            }
+        }
+        // Inside a `gate` it is tied to its first qubit, so that an outer
+        // `ctrl @` turns it into a relative phase (as it should be).
+        let Some(first) = self.formals.as_ref().and_then(|f| f.first()).cloned() else { return Ok(Vec::new()) };
+        Ok(vec![Stmt { kind: StmtKind::Gate { name: "gphase".into(), params: vec![angle], args: vec![QArg { name: first, sel: Sel::All, pos }] }, pos }])
     }
 
     /// One gate application without modifiers → AST statements.
@@ -1307,13 +1367,6 @@ impl Importer {
                 }
                 vec![]
             }
-            "gphase" => {
-                // Inside a `gate`: global phase tied to its first qubit, so that
-                // an outer `ctrl @` turns it into a relative phase (as it should be).
-                shape(1, 0)?;
-                let first = self.formals.as_ref().and_then(|f| f.first()).cloned().unwrap_or_default();
-                vec![gate("gphase", params, vec![QArg { name: first, sel: Sel::All, pos }])]
-            }
             "ch" | "csx" | "crx" | "cry" | "crz" | "cu3" => {
                 shape(usize::from(name.starts_with("cr")) + 3 * usize::from(name == "cu3"), 2)?;
                 let inner = if name == "cu3" { "u" } else { &name[1..] };
@@ -1349,6 +1402,19 @@ impl Importer {
     }
 }
 
+/// `body` under `controls`; a negated control acts on |0>.
+fn controlled(controls: Vec<QArg>, negated: bool, body: Vec<Stmt>, pos: Pos) -> Vec<Stmt> {
+    let inside = vec![Stmt { kind: StmtKind::Ctrl { controls: controls.clone(), body }, pos }];
+    if negated { between_flips(controls, inside, pos) } else { inside }
+}
+/// X on each of `qubits`, before and after.
+fn between_flips(qubits: Vec<QArg>, mut body: Vec<Stmt>, pos: Pos) -> Vec<Stmt> {
+    let flip = Stmt { kind: StmtKind::Gate { name: "x".into(), params: vec![], args: qubits }, pos };
+    body.insert(0, flip.clone());
+    body.push(flip);
+    body
+}
+
 /// Nodes of the syntax tree that the expansion of gates may create.
 const MAX_EXPANDED: usize = 4_000_000;
 
@@ -1382,6 +1448,7 @@ impl Size {
             StmtKind::Ctrl { body, .. } | StmtKind::Inv { body } => Size::of(body),
             StmtKind::For { lo, hi, body, .. } => Size::of(body).beside(Size::of_expr(lo)).beside(Size::of_expr(hi)),
             StmtKind::If { cond, body, otherwise } => Size::of(body).beside(Size::of_expr(cond)).beside(Size::of(otherwise.as_deref().unwrap_or_default())),
+            StmtKind::Power { k, body } => Size::of(body).beside(Size::of_expr(k)),
             StmtKind::Let { value, .. } => Size::of_expr(value),
             _ => Size::default(),
         });
@@ -1408,6 +1475,7 @@ fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>
         StmtKind::Gate { name, params, args } => StmtKind::Gate { name: name.clone(), params: params.iter().map(e).collect(), args: args.iter().map(q).collect() },
         StmtKind::Ctrl { controls, body } => StmtKind::Ctrl { controls: controls.iter().map(q).collect(), body: block(body) },
         StmtKind::Inv { body } => StmtKind::Inv { body: block(body) },
+        StmtKind::Power { k, body } => StmtKind::Power { k: e(k), body: block(body) },
         StmtKind::For { var, lo, hi, body } => StmtKind::For { var: var.clone(), lo: e(lo), hi: e(hi), body: block(body) },
         StmtKind::If { cond, body, otherwise } => StmtKind::If { cond: e(cond), body: block(body), otherwise: otherwise.as_deref().map(block) },
         StmtKind::Let { name, value } => StmtKind::Let { name: name.clone(), value: e(value) },
