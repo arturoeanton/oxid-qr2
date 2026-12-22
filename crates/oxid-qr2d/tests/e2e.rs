@@ -449,6 +449,39 @@ fn many_runs_can_be_stopped() {
     session.join().unwrap();
 }
 
+/// Many runs of a program that fits only once in the memory allowed.
+#[test]
+fn many_runs_respect_the_ram_guard() {
+    let mut c = Client::new();
+    let guard = 1.5 * 16.0 * 65536.0 / (1u64 << 30) as f64;
+    c.send(json!({"cmd": "compile", "backend": "exact", "settings": {"ram_guard_gb": guard}, "source": "qreg q[16]; creg c[1]; x q[3]; measure q[3] -> c[0];"}));
+    let ev = c.wait("compiled");
+    assert_eq!(ev["ok"], json!(true), "{ev}");
+    c.send(json!({"cmd": "shots", "id": 1, "count": 100}));
+    let r = c.wait("result");
+    assert_eq!(r["value"]["results"], json!([{"cregs": {"c": 1}, "count": 100}]), "{r}");
+    // The program is still there, at the start.
+    c.send(json!({"cmd": "run"}));
+    assert_eq!(c.wait("finished")["cregs"]["c"], json!(1));
+}
+
+#[test]
+fn the_command_line_explains_wrong_uses() {
+    let run = |args: &[&str]| std::process::Command::new(env!("CARGO_BIN_EXE_oxid-qr2d")).args(args).output().unwrap();
+    let file = std::env::temp_dir().join(format!("oxid-qr2-cli-{}.qr2", std::process::id()));
+    std::fs::write(&file, "qreg q[1]; h q[0];").unwrap();
+    let file = file.to_str().unwrap();
+    for args in [&["run", "--help"][..], &["run", file, "-h"], &["check", "--help"]] {
+        let out = run(args);
+        assert!(out.status.success() && out.stdout.starts_with(b"usage:"), "{args:?}");
+    }
+    for args in [&["run", file, "--threads", "8000"][..], &["run", file, "--threads", "0"], &["exercises", "101_flip", "extra"]] {
+        let out = run(args);
+        assert!(out.status.code() == Some(1) && out.stderr.starts_with(b"error: "), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    std::fs::remove_file(file).unwrap();
+}
+
 /// A browser that does not read must slow the simulation down, not fill the memory.
 #[test]
 fn a_slow_client_makes_the_session_wait() {

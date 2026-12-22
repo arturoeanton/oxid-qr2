@@ -94,6 +94,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if out.shots.is_some_and(|k| !(1..=MAX_SHOTS).contains(&k)) {
         return Err(format!("`--shots` must be between 1 and {MAX_SHOTS}"));
     }
+    if out.threads.is_some_and(|n| !(1..=256).contains(&n)) {
+        return Err("`--threads` must be between 1 and 256".into());
+    }
     if out.shots.is_some() && out.amplitudes {
         return Err("`--amplitudes` shows the state after one run: it cannot be combined with `--shots`".into());
     }
@@ -105,6 +108,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 /// `exercises [id]`: the list by topic, or one exercise ready to be edited.
 fn exercises(args: &[String]) -> Result<String, String> {
+    if args.len() > 1 {
+        return Err("usage: oxid-qr2d exercises [id]".into());
+    }
     if let Some(id) = args.first() {
         let e = crate::exercises::find(id)?;
         return Ok(format!("// {}\n// {}\n\n{}", e.title, e.task, e.starter.trim_end()));

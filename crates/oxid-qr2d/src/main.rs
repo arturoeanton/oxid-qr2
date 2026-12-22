@@ -6,6 +6,7 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let port = match words[..] {
+        [_, .., "--help" | "-h"] => return print(oxid_qr2d::cli::USAGE),
         // Subcommands without the IDE: `export` (→ OpenQASM 3), `run` (result as JSON)…
         [command @ ("export" | "run" | "estimate" | "exercises" | "check"), ..] => match oxid_qr2d::cli::run(command, &args[1..]) {
             Ok(text) => return print(&text),
@@ -48,9 +49,15 @@ fn rayon_threads() -> usize {
 }
 
 /// Like `println!`, but a reader that leaves early (`| head`) is not an error.
+/// A full disk is one: the exit code has to say that the result is not there.
 fn print(text: &str) {
     use std::io::Write;
-    let _ = writeln!(std::io::stdout(), "{text}");
+    let mut out = std::io::stdout();
+    if let Err(e) = writeln!(out, "{text}").and_then(|()| out.flush()) {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            fail(&format!("could not write the result: {e}"));
+        }
+    }
 }
 
 fn fail(msg: &str) -> ! {
