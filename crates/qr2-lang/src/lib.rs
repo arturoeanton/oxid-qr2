@@ -13,6 +13,7 @@
 
 pub mod dag;
 pub mod elab;
+pub mod ion;
 pub mod ir;
 pub mod isa;
 pub mod lexer;

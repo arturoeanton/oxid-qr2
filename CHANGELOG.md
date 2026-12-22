@@ -13,6 +13,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
 - Files written by Windows editors work too (byte order mark, CRLF).
 - A resource estimator, and error messages that suggest the closest valid name.
+- A translator to the native gates of IonQ's trapped ions (`gpi`, `gpi2`, and `zz` or `ms`): one two-qubit gate per controlled gate, and no swaps.
 - A command line: `run`, `export`, `estimate`, `exercises` and `check`. `run` uses the simulator that the file asks for.
 
 ### The simulators
