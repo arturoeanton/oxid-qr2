@@ -289,7 +289,7 @@ The gear `⚙` opens the **Engine** drawer, with the settings an expert would wa
 
 - **Gate Fusion** merges neighbouring gates into bigger blocks. It makes long programs faster. The line below it tells how many gates were merged.
 - **Cache tile** controls how the state is split to fit the processor cache.
-- **Max RAM Guard** is a memory limit. A program that would need more is refused instead of freezing the machine.
+- **Max RAM Guard** is a memory limit. A program that would need more is refused instead of freezing the machine. It applies to each open tab on its own: close the ones you do not use before a large simulation.
 - **Noise model** is described in [step 9](#9-turn-on-noise).
 - **Playback** has the **animated run** option, which slows `▶` down so that you can watch the qubits move.
 - **Physical telemetry** shows memory in use, speed, numerical drift and fidelity.

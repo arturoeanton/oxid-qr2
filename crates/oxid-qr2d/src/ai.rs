@@ -14,7 +14,7 @@
 //! four characters. A key belongs to a server: changing the base URL to
 //! another host forgets it, so it can never be sent to the wrong place.
 
-use crate::ibm::{config_dir, read_private, write_private};
+use crate::ibm::{config_dir, locked, read_private, write_private};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -178,7 +178,7 @@ fn describe(config: &Config) -> Value {
 /// Stores an account and makes it the active one.
 pub fn configure(body: &Value) -> Result<Value, String> {
     let kind = Kind::parse(body["provider"].as_str().unwrap_or(""))?;
-    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = locked(&STORE);
     let mut config = load();
     let account = merged(&config, kind, body)?;
     if account.model.is_empty() {
@@ -193,7 +193,7 @@ pub fn configure(body: &Value) -> Result<Value, String> {
 /// Forgets one provider: address, key and model.
 pub fn forget(body: &Value) -> Result<Value, String> {
     let kind = Kind::parse(body["provider"].as_str().unwrap_or(""))?;
-    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = locked(&STORE);
     let mut config = load();
     config.accounts.remove(&kind);
     if config.active == Some(kind) {
@@ -327,13 +327,16 @@ pub fn models(body: &Value) -> Result<Value, String> {
 /// `{type: notice, text}`, `{type: error, text}` and at the end
 /// `{type: done, reason, tool_calls, raw}`. `raw` is the answer as the
 /// provider wrote it: sent back untouched, it keeps the model's reasoning.
-pub fn chat(body: &Value, emit: &mut dyn FnMut(Value) -> bool) {
-    if let Err(text) = turn(body, emit) {
+///
+/// `gone` tells whether nobody is reading any more: the provider is told to
+/// stop (some charge for every word).
+pub fn chat(body: &Value, emit: &mut dyn FnMut(Value) -> bool, gone: &dyn Fn() -> bool) {
+    if let Err(text) = turn(body, emit, gone) {
         emit(json!({"type": "error", "text": text}));
     }
 }
 
-fn turn(body: &Value, emit: &mut dyn FnMut(Value) -> bool) -> Result<(), String> {
+fn turn(body: &Value, emit: &mut dyn FnMut(Value) -> bool, gone: &dyn Fn() -> bool) -> Result<(), String> {
     let config = load();
     let kind = config.active.ok_or("No provider is connected yet. Open the AI settings.")?;
     let account = config.accounts.get(&kind).cloned().ok_or("No provider is connected yet. Open the AI settings.")?;
@@ -356,14 +359,28 @@ fn turn(body: &Value, emit: &mut dyn FnMut(Value) -> bool) -> Result<(), String>
             Err((_, text)) => return Err(text),
         }
     };
+    // Some servers that say they are compatible ignore `stream`.
+    let whole = kind != Kind::Ollama && answer.content_type().ends_with("json");
     let mut lines = BufReader::new(answer.into_reader().take(MAX_REPLY_BYTES));
     let mut reply = Reply::new(kind, &account.model);
+    if whole {
+        let mut text = String::new();
+        lines.read_to_string(&mut text).map_err(|e| format!("The answer was cut off: {e}."))?;
+        for event in reply.whole(&text)? {
+            emit(event);
+        }
+        emit(reply.done());
+        return Ok(());
+    }
     let mut line = Vec::new();
     loop {
         line.clear();
         let read = lines.read_until(b'\n', &mut line).map_err(|e| format!("The answer was cut off: {e}."))?;
         if read == 0 {
             break;
+        }
+        if gone() {
+            return Ok(());
         }
         let text = String::from_utf8_lossy(&line);
         for event in reply.line(text.trim())? {
@@ -513,6 +530,34 @@ impl Reply {
         })
     }
 
+    /// An answer that came in one piece, turned into the events of a stream.
+    fn whole(&mut self, text: &str) -> Result<Vec<Value>, String> {
+        let v: Value = serde_json::from_str(text).map_err(|_| "The provider sent an answer that cannot be read.")?;
+        if !v["error"].is_null() {
+            let text = detail(text);
+            return Err(if text.is_empty() { "The provider stopped with an error.".into() } else { format!("The provider stopped with an error: {text}") });
+        }
+        self.finished = true;
+        if self.kind == Kind::Anthropic {
+            let mut out = vec![];
+            for (i, block) in v["content"].as_array().into_iter().flatten().enumerate() {
+                out.extend(self.anthropic(&json!({"type": "content_block_start", "index": i, "content_block": block})));
+                match block["type"].as_str() {
+                    Some("tool_use") => self.blocks[i.min(255)]["input"] = json!(block["input"].to_string()),
+                    Some("text") => out.extend(self.say(block["text"].as_str().unwrap_or(""))),
+                    _ => {}
+                }
+            }
+            self.reason = v["stop_reason"].as_str().unwrap_or("").into();
+            return Ok(out);
+        }
+        let choice = &v["choices"][0];
+        if !choice["message"].is_object() {
+            return Err("The provider sent an answer that cannot be read.".into());
+        }
+        Ok(self.openai(&json!({"choices": [{"delta": choice["message"], "finish_reason": choice["finish_reason"]}]})))
+    }
+
     fn say(&mut self, text: &str) -> Option<Value> {
         self.text += text;
         (!text.is_empty()).then(|| json!({"type": "text", "text": text}))
@@ -530,7 +575,11 @@ impl Reply {
             let name = f["name"].as_str().unwrap_or("").to_string();
             out.push(json!({"type": "tool_start", "name": name}));
             // Some models send the arguments as text.
-            let args = f["arguments"].as_str().map_or_else(|| f["arguments"].to_string(), String::from);
+            let args = match &f["arguments"] {
+                Value::Null => String::new(),
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
             self.calls.push(Call { id: String::new(), name, args });
         }
         if v["done"] == true {
@@ -756,6 +805,36 @@ mod tests {
         assert_eq!(same["messages"][2]["content"].as_array().unwrap().len(), 2);
         let other = request_body(Kind::Anthropic, &account("other"), &history, &[]);
         assert_eq!(other["messages"][1]["content"][0]["type"], "text");
+    }
+
+    /// Some servers ignore `stream` and answer in one piece.
+    #[test]
+    fn answers_in_one_piece_are_read_too() {
+        let mut r = Reply::new(Kind::OpenAi, "m");
+        let events = r.whole(r#"{"choices":[{"message":{"content":"Hi","tool_calls":[{"id":"a","function":{"name":"run","arguments":"{\"n\":1}"}}]},"finish_reason":"tool_calls"}]}"#).unwrap();
+        assert_eq!(events[0], json!({"type": "text", "text": "Hi"}));
+        assert_eq!(r.done()["tool_calls"], json!([{"id": "a", "name": "run", "args": {"n": 1}}]));
+        let mut r = Reply::new(Kind::Anthropic, "m");
+        let events = r.whole(r#"{"content":[{"type":"text","text":"Hi"},{"type":"tool_use","id":"b","name":"run","input":{"n":2}}],"stop_reason":"tool_use"}"#).unwrap();
+        assert_eq!(events[0], json!({"type": "text", "text": "Hi"}));
+        let done = r.done();
+        assert_eq!(done["tool_calls"], json!([{"id": "b", "name": "run", "args": {"n": 2}}]));
+        assert_eq!(done["raw"]["message"][1]["input"], json!({"n": 2}));
+        for kind in [Kind::OpenAi, Kind::Anthropic] {
+            assert!(Reply::new(kind, "m").whole(r#"{"error":{"message":"no credit"}}"#).unwrap_err().contains("no credit"));
+        }
+        assert!(Reply::new(Kind::OpenAi, "m").whole("{}").is_err());
+    }
+
+    /// A function without arguments: some models send `null`, others nothing.
+    #[test]
+    fn ollama_calls_without_arguments() {
+        for call in [r#"{"name":"stop","arguments":null}"#, r#"{"name":"stop"}"#, r#"{"name":"stop","arguments":{}}"#] {
+            let mut r = Reply::new(Kind::Ollama, "m");
+            r.line(&format!(r#"{{"message":{{"tool_calls":[{{"function":{call}}}]}},"done":true}}"#)).unwrap();
+            let done = r.done();
+            assert_eq!((&done["tool_calls"][0]["args"], &done["tool_calls"][0]["invalid"]), (&json!({}), &Value::Null), "{call}");
+        }
     }
 
     #[test]

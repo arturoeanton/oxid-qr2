@@ -37,7 +37,7 @@ pub use frames::run_frames;
 pub use metal::MetalZeroCopyBackend;
 pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};
 pub use mps::MpsSvdBackend;
-pub use shots::{run_shots, run_shots_unless, run_shots_sites, ShotsReport, SiteNoise};
+pub use shots::{terminal_measurements, run_shots, run_shots_unless, run_shots_sites, ShotsReport, SiteNoise};
 pub use soa::{CpuSoaBackend, HybridOracleBackend};
 pub use telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 
@@ -108,7 +108,9 @@ pub trait StateBackend: Send {
 
 /// Sets the number of compute threads. Only takes effect before first use.
 pub fn set_threads(n: usize) {
-    let _ = rayon::ThreadPoolBuilder::new().num_threads(n.max(1)).build_global();
+    // Beyond the cores more threads only get in each other's way, and the
+    // system refuses to create thousands of them.
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(n.clamp(1, 256)).build_global();
 }
 
 /// Runs `f` with the number of threads that suits a state of `n_qubits`.

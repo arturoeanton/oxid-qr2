@@ -65,6 +65,10 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
 pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
     let noise = noise.filter(|n| !n.is_ideal());
     noise.map_or(Ok(()), |n| n.check_backend(kind))?;
+    let needed = estimate_bytes(kind, program.n_qubits, cfg);
+    if needed > ram_budget {
+        return Err(EngineError(format!("the runs need {:.2} GB of memory and {:.2} GB are allowed", needed as f64 / (1u64 << 30) as f64, ram_budget as f64 / (1u64 << 30) as f64)));
+    }
     // Clifford: one reference run and 64 runs per word (see `frames`).
     if kind == BackendKind::Clifford {
         if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads) {

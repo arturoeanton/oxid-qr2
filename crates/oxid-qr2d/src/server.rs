@@ -121,7 +121,7 @@ async fn chat(headers: HeaderMap, Json(body): Json<Value>) -> Response {
         return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
-    tokio::task::spawn_blocking(move || crate::ai::chat(&body, &mut |event| tx.blocking_send(format!("{event}\n")).is_ok()));
+    tokio::task::spawn_blocking(move || crate::ai::chat(&body, &mut |event| tx.blocking_send(format!("{event}\n")).is_ok(), &|| tx.is_closed()));
     ([(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")], axum::body::Body::from_stream(Lines(rx))).into_response()
 }
 
@@ -217,21 +217,26 @@ async fn upgrade(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
 /// Messages that may wait for a slow browser. When they are this many the
 /// simulation waits too, instead of filling the memory.
 const OUTGOING: usize = 256;
+/// Commands that may wait while the simulator is busy. No page sends this many:
+/// a client that does is disconnected.
+const INCOMING: usize = 1024;
 
 /// One OS thread per connection does the simulation; this async task only
 /// carries messages both ways.
 async fn socket(mut ws: WebSocket) {
-    let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<String>();
+    let (cmd_tx, cmd_rx) = std::sync::mpsc::sync_channel::<String>(INCOMING);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Outgoing>(OUTGOING);
+    let session = Session::new(out_tx);
+    let gone = std::sync::Arc::clone(&session.gone);
     std::thread::Builder::new()
         .name("qr2-session".into())
-        .spawn(move || Session::new(out_tx).run(cmd_rx))
+        .spawn(move || session.run(cmd_rx))
         .expect("could not create the session thread");
     loop {
         tokio::select! {
             incoming = ws.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => {
-                    if cmd_tx.send(text.to_string()).is_err() {
+                    if cmd_tx.try_send(text.to_string()).is_err() {
                         break;
                     }
                 }
@@ -250,6 +255,7 @@ async fn socket(mut ws: WebSocket) {
             }
         }
     }
+    gone.store(true, std::sync::atomic::Ordering::Relaxed);
     // Dropping `cmd_tx` ends the session thread and frees the state vector.
 }
 

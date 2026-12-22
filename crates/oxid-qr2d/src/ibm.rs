@@ -88,8 +88,20 @@ pub(crate) fn config_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("OXID_QR2_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
-    let base = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config"));
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+    // Never the current folder: it may be a repository, and there are keys in here.
+    let base = base.unwrap_or_else(|| std::env::home_dir().filter(|p| p.is_absolute()).unwrap_or_else(std::env::temp_dir).join(".config"));
     base.join("oxid-qr2")
+}
+
+/// Holds a file of the settings folder while it is read, changed and written:
+/// against the other threads of this server and against another server.
+pub(crate) fn locked(own: &'static Mutex<()>) -> (std::sync::MutexGuard<'static, ()>, Option<std::fs::File>) {
+    let guard = own.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = config_dir();
+    let file = std::fs::create_dir_all(&dir).ok().and_then(|()| std::fs::File::create(dir.join("settings.lock")).ok());
+    // A disk without locks is not a reason to stop: the mutex is still held.
+    (guard, file.filter(|f| f.lock().is_ok()))
 }
 
 /// Writes a file that only its owner can read. The new content replaces the old
@@ -97,7 +109,7 @@ pub(crate) fn config_dir() -> PathBuf {
 pub(crate) fn write_private(name: &str, content: &str) -> Result<(), String> {
     let dir = config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-    let (path, new) = (dir.join(name), dir.join(format!("{name}.new")));
+    let (path, new) = (dir.join(name), dir.join(format!("{name}.{}.new", std::process::id())));
     let _ = std::fs::remove_file(&new);
     #[cfg(unix)]
     {
@@ -142,7 +154,7 @@ fn save_jobs(jobs: &[JobRecord]) -> Result<(), String> {
 }
 
 fn update_job(id: &str, change: impl FnOnce(&mut JobRecord)) -> Option<JobRecord> {
-    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = locked(&STORE);
     let mut jobs = load_jobs();
     let job = jobs.iter_mut().find(|j| j.id == id)?;
     change(job);
@@ -535,11 +547,20 @@ fn bit_string(value: u64, n: usize) -> String {
     (0..n).rev().map(|i| if (value >> i) & 1 == 1 { '1' } else { '0' }).collect()
 }
 
+/// Would repeating the whole simulation `shots` times take too long?
+fn too_much_work(program: &Program, shots: u64) -> bool {
+    (program.ops.len() as f64) * (shots as f64) * (1u64 << program.n_qubits.min(40)) as f64 > 4e10
+}
+
 /// The same, on the ideal simulator: the reference the device is compared against.
 fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<String, u64> {
     let assets = |_: &str| Some(String::new());
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
     let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&assets) }) else { return BTreeMap::new() };
+    // One simulation is enough if everything is measured at the end.
+    if qr2_engine::terminal_measurements(&program).is_none() && too_much_work(&program, shots) {
+        return BTreeMap::new();
+    }
     let n = program.n_clbits;
     let report = qr2_engine::run_shots(&Arc::new(program), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), None, 7, shots, 0, crate::system::default_guard_bytes());
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
@@ -570,6 +591,9 @@ fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: 
     let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout, damping: 0.0 };
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(isa_virtual, &options, CompileEnv::default()) else { return BTreeMap::new() };
+    if too_much_work(&native, shots) {
+        return BTreeMap::new();
+    }
     let n = program.n_clbits;
     let report = qr2_engine::run_shots(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes());
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
@@ -649,7 +673,7 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
     // Each shot is a full simulation: if it is too much work, there is no model.
-    if (native.ops.len() as f64) * (shots as f64) * (1u64 << native.n_qubits.min(40)) as f64 > 4e10 {
+    if too_much_work(&native, shots) {
         return BTreeMap::new();
     }
     let sites = model_sites(&native, &isa_virtual.physical, cal);
@@ -706,6 +730,9 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
         }
         _ => (BTreeMap::new(), None, false),
     };
+    // Everything that takes time comes before the job is sent: from then on it
+    // costs money, and it has to be written down at once.
+    let ideal = ideal_counts(source, params, shots);
     let id = if local {
         if model.is_empty() {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
@@ -733,17 +760,19 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
         two_qubit_gates: isa.two_qubit_gates,
         two_qubit_depth: isa.two_qubit_depth,
         swaps: isa.swaps,
-        ideal: ideal_counts(source, params, shots),
+        ideal,
         status: if local { "Simulated".into() } else { "Queued".into() },
         counts: None,
         error: None,
     };
     {
-        let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = locked(&STORE);
         let mut jobs = load_jobs();
         jobs.insert(0, record.clone());
         jobs.truncate(MAX_JOBS);
-        save_jobs(&jobs)?;
+        if let (Err(e), false) = (save_jobs(&jobs), local) {
+            return Err(format!("The job is running at IBM as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform."));
+        }
     }
     Ok(job_json(&record))
 }
@@ -774,7 +803,7 @@ fn job_json(job: &JobRecord) -> Value {
         .iter()
         .map(|(bits, (device, ideal, model))| {
             let value = u64::from_str_radix(bits, 2).unwrap_or(0);
-            let cregs: Vec<Value> = job.cregs.iter().map(|(name, start, size)| json!({"name": name, "value": (value >> start) & ((1u64 << (*size).min(63)) - 1)})).collect();
+            let cregs: Vec<Value> = job.cregs.iter().map(|(name, start, size)| json!({"name": name, "value": crate::session::exact((value >> start) & u64::MAX.checked_shr(64 - *size).unwrap_or(0))})).collect();
             json!({"bits": bits, "device": device, "ideal": ideal, "model": model, "cregs": cregs})
         })
         .collect();
@@ -857,7 +886,7 @@ pub fn cancel(id: &str) -> Result<Value, String> {
 
 /// Removes a job from the local history (does not delete it from IBM).
 pub fn forget(id: &str) -> Value {
-    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = locked(&STORE);
     let mut jobs = load_jobs();
     jobs.retain(|j| j.id != id);
     let _ = save_jobs(&jobs);
@@ -867,6 +896,19 @@ pub fn forget(id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_register_of_64_bits_is_shown_whole() {
+        let bits = "1".repeat(64);
+        let job = JobRecord {
+            id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
+            cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
+            two_qubit_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
+            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None,
+        };
+        // As text: JavaScript would round it.
+        assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
+    }
 
     #[test]
     fn samples_are_counted_and_split_into_registers() {

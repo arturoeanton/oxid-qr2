@@ -233,6 +233,8 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
 
 pub struct Session {
     tx: Sender<Outgoing>,
+    /// The page was closed: what is still waiting to be done has no reader.
+    pub gone: Arc<AtomicBool>,
     machine: Option<Machine>,
     /// What the current machine was created with: `shots` needs it to create more like it.
     shots_ctx: Option<(BackendKind, EngineConfig, Option<qr2_engine::NoiseModel>, u64)>,
@@ -265,6 +267,7 @@ impl Session {
         let now = Instant::now();
         Session {
             tx,
+            gone: Arc::default(),
             machine: None,
             shots_ctx: None,
             inbox: VecDeque::new(),
@@ -317,6 +320,9 @@ impl Session {
                     }
                 }
             };
+            if self.gone.load(Ordering::Relaxed) {
+                return;
+            }
             match msg {
                 Some(text) => match serde_json::from_str::<Command>(&text) {
                     Ok(cmd) => {
@@ -491,7 +497,7 @@ impl Session {
                 self.send(ev);
                 self.perf_ops = machine.ops_done;
                 self.machine = Some(machine);
-                self.shots_ctx = Some((kind, config, noise_model(settings), guard.saturating_sub(estimate)));
+                self.shots_ctx = Some((kind, config, noise_model(settings), guard));
                 self.state = STATE_IDLE;
                 self.frame();
                 self.perf();
@@ -503,7 +509,7 @@ impl Session {
     /// Many runs in one go, on another thread: `pause`, `reset` or closing the
     /// page stop them. Any other command waits for its turn.
     fn shots(&mut self, id: Value, count: u64, rx: &Receiver<String>) {
-        let (Some(m), Some((kind, config, noise, budget))) = (self.machine.as_ref(), self.shots_ctx) else {
+        let (Some(m), Some((kind, config, noise, guard))) = (self.machine.as_ref(), self.shots_ctx) else {
             return self.send(json!({"type": "result", "id": id, "ok": false, "error": "there is no compiled program"}));
         };
         if count == 0 || count > 1_000_000 {
@@ -511,6 +517,15 @@ impl Session {
         }
         let program = Arc::clone(&m.program);
         let seed = self.rng.next_u64();
+        // The runs need at least one state more. If both do not fit in the
+        // memory allowed, the one on the screen makes room and starts over.
+        let one = estimate_bytes(kind, program.n_qubits, &config);
+        let crowded = one.saturating_mul(2) > guard;
+        if crowded {
+            self.mode = Mode::Idle;
+            self.machine = None;
+        }
+        let budget = if crowded { guard } else { guard - one };
         let t0 = Instant::now();
         let stop = AtomicBool::new(false);
         let outcome = std::thread::scope(|scope| {
@@ -535,6 +550,19 @@ impl Session {
             }
             work.join().unwrap_or_else(|_| Err(qr2_engine::EngineError("the simulation failed".into())))
         });
+        if crowded {
+            match create_backend(kind, program.n_qubits, &config) {
+                Ok(b) => {
+                    let mut machine = Machine::new(Arc::clone(&program), b, Some(self.rng.next_u64()));
+                    machine.set_noise(noise);
+                    self.perf_ops = 0;
+                    self.machine = Some(machine);
+                    self.state = STATE_IDLE;
+                    self.frame();
+                }
+                Err(e) => self.error(e.to_string()),
+            }
+        }
         match outcome {
             Ok(r) => {
                 let results: Vec<Value> = r.counts.iter().map(|(bits, n)| {
@@ -710,7 +738,7 @@ impl Session {
 
 /// An integer for JavaScript, which only has 53 exact bits: the ones that do
 /// not fit travel as text.
-fn exact(v: impl Into<i128>) -> Value {
+pub(crate) fn exact(v: impl Into<i128>) -> Value {
     let v: i128 = v.into();
     match i64::try_from(v) {
         Ok(small) if small.unsigned_abs() < 1 << 53 => json!(small),
