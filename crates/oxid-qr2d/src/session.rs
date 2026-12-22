@@ -361,7 +361,7 @@ impl Session {
                 self.mode = Mode::Idle;
                 let Some(m) = self.machine.as_mut() else { return self.error("compile a program first") };
                 let t0 = Instant::now();
-                let result = m.step_statement();
+                let result = qr2_engine::sized_for(m.program.n_qubits, || m.step_statement());
                 self.perf_busy += t0.elapsed();
                 match result {
                     Ok(ev) => {
@@ -622,7 +622,7 @@ impl Session {
             return;
         };
         let t0 = Instant::now();
-        let result = if delay.is_zero() { m.run_slice(Duration::from_millis(12), true) } else { m.step_statement() };
+        let result = qr2_engine::sized_for(m.program.n_qubits, || if delay.is_zero() { m.run_slice(Duration::from_millis(12), true) } else { m.step_statement() });
         let busy = t0.elapsed();
         self.perf_busy += busy;
         self.run_busy += busy;

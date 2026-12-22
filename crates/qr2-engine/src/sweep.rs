@@ -27,6 +27,10 @@ const LOW: usize = 9;
 /// Gates looked at when a sweep is being filled: keeps the planning linear.
 const WINDOW: usize = 4096;
 
+/// Default buffer size (log2 of its amplitudes; 2^16 are 512 KB). It adapts to the
+/// state, see [`apply_all`]; any other value is taken as is.
+pub const AUTO: usize = 16;
+
 pub struct Sweep<'a> {
     pub ops: Vec<&'a OpKind>,
     /// Qubits ≥ `low` that the gates touch, in ascending order.
@@ -187,8 +191,13 @@ fn apply_sweep(re: &mut [f32], im: &mut [f32], sweep: &Sweep, low: usize) {
 
 /// Applies a batch of unitaries, in as few trips through memory as possible.
 /// `tile_bits` is the size of the buffer in amplitudes (log2; 0 = one gate at a time).
+///
+/// A medium state gives few groups with a big buffer, and there would not be work
+/// for all the threads. Measured on an M4 with a random circuit: up to 21 qubits
+/// 2^14 is the best size, and at least four groups are needed.
 pub fn apply_all(re: &mut [f32], im: &mut [f32], ops: &[&OpKind], tile_bits: usize) {
     let n = re.len().trailing_zeros() as usize;
+    let tile_bits = if tile_bits == AUTO && n <= 21 { 14.min(n.saturating_sub(2)) } else { tile_bits };
     if tile_bits <= LOW || n <= tile_bits || ops.len() < 2 {
         ops.iter().for_each(|op| apply_unitary(re, im, op, true));
         return;

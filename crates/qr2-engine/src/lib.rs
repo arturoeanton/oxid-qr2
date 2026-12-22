@@ -117,33 +117,27 @@ pub fn set_threads(n: usize) {
 
 /// Runs `f` with the number of threads that suits a state of `n_qubits`.
 ///
-/// On small states each gate lasts tens of microseconds: waking up all the
-/// threads (and waiting for the efficiency cores) costs more than the work
-/// itself. Measured on an M4 (4 fast cores + 6 slow ones) with a random
-/// circuit of depth 20:
+/// On small states each trip through memory lasts tens of microseconds: waking up
+/// all the threads (and waiting for the efficiency cores) costs more than the
+/// work itself. Measured on an M4 (4 fast cores + 6 slow ones) with a random
+/// circuit of depth 80, in milliseconds:
 ///
-/// | qubits | 1 thread | 2 threads | 4 threads | all |
-/// |-------:|-------:|--------:|--------:|------:|
-/// | 16     | 8.4 ms | 5.1 ms  | 6.3 ms  | 8.3 ms |
-/// | 18     | 35 ms  | 22 ms   | 19 ms   | 22 ms  |
-/// | 22     | 645 ms | 405 ms  | 270–430 ms | 230–390 ms |
+/// | qubits | 2 threads | 4 threads | all |
+/// |-------:|----------:|----------:|----:|
+/// | 15     | 2.8       | 2.0       | 3.2 |
+/// | 16     | 5.6       | 3.5       | 4.5 |
+/// | 18     | 28        | 16        | 19  |
+/// | 19     | 64        | 38        | 33  |
 ///
-/// Hence: 15–16 qubits → 2 threads, 17–19 → 4, and from 20 upwards the global
-/// pool with all the cores. If the global pool is already small (`--threads`),
-/// it is respected.
+/// Hence: 15–18 qubits → 4 threads, and from 19 upwards the global pool with all
+/// the cores (smaller states do not use threads). If the global pool is already
+/// small (`--threads`), it is respected.
 pub fn sized_for<R: Send>(n_qubits: usize, f: impl FnOnce() -> R + Send) -> R {
-    use std::sync::OnceLock;
-    static TWO: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
-    static FOUR: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
-    let (slot, want) = match n_qubits {
-        15..=16 => (&TWO, 2),
-        17..=19 => (&FOUR, 4),
-        _ => return f(),
-    };
-    if rayon::current_num_threads() <= want {
+    static FOUR: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    if !(15..=18).contains(&n_qubits) || rayon::current_num_threads() <= 4 {
         return f();
     }
-    match slot.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(want).build().ok()) {
+    match FOUR.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(4).build().ok()) {
         Some(pool) => pool.install(f),
         None => f(),
     }

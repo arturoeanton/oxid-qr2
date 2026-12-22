@@ -49,7 +49,7 @@ pub struct EngineConfig {
 
 impl Default for EngineConfig {
     fn default() -> Self {
-        EngineConfig { chi_max: 64, svd_cutoff: 1e-12, tile_bits: 16, camps: false }
+        EngineConfig { chi_max: 64, svd_cutoff: 1e-12, tile_bits: crate::sweep::AUTO, camps: false }
     }
 }
 

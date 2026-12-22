@@ -172,7 +172,7 @@ What to know:
 
 [BENCHMARKS.md](BENCHMARKS.md) compares the CPU backend with Qiskit Aer on QFT, random, QAOA and GHZ circuits from 12 to 28 qubits, on one Apple Silicon machine, with the script to reproduce it. Read the notes there before quoting a number: it is one machine and four circuit families. The script records the version and commit it measured and refuses to start if the machine is busy.
 
-The number of threads follows the size of the state: two up to 16 qubits, four up to 19, every core from 20 on. Small states fit in one core's cache and each gate takes microseconds, so waking every core (and waiting for the efficiency cores) costs more than the work. `--threads N` overrides it.
+The number of threads follows the size of the state: one up to 14 qubits, four up to 18, every core from 19 on. Small states fit in one core's cache and each gate takes microseconds, so waking every core (and waiting for the efficiency cores) costs more than the work. `--threads N` overrides it.
 
 ## Resource estimates
 
