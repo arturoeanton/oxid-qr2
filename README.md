@@ -125,6 +125,8 @@ All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `-
 
 A condition known at compile time is resolved at compile time. A condition that depends on a measurement or on an `int` becomes a jump at run time. Run-time variables are 64-bit integers. Subroutines are expanded where they are called, so they cannot be recursive and do not return values. Run-time control flow cannot appear inside `ctrl`, `inv` or `compute`.
 
+A mistyped name gets a suggestion: `cnto` → "¿quisiste decir `cnot`?" (did you mean `cnot`?). It covers gates, statements, functions, registers, constants and your own subroutines, and it knows the names people bring from other tools (`hadamard` → `h`, `not` → `x`, `u3` → `u`). Compiler messages are in Spanish for now.
+
 ## Debugging, backwards too
 
 `⏭` executes one statement and `⏩` runs to the next breakpoint. `⏮` undoes the last statement and `⏪` returns to the previous breakpoint. Going back works by replaying the run from the start with the same measurement outcomes, so it is exact on every backend, including the approximate ones, and it costs no memory. Clicking a qubit measures it by hand; that collapse is remembered too.

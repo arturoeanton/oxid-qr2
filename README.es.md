@@ -125,6 +125,8 @@ Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre
 
 Una condición que se conoce al compilar se resuelve al compilar. Una condición que depende de una medición o de un `int` se convierte en un salto en ejecución. Las variables de ejecución son enteros de 64 bits. Las subrutinas se expanden donde se las llama, así que no pueden ser recursivas ni devuelven valores. El control de flujo en ejecución no puede aparecer dentro de `ctrl`, `inv` ni `compute`.
 
+Un nombre mal escrito recibe una sugerencia: `cnto` → «¿quisiste decir `cnot`?». Vale para compuertas, sentencias, funciones, registros, constantes y tus propias subrutinas, y conoce los nombres que la gente trae de otras herramientas (`hadamard` → `h`, `not` → `x`, `u3` → `u`). Los mensajes del compilador están en español por ahora.
+
 ## Depurar, también hacia atrás
 
 `⏭` ejecuta una sentencia y `⏩` corre hasta el próximo breakpoint. `⏮` deshace la última sentencia y `⏪` vuelve al breakpoint anterior. Ir hacia atrás funciona repitiendo la corrida desde el comienzo con los mismos resultados de medición, así que es exacto en todos los backends, incluidos los aproximados, y no cuesta memoria. Un click sobre un qubit lo mide a mano; ese colapso también se recuerda.

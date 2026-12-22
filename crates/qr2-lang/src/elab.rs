@@ -28,6 +28,66 @@ use crate::{CompileEnv, Diag};
 
 const MAX_OPS: usize = 4_000_000;
 
+/// Compuertas y sentencias que el lenguaje entiende (para sugerir ante un error de tipeo).
+pub(crate) const KNOWN_GATES: &[&str] = &[
+    "h", "x", "y", "z", "s", "sdg", "t", "tdg", "sx", "sxdg", "rx", "ry", "rz", "phase", "u", "cnot", "cx", "cz", "cy", "cphase", "ccx", "toffoli", "swap",
+    "qft", "iqft", "aqft", "mod_mul", "measure", "reset", "breakpoint", "qreg", "creg", "let", "param", "def", "ctrl", "if", "while", "for", "switch",
+];
+/// Funciones que se pueden usar en una expresión.
+const KNOWN_FUNCTIONS: &[&str] = &["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "floor", "ceil", "round", "min", "max", "pow", "gcd", "mod_inv", "len"];
+/// Nombres que la gente trae de otros lenguajes → cómo se escribe acá.
+const OTHER_NAMES: &[(&str, &str)] = &[
+    ("hadamard", "h"), ("not", "x"), ("pauli_x", "x"), ("pauli_y", "y"), ("pauli_z", "z"), ("cnot_gate", "cnot"), ("ccnot", "ccx"), ("ccz", "ctrl(a, b) z c"),
+    ("cswap", "ctrl(c) swap a, b"), ("fredkin", "ctrl(c) swap a, b"), ("crz", "ctrl(c) rz(θ) t"), ("crx", "ctrl(c) rx(θ) t"), ("cry", "ctrl(c) ry(θ) t"), ("ch", "ctrl(c) h t"),
+    ("cu1", "cphase"), ("u1", "phase"), ("measure_all", "measure q -> c"), ("barrier", "breakpoint \"…\""), ("print", "breakpoint \"…\""),
+    ("sdag", "sdg"), ("tdag", "tdg"), ("sqrt_x", "sx"), ("v", "sx"), ("r", "u"), ("u3", "u"), ("u2", "u"), ("log", "ln"), ("abs", "sqrt(x * x)"),
+];
+
+/// Distancia de edición (inserciones, borrados, cambios y trasposiciones vecinas).
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            d[i][j] = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                d[i][j] = d[i][j].min(d[i - 2][j - 2] + 1);
+            }
+        }
+    }
+    d[a.len()][b.len()]
+}
+
+/// «¿quisiste decir `x`?»: el candidato más parecido a `name`, si alguno lo
+/// es lo bastante. Devuelve el texto listo para pegar al final del mensaje
+/// (vacío si no hay nada razonable que sugerir).
+pub(crate) fn did_you_mean<'c>(name: &str, candidates: impl IntoIterator<Item = &'c str>) -> String {
+    let lower = name.to_lowercase();
+    if let Some((_, ours)) = OTHER_NAMES.iter().find(|(other, _)| *other == lower) {
+        return format!(" — ¿quisiste decir `{ours}`?");
+    }
+    // Cuanto más corto el nombre, menos errores se perdonan (con una letra, ninguno).
+    let allowed = match lower.chars().count() {
+        0..=1 => 0,
+        2..=4 => 1,
+        _ => 2,
+    };
+    let best = candidates
+        .into_iter()
+        .filter(|c| *c != name)
+        .map(|c| (if c.to_lowercase() == lower { 0 } else { edit_distance(&lower, &c.to_lowercase()) }, c))
+        .filter(|(d, _)| *d <= allowed)
+        .min_by_key(|(d, c)| (*d, c.len().abs_diff(name.len())));
+    best.map(|(_, c)| format!(" — ¿quisiste decir `{c}`?")).unwrap_or_default()
+}
+
 pub struct Elab<'a> {
     consts: Vec<(String, f64)>,
     pub qregs: Vec<Reg>,
@@ -207,7 +267,10 @@ impl<'a> Elab<'a> {
                 } else if self.array(name).is_some() {
                     return Err(Diag::new(*pos, format!("`{name}` es un arreglo: hay que indexarlo (`{name}[i]`)")));
                 } else {
-                    return Err(Diag::new(*pos, format!("constante `{name}` no definida (¿falta un `let {name} = ...;`?)")));
+                    let known = self.consts.iter().map(|(n, _)| n.as_str()).chain(self.params.iter().map(|p| p.name.as_str())).chain(self.vars.iter().map(|v| v.name.as_str())).chain(self.arrays.iter().map(|(n, _)| n.as_str())).chain(["pi", "tau", "e"]);
+                    let hint = did_you_mean(name, known);
+                    let hint = if hint.is_empty() { format!(" (¿falta un `let {name} = ...;`?)") } else { hint };
+                    return Err(Diag::new(*pos, format!("constante `{name}` no definida{hint}")));
                 }
             }
             Expr::Index(name, idx, pos) => {
@@ -317,7 +380,7 @@ impl<'a> Elab<'a> {
                             None => return Err(Diag::new(*pos, format!("`mod_inv({a}, {n})` no existe: gcd(a, N) != 1"))),
                         }
                     }
-                    _ => return Err(Diag::new(*pos, format!("función `{name}` desconocida"))),
+                    _ => return Err(Diag::new(*pos, format!("función `{name}` desconocida{}", did_you_mean(name, KNOWN_FUNCTIONS.iter().copied())))),
                 }
             }
         })
@@ -334,6 +397,12 @@ impl<'a> Elab<'a> {
                 " — existe como `qreg`, pero acá hace falta un `creg`"
             } else {
                 ""
+            };
+            let hint = if hint.is_empty() {
+                let regs = if classical { &self.cregs } else { &self.qregs };
+                did_you_mean(&a.name, regs.iter().chain(if classical { [].iter() } else { self.aliases.iter() }).map(|r| r.name.as_str()))
+            } else {
+                hint.to_string()
             };
             return Err(Diag::new(a.pos, format!("registro {kind} `{}` no declarado{hint}", a.name)));
         };
@@ -1012,7 +1081,14 @@ impl<'a> Elab<'a> {
             _ => {
                 return Err(Diag::new(
                     pos,
-                    format!("compuerta, subrutina o sentencia desconocida `{name}` (compuertas: h x y z s sdg t tdg sx rx ry rz phase u cnot cz cphase ccx swap qft iqft aqft mod_mul; subrutinas: se declaran con `def`)"),
+                    {
+                        let hint = did_you_mean(name, KNOWN_GATES.iter().copied().chain(self.defs.iter().map(|(n, _)| n.as_str())));
+                        if hint.is_empty() {
+                            format!("compuerta, subrutina o sentencia desconocida `{name}` (compuertas: h x y z s sdg t tdg sx rx ry rz phase u cnot cz cphase ccx swap qft iqft aqft mod_mul; subrutinas: se declaran con `def`)")
+                        } else {
+                            format!("compuerta, subrutina o sentencia desconocida `{name}`{hint}")
+                        }
+                    },
                 ));
             }
         }

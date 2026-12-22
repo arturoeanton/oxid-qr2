@@ -414,8 +414,22 @@ impl Parser {
                     }
                     self.expect_sym(")")?;
                 }
-                let args = self.qargs()?;
-                self.expect_sym(";")?;
+                let args = self.qargs().and_then(|args| self.expect_sym(";").map(|_| args));
+                let args = match args {
+                    Ok(args) => args,
+                    // Una palabra clave mal escrita (`mesure q -> c;`) se lee como
+                    // compuerta y falla más adelante: el error útil es el del nombre.
+                    Err(mut e) => {
+                        const KEYWORDS: &[&str] = &["measure", "reset", "breakpoint", "qreg", "creg", "let", "param", "def", "ctrl", "while", "switch", "int"];
+                        if !crate::elab::KNOWN_GATES.contains(&name.as_str()) {
+                            let hint = crate::elab::did_you_mean(&name, KEYWORDS.iter().copied());
+                            if !hint.is_empty() {
+                                e = Diag::new(pos, format!("`{name}` no es una sentencia conocida{hint}"));
+                            }
+                        }
+                        return Err(e);
+                    }
+                };
                 StmtKind::Gate { name, params, args }
             }
         };

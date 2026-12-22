@@ -147,6 +147,7 @@ Everything about projects and files is in the **Project ▾** menu:
 Things to know about projects:
 
 - A project is one program plus its forms. Each one is a tab in the editor.
+- The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one.
 - Everything is saved automatically **in this browser** as you type. Nothing is sent to a server. Use **download** in the tab bar if you want a file.
 - **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
 - **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.

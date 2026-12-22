@@ -584,4 +584,33 @@ if (c[0] == 1) { z q[1]; } else { x q[1]; }
         let again = compile(&text, &CompileOptions::exact()).unwrap();
         assert_eq!(again.n_qubits, 3);
     }
+
+    /// Los errores de nombre proponen la corrección más parecida.
+    #[test]
+    fn los_errores_sugieren_la_correccion() {
+        let msg = |src: &str| compile(src, &CompileOptions::exact()).unwrap_err().msg;
+        let cases = [
+            ("qreg q[2]; cnto q[0], q[1];", "¿quisiste decir `cnot`?"),
+            ("qreg q[2]; H q[0];", "¿quisiste decir `h`?"),
+            ("qreg q[1]; hadamard q[0];", "¿quisiste decir `h`?"),
+            ("qreg q[1]; not q[0];", "¿quisiste decir `x`?"),
+            ("qreg q[3]; toffolli q[0], q[1], q[2];", "¿quisiste decir `toffoli`?"),
+            ("qreg q[1]; creg c[1]; mesure q -> c;", "¿quisiste decir `measure`?"),
+            ("qreg datos[2]; h dato[0];", "¿quisiste decir `datos`?"),
+            ("qreg q[1]; creg salida[1]; measure q -> salid;", "¿quisiste decir `salida`?"),
+            ("let theta = 0.3; qreg q[1]; rx(thta) q[0];", "¿quisiste decir `theta`?"),
+            ("qreg q[1]; rx(sqr(2)) q[0];", "¿quisiste decir `sqrt`?"),
+            ("qreg q[1]; rx(log(2)) q[0];", "¿quisiste decir `ln`?"),
+            ("def girar(a) q { rx(a) q; } qreg q[1]; girrar(0.1) q[0];", "¿quisiste decir `girar`?"),
+        ];
+        for (src, hint) in cases {
+            let m = msg(src);
+            assert!(m.contains(hint), "`{src}` → {m}");
+        }
+        // Sin nada parecido no se inventa una sugerencia.
+        assert!(!msg("qreg q[1]; zzzzzz q[0];").contains("quisiste"));
+        assert!(!msg("qreg q[1]; rx(foo) q[0];").contains("quisiste decir"));
+        // Una sola letra equivocada no alcanza para adivinar entre h, x, y, z, s, t.
+        assert!(!msg("qreg q[1]; w q[0];").contains("quisiste"));
+    }
 }
