@@ -481,4 +481,66 @@ mod tests {
         }
         assert!(find_line(&Target::line(3), 4).is_none());
     }
+
+    /// Chips de formas incómodas: lo traducido sólo usa acoplamientos que
+    /// existen, y cuando no hay lugar se dice con un mensaje, no con un pánico.
+    #[test]
+    fn chips_de_formas_raras() {
+        use crate::{compile, CompileOptions, Fusion};
+        let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+        let program = |n: usize| {
+            let toffoli = if n >= 3 { format!("ccx q[0], q[1], q[{}];", n - 1) } else { String::new() };
+            let src = format!("qreg q[{n}]; creg c[{n}]; h q; cnot q[0], q[{}]; {toffoli} qft q; measure q -> c;", n - 1);
+            compile(&src, &opts).unwrap()
+        };
+        let grid = |w: u32, h: u32| {
+            let mut e = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    if x + 1 < w { e.push((y * w + x, y * w + x + 1)); }
+                    if y + 1 < h { e.push((y * w + x, (y + 1) * w + x)); }
+                }
+            }
+            Target { n_qubits: (w * h) as usize, edges: e }
+        };
+        // (nombre, chip, qubits pedidos, ¿tiene que entrar?)
+        let cases: Vec<(&str, Target, usize, bool)> = vec![
+            ("anillo", Target { n_qubits: 8, edges: (0..8).map(|i| (i, (i + 1) % 8)).collect() }, 8, true),
+            ("estrella", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect() }, 3, true),
+            ("estrella sin fila larga", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect() }, 4, false),
+            ("T", Target { n_qubits: 7, edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6)] }, 5, true),
+            ("grilla 4x4 entera", grid(4, 4), 16, true),
+            ("grilla 3x5", grid(3, 5), 11, true),
+            ("dos islas", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)] }, 4, true),
+            ("dos islas chicas", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)] }, 5, false),
+            ("aristas repetidas e invertidas", Target { n_qubits: 4, edges: vec![(1, 0), (0, 1), (2, 1), (1, 2), (3, 2), (2, 2), (9, 1)] }, 4, true),
+            ("sin acoplamientos", Target { n_qubits: 5, edges: vec![] }, 2, false),
+            ("numeración salteada", Target { n_qubits: 40, edges: vec![(31, 7), (7, 22), (22, 3), (3, 39)] }, 5, true),
+        ];
+        for (name, target, n, fits) in cases {
+            let out = to_isa(&program(n), &target, true, true);
+            if !fits {
+                assert!(out.unwrap_err().contains("row of"), "{name}: debía rechazarse con un mensaje claro");
+                continue;
+            }
+            let isa = out.unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(isa.physical.len(), n, "{name}");
+            let mut seen = isa.physical.clone();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), n, "{name}: qubits físicos repetidos");
+            let joined = |a: u32, b: u32| target.edges.iter().any(|&(x, y)| (x, y) == (a, b) || (y, x) == (a, b));
+            let mut czs = 0;
+            for line in isa.qasm.lines().filter(|l| l.starts_with("cz ")) {
+                let q: Vec<u32> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+                assert!(joined(q[0], q[1]), "{name}: `{line}` usa un acoplamiento que no existe");
+                czs += 1;
+            }
+            assert_eq!(czs, isa.two_qubit_gates, "{name}: el conteo no coincide con el circuito");
+            assert_eq!(isa.measurements, n, "{name}");
+        }
+        // Un solo qubit entra en cualquier lado, incluso sin acoplamientos.
+        let one = compile("qreg q[1]; creg c[1]; h q[0]; measure q -> c;", &opts).unwrap();
+        assert!(to_isa(&one, &Target { n_qubits: 3, edges: vec![] }, true, true).is_ok());
+    }
 }

@@ -1217,12 +1217,92 @@ fn las_trayectorias_en_paralelo_no_cambian_la_estadistica() {
     assert_eq!(shots_of(src, BackendKind::Clifford, noise, 500, 2).counts, shots_of(src, BackendKind::Clifford, noise, 500, 2).counts);
 }
 
+/// Traduce `src` a compuertas nativas sobre una fila y verifica que sólo
+/// salgan `rz/sx/x/cz` entre vecinos y que el estado final sea el mismo
+/// (salvo fase global y el reacomodo que deja el ruteo).
+fn nativo_equivale(src: &str) {
+    use qr2_lang::isa::{final_positions, to_isa, Target};
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let program = compile(src, &opts).unwrap();
+    let n = program.n_qubits;
+    let target = Target::line(n);
+    let isa = to_isa(&program, &target, false, false).unwrap();
+    for line in isa.qasm.lines().skip(3) {
+        let gate = line.split(|c| c == ' ' || c == '(').next().unwrap();
+        assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "compuerta no nativa `{line}` en `{src}`");
+        if gate == "cz" {
+            let idx: Vec<i64> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+            assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` no es entre vecinos");
+        }
+    }
+    let pos = final_positions(&program, &target).unwrap();
+    let mut a = run(src, BackendKind::ExactSoa);
+    let mut b = run(&isa.qasm, BackendKind::ExactSoa);
+    // Índice de base del original → índice en la fila tras el ruteo.
+    let moved = |x: u64| (0..n).fold(0u64, |y, l| y | (((x >> l) & 1) << pos[l]));
+    let big = (0..1u64 << n).max_by(|x, y| a.backend.amplitude(*x).norm_sqr().total_cmp(&a.backend.amplitude(*y).norm_sqr())).unwrap();
+    let (ra, rb) = (a.backend.amplitude(big), b.backend.amplitude(moved(big)));
+    assert!((ra.abs() - rb.abs()).abs() < 1e-5, "módulos distintos en `{src}`");
+    let phase = rb * ra.conj().scale(1.0 / ra.norm_sqr());
+    for x in 0..1u64 << n {
+        let d = (a.backend.amplitude(x) * phase - b.backend.amplitude(moved(x))).abs();
+        assert!(d < 1e-4, "`{src}`: amplitud {x} difiere en {d}");
+    }
+    }
+
+/// Circuitos al azar (semilla fija): 60 programas de 2 a 6 qubits con todas
+/// las compuertas que el traductor dice soportar, mezcladas sin criterio.
+#[test]
+fn el_circuito_nativo_aguanta_circuitos_al_azar() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move |m: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % m
+    };
+    for case in 0..60 {
+        let n = 2 + next(5) as usize;
+        let mut src = format!("qreg q[{n}];\n");
+        for _ in 0..(8 + next(30)) {
+            let a = next(n as u64);
+            let b = (a + 1 + next(n as u64 - 1)) % n as u64;
+            let angle = (next(6283) as f64) / 1000.0 - 3.1415;
+            src += &match next(18) {
+                0 => format!("h q[{a}];"),
+                1 => format!("x q[{a}];"),
+                2 => format!("y q[{a}];"),
+                3 => format!("z q[{a}];"),
+                4 => format!("s q[{a}];"),
+                5 => format!("tdg q[{a}];"),
+                6 => format!("sx q[{a}];"),
+                7 => format!("rx({angle}) q[{a}];"),
+                8 => format!("ry({angle}) q[{a}];"),
+                9 => format!("rz({angle}) q[{a}];"),
+                10 => format!("cnot q[{a}], q[{b}];"),
+                11 => format!("cz q[{a}], q[{b}];"),
+                12 => format!("swap q[{a}], q[{b}];"),
+                13 => format!("cphase({angle}) q[{a}], q[{b}];"),
+                14 => format!("ctrl(q[{a}]) ry({angle}) q[{b}];"),
+                15 => format!("ctrl(q[{a}]) h q[{b}];"),
+                16 => format!("cnot q[{a}], q[{b}]; cnot q[{a}], q[{b}];"),
+                _ if n >= 3 => {
+                    let c = (0..n as u64).find(|x| *x != a && *x != b).unwrap();
+                    format!("ccx q[{a}], q[{b}], q[{c}];")
+                }
+                _ => format!("t q[{a}];"),
+            };
+            src.push('\n');
+        }
+        let caught = std::panic::catch_unwind(|| nativo_equivale(&src));
+        assert!(caught.is_ok(), "caso {case} falla:\n{src}");
+    }
+}
+
 /// El traductor a compuertas nativas (`rz`, `sx`, `x`, `cz` entre vecinos
 /// de una fila) no cambia la física: mismo estado, salvo una fase global y
 /// el reacomodo de qubits que deja el ruteo.
 #[test]
 fn el_circuito_nativo_da_el_mismo_estado() {
-    use qr2_lang::isa::{final_positions, to_isa, Target};
+    use qr2_lang::isa::{to_isa, Target};
     let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let programs = [
         "qreg q[2]; h q[0]; cnot q[0], q[1];",
@@ -1233,31 +1313,7 @@ fn el_circuito_nativo_da_el_mismo_estado() {
         "qreg q[5]; h q; ctrl(q[0..4]) z q[4]; h q; sdg q[1]; ctrl(q[4], q[0]) rx(0.3) q[2];",
     ];
     for src in programs {
-        let program = compile(src, &opts).unwrap();
-        let n = program.n_qubits;
-        let target = Target::line(n);
-        let isa = to_isa(&program, &target, false, false).unwrap();
-        for line in isa.qasm.lines().skip(3) {
-            let gate = line.split(|c| c == ' ' || c == '(').next().unwrap();
-            assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "compuerta no nativa `{line}` en `{src}`");
-            if gate == "cz" {
-                let idx: Vec<i64> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-                assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` no es entre vecinos");
-            }
-        }
-        let pos = final_positions(&program, &target).unwrap();
-        let mut a = run(src, BackendKind::ExactSoa);
-        let mut b = run(&isa.qasm, BackendKind::ExactSoa);
-        // Índice de base del original → índice en la fila tras el ruteo.
-        let moved = |x: u64| (0..n).fold(0u64, |y, l| y | (((x >> l) & 1) << pos[l]));
-        let big = (0..1u64 << n).max_by(|x, y| a.backend.amplitude(*x).norm_sqr().total_cmp(&a.backend.amplitude(*y).norm_sqr())).unwrap();
-        let (ra, rb) = (a.backend.amplitude(big), b.backend.amplitude(moved(big)));
-        assert!((ra.abs() - rb.abs()).abs() < 1e-5, "módulos distintos en `{src}`");
-        let phase = rb * ra.conj().scale(1.0 / ra.norm_sqr());
-        for x in 0..1u64 << n {
-            let d = (a.backend.amplitude(x) * phase - b.backend.amplitude(moved(x))).abs();
-            assert!(d < 1e-4, "`{src}`: amplitud {x} difiere en {d}");
-        }
+        nativo_equivale(src);
     }
     // Lo que el hardware no puede hacer todavía se rechaza con un mensaje claro.
     let dynamic = compile("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c == 1) { x q[0]; }", &opts).unwrap();
