@@ -908,6 +908,59 @@ def assistant_connects_to_every_provider(ide):
 
 
 @test
+def auto_chooses_the_simulator_alone_or_with_jev(ide):
+    fake = FakeModel()
+    key = "test-" + "j" * 20 + "wxyz"
+    choice = lambda: ide.js("window.qr2ide.app.compiled?.auto && JSON.stringify(window.qr2ide.app.compiled.auto)") or ""
+    questions = lambda: [r for r in fake.requests if r[0] == "/v1/systemone"]
+    big = "qreg secret_name[24]; h secret_name[0]; t secret_name[0]; for i in 0..23 { cnot secret_name[i], secret_name[i + 1]; }"
+    try:
+        ide.open("02_bell_and_spooky_collapse")
+        ide.js("(s => { s.value = 'auto'; s.dispatchEvent(new Event('change')); })(document.getElementById('sel-backend'))")
+        ide.wait("window.qr2ide.app.compiled?.auto?.backend === 'exact'", what="the choice for a small program")
+        check("Auto → CPU SoA" in ide.text("#auto-choice"), "the page should say what was chosen and why")
+        set_source(ide, "qreg q[100]; h q[0]; for i in 0..99 { cnot q[i], q[i + 1]; }")
+        compile_now(ide)
+        ide.wait("window.qr2ide.app.compiled?.auto?.backend === 'clifford'", what="the choice for Clifford gates")
+        set_source(ide, big)
+        compile_now(ide)
+        ide.wait("window.qr2ide.app.compiled?.auto?.backend === 'mps' && window.qr2ide.app.compiled.auto.by === 'rules'", what="the choice of the rules")
+        # Now with Jev, which prefers another one.
+        ide.click("#btn-ai")
+        ide.click("#ai-config")
+        ide.click("[data-provider=jev]")
+        check("never its text" in ide.text("#ai-privacy"), "the dialog should say what Jev receives")
+        ide.js(f"""(() => {{ for (const [id, v] of [['ai-url', '{fake.url}'], ['ai-key', '{key}'], ['ai-model', 'example-small']]) {{
+            const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }} }})()""")
+        ide.click("#ai-save")
+        ide.wait("window.qr2ide.app.compiled?.auto?.by === 'jev' && window.qr2ide.app.compiled.auto.backend === 'exact'", what="the choice of Jev")
+        check("chosen by Jev (90 %)" in ide.text("#auto-choice"), choice())
+        path, headers, body = questions()[-1]
+        check({k.lower(): v for k, v in headers.items()}["authorization"] == f"Bearer {key}" and body["model"] == "example-small", "the account of the settings should be used")
+        check("secret_name" not in json.dumps(body) and body["state"]["qubits"] == 24, f"only numbers may leave the computer: {body['state']}")
+        # The same question is not asked twice, and a small program asks nothing.
+        asked = len(questions())
+        set_source(ide, big + " // a comment")
+        compile_now(ide)
+        set_source(ide, "qreg q[2]; h q[0];")
+        compile_now(ide)
+        ide.wait("window.qr2ide.app.compiled?.auto?.by === 'rules'", what="the small program")
+        check(len(questions()) == asked, "nothing new to ask")
+        # Unsure: the rules decide, and it says so.
+        fake.decision = ("exact", 0.5)
+        set_source(ide, big.replace("[24]", "[25]"))
+        compile_now(ide)
+        ide.wait("window.qr2ide.app.compiled?.auto?.why.includes('not sure')", what="the unsure answer")
+        check('"backend":"mps"' in choice(), choice())
+        # Jev is no chat model: the assistant is still without one.
+        status = ide.js("fetch('/api/ai/status').then(r => r.json()).then(r => JSON.stringify(r.value))")
+        check(json.loads(status)["active"] is None and key not in status, status)
+    finally:
+        ide.js("fetch('/api/ai/forget', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'jev' }) }).then(r => r.json())")
+        fake.close()
+
+
+@test
 def assistant_edits_the_program_and_the_form(ide):
     fake = FakeModel()
     source = lambda: ide.js("window.qr2ide.app.docs[0].text")

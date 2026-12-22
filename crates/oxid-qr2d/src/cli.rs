@@ -29,7 +29,7 @@ usage:
 
 options:
   --param name=value      injects a `param` / `input` (repeatable)
-  --backend name          exact, metal, fp16, hybrid, mps, camps, clifford (default: the one that
+  --backend name          auto, exact, metal, fp16, hybrid, mps, camps, clifford (default: the one that
                           the file asks for with a line `//! backend: name` at the top, or else exact)
   --seed N                measurement seed (default 1)
   --shots K               repeats K times (up to 100 million) and counts the classical results
@@ -189,6 +189,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     }
     // Like the IDE: a program can say in its header which simulator it is meant for.
     let backend = args.backend.clone().or_else(|| crate::examples::header(&source, "backend")).unwrap_or_else(|| "exact".into());
+    // Here the rules decide alone: a script gives the same result everywhere.
+    let auto = (backend == "auto").then(|| crate::auto::choose(&source, env, &settings, crate::system::default_guard_bytes(), false));
+    let backend = auto.as_ref().map_or(backend, |c| c.backend.to_string());
     let kind = parse_backend(&backend).ok_or_else(|| format!("unknown backend `{backend}`"))?;
     if let Some(noise) = crate::session::noise_model(&settings) {
         noise.check_backend(kind).map_err(|e| e.0)?;
@@ -209,6 +212,10 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     }
     let approximate = matches!(kind, qr2_engine::BackendKind::Mps | qr2_engine::BackendKind::Camps);
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
+    if let Some(choice) = &auto {
+        result["backend"] = json!(choice.backend);
+        result["backend_reason"] = json!(choice.why);
+    }
     let t_run = std::time::Instant::now();
     match args.shots {
         Some(shots) => {

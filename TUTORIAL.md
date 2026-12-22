@@ -279,6 +279,7 @@ The backend selector in the top bar changes the simulator without touching the p
 
 | Backend | Use it for |
 |---|---|
+| Auto | Letting the lab choose one of the others by looking at the program |
 | CPU SoA | The default: exact, up to about 30 qubits |
 | Metal | State vector on the GPU (macOS). Worth trying from about 26 qubits; slower than CPU SoA below |
 | Block-FP16 | The same state in less memory, with a small loss of precision |
@@ -286,6 +287,16 @@ The backend selector in the top bar changes the simulator without touching the p
 | MPS | Many qubits with little entanglement (lesson 6 uses 60) |
 | CAMPS | The same, for circuits made mostly of Clifford gates (the ones that entangle without cost) and a few others |
 | Clifford | Hundreds of qubits, if the circuit uses only Clifford gates (lesson 6b uses 200) |
+
+With **Auto**, a line under the editor says which simulator was chosen and why, for example `Auto → Clifford Tableau: every gate is Clifford`. It never trades precision for speed: an approximate simulator appears only if no exact one fits in memory, with a warning. The choice is made again each time the program changes.
+
+The rules behind Auto work without a network. You can also let **Jev**, a decision model made by TypeSafe, choose among the simulators that would do:
+
+1. Press **AI**, then the gear, and choose **Jev**.
+2. Paste a key from `console.typesafe.ai`. The list of models fills itself.
+3. Press **Save**, and choose **Auto** in the backend selector.
+
+The line under the editor then ends with `chosen by Jev (94 %)`. If Jev is less than 75 % sure, or does not answer, the rules decide and the line says that too. Jev receives a few numbers about the program (qubits, gates, how much they can entangle), never its text, and small programs ask nothing. It works next to the assistant's model and does not replace it.
 
 The gear `⚙` opens the **Engine** drawer, with the settings an expert would want to touch. `Esc` or `✕` closes it.
 
@@ -407,6 +418,7 @@ The assistant is an AI expert that sits next to your program. It is optional, an
    - **Ollama**, for a model on this computer (install it from `ollama.com` and download one, for example `ollama pull gpt-oss:20b`) or for Ollama Cloud, which needs a key.
    - **OpenAI-compatible**, for OpenAI and the many services and local servers that speak its API. The buttons under **Base URL** fill in the usual ones.
    - **Anthropic**, for Claude models.
+   - **Jev** is there too, but it does not chat: it chooses the simulator (see [Backends](#13-backends-and-engine-settings)).
 3. Paste the key, if the provider needs one. The list of models fills itself with what the provider offers. Type to search it, or write a name that is not in it.
 4. Press **Save**.
 

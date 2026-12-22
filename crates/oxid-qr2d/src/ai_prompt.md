@@ -83,6 +83,6 @@ The HTML is only the contents of the body: no doctype, no external files. It run
 - A sphere is a qubit: up is |0⟩, down is |1⟩, the equator is an even mix. The colour of the needle is the phase. An orange ring and a short needle mean that it is entangled with others.
 - Learn shows the essentials. Lab adds the log, the amplitude spectrum and the measurement histogram.
 - Engine settings (⚙) has gate fusion, memory limits and the noise model, with four percentages: 1-qubit error, 2-qubit error, readout error, and decay |1⟩ → |0⟩. A change applies at once: there is no button to confirm it.
-- Backends: CPU SoA (exact, up to about 30 qubits), Metal, Block-FP16, Hybrid Oracle (Shor), MPS/CAMPS (many qubits, little entanglement), Clifford (hundreds of qubits, Clifford gates only).
+- Backends: Auto (chooses one of the others for the program), CPU SoA (exact, up to about 30 qubits), Metal, Block-FP16, Hybrid Oracle (Shor), MPS/CAMPS (many qubits, little entanglement), Clifford (hundreds of qubits, Clifford gates only).
 - Changes to a lesson are lost when another one is opened: Project ▾ → Save a copy… keeps them. Projects and exercise answers save themselves.
 - The IBM button sends the program to a real quantum computer. You cannot do that: the user must.

@@ -1,4 +1,4 @@
-"""A stand-in for the three kinds of AI provider, for the UI tests and the
+"""A stand-in for the kinds of AI provider, for the UI tests and the
 tutorial screenshots. It runs on this computer and answers from a script, so
 no test needs an account, a key or a network.
 
@@ -17,6 +17,7 @@ class FakeModel:
     def __init__(self):
         fake = self
         self.script, self.requests, self.delay = [], [], 0.0
+        self.decision = ("exact", 0.9)
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -35,13 +36,18 @@ class FakeModel:
                 if self.path == "/api/tags":
                     self.reply(200, {"models": [{"name": m} for m in MODELS]})
                 elif self.path.startswith("/v1/models"):
-                    self.reply(200, {"data": [{"id": m} for m in MODELS], "has_more": False})
+                    self.reply(200, {"data": [{"id": m} for m in MODELS], "models": [{"name": m} for m in MODELS], "has_more": False})
                 else:
                     self.reply(404, {"error": "not found"})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 fake.requests.append((self.path, dict(self.headers), body))
+                if self.path == "/v1/systemone":     # Jev: always the same option, as sure as told
+                    options = list(body["questions"]["backend"]["criteria"])
+                    pick = fake.decision[0] if fake.decision[0] in options else options[0]
+                    return self.reply(200, {"model": body["model"], "answers": {"backend": {"type": "choice", "choice": pick, "confidence": fake.decision[1],
+                                            "probabilities": {o: fake.decision[1] if o == pick else 0.0 for o in options}}}})
                 step = fake.script.pop(0) if fake.script else {"text": "Nothing else to say."}
                 if "status" in step:
                     return self.reply(step["status"], {"error": step["error"]})

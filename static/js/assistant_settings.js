@@ -2,7 +2,7 @@
 // The key goes once to the local server, which keeps it; it never comes back.
 import { $ } from './state.js';
 
-export const ai = { status: null, models: {}, onChange: () => {} };
+export const ai = { status: null, models: {}, onChange: () => {}, onJev: () => {} };
 
 export async function aiCall(path, body) {
   const r = await fetch(`/api/ai/${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -28,6 +28,10 @@ const PROVIDERS = {
   anthropic: {
     name: 'Anthropic', about: 'Claude models, straight from the Anthropic API.', prefer: 'claude-opus-5-6',
     presets: [['Anthropic', 'https://api.anthropic.com']], key: () => 'Create one in the Claude Console, platform.claude.com.',
+  },
+  jev: {
+    name: 'Jev', about: 'The decision model of TypeSafe.', prefer: 'jev-latest', decides: true,
+    presets: [['TypeSafe', 'https://api.typesafe.ai'], ['Only in the US', 'https://api.us.typesafe.ai']], key: () => 'Create one at console.typesafe.ai, Keys.',
   },
 };
 export const providerName = (id) => PROVIDERS[id]?.name || id;
@@ -107,6 +111,9 @@ function choose(id) {
     presets.append(b);
   }
   presets.hidden = p.presets.length < 2;
+  $('ai-privacy').textContent = p.decides
+    ? 'With the backend on Auto, Jev receives a few numbers about the program (how many qubits and gates, how much they can entangle), never its text, and only when more than one simulator would do. If it is unsure or does not answer, local rules decide.'
+    : 'Your question and what you attach to it (the program, by default) go to this provider and nowhere else.';
   $('ai-url').value = a?.base_url || p.presets[0][1];
   $('ai-key').value = '';
   $('ai-model').value = a?.model || '';
@@ -183,13 +190,13 @@ export async function initAiSettings() {
       if (names.length) ai.models[provider] = names;
       closeAiSettings();
       setStatus(status);
-      $('ai-input').focus();
+      if (PROVIDERS[provider].decides) ai.onJev(); else $('ai-input').focus();
     } catch (e) { showError(e.message); }
     $('ai-save').disabled = false;
   };
   $('ai-forget').onclick = async () => {
     if (!confirm(`Forget the ${PROVIDERS[provider].name} settings and key stored on this computer?\n\nTo make the key unusable everywhere, revoke it in the provider's site.`)) return;
-    try { setStatus(await aiCall('forget', { provider })); delete ai.models[provider]; choose(provider); } catch (e) { showError(e.message); }
+    try { setStatus(await aiCall('forget', { provider })); delete ai.models[provider]; if (PROVIDERS[provider].decides) ai.onJev(); choose(provider); } catch (e) { showError(e.message); }
   };
   try { setStatus(await aiCall('status')); } catch { /* the offline banner already says it */ }
 }

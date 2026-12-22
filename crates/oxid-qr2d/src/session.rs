@@ -441,16 +441,21 @@ impl Session {
             ev.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
             ev
         };
-        let Some(kind) = resolve_backend(backend, settings) else { return self.send(fail(1, 1, format!("unknown backend `{backend}`"), Value::Null)) };
-        let t0 = Instant::now();
-        let options = compile_options(kind, settings);
-        let params: Vec<(String, f64)> = params.into_iter().collect();
         if edited.len() > MAX_EDITED_ASSETS || edited.values().any(|html| html.len() > MAX_ASSET_BYTES) {
             return self.send(fail(1, 1, "too many edited panel files, or one of them is too large".into(), Value::Null));
         }
         // First what was edited in the IDE; otherwise, the embedded file or the one on disk.
         let load = |path: &str| edited.get(path).cloned().or_else(|| crate::examples::panel_asset(path));
+        let params: Vec<(String, f64)> = params.into_iter().collect();
         let env = CompileEnv { params: &params, assets: Some(&load) };
+        let guard = if settings.ram_guard_gb > 0.0 { (settings.ram_guard_gb * (1u64 << 30) as f64) as u64 } else { crate::system::default_guard_bytes() };
+        let auto = (backend == "auto").then(|| crate::auto::choose(source, env, settings, guard, true));
+        // `auto` tells `mps` from `camps` by itself: the switch of the panel is for people.
+        let settings = &EngineSettings { camps: settings.camps && auto.is_none(), ..settings.clone() };
+        let backend = auto.as_ref().map_or(backend, |c| c.backend);
+        let Some(kind) = resolve_backend(backend, settings) else { return self.send(fail(1, 1, format!("unknown backend `{backend}`"), Value::Null)) };
+        let t0 = Instant::now();
+        let options = compile_options(kind, settings);
         let program = match compile_with(source, &options, env) {
             Ok(p) => Arc::new(p),
             Err(d) => {
@@ -468,7 +473,6 @@ impl Session {
         // RAM Guard: 2^n × bytes per amplitude, computed before allocating anything.
         let config = engine_config(settings);
         let estimate = estimate_bytes(kind, program.n_qubits, &config);
-        let guard = if settings.ram_guard_gb > 0.0 { (settings.ram_guard_gb * (1u64 << 30) as f64) as u64 } else { crate::system::default_guard_bytes() };
         let ram = json!({"estimate_bytes": estimate, "guard_bytes": guard});
         if estimate > guard {
             let msg = format!(
@@ -487,6 +491,9 @@ impl Session {
                 machine.set_noise(noise_model(settings));
                 let mut ev = compiled_event(&machine.program, backend, machine.backend.memory_bytes(), compile_ms);
                 ev["ram"] = ram;
+                if let Some(choice) = &auto {
+                    ev["auto"] = choice.json();
+                }
                 ev["engine"] = json!({
                     "kind": format!("{kind:?}"),
                     "fuse_max_qubits": options.fuse_max_qubits,

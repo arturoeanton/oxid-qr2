@@ -62,7 +62,7 @@ function describeResults() {
 
 function describeSettings() {
   const val = (id) => $(id).value;
-  return [`Backend: ${$('sel-backend').selectedOptions[0]?.textContent}`, `Gate fusion: ${val('eng-fusion')}`,
+  return [`Backend: ${$('sel-backend').selectedOptions[0]?.textContent}${app.compiled?.auto ? ` (chose ${app.compiled.auto.backend}: ${app.compiled.auto.why})` : ''}`, `Gate fusion: ${val('eng-fusion')}`,
     `Noise: 1-qubit ${val('eng-n1')} %, 2-qubit ${val('eng-n2')} %, readout ${val('eng-nr')} %, decay ${val('eng-nd')} %`,
     `Memory limit: ${val('eng-ram')} GB`, `View: ${app.mode === 'lab' ? 'Lab' : 'Learn'}`].join('\n');
 }

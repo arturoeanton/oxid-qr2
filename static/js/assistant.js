@@ -466,6 +466,8 @@ export function initAssistant() {
   restore();
   for (const t of chat.turns) if (t.who === 'ai') t.parts = t.parts.filter((p) => p.type !== 'tool' || p.result);
   ai.onChange = onStatus;
+  // Another account may choose another simulator.
+  ai.onJev = () => { if ($('sel-backend').value === 'auto' && app.frame?.state !== 'running') recompile(); };
   initAiSettings();
   initSplit();
   initModelSwitch();

@@ -20,7 +20,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const SYSTEM_PROMPT: &str = include_str!("ai_prompt.md");
 const USER_AGENT: &str = "oxid-qr2-assistant/1";
@@ -39,9 +39,12 @@ pub enum Kind {
     Ollama,
     OpenAi,
     Anthropic,
+    /// TypeSafe's decision model. It does not talk: it answers typed questions,
+    /// and here it only chooses the simulator (see [`crate::auto`]).
+    Jev,
 }
 
-const KINDS: [Kind; 3] = [Kind::Ollama, Kind::OpenAi, Kind::Anthropic];
+const KINDS: [Kind; 4] = [Kind::Ollama, Kind::OpenAi, Kind::Anthropic, Kind::Jev];
 
 impl Kind {
     fn parse(name: &str) -> Result<Kind, String> {
@@ -52,6 +55,7 @@ impl Kind {
             Kind::Ollama => "ollama",
             Kind::OpenAi => "openai",
             Kind::Anthropic => "anthropic",
+            Kind::Jev => "jev",
         }
     }
     fn default_url(self) -> &'static str {
@@ -59,6 +63,7 @@ impl Kind {
             Kind::Ollama => "http://localhost:11434",
             Kind::OpenAi => "https://api.openai.com/v1",
             Kind::Anthropic => "https://api.anthropic.com",
+            Kind::Jev => "https://api.typesafe.ai",
         }
     }
 }
@@ -117,6 +122,7 @@ fn clean_url(kind: Kind, url: &str, has_key: bool) -> Result<String, String> {
         Kind::Ollama => &["/api/chat", "/api/tags", "/api", "/v1"],
         Kind::OpenAi => &["/chat/completions", "/models"],
         Kind::Anthropic => &["/v1/messages", "/v1/models", "/v1"],
+        Kind::Jev => &["/v1/systemone", "/v1/models", "/v1"],
     };
     let url = extra.iter().find_map(|end| url.strip_suffix(end)).unwrap_or(url).trim_end_matches('/');
     let Some((scheme @ ("http" | "https"), rest)) = url.split_once("://") else {
@@ -185,8 +191,12 @@ pub fn configure(body: &Value) -> Result<Value, String> {
         return Err("Choose a model first.".into());
     }
     config.accounts.insert(kind, account);
-    config.active = Some(kind);
+    // Jev works next to the assistant's model, not instead of it.
+    if kind != Kind::Jev {
+        config.active = Some(kind);
+    }
     save(&config)?;
+    changed(kind);
     Ok(describe(&config))
 }
 
@@ -200,6 +210,7 @@ pub fn forget(body: &Value) -> Result<Value, String> {
         config.active = None;
     }
     save(&config)?;
+    changed(kind);
     Ok(describe(&config))
 }
 
@@ -294,12 +305,13 @@ pub fn models(body: &Value) -> Result<Value, String> {
             Kind::Ollama => format!("{}/api/tags", account.base_url),
             Kind::OpenAi => format!("{}/models", account.base_url),
             Kind::Anthropic => format!("{}/v1/models?limit=1000{after}", account.base_url),
+            Kind::Jev => format!("{}/v1/models", account.base_url),
         };
         let answer = send(kind, &account, agent().get(&url), None).map_err(|e| e.1)?;
         let mut text = String::new();
         answer.into_reader().take(8 << 20).read_to_string(&mut text).map_err(|e| format!("The list of models was cut off: {e}"))?;
         let v: Value = serde_json::from_str(&text).map_err(|_| format!("{} did not answer with a list of models. Check the base URL.", account.base_url))?;
-        let (list, name) = if kind == Kind::Ollama { (&v["models"], "name") } else { (&v["data"], "id") };
+        let (list, name) = if matches!(kind, Kind::Ollama | Kind::Jev) { (&v["models"], "name") } else { (&v["data"], "id") };
         let list = list.as_array().ok_or_else(|| format!("{} did not answer with a list of models. Check the base URL.", account.base_url))?;
         names.extend(list.iter().filter_map(|m| m[name].as_str()).map(String::from));
         match (v["has_more"] == true, v["last_id"].as_str()) {
@@ -313,6 +325,51 @@ pub fn models(body: &Value) -> Result<Value, String> {
     }
     names.dedup();
     Ok(json!(names))
+}
+
+// ───────────────────────────── Decisions ─────────────────────────────
+
+/// After a failure nobody waits for Jev again until this moment.
+static RESTING: Mutex<Option<Instant>> = Mutex::new(None);
+const REST: Duration = Duration::from_secs(60);
+/// The program waits for this answer to compile. It usually takes 0.3 s.
+const DECISION_TIME: Duration = Duration::from_secs(3);
+
+fn resting() -> std::sync::MutexGuard<'static, Option<Instant>> {
+    RESTING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn changed(kind: Kind) {
+    if kind == Kind::Jev {
+        *resting() = None;
+        crate::auto::forget_answers();
+    }
+}
+
+/// Is Jev connected?
+pub fn can_decide() -> bool {
+    load().accounts.get(&Kind::Jev).is_some_and(|a| !a.model.is_empty())
+}
+
+/// Asks Jev. `body` has the `state` and the `questions`; the answer comes as
+/// the API gives it.
+pub fn decide(body: &Value) -> Result<Value, String> {
+    if resting().is_some_and(|until| Instant::now() < until) {
+        return Err("it did not answer a moment ago".into());
+    }
+    let account = load().accounts.remove(&Kind::Jev).ok_or("it is not connected")?;
+    let mut body = body.clone();
+    body["model"] = json!(account.model);
+    let post = agent().post(&format!("{}/v1/systemone", account.base_url)).timeout(DECISION_TIME);
+    let reply = send(Kind::Jev, &account, post, Some(&body)).map_err(|e| e.1).and_then(|r| {
+        let mut text = String::new();
+        r.into_reader().take(1 << 20).read_to_string(&mut text).map_err(|e| e.to_string())?;
+        serde_json::from_str(&text).map_err(|_| "the answer is not JSON".to_string())
+    });
+    if reply.is_err() {
+        *resting() = Some(Instant::now() + REST);
+    }
+    reply
 }
 
 // ───────────────────────────── One turn ─────────────────────────────
@@ -346,6 +403,7 @@ fn turn(body: &Value, emit: &mut dyn FnMut(Value) -> bool, gone: &dyn Fn() -> bo
         Kind::Ollama => format!("{}/api/chat", account.base_url),
         Kind::OpenAi => format!("{}/chat/completions", account.base_url),
         Kind::Anthropic => format!("{}/v1/messages", account.base_url),
+        Kind::Jev => return Err("Jev makes decisions but does not talk. Choose another provider for the assistant.".into()),
     };
     let answer = loop {
         let request = request_body(kind, &account, messages, &tools);
@@ -527,6 +585,7 @@ impl Reply {
             Kind::Ollama => self.ollama(&v),
             Kind::OpenAi => self.openai(&v),
             Kind::Anthropic => self.anthropic(&v),
+            Kind::Jev => vec![],
         })
     }
 
@@ -725,7 +784,7 @@ impl Reply {
                 m
             }
             // Fields outside the standard are rejected by some services.
-            Kind::OpenAi => Value::Null,
+            Kind::OpenAi | Kind::Jev => Value::Null,
         };
         let raw = if broken || reason == "refusal" || message.is_null() || message == json!([]) { Value::Null } else { json!({"provider": self.kind.id(), "model": self.model, "message": message}) };
         json!({"type": "done", "reason": reason, "tool_calls": calls, "raw": raw})

@@ -260,6 +260,7 @@ function onEvent(ev) {
   }
 }
 
+const backendName = (id) => (id === 'camps' ? 'CAMPS' : id === 'mps' ? 'MPS' : [...$('sel-backend').options].find((o) => o.value === id)?.textContent || id);
 function onCompiled(ev) {
   const info = $('compile-info');
   renderRam(ev.ram);
@@ -290,6 +291,12 @@ function onCompiled(ev) {
     `✓ <b>${ev.qubits.length}</b> qubit${ev.qubits.length === 1 ? '' : 's'}${anc ? ` (${anc} compiler ancillas)` : ''} · RAM <b>${fmtBytes(ev.memory_bytes)}</b> · ${fmtMs(ev.compile_ms)}`,
     `HIR <b>${s.hir_ops}</b> → gates <b>${s.lowered_ops}</b> → QBC <b>${s.final_ops}</b> · depth <b>${s.depth}</b>`,
   ].join('<br>');
+  if (ev.auto) {
+    const line = document.createElement('div');   // the reason may quote an outside service
+    line.id = 'auto-choice';
+    line.textContent = `Auto → ${backendName(ev.auto.backend)}: ${ev.auto.why}`;
+    info.append(line);
+  }
   $('m-qubits').textContent = ev.qubits.length;
   $('m-qubits-word').textContent = ev.qubits.length === 1 ? 'qubit' : 'qubits';
   $('m-ram').textContent = fmtBytes(ev.memory_bytes);

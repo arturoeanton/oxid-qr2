@@ -56,6 +56,7 @@
   </div>
   <div class="bar-group right">
     <select id="sel-backend" title="Simulation backend" aria-label="Backend">
+      <option value="auto" title="Looks at the program and chooses the simulator. With Jev connected in the AI settings, Jev decides between the ones that fit">Auto</option>
       <option value="exact">CPU SoA (f32)</option>
       <option value="metal" title="State vector on the GPU. Worth trying from about 26 qubits: below that, the CPU backend was faster in our measurements">Metal GPU</option>
       <option value="fp16">Block-FP16 Compressed</option>
@@ -457,7 +458,7 @@ measure q -> c;         // measure both qubits</pre>
         <table>
           <tr><td>Version</td><td id="about-version-2">–</td></tr>
           <tr><td>This machine</td><td id="about-system">–</td></tr>
-          <tr><td>Backends</td><td>CPU SoA, Metal (GPU), Block-FP16, Hybrid Oracle, MPS / CAMPS, Clifford tableau</td></tr>
+          <tr><td>Backends</td><td>Auto (chooses one of these), CPU SoA, Metal (GPU), Block-FP16, Hybrid Oracle, MPS / CAMPS, Clifford tableau</td></tr>
           <tr><td>Real hardware</td><td>IBM Quantum Platform (devices with native <code>cz</code>)</td></tr>
           <tr><td>Source code</td><td><a href="https://github.com/arturoeanton/oxid-qr2" target="_blank" rel="noopener noreferrer">github.com/arturoeanton/oxid-qr2</a></td></tr>
           <tr><td>License</td><td>MIT</td></tr>
@@ -530,7 +531,7 @@ measure q -> c;         // measure both qubits</pre>
 <div class="palette help" id="ai-dialog" hidden>
   <div class="help-box ibm-box" role="dialog" aria-label="AI settings">
     <div class="help-head">
-      <div class="ibm-title"><b>AI assistant</b></div>
+      <div class="ibm-title"><b>AI</b></div>
       <button id="ai-dialog-close" title="Close (Esc)" aria-label="Close">✕</button>
     </div>
     <div class="help-body ibm-body">
@@ -540,6 +541,7 @@ measure q -> c;         // measure both qubits</pre>
           <button type="button" role="radio" data-provider="ollama"><b>Ollama</b><span>Models on this computer, free and private, or in Ollama Cloud</span></button>
           <button type="button" role="radio" data-provider="openai"><b>OpenAI-compatible</b><span>OpenAI and every service or local server that speaks its API</span></button>
           <button type="button" role="radio" data-provider="anthropic"><b>Anthropic</b><span>Claude models, from the Anthropic API</span></button>
+          <button type="button" role="radio" data-provider="jev"><b>Jev</b><span>Decides, does not chat: chooses the simulator when the backend is Auto</span></button>
         </div>
         <label for="ai-url">Base URL</label>
         <div class="ai-presets" id="ai-presets"></div>
@@ -558,7 +560,7 @@ measure q -> c;         // measure both qubits</pre>
           <button id="ai-save" class="primary" type="submit">Save</button>
           <button id="ai-forget" class="ibm-link" type="button" hidden>Forget this provider</button>
         </div>
-        <p class="ibm-muted">Your question and what you attach to it (the program, by default) go to this provider and nowhere else. The key is stored only on this computer, in a file that only your user can read (<code id="ai-where"></code>), and it is never shown again.</p>
+        <p class="ibm-muted"><span id="ai-privacy"></span> The key is stored only on this computer, in a file that only your user can read (<code id="ai-where"></code>), and it is never shown again.</p>
       </form>
     </div>
   </div>

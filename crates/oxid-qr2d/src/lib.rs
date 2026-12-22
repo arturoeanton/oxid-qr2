@@ -19,6 +19,7 @@
 //! classical toolbox `qr2_crypto::calls`, which is called by name.
 
 pub mod ai;
+pub mod auto;
 pub mod cli;
 pub mod examples;
 pub mod exercises;

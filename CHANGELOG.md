@@ -21,6 +21,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Noise: depolarizing errors, amplitude damping and readout errors.
 - Many runs in one go: sampling, Pauli frames or parallel trajectories, chosen automatically.
 - MPS and CAMPS say how much of the state survived, also in many runs and on the command line.
+- An Auto backend that looks at the program and chooses the simulator, with local rules or with Jev, TypeSafe's decision model.
 - Exact step back on every backend.
 - Vector kernels for every pair of qubits, and many gates in each trip through memory.
 - Many runs from a single simulation on every backend but CAMPS.

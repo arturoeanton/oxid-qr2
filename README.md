@@ -90,6 +90,8 @@ while (c[0] == 0) {
 | CAMPS (`camps`) | MPS that absorbs Clifford gates in a tableau | Clifford-heavy circuits with a few other gates |
 | Clifford (`clifford`) | Stabilizer tableau | Hundreds of qubits, Clifford gates only |
 
+**Auto (`auto`) chooses for you.** It counts the qubits, the gates, which of them are Clifford and how much they can entangle, and considers only the simulators that fit in memory and lose no precision; an approximate one is used only when nothing else fits, and it says so. The result and the reason appear under the editor. The rules come from what we measured and need no network. If you connect [Jev](https://docs.typesafe.ai/introduction), TypeSafe's decision model, in the **AI** settings, it chooses among those candidates; when it is less than 75 % sure or does not answer within 3 seconds, the rules decide. Jev receives a few counts, never the program, and nothing at all for programs with one obvious choice. The command line (`--backend auto`) uses only the rules, so that a script behaves the same everywhere.
+
 The compiler fuses gates into blocks of up to four qubits and applies many of them in each trip through memory, on pieces of the state that fit in the cache. Fusion level, tile size, MPS bond dimension and a RAM guard can all be changed from the IDE while you work.
 
 ## Command line
@@ -112,7 +114,7 @@ oxid-qr2d export program.qr2 > program.qasm
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT[,DECAY]`, `--timing`, `--fusion off|1q|2q|4q`, `--chi N`, `--threads N`, `--error-rate P`, `--budget E`. Without `--backend`, `run` uses the simulator that the file asks for in its header (`//! backend: mps`), and `exact` if it asks for none. With `mps` and `camps` the result includes `fidelity`: 1 means exact, and less means that the state did not fit in the largest bond (`--chi`, 64 by default).
+All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name` (or `auto`), `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT[,DECAY]`, `--timing`, `--fusion off|1q|2q|4q`, `--chi N`, `--threads N`, `--error-rate P`, `--budget E`. Without `--backend`, `run` uses the simulator that the file asks for in its header (`//! backend: mps`), and `exact` if it asks for none. With `mps` and `camps` the result includes `fidelity`: 1 means exact, and less means that the state did not fit in the largest bond (`--chi`, 64 by default).
 
 ## Language reference in one page
 
@@ -256,6 +258,7 @@ The `AI` button (or Ctrl+I) opens a chat at the right of the window. The first t
 | Ollama Cloud | `https://ollama.com` | yes |
 | OpenAI and compatible services (OpenRouter, Groq, Mistral, LM Studio, vLLM…) | `https://api.openai.com/v1`, or theirs | depends on the service |
 | Anthropic | `https://api.anthropic.com` | yes |
+| Jev, only for the [Auto backend](#backends) | `https://api.typesafe.ai` | yes |
 
 Section 19 of the [tutorial](TUTORIAL.md#19-work-with-the-assistant) shows what it can do. It is optional: nothing else in oxid-qr2 needs it.
 
