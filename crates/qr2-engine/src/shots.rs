@@ -84,6 +84,9 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
             }
         }
     }
+    // Each run on the GPU costs several trips to it: with small states the CPU, with
+    // the same precision, finishes many runs in that time.
+    let kind = if kind == BackendKind::Metal && program.n_qubits < 20 { BackendKind::ExactSoa } else { kind };
     // How many states fit in memory at once? Large states already use all the
     // cores internally: there, a single trajectory at a time is best.
     let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);

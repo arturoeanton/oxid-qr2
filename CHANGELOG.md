@@ -27,7 +27,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Measuring a whole register takes about as long as measuring one qubit.
 - Metal applies many gates per dispatch, in the fast memory of the GPU: three to seven times faster than before.
 - Threads and buffers follow the size of the state, also in the IDE.
-- Noise errors travel in the same batch as the gates.
+- Noise errors travel in the same batch as the gates, and many noisy runs of a small program chosen for Metal use the CPU, which is faster there.
 - The page draws at full rate only while something changes, and leaves the processor to the simulation at rest.
 - MPS and CAMPS split tensors with a Hermitian eigenproblem and multiply matrices on all the cores.
 - The Bloch spheres of all the qubits come from two or three trips through memory.
