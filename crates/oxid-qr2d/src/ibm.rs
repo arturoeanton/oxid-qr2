@@ -121,7 +121,20 @@ pub fn load_credentials() -> Option<Credentials> {
 static STORE: Mutex<()> = Mutex::new(());
 
 fn load_jobs() -> Vec<JobRecord> {
-    std::fs::read_to_string(config_dir().join("ibm_jobs.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    // One by one: a job this version cannot read does not take the others with it.
+    let list: Vec<Value> = read_private("ibm_jobs.json");
+    list.into_iter().filter_map(|job| serde_json::from_value(job).ok()).collect()
+}
+
+/// Reads one of the files of [`write_private`]. If it exists but cannot be read
+/// it is set aside as `<name>.damaged`: the next save must not erase it.
+pub(crate) fn read_private<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    let path = config_dir().join(name);
+    let Ok(bytes) = std::fs::read(&path) else { return T::default() };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        let _ = std::fs::rename(&path, config_dir().join(format!("{name}.damaged")));
+        T::default()
+    })
 }
 
 fn save_jobs(jobs: &[JobRecord]) -> Result<(), String> {

@@ -14,11 +14,12 @@
 //! four characters. A key belongs to a server: changing the base URL to
 //! another host forgets it, so it can never be sent to the wrong place.
 
-use crate::ibm::{config_dir, write_private};
+use crate::ibm::{config_dir, read_private, write_private};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const SYSTEM_PROMPT: &str = include_str!("ai_prompt.md");
@@ -80,8 +81,11 @@ struct Config {
 }
 
 fn load() -> Config {
-    std::fs::read_to_string(config_dir().join("ai.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    read_private("ai.json")
 }
+
+/// Two tabs may change the accounts at the same time.
+static STORE: Mutex<()> = Mutex::new(());
 
 fn save(config: &Config) -> Result<(), String> {
     write_private("ai.json", &serde_json::to_string(config).map_err(|e| e.to_string())?)
@@ -174,6 +178,7 @@ fn describe(config: &Config) -> Value {
 /// Stores an account and makes it the active one.
 pub fn configure(body: &Value) -> Result<Value, String> {
     let kind = Kind::parse(body["provider"].as_str().unwrap_or(""))?;
+    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     let mut config = load();
     let account = merged(&config, kind, body)?;
     if account.model.is_empty() {
@@ -188,6 +193,7 @@ pub fn configure(body: &Value) -> Result<Value, String> {
 /// Forgets one provider: address, key and model.
 pub fn forget(body: &Value) -> Result<Value, String> {
     let kind = Kind::parse(body["provider"].as_str().unwrap_or(""))?;
+    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     let mut config = load();
     config.accounts.remove(&kind);
     if config.active == Some(kind) {

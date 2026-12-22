@@ -9,7 +9,7 @@ Needs Chrome, Chromium, Edge or Brave (set CHROME to choose). It starts its
 own server on a free port and never touches a real IBM Quantum account: see
 browser.py.
 """
-import glob, json, os, sys, time, traceback, xml.etree.ElementTree
+import glob, json, os, sys, time, traceback, urllib.request, xml.etree.ElementTree
 from browser import Ide, ROOT
 from fake_model import FakeModel
 
@@ -269,6 +269,50 @@ def figures_and_tables_can_be_taken_to_a_paper(ide):
     rows = [r.split(",") for r in ide.js("import('/js/runs.js').then(m => m.amplitudesAsCsv())").strip().split("\n")]
     check(rows[0] == ["a", "b", "bits", "probability", "phase_rad"], f"header: {rows[0]}")
     check(sorted((r[0], r[1], r[2]) for r in rows[1:]) == [("1", "0", "001"), ("1", "2", "101")] and all(abs(float(r[3]) - 0.5) < 1e-6 for r in rows[1:]), f"rows: {rows}")
+
+
+@test
+def a_form_cannot_send_anything_out(ide):
+    """The form of a program from somebody else: no network and no way to leave its frame."""
+    import http.server, threading
+    asked = []
+    class Outside(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path); self.send_response(200); self.end_headers()
+        def log_message(self, *_): pass
+    outside = http.server.HTTPServer(("127.0.0.1", 0), Outside)
+    threading.Thread(target=outside.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{outside.server_port}"
+    ide.open("08_hello_form")
+    ide.wait("window.qr2ide.app.panels.length === 1", what="the form")
+    panel = ide.panel()
+    panel.wait("document.readyState === 'complete'")
+    panel.js(f"fetch('{url}/fetch').catch(() => 0); new Image().src = '{url}/image'; setTimeout(() => {{ location = '{url}/leave'; }}, 100); 1")
+    panel.close()
+    time.sleep(1)
+    outside.shutdown()
+    check(asked == [], f"the form reached the outside: {asked}")
+    ide.collect_errors()
+
+
+@test
+def damaged_files_are_set_aside_not_erased(ide):
+    ide.open("01_superposition_and_phase")
+    kept = {}
+    for name in ("ai.json", "ibm_jobs.json"):
+        path = os.path.join(ide.tmp, "config", name)
+        kept[path] = open(path).read() if os.path.exists(path) else None
+        with open(path, "w") as f:
+            f.write('{"half a file')
+    ide.js("fetch('/api/ai/forget', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({provider: 'openai'})}).then(r => r.json())")
+    # Straight to the server: in the page IBM is a stand-in.
+    urllib.request.urlopen(urllib.request.Request(ide.base + "/api/ibm/jobs/none/forget", method="POST")).read()
+    for path, before in kept.items():
+        check(open(path + ".damaged").read() == '{"half a file', f"{path} should have been kept")
+        os.remove(path + ".damaged"); os.remove(path)
+        if before is not None:
+            with open(path, "w") as f:
+                f.write(before)
 
 
 @test
