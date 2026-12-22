@@ -213,6 +213,7 @@ function onCompiled(ev) {
   const info = $('compile-info');
   renderRam(ev.ram);
   if (!ev.ok) {
+    app.compileError = ev.error; $('btn-error').hidden = false;
     app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.errorLine = ev.error.line; app.activeLine = 0;
     info.className = 'compile-info err';
     info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
@@ -222,6 +223,7 @@ function onCompiled(ev) {
     for (const c of app.pending.splice(0)) if (c.id) onEvent({ type: 'result', id: c.id, ok: false, error: `line ${ev.error.line}: ${ev.error.msg}` });
     return;
   }
+  app.compileError = null; $('btn-error').hidden = true;
   layoutCircuit(ev);
   app.vars = [];
   // What was written while it compiled still has to be compiled.

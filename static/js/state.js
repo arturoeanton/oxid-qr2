@@ -25,6 +25,7 @@ export const app = {
   vars: [],              // run-time `int` variables (last known value)
   circ: null,            // circuit diagram already arranged in columns
   errorLine: 0,
+  compileError: null,    // {line, col, msg} of the last compilation, if it failed
   lineEls: [],
   specMode: 'state',
   out: 'log',            // visible tab of the Output panel

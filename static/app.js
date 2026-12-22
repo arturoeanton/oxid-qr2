@@ -17,6 +17,7 @@ import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
+import { initTyping } from './js/typing.js';
 import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
@@ -80,9 +81,10 @@ function init() {
     scheduleSave();
   });
   src.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Tab' && !ev.shiftKey) { ev.preventDefault(); document.execCommand('insertText', false, '  '); }
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(compileCmd()); }
+    else if (ev.key === 'Enter' && ev.shiftKey) { ev.preventDefault(); $('btn-run').click(); }
   });
+  initTyping();
   setWrap(setting('wrap', false));
   $('chk-wrap').onchange = (ev) => setWrap(ev.target.checked);
 

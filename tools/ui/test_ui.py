@@ -190,6 +190,43 @@ def many_runs_are_counted_and_can_be_stopped(ide):
 
 
 @test
+def the_editor_helps_while_typing(ide):
+    ide.open("01_superposition_and_phase")
+    ide.wait("window.qr2ide.app.compiled", what="the lesson to compile")
+    set_source(ide, "")
+    ide.js("document.getElementById('src').focus()")
+    source = lambda: ide.js("document.getElementById('src').value")
+    write = lambda text: ide.js(f"document.execCommand('insertText', false, {json.dumps(text)})")
+    write("qreg q[2];")
+    ide.key("Enter", vk=13)
+    write("for i in 0..2 {")
+    ide.key("Enter", vk=13)
+    write("h q[i];")
+    ide.key("Enter", vk=13)
+    ide.js("document.getElementById('src').dispatchEvent(new KeyboardEvent('keydown', {key: '}', bubbles: true, cancelable: true}))")
+    check(source() == "qreg q[2];\nfor i in 0..2 {\n  h q[i];\n}", f"indentation: {source()!r}")
+    slash = "document.getElementById('src').dispatchEvent(new KeyboardEvent('keydown', {key: '/', ctrlKey: true, bubbles: true, cancelable: true}))"
+    ide.js("document.getElementById('src').setSelectionRange(11, 999)"); ide.js(slash)
+    check(source() == "qreg q[2];\n// for i in 0..2 {\n//   h q[i];\n// }", f"commented: {source()!r}")
+    ide.js(slash)
+    ide.key("Tab", vk=9)
+    check(source() == "qreg q[2];\n  for i in 0..2 {\n    h q[i];\n  }", f"indented: {source()!r}")
+    ide.key("Tab", vk=9, modifiers=8)
+    check(source() == "qreg q[2];\nfor i in 0..2 {\n  h q[i];\n}", f"back: {source()!r}")
+    ide.key("F10", vk=121)
+    ide.wait("window.qr2ide.app.frame.pc > 0", what="F10 to execute a statement")
+    ide.key("F10", vk=121, modifiers=8)
+    ide.wait("window.qr2ide.app.frame.pc === 0", what="Shift F10 to undo it")
+    # The way to the error.
+    set_source(ide, "qreg q[2];\nh q[0];\nx  r[1];")
+    compile_now(ide)
+    ide.wait("!document.getElementById('btn-error').hidden", what="the button of the error")
+    ide.js("document.activeElement.blur(); document.getElementById('btn-error').click()")
+    caret = ide.js("document.activeElement.id + ' ' + document.getElementById('src').selectionStart")
+    check(caret == "src 22", f"the cursor should be on `r`: {caret}")
+
+
+@test
 def surface_code_panel_shows_the_threshold(ide):
     ide.open("14b_surface_code")
     panel = ide.panel()

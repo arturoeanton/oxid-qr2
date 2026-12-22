@@ -156,8 +156,10 @@ Everything about projects and files is in the **Project ▾** menu:
 Things to know about projects:
 
 - A project is one program plus its forms. Each one is a tab in the editor.
-- The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one.
-- Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **download** in the tab bar if you want a file.
+- The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
+- The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
+- Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Project ▾ → Download this file** if you want a file.
+- You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
 - To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode and finished lessons; your projects stay) and **Delete all projects…**.
 - **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
@@ -492,6 +494,10 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `×1000` | Run many times and count the measurements |
 | Click on a qubit | Measure it by hand |
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
+| `Shift+Enter` | Run to the end |
+| `F8` / `Shift+F8` | Next / previous breakpoint |
+| `F10` / `Shift+F10` | Step / step back |
+| `Ctrl+/` / `⌘/` in the editor | Comment or uncomment the selected lines |
 | `Ctrl+K` / `⌘K` | Command palette |
 | `?` or `F1` | Help, language reference and About |
 | `AI`, or `Ctrl+I` / `⌘I` | Open or close the assistant |

@@ -5,6 +5,7 @@ import { setMode, showOutput, toggleDrawer } from './log.js';
 import { lessonThread, openEntry } from './projects.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
+import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
 
@@ -22,6 +23,7 @@ function commands() {
     ['Back to the previous breakpoint', click('btn-prev')],
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
+    ...(app.compileError ? [['Go to the error', goToError]] : []),
     ['Compile now', () => send(compileCmd())],
     ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
     ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
@@ -122,6 +124,10 @@ export function initChrome() {
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
     else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
+    else if ((ev.key === 'F8' || ev.key === 'F10') && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) {
+      ev.preventDefault();
+      $(ev.key === 'F8' ? (ev.shiftKey ? 'btn-prev' : 'btn-next') : (ev.shiftKey ? 'btn-back' : 'btn-step')).click();
+    }
     else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
   setMode(setting('mode', 'learn'));

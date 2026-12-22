@@ -37,12 +37,12 @@
     </div>
   </div>
   <div class="bar-group transport" role="toolbar" aria-label="Execution">
-    <button id="btn-prev" title="Back to the previous breakpoint" aria-label="Previous breakpoint">⏪</button>
-    <button id="btn-back" title="Step back: undo the last statement (measurements keep their outcome)" aria-label="Step back">⏮</button>
-    <button id="btn-run" class="primary" title="Run to the end" aria-label="Run">▶</button>
+    <button id="btn-prev" title="Back to the previous breakpoint (Shift F8)" aria-label="Previous breakpoint">⏪</button>
+    <button id="btn-back" title="Step back: undo the last statement; measurements keep their outcome (Shift F10)" aria-label="Step back">⏮</button>
+    <button id="btn-run" class="primary" title="Run to the end (Shift Enter in the editor)" aria-label="Run">▶</button>
     <button id="btn-many" title="Run it many times and count the measurements. While it runs, this button stops it.">×1000</button>
-    <button id="btn-step" title="Step: execute one statement" aria-label="Step">⏭</button>
-    <button id="btn-next" title="Run to the next breakpoint" aria-label="Next breakpoint">⏩</button>
+    <button id="btn-step" title="Step: execute one statement (F10)" aria-label="Step">⏭</button>
+    <button id="btn-next" title="Run to the next breakpoint (F8)" aria-label="Next breakpoint">⏩</button>
     <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
     <button id="btn-reset" title="Reset: back to |00…0⟩" aria-label="Reset">↺</button>
   </div>
@@ -124,7 +124,7 @@
           <textarea id="src" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="Source code"></textarea>
         </div>
       </div>
-      <div class="compile-row"><div class="compile-info" id="compile-info">Not compiled.</div><button id="btn-ai-fix" class="mini" title="Let the assistant correct it: you review the change" hidden>Fix with AI</button></div>
+      <div class="compile-row"><div class="compile-info" id="compile-info">Not compiled.</div><button id="btn-error" class="mini" title="Put the cursor where the error is" hidden>Go to it</button><button id="btn-ai-fix" class="mini" title="Let the assistant correct it: you review the change" hidden>Fix with AI</button></div>
     </div>
   </section>
 
@@ -414,11 +414,12 @@ measure q -> c;         // measure both qubits</pre>
       <section data-help-page="shortcuts" hidden>
         <h3>Controls</h3>
         <table>
-          <tr><td><kbd>▶</kbd></td><td>Run to the end</td></tr>
-          <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint</td></tr>
-          <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement</td></tr>
-          <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement</td></tr>
-          <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint</td></tr>
+          <tr><td><kbd>▶</kbd></td><td>Run to the end. In the editor: <kbd>Shift Enter</kbd></td></tr>
+          <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; press it again to stop. The number of runs is chosen next to the histogram</td></tr>
+          <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint, <kbd>F8</kbd></td></tr>
+          <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement, <kbd>F10</kbd></td></tr>
+          <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement, <kbd>Shift F10</kbd></td></tr>
+          <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint, <kbd>Shift F8</kbd></td></tr>
           <tr><td><kbd>⏸</kbd></td><td>Pause a run</td></tr>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
@@ -426,6 +427,8 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
           <tr><td><kbd>Ctrl I</kbd> / <kbd>⌘ I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
+          <tr><td><kbd>Ctrl /</kbd></td><td>In the editor: comment or uncomment the lines</td></tr>
+          <tr><td><kbd>Tab</kbd> with lines selected</td><td>Indent them; <kbd>Shift Tab</kbd> takes the indentation away</td></tr>
           <tr><td><kbd>IBM</kbd></td><td>Run the open program on a real quantum computer, and see past jobs</td></tr>
           <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Close a dialog, the drawer or a maximized panel</td></tr>
