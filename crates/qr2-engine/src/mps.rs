@@ -1,40 +1,40 @@
-//! Backend **Matrix Product State** con truncamiento por SVD.
+//! **Matrix Product State** backend with SVD truncation.
 //!
-//! ## La idea
-//! Un estado de `n` qubits tiene `2^n` amplitudes `ψ(s_0, …, s_{n-1})`. Un MPS
-//! las factoriza como producto de matrices, una por qubit:
+//! ## The idea
+//! A state of `n` qubits has `2^n` amplitudes `ψ(s_0, …, s_{n-1})`. An MPS
+//! factorizes them as a product of matrices, one per qubit:
 //!
 //! ```text
 //!   ψ(s_0,…,s_{n-1}) = A_0[s_0] · A_1[s_1] · … · A_{n-1}[s_{n-1}]
 //! ```
 //!
-//! donde `A_k[s]` es una matriz `χ_k × χ_{k+1}`. Cada sitio es un tensor de
-//! forma `[χ_L, 2, χ_R]` y la memoria total es `O(n·χ²)` en vez de `O(2^n)`.
+//! where `A_k[s]` is a `χ_k × χ_{k+1}` matrix. Each site is a tensor of
+//! shape `[χ_L, 2, χ_R]` and total memory is `O(n·χ²)` instead of `O(2^n)`.
 //!
-//! ## Qué es χ y por qué a veces alcanza
-//! Si se corta la cadena entre los qubits `k` y `k+1`, el estado admite la
-//! **descomposición de Schmidt** `|ψ> = Σ_i λ_i |L_i>|R_i>`. Los `λ_i` son
-//! exactamente los *valores singulares* de `ψ` vista como matriz
-//! (izquierda × derecha); sus cuadrados son los autovalores de la matriz de
-//! densidad reducida de cada mitad. La cantidad de `λ_i ≠ 0` es la dimensión de
-//! enlace `χ`, y la entropía de entrelazamiento del corte es
+//! ## What χ is and why it is sometimes enough
+//! If the chain is cut between qubits `k` and `k+1`, the state admits the
+//! **Schmidt decomposition** `|ψ> = Σ_i λ_i |L_i>|R_i>`. The `λ_i` are exactly
+//! the *singular values* of `ψ` seen as a (left × right) matrix; their
+//! squares are the eigenvalues of the reduced density matrix of each half.
+//! The number of `λ_i ≠ 0` is the bond dimension `χ`, and the entanglement
+//! entropy of the cut is
 //! `S = −Σ λ_i² log2 λ_i²`.
 //!
-//! * GHZ de 60 qubits: `χ = 2`, `S = 1` bit en cada corte → pocos KB.
-//! * Aritmética modular de Shor: `χ` crece exponencialmente → el MPS deja de comprimir.
+//! * 60-qubit GHZ: `χ = 2`, `S = 1` bit at every cut → a few KB.
+//! * Shor's modular arithmetic: `χ` grows exponentially → the MPS stops compressing.
 //!
-//! ## Truncamiento
-//! Tras cada compuerta de 2 qubits se hace un SVD del tensor de dos sitios y
-//! se descartan los `λ_i` más chicos (los que no entran en `χ_max` o cuyo peso
-//! relativo `λ_i²/Σλ²` es menor que `ε`). Por Eckart–Young esa es la mejor
-//! aproximación de rango `χ` posible; el peso descartado `ε_trunc = Σ_desc λ_i²`
-//! se acumula en la **fidelidad retenida** `F = Π (1 − ε_trunc)`.
+//! ## Truncation
+//! After each 2-qubit gate an SVD of the two-site tensor is computed and the
+//! smallest `λ_i` are discarded (those that do not fit in `χ_max` or whose
+//! relative weight `λ_i²/Σλ²` is below `ε`). By Eckart–Young this is the best
+//! possible approximation of rank `χ`; the discarded weight `ε_trunc = Σ_disc λ_i²`
+//! accumulates in the **retained fidelity** `F = Π (1 − ε_trunc)`.
 //!
-//! ## Forma canónica
-//! Se mantiene un *centro de ortogonalidad*: los sitios a su izquierda son
-//! isometrías-izquierda y los de su derecha isometrías-derecha. Con eso (1) el
-//! SVD local da los verdaderos coeficientes de Schmidt, y (2) la matriz de
-//! densidad reducida de un qubit se lee del tensor central sin contraer el resto.
+//! ## Canonical form
+//! An *orthogonality center* is maintained: the sites to its left are
+//! left-isometries and those to its right are right-isometries. With that, (1)
+//! the local SVD gives the true Schmidt coefficients, and (2) the reduced density
+//! matrix of a qubit is read from the central tensor without contracting the rest.
 
 use crate::telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 use crate::{BackendKind, EngineError, StateBackend};
@@ -45,11 +45,11 @@ use qr2_lang::OpKind;
 
 type C = Complex<f64>;
 
-/// Tensor de un sitio, forma `[dl, 2, dr]`, índice plano `(l·2 + s)·dr + r`.
+/// Single-site tensor, shape `[dl, 2, dr]`, flat index `(l·2 + s)·dr + r`.
 ///
-/// Con ese orden los mismos datos se leen, sin copiar, como matriz *row-major*
-/// `(dl·2) × dr` (agrupando el índice físico a la izquierda) o `dl × (2·dr)`
-/// (agrupándolo a la derecha): justo los dos reshapes que pide el SVD.
+/// With that ordering the same data can be read, without copying, as a *row-major*
+/// matrix `(dl·2) × dr` (grouping the physical index to the left) or `dl × (2·dr)`
+/// (grouping it to the right): precisely the two reshapes the SVD needs.
 #[derive(Clone)]
 struct Site {
     dl: usize,
@@ -82,7 +82,7 @@ fn row_major(m: &DMatrix<C>) -> Vec<C> {
     v
 }
 
-/// SVD `M = U · diag(s) · V†` con valores singulares ordenados de mayor a menor.
+/// SVD `M = U · diag(s) · V†` with singular values sorted from largest to smallest.
 fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
     let svd = m.svd(true, true);
     let u = svd.u.expect("SVD: U");
@@ -102,21 +102,21 @@ fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
 pub struct MpsSvdBackend {
     n: usize,
     sites: Vec<Site>,
-    /// Coeficientes de Schmidt `λ_i` de cada corte `k | k+1`.
+    /// Schmidt coefficients `λ_i` of each cut `k | k+1`.
     lambdas: Vec<Vec<f64>>,
     center: usize,
     chi_max: usize,
-    /// Umbral de peso relativo `λ²/Σλ²` por debajo del cual se trunca.
+    /// Relative weight threshold `λ²/Σλ²` below which truncation happens.
     eps: f64,
     fidelity: f64,
-    /// Mayor χ que llegó a necesitar el estado (para el reporte).
+    /// Largest χ the state ever needed (for the report).
     pub peak_chi: usize,
 }
 
 impl MpsSvdBackend {
     pub fn new(n: usize, chi_max: usize, svd_cutoff: f64) -> Result<Self, EngineError> {
         if n == 0 || n > 4096 {
-            return Err(EngineError(format!("MPS: cantidad de qubits inválida ({n})")));
+            return Err(EngineError(format!("MPS: invalid number of qubits ({n})")));
         }
         let mut s = MpsSvdBackend {
             n,
@@ -139,7 +139,7 @@ impl MpsSvdBackend {
         self.lambdas.iter().map(|l| l.len()).max().unwrap_or(1)
     }
 
-    /// Cuántos valores singulares conservar y qué peso se descarta.
+    /// How many singular values to keep and how much weight is discarded.
     fn truncation(&self, s: &[f64], limit: usize) -> (usize, f64, f64) {
         let total: f64 = s.iter().map(|x| x * x).sum();
         let mut keep = 0;
@@ -154,8 +154,8 @@ impl MpsSvdBackend {
         (keep.max(1), kept, total)
     }
 
-    /// Mueve el centro de ortogonalidad un sitio a la derecha: `A_i = U`
-    /// (isometría-izquierda) y `diag(λ)·V†` se absorbe en `A_{i+1}`.
+    /// Moves the orthogonality center one site to the right: `A_i = U`
+    /// (left-isometry) and `diag(λ)·V†` is absorbed into `A_{i+1}`.
     fn shift_right(&mut self) {
         let i = self.center;
         let (u, s, vt) = svd_sorted(self.sites[i].mat_left());
@@ -170,7 +170,7 @@ impl MpsSvdBackend {
         self.center = i + 1;
     }
 
-    /// Simétrico: `A_i = V†` (isometría-derecha) y `U·diag(λ)` pasa a `A_{i-1}`.
+    /// Mirror image: `A_i = V†` (right-isometry) and `U·diag(λ)` goes into `A_{i-1}`.
     fn shift_left(&mut self) {
         let i = self.center;
         let (u, s, vt) = svd_sorted(self.sites[i].mat_right());
@@ -185,14 +185,14 @@ impl MpsSvdBackend {
         self.center = i - 1;
     }
 
-    /// Mueve el centro un sitio a la derecha con **QR** en vez de SVD.
+    /// Moves the center one site to the right with **QR** instead of SVD.
     ///
-    /// Para sólo *trasladar* la ortogonalidad no hacen falta valores
-    /// singulares: `A_i = Q·R` deja `Q` isométrica y `R` se absorbe en el
-    /// vecino. QR es varias veces más barato que SVD y no cambia el estado ni
-    /// los `λ` (mover el gauge no altera la descomposición de Schmidt). El SVD
-    /// se reserva para el único lugar donde hay que **truncar**: el corte
-    /// sobre el que acaba de actuar una compuerta.
+    /// Merely *moving* the orthogonality requires no singular values: `A_i = Q·R`
+    /// leaves `Q` isometric and `R` is absorbed into the neighbor. QR is several
+    /// times cheaper than SVD and changes neither the state nor the `λ` (moving the
+    /// gauge does not alter the Schmidt decomposition). The SVD is reserved for the
+    /// only place where **truncation** is needed: the cut a gate has just
+    /// acted on.
     fn shift_right_qr(&mut self) {
         let i = self.center;
         let qr = self.sites[i].mat_left().qr();
@@ -202,7 +202,7 @@ impl MpsSvdBackend {
         self.center = i + 1;
     }
 
-    /// Simétrico (descomposición LQ vía QR de la adjunta): `A_i = R†·Q†`.
+    /// Mirror image (LQ decomposition via QR of the adjoint): `A_i = R†·Q†`.
     fn shift_left_qr(&mut self) {
         let i = self.center;
         let qr = self.sites[i].mat_right().adjoint().qr();
@@ -222,8 +222,8 @@ impl MpsSvdBackend {
     }
 
     fn apply_1q(&mut self, k: usize, m: &Mat2) {
-        // Una unitaria sobre el índice físico no rompe ninguna isometría:
-        // se aplica en el lugar, sin mover el centro ni hacer SVD.
+        // A unitary on the physical index breaks no isometry: it is applied in
+        // place, without moving the center or computing an SVD.
         let site = &mut self.sites[k];
         let g = |c: C64| C::new(c.re, c.im);
         let (m00, m01, m10, m11) = (g(m[0][0]), g(m[0][1]), g(m[1][0]), g(m[1][1]));
@@ -237,9 +237,9 @@ impl MpsSvdBackend {
         }
     }
 
-    /// Compuerta 4×4 sobre los sitios vecinos `(i, i+1)`; índice de base
-    /// `s_i + 2·s_{i+1}`. Es el corazón del algoritmo (TEBD):
-    /// contraer dos sitios → aplicar la compuerta → SVD → truncar.
+    /// 4×4 gate on the neighboring sites `(i, i+1)`; basis index
+    /// `s_i + 2·s_{i+1}`. This is the heart of the algorithm (TEBD):
+    /// contract two sites → apply the gate → SVD → truncate.
     fn apply_2q_adjacent(&mut self, i: usize, m: &Mat4) {
         if self.center < i {
             self.move_center(i);
@@ -280,9 +280,9 @@ impl MpsSvdBackend {
         self.peak_chi = self.peak_chi.max(keep);
     }
 
-    /// Compuerta 4×4 sobre `(a, b)` arbitrarios (índice `bit_a + 2·bit_b`).
-    /// Un MPS sólo sabe actuar sobre vecinos: para qubits lejanos se acerca
-    /// uno al otro con una cadena de SWAPs, se aplica y se deshace la cadena.
+    /// 4×4 gate on arbitrary `(a, b)` (index `bit_a + 2·bit_b`).
+    /// An MPS can only act on neighbors: for distant qubits, one is brought next to
+    /// the other with a chain of SWAPs, the gate is applied and the chain is undone.
     fn apply_2q(&mut self, a: usize, b: usize, m: &Mat4) {
         let (lo, hi) = (a.min(b), a.max(b));
         let m = if a < b { *m } else { mat4_swap_qubits(m) };
@@ -296,7 +296,7 @@ impl MpsSvdBackend {
         }
     }
 
-    /// `ρ_k` leída del tensor central: `ρ[s][s'] = Σ_{l,r} A[l,s,r]·conj(A[l,s',r])`.
+    /// `ρ_k` read from the central tensor: `ρ[s][s'] = Σ_{l,r} A[l,s,r]·conj(A[l,s',r])`.
     fn rho_at_center(&self) -> [f64; 4] {
         let site = &self.sites[self.center];
         let (mut p0, mut p1, mut re10, mut im10) = (0.0, 0.0, 0.0, 0.0);
@@ -314,8 +314,8 @@ impl MpsSvdBackend {
         [p0, p1, re10, im10]
     }
 
-    /// Barrido completo que recalcula todos los `λ` (necesario tras un colapso,
-    /// que puede destruir entrelazamiento lejos del qubit medido).
+    /// Full sweep that recomputes all the `λ` (needed after a collapse, which can
+    /// destroy entanglement far from the measured qubit).
     pub(crate) fn refresh(&mut self) {
         while self.center < self.n - 1 {
             self.shift_right();
@@ -325,17 +325,17 @@ impl MpsSvdBackend {
         }
     }
 
-    /// Matriz `dl × dr` del sitio `k` con el índice físico fijado en `s`.
+    /// `dl × dr` matrix of site `k` with the physical index fixed at `s`.
     fn slice(&self, k: usize, s: usize) -> DMatrix<C> {
         let site = &self.sites[k];
         DMatrix::from_fn(site.dl, site.dr, |l, r| site.a[(l * 2 + s) * site.dr + r])
     }
 
-    /// `<φ| P |φ>` para una cadena de Pauli `P`.
+    /// `<φ| P |φ>` for a Pauli string `P`.
     ///
-    /// Gracias a la forma canónica, todo lo que queda fuera del tramo
-    /// `[min(inicio, centro), max(fin, centro)]` se contrae a la identidad:
-    /// sólo se multiplica una matriz de transferencia `χ×χ` por sitio del tramo.
+    /// Thanks to the canonical form, everything outside the span
+    /// `[min(start, center), max(end, center)]` contracts to the identity: only
+    /// one `χ×χ` transfer matrix is multiplied per site of the span.
     pub(crate) fn pauli_expectation(&self, p: &PauliString) -> C64 {
         let (first, last) = p.span().unwrap_or((self.center, self.center));
         let (lo, hi) = (first.min(self.center), last.max(self.center));
@@ -358,20 +358,20 @@ impl MpsSvdBackend {
         C64::new(tr.re, tr.im) * p.phase_c64()
     }
 
-    /// Aplica `Σ_j c_j · P_j` (suma de cadenas de Pauli) al estado y recomprime.
+    /// Applies `Σ_j c_j · P_j` (a sum of Pauli strings) to the state and recompresses.
     ///
-    /// La suma es un **MPO de dimensión de enlace K** (un canal por término):
-    /// cada sitio del tramo multiplica su χ por K, y después un barrido
-    /// QR → SVD devuelve el MPS a forma canónica truncando a `χ_max`. Es la
-    /// operación con la que CAMPS aplica las compuertas no-Clifford y las
-    /// mediciones (el proyector `(I ± P)/2` es una suma de dos cadenas).
+    /// The sum is an **MPO of bond dimension K** (one channel per term): each site
+    /// of the span multiplies its χ by K, and then a QR → SVD sweep returns the MPS
+    /// to canonical form, truncating to `χ_max`. This is the operation CAMPS uses
+    /// to apply non-Clifford gates and measurements (the projector `(I ± P)/2` is
+    /// a sum of two strings).
     pub(crate) fn apply_pauli_sum(&mut self, terms: &[(C64, PauliString)]) {
         let k_terms = terms.len();
         let spans: Vec<(usize, usize)> = terms.iter().filter_map(|(_, p)| p.span()).collect();
         let g = |c: C64| C::new(c.re, c.im);
         let coef: Vec<C> = terms.iter().map(|(c, p)| g(*c * p.phase_c64())).collect();
         let Some(first) = spans.iter().map(|s| s.0).min() else {
-            // Sólo identidades: un escalar global.
+            // Only identities: a global scalar.
             let total: C = coef.iter().sum();
             self.sites[self.center].a.iter_mut().for_each(|a| *a *= total);
             self.normalize_center();
@@ -388,8 +388,8 @@ impl MpsSvdBackend {
                 let (x, z) = p.get(k);
                 let lit = literal_matrix(x, z);
                 let wgt = if k == first { coef[j] } else { C::new(1.0, 0.0) };
-                // El canal j entra por (l, j) y sale por (r, j); en los bordes
-                // del tramo los K canales se juntan en un único enlace.
+                // Channel j enters through (l, j) and leaves through (r, j); at the edges
+                // of the span the K channels merge into a single bond.
                 let (jl, jr) = (if kl == 1 { 0 } else { j }, if kr == 1 { 0 } else { j });
                 for l in 0..old.dl {
                     for r in 0..old.dr {
@@ -403,12 +403,12 @@ impl MpsSvdBackend {
             }
             self.sites[k] = Site { dl, dr, a };
         }
-        // Ida con QR (sin truncar) para que el centro quede en `last`…
+        // Forward with QR (no truncation) so that the center ends up at `last`…
         while self.center < last {
             self.shift_right_qr();
         }
-        // …y vuelta con SVD: ahora cada corte ve sus verdaderos coeficientes
-        // de Schmidt y el truncamiento es óptimo (Eckart–Young).
+        // …and back with SVD: now each cut sees its true Schmidt coefficients and
+        // the truncation is optimal (Eckart–Young).
         while self.center > first {
             let i = self.center;
             let (u, s, vt) = svd_sorted(self.sites[i].mat_right());
@@ -428,7 +428,7 @@ impl MpsSvdBackend {
         self.normalize_center();
     }
 
-    /// Lleva la norma a 1 escalando el tensor central (ahí vive toda la norma).
+    /// Brings the norm to 1 by scaling the central tensor (the entire norm lives there).
     fn normalize_center(&mut self) {
         let site = &mut self.sites[self.center];
         let norm = site.a.iter().map(|c| c.norm_sqr()).sum::<f64>().sqrt();
@@ -437,7 +437,7 @@ impl MpsSvdBackend {
         }
     }
 
-    /// Espectros de Schmidt por corte (entropía y χ) para la telemetría.
+    /// Schmidt spectra per cut (entropy and χ) for the telemetry.
     pub(crate) fn bond_report(&self) -> (Vec<BondInfo>, Vec<f32>, u16) {
         let bonds: Vec<BondInfo> = self
             .lambdas
@@ -447,16 +447,16 @@ impl MpsSvdBackend {
                 BondInfo { entropy: s.max(0.0) as f32, chi: l.len() as u32 }
             })
             .collect();
-        // Espectro de Schmidt del corte más entrelazado.
+        // Schmidt spectrum of the most entangled cut.
         let best = (0..bonds.len()).max_by(|&a, &b| bonds[a].entropy.total_cmp(&bonds[b].entropy).then(b.cmp(&a))).unwrap_or(0);
         let spectrum = self.lambdas.get(best).map(|l| l.iter().take(64).map(|x| *x as f32).collect()).unwrap_or_default();
         (bonds, spectrum, best as u16)
     }
 
-    /// Contrae el MPS a un statevector denso (sólo para `n` chico: tests y top-K exacto).
+    /// Contracts the MPS into a dense statevector (only for small `n`: tests and exact top-K).
     pub fn to_statevector(&self) -> Vec<C64> {
-        assert!(self.n <= 24, "to_statevector sólo para n <= 24");
-        // psi[idx · χ + r]: amplitudes parciales de los primeros k qubits.
+        assert!(self.n <= 24, "to_statevector only for n <= 24");
+        // psi[idx · χ + r]: partial amplitudes of the first k qubits.
         let mut psi: Vec<C> = vec![C::new(1.0, 0.0)];
         let mut chi = 1;
         for (k, site) in self.sites.iter().enumerate() {
@@ -483,9 +483,9 @@ impl MpsSvdBackend {
         psi.into_iter().map(|c| C64::new(c.re, c.im)).collect()
     }
 
-    /// Top-K para muchos qubits: no se puede enumerar `2^60`, así que se
-    /// **muestrea** el MPS (muestreo perfecto sitio a sitio con el centro en 0)
-    /// y para cada cadena de bits vista se conoce su probabilidad y fase exactas.
+    /// Top-K for many qubits: `2^60` cannot be enumerated, so the MPS is
+    /// **sampled** (perfect site-by-site sampling with the center at 0), and for
+    /// each bit string seen its exact probability and phase are known.
     fn sample_top(&self, k: usize, samples: usize) -> Vec<BasisEntry> {
         debug_assert_eq!(self.center, 0);
         let mut rng = crate::rng::Rng64::new(0x5EED_0F_0A1D);
@@ -495,8 +495,8 @@ impl MpsSvdBackend {
             let mut prob = 1.0f64;
             let mut index = 0u64;
             for (q, site) in self.sites.iter().enumerate() {
-                // v_s = v · A[s]; como lo que queda a la derecha es isométrico,
-                // |v_s|² es directamente la probabilidad condicional de `s`.
+                // v_s = v · A[s]; since what remains to the right is isometric,
+                // |v_s|² is directly the conditional probability of `s`.
                 let mut cand = [vec![C::new(0.0, 0.0); site.dr], vec![C::new(0.0, 0.0); site.dr]];
                 for (s, c) in cand.iter_mut().enumerate() {
                     for (l, vl) in v.iter().enumerate() {
@@ -535,7 +535,7 @@ impl StateBackend for MpsSvdBackend {
         self.n
     }
     fn reset(&mut self) {
-        // |00…0> es un estado producto: todos los enlaces tienen χ = 1.
+        // |00…0> is a product state: all the bonds have χ = 1.
         let zero = Site { dl: 1, dr: 1, a: vec![C::new(1.0, 0.0), C::new(0.0, 0.0)] };
         self.sites = vec![zero; self.n];
         self.lambdas = vec![vec![1.0]; self.n.saturating_sub(1)];
@@ -548,15 +548,15 @@ impl StateBackend for MpsSvdBackend {
             OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
                 [] => self.apply_1q(*target as usize, m),
                 [c] => self.apply_2q(*c as usize, *target as usize, &mat4_controlled(m, true)),
-                _ => return Err(EngineError("MPS: compuerta de más de 2 qubits (compilar con `arity2`)".into())),
+                _ => return Err(EngineError("MPS: gate on more than 2 qubits (compile with `arity2`)".into())),
             },
             OpKind::Gate2 { a, b, m } => self.apply_2q(*a as usize, *b as usize, m),
             OpKind::Swap { a, b, controls } if controls.is_empty() => self.apply_2q(*a as usize, *b as usize, &mat4_swap()),
-            OpKind::Swap { .. } => return Err(EngineError("MPS: swap controlado sin descomponer".into())),
+            OpKind::Swap { .. } => return Err(EngineError("MPS: controlled swap was not decomposed".into())),
             OpKind::ModMul { .. } => {
-                return Err(EngineError("MPS no puede ejecutar `mod_mul` como oráculo: es una permutación no local".into()))
+                return Err(EngineError("MPS cannot run `mod_mul` as an oracle: it is a non-local permutation".into()))
             }
-            _ => return Err(EngineError("operación no soportada por el backend MPS".into())),
+            _ => return Err(EngineError("operation not supported by the MPS backend".into())),
         }
         Ok(())
     }
@@ -579,11 +579,11 @@ impl StateBackend for MpsSvdBackend {
                 }
             }
         }
-        // El proyector mató ramas enteras: los enlaces pueden tener χ de sobra.
+        // The projector killed entire branches: the bonds may have excess χ.
         self.refresh();
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
-        // Barrido derecha → izquierda leyendo ρ_k en cada centro; termina en 0.
+        // Right → left sweep reading ρ_k at each center; it ends at 0.
         self.move_center(self.n - 1);
         let mut qubits = vec![QubitTelemetry::default(); self.n];
         let mut norm = 1.0;

@@ -23,8 +23,8 @@
 //   P(secret):   1.6%   13%    34%    59%    82%    96%    99.7%
 
 let n = 6;            // qubits  →  64 candidates
-let secreto = 42;     // the marked element (try changing it: 0..63)
-let iteraciones = 6;  // floor(π/4 · √64)
+let secret = 42;      // the marked element (try changing it: 0..63)
+let iterations = 6;   // floor(π/4 · √64)
 
 qreg q[n];
 creg c[n];
@@ -33,9 +33,9 @@ creg c[n];
 h q;
 breakpoint "Uniform superposition: 64 states with P = 1/64 each.\nAll the qubits are in |+> (equator, red, pure).";
 
-for it in 0..iteraciones {
+for it in 0..iterations {
   // ── ORACLE ───────────────────────────────────────────────────────────
-  // We want phase −1 only when q == secreto. Standard trick:
+  // We want phase −1 only when q == secret. Standard trick:
   //   compute:   X on the bits where the secret has a 0, so that the
   //              secret is mapped to |111111>.
   //   action:    multi-controlled Z: −1 only if ALL the qubits are 1.
@@ -43,7 +43,7 @@ for it in 0..iteraciones {
   //              by itself.
   compute {
     for i in 0..n {
-      if ((secreto >> i) % 2 == 0) { x q[i]; }
+      if ((secret >> i) % 2 == 0) { x q[i]; }
     }
   }
   action {

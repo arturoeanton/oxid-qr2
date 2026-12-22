@@ -48,7 +48,7 @@ jobs:
       - name: Install Qiskit
         run: pip install qiskit qiskit-aer qiskit-qasm3-import
       - name: Compare state vectors and measurement statistics
-        run: python tools/validar_con_qiskit.py
+        run: python tools/compare_with_qiskit.py
 
   ui:
     name: IDE in a headless browser

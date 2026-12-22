@@ -33,26 +33,26 @@ measure q[0] -> c[0];
 //     (it can also be written in a separate file:
 //      ui panel = html "my_panel.html";)
 ui panel = html """
-<label>Angle θ = <b id="valor">1.00</b> rad
+<label>Angle θ = <b id="readout">1.00</b> rad
   <input id="theta" type="range" min="0" max="3.1416" step="0.01" value="1">
 </label>
-<button id="medir" class="primary">Measure 50 times</button>
-<p id="salida">Nothing measured yet.</p>
+<button id="measure_btn" class="primary">Measure 50 times</button>
+<p id="output">Nothing measured yet.</p>
 <script>
-  theta.oninput = () => (valor.textContent = (+theta.value).toFixed(2));
-  medir.onclick = async () => {
-    medir.disabled = true;
+  theta.oninput = () => (readout.textContent = (+theta.value).toFixed(2));
+  measure_btn.onclick = async () => {
+    measure_btn.disabled = true;
     try {
       qr2.setParams({ theta: +theta.value });       // 1. inject
       await qr2.compile();                          // 2. compile
-      let unos = 0;
-      for (let i = 0; i < 50; i++) unos += (await qr2.run()).cregs.c;   // 3. run
-      const teoria = Math.sin(theta.value / 2) ** 2 * 100;
-      salida.textContent = `|1> came out ${unos} times out of 50 (${unos * 2}%). Theory: sin²(θ/2) = ${teoria.toFixed(1)}%.`;
+      let ones = 0;
+      for (let i = 0; i < 50; i++) ones += (await qr2.run()).cregs.c;   // 3. run
+      const theory = Math.sin(theta.value / 2) ** 2 * 100;
+      output.textContent = `|1> came out ${ones} times out of 50 (${ones * 2}%). Theory: sin²(θ/2) = ${theory.toFixed(1)}%.`;
     } catch (e) {
-      salida.textContent = "Error: " + e.message;
+      output.textContent = "Error: " + e.message;
     }
-    medir.disabled = false;
+    measure_btn.disabled = false;
   };
 </script>
 """;

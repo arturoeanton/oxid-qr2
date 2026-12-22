@@ -1,31 +1,32 @@
 //! `CampsBackend`: **Clifford-Augmented MPS**.
 //!
-//! ## La idea
-//! Los Cliffords generan muchísimo entrelazamiento (un GHZ, un código de
-//! corrección de errores) que un MPS paga con χ, aunque sean clásicamente
-//! triviales de simular. CAMPS separa las dos cosas y escribe el estado como
+//! ## The idea
+//! Cliffords generate a great deal of entanglement (a GHZ state, an
+//! error-correcting code) that an MPS pays for in χ, even though they are
+//! classically trivial to simulate. CAMPS separates the two and writes the
+//! state as
 //!
 //! ```text
-//!   |ψ> = C · |φ>        C: unitaria de Clifford (un tableau, O(n²) bits)
-//!                        |φ>: MPS (sólo carga la parte "no-Clifford")
+//!   |ψ> = C · |φ>        C: Clifford unitary (a tableau, O(n²) bits)
+//!                        |φ>: MPS (carries only the "non-Clifford" part)
 //! ```
 //!
-//! * **Compuerta de Clifford `G`**: `G·C|φ> = (G·C)|φ>` → sólo se actualiza el
-//!   tableau. El MPS ni se entera: costo `O(n)`, χ intacto.
-//! * **Compuerta no-Clifford `U`**: se escribe `U = Σ c_P · P` (suma de Paulis
-//!   sobre sus 1–2 qubits) y se la "tira" a través de `C`:
-//!   `U·C|φ> = C·(C†UC)|φ> = C · Σ c_P (C†PC) |φ>`. Como `C` es Clifford, cada
-//!   `C†PC` es **otra cadena de Pauli**, y una suma de K cadenas es un MPO de
-//!   enlace K que el MPS absorbe y recomprime.
-//! * **Medir `Z_q`**: equivale a medir la cadena `C†Z_qC` sobre `|φ>`.
+//! * **Clifford gate `G`**: `G·C|φ> = (G·C)|φ>` → only the tableau is
+//!   updated. The MPS never notices: cost `O(n)`, χ untouched.
+//! * **Non-Clifford gate `U`**: write `U = Σ c_P · P` (a sum of Paulis on its
+//!   1–2 qubits) and pull it through `C`:
+//!   `U·C|φ> = C·(C†UC)|φ> = C · Σ c_P (C†PC) |φ>`. Since `C` is Clifford, each
+//!   `C†PC` is **another Pauli string**, and a sum of K strings is an MPO of
+//!   bond K that the MPS absorbs and recompresses.
+//! * **Measuring `Z_q`**: equivalent to measuring the string `C†Z_qC` on `|φ>`.
 //!
-//! El marco `C` se guarda en representación de Heisenberg: para cada qubit, las
-//! cadenas `C†X_qC` y `C†Z_qC`. Un circuito 100 % Clifford deja `|φ> = |0…0>`
-//! (χ = 1) sin importar cuánto entrelazamiento tenga `|ψ>`.
+//! The frame `C` is stored in the Heisenberg representation: for each qubit,
+//! the strings `C†X_qC` and `C†Z_qC`. A 100% Clifford circuit leaves
+//! `|φ> = |0…0>` (χ = 1) no matter how much entanglement `|ψ>` has.
 //!
-//! *Alcance:* esta implementación **absorbe** los Cliffords del circuito; no
-//! busca además Cliffords desentrelazadores óptimos tras cada compuerta `T`
-//! (la optimización variacional de los trabajos originales de CAMPS).
+//! *Scope:* this implementation **absorbs** the circuit's Cliffords; it does
+//! not also search for optimal disentangling Cliffords after each `T` gate
+//! (the variational optimization of the original CAMPS papers).
 
 use crate::mps::MpsSvdBackend;
 use crate::pauli::*;
@@ -35,19 +36,19 @@ use crate::{BackendKind, EngineError, StateBackend};
 use qr2_lang::math::*;
 use qr2_lang::OpKind;
 
-/// Hasta cuántos qubits se guarda la lista de Cliffords para poder
-/// reconstruir amplitudes exactas (top-K con fase y tests).
+/// Up to how many qubits the list of Cliffords is kept, so that exact
+/// amplitudes can be reconstructed (top-K with phase, and tests).
 const DENSE_MAX: usize = 16;
 
 pub struct CampsBackend {
     n: usize,
     mps: MpsSvdBackend,
-    /// `C† X_q C` y `C† Z_q C` para cada qubit.
+    /// `C† X_q C` and `C† Z_q C` for each qubit.
     img_x: Vec<PauliString>,
     img_z: Vec<PauliString>,
-    /// Cliffords absorbidos, en orden (sólo si `n <= DENSE_MAX`).
+    /// Absorbed Cliffords, in order (only if `n <= DENSE_MAX`).
     log: Vec<CliffGate>,
-    /// Estadística pedagógica: compuertas que no tocaron el MPS.
+    /// Teaching statistic: gates that did not touch the MPS.
     pub absorbed: u64,
     pub non_clifford: u64,
 }
@@ -67,8 +68,8 @@ impl CampsBackend {
         (self.absorbed, self.non_clifford) = (0, 0);
     }
 
-    /// `C ← G·C`. La imagen de `P` pasa a ser `C†(G†PG)C`: como `G†PG` es un
-    /// producto de Paulis sobre los qubits de `G`, alcanza con multiplicar filas.
+    /// `C ← G·C`. The image of `P` becomes `C†(G†PG)C`: since `G†PG` is a
+    /// product of Paulis on the qubits of `G`, multiplying rows is enough.
     fn absorb(&mut self, g: CliffGate) {
         match g {
             // H†XH = Z, H†ZH = X
@@ -105,7 +106,7 @@ impl CampsBackend {
         p
     }
 
-    /// Junta términos con la misma cadena y descarta los nulos antes de ir al MPS.
+    /// Merges terms with the same string and drops the zero ones before going to the MPS.
     fn apply_terms(&mut self, raw: Vec<(C64, PauliString)>) {
         let mut terms: Vec<(C64, PauliString)> = Vec::new();
         for (c, p) in raw {
@@ -139,7 +140,7 @@ impl CampsBackend {
         self.apply_terms(terms);
     }
 
-    /// `<ψ| σ |ψ>` para `σ ∈ {X, Y, Z}` del qubit `q`.
+    /// `<ψ| σ |ψ>` for `σ ∈ {X, Y, Z}` on qubit `q`.
     fn expect(&self, q: usize, x: bool, z: bool) -> f64 {
         let mut p = self.image(q, x, z);
         if x && z {
@@ -148,7 +149,7 @@ impl CampsBackend {
         self.mps.pauli_expectation(&p).re
     }
 
-    /// Proyecta `|φ>` con `(I ± C†Z_qC)/2` y renormaliza.
+    /// Projects `|φ>` with `(I ± C†Z_qC)/2` and renormalizes.
     fn project(mps: &mut MpsSvdBackend, zq: &PauliString, outcome: u8) {
         let sign = if outcome == 0 { 0.5 } else { -0.5 };
         let c = zq.phase_c64().scale(sign);
@@ -156,7 +157,7 @@ impl CampsBackend {
         mps.apply_pauli_sum(&[(C64::new(0.5, 0.0), id), (c, PauliString { phase: 0, ..zq.clone() })]);
     }
 
-    /// Statevector exacto `C|φ>` (sólo `n <= DENSE_MAX`).
+    /// Exact statevector `C|φ>` (only for `n <= DENSE_MAX`).
     fn dense(&self) -> Vec<C64> {
         let mut psi = self.mps.to_statevector();
         let h = std::f64::consts::FRAC_1_SQRT_2;
@@ -179,7 +180,7 @@ impl CampsBackend {
         psi
     }
 
-    /// Mide todos los qubits sobre una copia del MPS: una muestra y su probabilidad.
+    /// Measures all the qubits on a copy of the MPS: one sample and its probability.
     fn sample(&self, rng: &mut Rng64, fixed: Option<u64>) -> (u64, f64) {
         let mut mps = self.mps.clone();
         let (mut index, mut prob) = (0u64, 1.0f64);
@@ -197,7 +198,7 @@ impl CampsBackend {
             if q < 64 {
                 index |= (bit as u64) << q;
             }
-            // Si el resultado ya era seguro, proyectar no cambia nada.
+            // If the outcome was already certain, projecting changes nothing.
             if p < 1.0 - 1e-12 {
                 Self::project(&mut mps, &self.img_z[q], bit as u8);
             }
@@ -227,11 +228,11 @@ impl StateBackend for CampsBackend {
             OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
                 [] => self.apply_1q(m, *target as usize),
                 [c] => self.apply_2q(&mat4_controlled(m, true), *c as usize, *target as usize),
-                _ => return Err(EngineError("CAMPS: compuerta de más de 2 qubits (compilar con `arity2`)".into())),
+                _ => return Err(EngineError("CAMPS: gate on more than 2 qubits (compile with `arity2`)".into())),
             },
             OpKind::Gate2 { a, b, m } => self.apply_2q(m, *a as usize, *b as usize),
-            OpKind::ModMul { .. } => return Err(EngineError("CAMPS no puede ejecutar `mod_mul` como oráculo".into())),
-            _ => return Err(EngineError("operación no soportada por el backend CAMPS".into())),
+            OpKind::ModMul { .. } => return Err(EngineError("CAMPS cannot run `mod_mul` as an oracle".into())),
+            _ => return Err(EngineError("operation not supported by the CAMPS backend".into())),
         }
         self.non_clifford += 1;
         Ok(())
@@ -241,7 +242,7 @@ impl StateBackend for CampsBackend {
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
         Self::project(&mut self.mps, &self.img_z[q], outcome);
-        // El proyector puede bajar el χ lejos del tramo tocado: barrido completo.
+        // The projector can lower χ far from the stretch it touched: full sweep.
         self.mps.refresh();
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
@@ -272,14 +273,14 @@ impl StateBackend for CampsBackend {
             }
             top.sort_by(|a, b| b.prob.total_cmp(&a.prob).then(a.index.cmp(&b.index)));
         }
-        // Los enlaces que se muestran son los de |φ>: lo que el MPS realmente paga.
+        // The bonds shown are those of |φ>: what the MPS actually pays for.
         let (bonds, spectrum, spectrum_bond) = self.mps.bond_report();
         Snapshot { qubits, top, bonds, spectrum, spectrum_bond, fidelity: self.mps.fidelity() as f32, norm_sqr: self.mps.norm_sqr() as f32 }
     }
     fn norm_sqr(&mut self) -> f64 {
         self.mps.norm_sqr()
     }
-    /// Exacta para `n <= 16`; para más qubits sólo el módulo.
+    /// Exact for `n <= 16`; for more qubits, only the modulus.
     fn amplitude(&mut self, basis: u64) -> C64 {
         if self.n <= DENSE_MAX {
             return self.dense()[basis as usize];

@@ -16,7 +16,7 @@
     <div class="menu" id="menu-project">
       <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
       <div class="menu-list" role="menu" hidden>
-        <button id="btn-new" role="menuitem" title="Create a new project (stored in this browser)">New project…</button>
+        <button id="btn-new" role="menuitem" title="Create a new project of your own">New project…</button>
         <button id="btn-copy" role="menuitem" title="Save what is open as a project of your own, so you can modify it">Save a copy…</button>
         <button id="btn-archive" role="menuitem" title="Archive the project: it leaves the main list but can be restored" hidden>Archive</button>
         <button id="btn-delete" role="menuitem" title="Delete the project permanently" hidden>Delete</button>
@@ -26,6 +26,9 @@
         <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
         <hr>
         <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
+        <button id="btn-reload" role="menuitem" title="Undo your changes to this lesson: back to the version that comes with oxid-qr2">Restore the original lesson</button>
+        <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode and the finished lessons. Your projects stay.">Reset all settings…</button>
+        <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
         <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
       </div>
@@ -71,7 +74,7 @@
 <main id="dock"></main>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
-<!-- Los paneles se declaran acá y layout.js los acomoda en zonas. -->
+<!-- The panels are declared here and layout.js arranges them in zones. -->
 <div id="panel-store" hidden>
 
   <section data-panel="editor" data-title="Editor" data-zone="left">
@@ -152,7 +155,7 @@
   </section>
 </div>
 
-<!-- Ajustes de experto: un cajón lateral que se abre con ⚙. -->
+<!-- Expert settings: a side drawer that opens with ⚙. -->
 <aside class="drawer" id="drawer" aria-label="Engine settings" hidden>
   <div class="drawer-head"><b>Engine</b><span class="dim">live tuning</span><button id="btn-drawer-close" title="Close (Esc)" aria-label="Close">✕</button></div>
   <div class="drawer-body engine">
@@ -233,7 +236,7 @@
   </div>
 </aside>
 
-<!-- Ayuda: primeros pasos, el lenguaje y «acerca de». -->
+<!-- Help: first steps, the language and "about". -->
 <div class="palette help" id="help" hidden>
   <div class="help-box" role="dialog" aria-label="Help">
     <div class="help-head">
@@ -360,7 +363,7 @@ measure q -> c;         // measure both qubits</pre>
         <p>Everything can be done from the keyboard. For screen readers, the drawings carry a text description that follows the program (which qubits are 0, 1, in superposition or entangled), and compile errors and the end of a run are announced.</p>
         <h4>Project menu</h4>
         <table>
-          <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored in this browser.</td></tr>
+          <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored on this computer, in a database of the oxid-qr2 server, and are the same from any browser. <b>Restore the original lesson</b>, <b>Reset all settings…</b> and <b>Delete all projects…</b>, in the same menu, take you back to a clean start.</td></tr>
           <tr><td>Archive / Delete</td><td>Hide a project, or remove it for good.</td></tr>
           <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file.</td></tr>
           <tr><td>Export to OpenQASM</td><td>Translate the program to OpenQASM 3.</td></tr>
@@ -387,7 +390,7 @@ measure q -> c;         // measure both qubits</pre>
   </div>
 </div>
 
-<!-- IBM Quantum: conexión, dispositivos y trabajos. -->
+<!-- IBM Quantum: connection, devices and jobs. -->
 <div class="palette help" id="ibm" hidden>
   <div class="help-box ibm-box" role="dialog" aria-label="IBM Quantum">
     <div class="help-head">
@@ -444,7 +447,7 @@ measure q -> c;         // measure both qubits</pre>
   </div>
 </div>
 
-<!-- Paleta de comandos (Ctrl+K). -->
+<!-- Command palette (Ctrl+K). -->
 <div class="palette" id="palette" hidden>
   <div class="palette-box" role="dialog" aria-label="Command palette">
     <input id="palette-input" type="text" placeholder="Type a command or a lesson…" autocomplete="off" spellcheck="false" aria-label="Command">
@@ -452,6 +455,7 @@ measure q -> c;         // measure both qubits</pre>
   </div>
 </div>
 
+<script type="application/json" id="store-data"><!--STORE--></script>
 <script src="/layout.js"></script>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/ibm.js"></script>

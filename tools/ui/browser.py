@@ -3,9 +3,10 @@ standard library.
 
 Everything here is isolated from the person running it:
 
-  * the server listens on a free port and reads its settings from an empty
-    temporary folder, so a stored IBM Quantum key is never seen or used;
-  * the browser uses a temporary profile (projects live in its localStorage);
+  * the server listens on a free port and keeps its settings and projects in
+    an empty temporary folder, so a stored IBM Quantum key or a real project
+    is never seen or used;
+  * the browser uses a temporary profile;
   * every call to /api/ibm/ is answered inside the page by `ibm_mock.js`, so
     no job can reach a real device and no network is needed.
 """
@@ -166,7 +167,6 @@ class Ide(Socket):
         self.collect_errors()
         self.call("Page.navigate", url=f"{self.base}/?t={time.time()}#{lesson}")
         self.wait("document.readyState === 'complete' && !!window.qr2ide", what="the page")
-        self.js(f"localStorage.setItem('oxid-qr2.mode', '{mode}')")
         self.wait(f"document.getElementById('sel-example').value === '{lesson}' && !!window.qr2ide.app.compiled", what=f"lesson {lesson}")
         if self.js("document.body.dataset.mode") != mode:
             self.js(f"document.querySelector('[data-mode={mode}]').click()")

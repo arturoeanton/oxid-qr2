@@ -1,17 +1,17 @@
-//! # qr2-engine — motores de simulación cuántica
+//! # qr2-engine — quantum simulation engines
 //!
-//! Tres backends detrás de un mismo trait [`StateBackend`]:
+//! Three backends behind a single trait, [`StateBackend`]:
 //!
-//! | Backend | Representación | Memoria | Para qué |
+//! | Backend | Representation | Memory | Intended for |
 //! |---------|----------------|---------|----------|
-//! | [`CpuSoaBackend`] | statevector denso SoA `f32` | `8·2^n` bytes | circuitos exactos de compuertas puras |
-//! | [`HybridOracleBackend`] | ídem + `mod_mul` como permutación | ídem | Shor sobre RSA real en segundos |
-//! | [`MpsSvdBackend`] | Matrix Product State + SVD | `O(n·χ²)` | 50–64+ qubits poco entrelazados |
+//! | [`CpuSoaBackend`] | dense SoA `f32` statevector | `8·2^n` bytes | exact circuits of pure gates |
+//! | [`HybridOracleBackend`] | same + `mod_mul` as a permutation | same | Shor on real RSA in seconds |
+//! | [`MpsSvdBackend`] | Matrix Product State + SVD | `O(n·χ²)` | 50–64+ weakly entangled qubits |
 //!
-//! El frontend nunca ve el estado: sólo recibe un [`telemetry::Snapshot`]
-//! (matriz de densidad reducida por qubit + top-K de estados) empaquetado en
-//! un frame binario. Ese mismo frame es el que en la Fase 2 viajará por UDP a
-//! un ESP32, y el trait es el punto de enchufe para un backend distribuido.
+//! The frontend never sees the state: it only receives a [`telemetry::Snapshot`]
+//! (reduced density matrix per qubit + top-K states) packed into a binary
+//! frame. That same frame is the one that will travel over UDP to an ESP32 in
+//! Phase 2, and the trait is the plug-in point for a distributed backend.
 
 pub mod camps;
 pub mod clifford;
@@ -65,67 +65,67 @@ pub enum BackendKind {
     Camps = 6,
 }
 
-/// Contrato mínimo que debe cumplir un motor de estado cuántico.
+/// Minimal contract a quantum state engine must fulfil.
 ///
-/// Está pensado para la Fase 2: un backend distribuido (chunks del
-/// statevector repartidos por Thunderbolt entre dos Macs) o uno out-of-core
-/// sólo necesita implementar estos métodos; el ejecutor ([`Machine`]), el
-/// protocolo de telemetría y el frontend no cambian.
+/// Designed with Phase 2 in mind: a distributed backend (statevector chunks
+/// split over Thunderbolt between two Macs) or an out-of-core one only needs
+/// to implement these methods; the executor ([`Machine`]), the telemetry
+/// protocol and the frontend do not change.
 pub trait StateBackend: Send {
     fn kind(&self) -> BackendKind;
     fn num_qubits(&self) -> usize;
-    /// Vuelve a `|00…0>`.
+    /// Returns to `|00…0>`.
     fn reset(&mut self);
-    /// Aplica una operación **unitaria** del bytecode.
+    /// Applies a **unitary** bytecode operation.
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError>;
-    /// Aplica varias unitarias seguidas. El backend puede aprovechar el lote:
-    /// cache-blocking por tiles (CPU), un único `MTLCommandBuffer` (Metal),
-    /// una sola descompresión por bloque (BlockFp16).
+    /// Applies several unitaries in a row. The backend can take advantage of the
+    /// batch: tile-based cache blocking (CPU), a single `MTLCommandBuffer` (Metal),
+    /// a single decompression per block (BlockFp16).
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
         for op in ops {
             self.apply(op)?;
         }
         Ok(())
     }
-    /// Probabilidad marginal de medir `|1>` en el qubit `q`.
+    /// Marginal probability of measuring `|1>` on qubit `q`.
     fn prob_one(&mut self, q: usize) -> f64;
-    /// Proyecta el qubit `q` sobre `outcome` y renormaliza (colapso de la función de onda).
+    /// Projects qubit `q` onto `outcome` and renormalizes (wavefunction collapse).
     fn collapse(&mut self, q: usize, outcome: u8);
-    /// Observables para la UI, sin copiar el estado completo.
+    /// Observables for the UI, without copying the full state.
     fn snapshot(&mut self, top_k: usize) -> Snapshot;
     fn norm_sqr(&mut self) -> f64;
-    /// Amplitud `<basis|ψ>` (para tests y verificación).
+    /// Amplitude `<basis|ψ>` (for tests and verification).
     fn amplitude(&mut self, basis: u64) -> C64;
-    /// Sortea estados de la base según `|amplitud|²`, uno por cada número de
-    /// `draws` (uniformes en [0, 1), **ordenados**). No modifica el estado.
-    /// `None` si este backend no puede hacerlo sin colapsar.
+    /// Draws basis states according to `|amplitude|²`, one for each number in
+    /// `draws` (uniform in [0, 1), **sorted**). Does not modify the state.
+    /// `None` if this backend cannot do it without collapsing.
     fn sample_basis(&mut self, _draws: &[f64]) -> Option<Vec<u64>> {
         None
     }
     fn memory_bytes(&self) -> usize;
 }
 
-/// Fija la cantidad de hilos de cómputo. Sólo tiene efecto antes del primer uso.
+/// Sets the number of compute threads. Only takes effect before first use.
 pub fn set_threads(n: usize) {
     let _ = rayon::ThreadPoolBuilder::new().num_threads(n.max(1)).build_global();
 }
 
-/// Corre `f` con la cantidad de hilos que conviene a un estado de `n_qubits`.
+/// Runs `f` with the number of threads that suits a state of `n_qubits`.
 ///
-/// En estados chicos cada compuerta dura decenas de microsegundos: despertar
-/// a todos los hilos (y esperar a los núcleos de eficiencia) cuesta más que
-/// el trabajo. Medido en un M4 (4 núcleos rápidos + 6 lentos) con un circuito
-/// aleatorio de profundidad 20:
+/// On small states each gate lasts tens of microseconds: waking up all the
+/// threads (and waiting for the efficiency cores) costs more than the work
+/// itself. Measured on an M4 (4 fast cores + 6 slow ones) with a random
+/// circuit of depth 20:
 ///
-/// | qubits | 1 hilo | 2 hilos | 4 hilos | todos |
+/// | qubits | 1 thread | 2 threads | 4 threads | all |
 /// |-------:|-------:|--------:|--------:|------:|
-/// | 16     | 8,4 ms | 5,1 ms  | 6,3 ms  | 8,3 ms |
+/// | 16     | 8.4 ms | 5.1 ms  | 6.3 ms  | 8.3 ms |
 /// | 18     | 35 ms  | 22 ms   | 19 ms   | 22 ms  |
 /// | 22     | 645 ms | 405 ms  | 270–430 ms | 230–390 ms |
 ///
-/// Por eso: 15–16 qubits → 2 hilos, 17–19 → 4, y de 20 en adelante el pool
-/// global con todos los núcleos. Si el pool global ya es chico (`--threads`),
-/// se respeta.
+/// Hence: 15–16 qubits → 2 threads, 17–19 → 4, and from 20 upwards the global
+/// pool with all the cores. If the global pool is already small (`--threads`),
+/// it is respected.
 pub fn sized_for<R: Send>(n_qubits: usize, f: impl FnOnce() -> R + Send) -> R {
     use std::sync::OnceLock;
     static TWO: OnceLock<Option<rayon::ThreadPool>> = OnceLock::new();
@@ -144,8 +144,8 @@ pub fn sized_for<R: Send>(n_qubits: usize, f: impl FnOnce() -> R + Send) -> R {
     }
 }
 
-/// Crea el pool de hilos ahora, para que su costo (único por proceso) no se
-/// mezcle con el de la primera compuerta.
+/// Creates the thread pool now, so that its cost (once per process) does not
+/// get mixed up with that of the first gate.
 pub fn warm_up() {
     rayon::broadcast(|_| ());
 }

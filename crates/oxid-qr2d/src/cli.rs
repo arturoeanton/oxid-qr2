@@ -1,13 +1,13 @@
-//! Modo línea de comandos: el mismo compilador y los mismos motores, sin IDE.
+//! Command-line mode: the same compiler and the same engines, without the IDE.
 //!
 //! ```text
-//! oxid-qr2d export programa.qr2 > programa.qasm      # → OpenQASM 3 estándar
-//! oxid-qr2d run programa.qasm --shots 1000           # histograma de mediciones
-//! oxid-qr2d run programa.qr2 --amplitudes --seed 7   # estado final (JSON)
+//! oxid-qr2d export program.qr2 > program.qasm        # → standard OpenQASM 3
+//! oxid-qr2d run program.qasm --shots 1000            # measurement histogram
+//! oxid-qr2d run program.qr2 --amplitudes --seed 7    # final state (JSON)
 //! ```
 //!
-//! Sirve para automatizar, y sobre todo para **contrastar** resultados con
-//! otros simuladores (ver `tools/validar_con_qiskit.py`).
+//! Useful for automation, and above all for **checking** results against
+//! other simulators (see `tools/compare_with_qiskit.py`).
 
 use crate::session::{compile_options, engine_config, parse_backend, EngineSettings};
 use qr2_engine::{create_backend, Machine};
@@ -16,26 +16,26 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 pub const USAGE: &str = "\
-uso:
-  oxid-qr2d [--port N]                       abre el IDE en http://localhost:9000
-  oxid-qr2d export <archivo> [opciones]      escribe el programa como OpenQASM 3
-  oxid-qr2d run <archivo> [opciones]         ejecuta e imprime el resultado en JSON
-  oxid-qr2d estimate <archivo> [opciones]    estima los recursos tolerantes a fallos (JSON)
+usage:
+  oxid-qr2d [--port N]                       opens the IDE at http://localhost:9000
+  oxid-qr2d export <file> [options]          writes the program as OpenQASM 3
+  oxid-qr2d run <file> [options]             runs it and prints the result as JSON
+  oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
 
-<archivo> puede ser .qr2 u OpenQASM (2.0 / 3.x).
+<file> can be .qr2 or OpenQASM (2.0 / 3.x).
 
-opciones:
-  --param nombre=valor    inyecta un `param` / `input` (repetible)
-  --backend nombre        exact (por defecto), metal, fp16, hybrid, mps, camps, clifford
-  --seed N                semilla de las mediciones (por defecto 1)
-  --shots K               repite K veces y cuenta los resultados clásicos
-  --amplitudes            incluye el vector de estado final (hasta 20 qubits)
-  --fusion NIVEL          run: fusión de compuertas: off, 1q, 2q, 4q (por omisión, la del backend)
-  --threads N             run: cantidad de hilos de cómputo (por omisión, todos los núcleos)
-  --timing                run: agrega compile_ms y run_ms (tiempo de simulación) al resultado
-  --noise P1,P2,PR        run: ruido por compuerta de 1 qubit, de 2+ y de lectura (p. ej. 0.01,0.02,0)
-  --error-rate P          estimate: error por operación física (por defecto 1e-3)
-  --budget E              estimate: probabilidad de fallo total tolerada (por defecto 1e-2)";
+options:
+  --param name=value      injects a `param` / `input` (repeatable)
+  --backend name          exact (default), metal, fp16, hybrid, mps, camps, clifford
+  --seed N                measurement seed (default 1)
+  --shots K               repeats K times and counts the classical results
+  --amplitudes            includes the final state vector (up to 20 qubits)
+  --fusion LEVEL          run: gate fusion: off, 1q, 2q, 4q (default: the backend's)
+  --threads N             run: number of compute threads (default: all cores)
+  --timing                run: adds compile_ms and run_ms (simulation time) to the result
+  --noise P1,P2,PR        run: noise per 1-qubit gate, per 2+ qubit gate and per readout (e.g. 0.01,0.02,0)
+  --error-rate P          estimate: error per physical operation (default 1e-3)
+  --budget E              estimate: tolerated total failure probability (default 1e-2)";
 
 struct Args {
     file: String,
@@ -56,43 +56,43 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, threads: None };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` espera un valor"));
+        let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` expects a value"));
         match arg.as_str() {
             "--param" => {
                 let pair = value("--param")?;
                 let parsed = pair.split_once('=').and_then(|(k, v)| Some((k.trim().to_string(), v.trim().parse::<f64>().ok()?)));
-                out.params.push(parsed.ok_or_else(|| format!("`--param {pair}`: se esperaba nombre=número"))?);
+                out.params.push(parsed.ok_or_else(|| format!("`--param {pair}`: expected name=number"))?);
             }
             "--backend" => out.backend = value("--backend")?,
-            "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` espera un entero".to_string())?,
-            "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` espera un entero".to_string())?),
+            "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` expects an integer".to_string())?,
+            "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` expects an integer".to_string())?),
             "--amplitudes" => out.amplitudes = true,
             "--timing" => out.timing = true,
             "--fusion" => out.fusion = Some(value("--fusion")?),
-            "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` espera un entero".to_string())?),
+            "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` expects an integer".to_string())?),
             "--noise" => {
                 let text = value("--noise")?;
                 let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-                out.noise = Some(<[f64; 3]>::try_from(v).map_err(|_| format!("`--noise {text}`: se esperaban tres números separados por comas"))?);
+                out.noise = Some(<[f64; 3]>::try_from(v).map_err(|_| format!("`--noise {text}`: expected three comma-separated numbers"))?);
             }
-            "--error-rate" => out.error_rate = Some(value("--error-rate")?.parse().map_err(|_| "`--error-rate` espera un número".to_string())?),
-            "--budget" => out.budget = Some(value("--budget")?.parse().map_err(|_| "`--budget` espera un número".to_string())?),
-            flag if flag.starts_with("--") => return Err(format!("opción desconocida `{flag}`")),
+            "--error-rate" => out.error_rate = Some(value("--error-rate")?.parse().map_err(|_| "`--error-rate` expects a number".to_string())?),
+            "--budget" => out.budget = Some(value("--budget")?.parse().map_err(|_| "`--budget` expects a number".to_string())?),
+            flag if flag.starts_with("--") => return Err(format!("unknown option `{flag}`")),
             file if out.file.is_empty() => out.file = file.to_string(),
-            extra => return Err(format!("argumento de más: `{extra}`")),
+            extra => return Err(format!("unexpected argument: `{extra}`")),
         }
     }
     if out.file.is_empty() {
-        return Err("falta el archivo del programa".into());
+        return Err("missing program file".into());
     }
     Ok(out)
 }
 
-/// Ejecuta `export`, `estimate` o `run`. Devuelve lo que va a la salida estándar.
+/// Runs `export`, `estimate` or `run`. Returns what goes to standard output.
 pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let args = parse(args)?;
-    let source = std::fs::read_to_string(&args.file).map_err(|e| format!("no se pudo leer `{}`: {e}", args.file))?;
-    // Los paneles `ui` se buscan junto al programa.
+    let source = std::fs::read_to_string(&args.file).map_err(|e| format!("could not read `{}`: {e}", args.file))?;
+    // The `ui` panels are looked up next to the program.
     let dir = std::path::Path::new(&args.file).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let assets = |path: &str| std::fs::read_to_string(dir.join(path)).ok().or_else(|| crate::examples::panel_asset(path));
     let env = CompileEnv { params: &args.params, assets: Some(&assets) };
@@ -105,13 +105,13 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
         let e = qr2_lang::estimate_resources(&source, env, crate::session::assumptions(args.error_rate, args.budget)).map_err(located)?;
         return Ok(crate::session::estimate_json(&e).to_string());
     }
-    // Acá nadie avanza paso a paso: la fusión puede cruzar sentencias. El
-    // nivel «2q» es el más rápido medido (ver BENCHMARKS.md): junta las
-    // compuertas de 1 qubit con sus vecinas de 2 sin armar matrices grandes.
+    // Nobody steps through here: fusion can cross statements. The "2q"
+    // level is the fastest one measured (see BENCHMARKS.md): it merges the
+    // 1-qubit gates with their 2-qubit neighbors without building large matrices.
     let mut settings = EngineSettings { fusion: "2q".into(), fusion_global: true, ..EngineSettings::default() };
     if let Some(level) = &args.fusion {
         if !matches!(level.as_str(), "off" | "1q" | "2q" | "4q") {
-            return Err(format!("`--fusion {level}`: se esperaba off, 1q, 2q o 4q"));
+            return Err(format!("`--fusion {level}`: expected off, 1q, 2q or 4q"));
         }
         settings.fusion = level.clone();
         settings.fusion_global = true;
@@ -119,12 +119,12 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     if let Some(n) = args.threads {
         qr2_engine::set_threads(n);
     }
-    // El pool de hilos se crea una sola vez por proceso: que no cuente como simulación.
+    // The thread pool is created only once per process: do not count it as simulation.
     qr2_engine::warm_up();
     if let Some([p1, p2, readout]) = args.noise {
         (settings.noise_1q, settings.noise_2q, settings.noise_readout) = (p1, p2, readout);
     }
-    let kind = parse_backend(&args.backend).ok_or_else(|| format!("backend desconocido `{}`", args.backend))?;
+    let kind = parse_backend(&args.backend).ok_or_else(|| format!("unknown backend `{}`", args.backend))?;
     let t_compile = std::time::Instant::now();
     let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
     let compile_ms = t_compile.elapsed().as_secs_f64() * 1e3;
@@ -138,7 +138,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let t_run = std::time::Instant::now();
     match args.shots {
         Some(shots) => {
-            // Histograma: clave = bits clásicos como entero (bit 0 = primer bit declarado).
+            // Histogram: key = classical bits as an integer (bit 0 = first declared bit).
             let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, ram_budget)
                 .map_err(|e| e.to_string())?;
             let counts = report.counts;
@@ -162,9 +162,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     }
     if args.amplitudes {
         if program.n_qubits > 20 {
-            return Err(format!("`--amplitudes` admite hasta 20 qubits (el programa tiene {})", program.n_qubits));
+            return Err(format!("`--amplitudes` supports up to 20 qubits (the program has {})", program.n_qubits));
         }
-        // Índice de base: el qubit 0 (el primero declarado) es el bit menos significativo.
+        // Basis index: qubit 0 (the first declared) is the least significant bit.
         result["amplitudes"] = (0..1u64 << program.n_qubits)
             .map(|i| {
                 let a = machine.backend.amplitude(i);

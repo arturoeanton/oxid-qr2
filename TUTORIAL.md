@@ -2,7 +2,7 @@
 
 This is a step-by-step tour of the web IDE. It takes about twenty minutes and needs no previous knowledge of quantum computing: every step tells you what to click and what you should see.
 
-The interface and the lessons are in English. Compiler error messages are in Spanish for now.
+The interface, the lessons and the compiler messages are in English.
 
 **Contents**
 
@@ -41,7 +41,7 @@ cargo build --release
 
 Open <http://localhost:9000> in your browser. If the port is taken, start it with `--port 9100` and open that port instead.
 
-Keep that terminal open: the page talks to the server all the time. If you stop it, the page says so, switches the run controls off, and reconnects by itself when the server is back. What you wrote is kept in the browser meanwhile.
+Keep that terminal open: the page talks to the server all the time. If you stop it, the page says so, switches the run controls off, and reconnects by itself when the server is back. What you write meanwhile stays in the page and is stored as soon as the server answers again, so do not close the tab before that.
 
 ## 2. The window at a glance
 
@@ -129,7 +129,7 @@ The click performs a real measurement. `alice[0]` falls to `|0⟩` or `|1⟩`, a
 
 A `.qr2` program can declare an HTML panel with the `ui` statement. When it does, a **Program panel** appears on the right, with the form isolated in a sandboxed iframe. Programs without a form do not show that panel at all.
 
-1. Choose **8 · Hola formulario**.
+1. Choose **8 · Hello form (`param` + `ui`)**.
 2. In the Program panel, move the slider to change the angle.
 3. Click **Measure 50 times**.
 
@@ -154,7 +154,9 @@ Things to know about projects:
 
 - A project is one program plus its forms. Each one is a tab in the editor.
 - The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one.
-- Everything is saved automatically **in this browser** as you type. Nothing is sent to a server. Use **download** in the tab bar if you want a file.
+- Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **download** in the tab bar if you want a file.
+- Projects that an older version left in the browser are moved to that file the first time you open the IDE.
+- To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode and finished lessons; your projects stay) and **Delete all projects…**.
 - **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
 - **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.
 - **remove form**, in the tab bar, deletes the form of the current tab together with its `ui` line.
@@ -164,14 +166,14 @@ Things to know about projects:
 
 A `for` loop is expanded when the program is compiled. A `while` loop is different: how many times it runs depends on what the measurements give.
 
-1. Choose **13 · Decidir sobre la marcha**. It keeps trying to prepare a state until a "witness" qubit confirms that the attempt worked, and counts the attempts.
+1. Choose **13 · Deciding on the fly**. It keeps trying to prepare a state until a "witness" qubit confirms that the attempt worked, and counts the attempts.
 2. Click `⏩` several times and watch the line under the qubits.
 
 ![Lesson 13 paused inside the program, with its integer variables shown](docs/img/07-control-flow.png)
 
 What to look at:
 
-- Under the spheres, next to the classical registers (`creg:`), there is a new group, `int:`. It shows the run-time variables of the program: here `intentos` (the number of attempts) and the array `historial`.
+- Under the spheres, next to the classical registers (`creg:`), there is a new group, `int:`. It shows the run-time variables of the program: here `attempts` (the number of attempts) and the array `history`.
 - In the Circuit panel, the violet brackets are the `while` and `if` blocks, with their condition written vertically. The body of the loop appears once in the diagram, however many times it runs.
 - Click `▶` a few times. The number of attempts changes from run to run, because it is decided by the measurements.
 - `⏮` and `⏪` work inside loops too.
@@ -206,7 +208,7 @@ Two things to keep in mind. First, the errors are sampled, a different set on ev
 
 ## 10. Estimate the machine a program would need
 
-1. Choose **7 · Shor N=15 (compuertas puras)**.
+1. Choose **7 · Shor N=15 (pure gates)**.
 2. Open **Project ▾** and choose **Estimate resources**. The IDE switches to the Lab view and writes the report in the log.
 3. Double-click the title bar of the Output panel to maximize it (press `Esc` to go back).
 
@@ -337,7 +339,7 @@ Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of
 
 Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work happens in the form; the circuit shows the quantum side of each story. The numbers are deliberately tiny so that they fit on the screen: these forms explain the schemes and protect nothing.
 
-**Lesson 20, lattices and LWE.** In part 1, click anywhere in the picture: the green circle is the lattice point found with the good basis, and the red one with the bad basis. In part 2, press **Attack with Gauss** with the noise at 2 and then at 0: without noise, the secret falls at once. In part 3, **Encrypt 0** and **Encrypt 1** show where the decrypted value lands on the number line. For the circuit, switch to **Lab**, open the **Spectrum** tab, and compare `ruido = 0` (four clean peaks) with `ruido = 1` (no structure).
+**Lesson 20, lattices and LWE.** In part 1, click anywhere in the picture: the green circle is the lattice point found with the good basis, and the red one with the bad basis. In part 2, press **Attack with Gauss** with the noise at 2 and then at 0: without noise, the secret falls at once. In part 3, **Encrypt 0** and **Encrypt 1** show where the decrypted value lands on the number line. For the circuit, switch to **Lab**, open the **Spectrum** tab, and compare `noise = 0` (four clean peaks) with `noise = 1` (no structure).
 
 ![Lattices: the closest point with a good and a bad basis, and an LWE instance](docs/img/22-lattices-lwe.png)
 

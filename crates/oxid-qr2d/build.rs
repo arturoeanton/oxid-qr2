@@ -1,6 +1,6 @@
-//! Embebe en el binario todo lo que haya en `examples_qr2/` (lecciones `.qr2`
-//! u OpenQASM `.qasm`, y sus paneles `.html`). Agregar una lección es soltar archivos en esa
-//! carpeta: no hay que tocar código Rust.
+//! Embeds in the binary everything found in `examples_qr2/` (`.qr2` or
+//! OpenQASM `.qasm` lessons, and their `.html` panels). Adding a lesson means dropping files in that
+//! folder: no Rust code needs to change.
 
 use std::{env, fs, path::Path};
 
@@ -8,7 +8,7 @@ fn main() {
     let dir = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("examples_qr2");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut names: Vec<String> = fs::read_dir(&dir)
-        .expect("falta la carpeta examples_qr2")
+        .expect("the examples_qr2 folder is missing")
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".qr2") || n.ends_with(".qasm") || n.ends_with(".html"))

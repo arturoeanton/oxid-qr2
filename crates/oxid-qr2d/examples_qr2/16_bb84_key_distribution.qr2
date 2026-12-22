@@ -36,47 +36,47 @@
 // The randomness of Alice, Bob and Eve comes from an auxiliary qubit: H and
 // measure is a perfect coin. The decisions are taken AT RUN TIME (lesson 13).
 
-param espia = 0;         // 1 = Eve intercepts, measures and resends
+param eve = 0;           // 1 = Eve intercepts, measures and resends
 
-qreg foton[1];           // the qubit that travels
-qreg moneda[1];          // source of randomness
+qreg photon[1];          // the qubit that travels
+qreg coin[1];            // source of randomness
 creg bit_a[1];           // Alice's bit
-creg base_a[1];          // Alice's basis
-creg base_e[1];          // Eve's basis
+creg basis_a[1];         // Alice's basis
+creg basis_e[1];         // Eve's basis
 creg bit_e[1];           // what Eve read
-creg base_b[1];          // Bob's basis
+creg basis_b[1];         // Bob's basis
 creg bit_b[1];           // what Bob read
 
 // ── Alice ──────────────────────────────────────────────────────────────
-h moneda[0];
-measure_reset moneda[0] -> bit_a[0];
-h moneda[0];
-measure_reset moneda[0] -> base_a[0];
+h coin[0];
+measure_reset coin[0] -> bit_a[0];
+h coin[0];
+measure_reset coin[0] -> basis_a[0];
 
-if (bit_a == 1) { x foton[0]; }
-if (base_a == 1) { h foton[0]; }
+if (bit_a == 1) { x photon[0]; }
+if (basis_a == 1) { h photon[0]; }
 breakpoint "Alice prepared the photon. Below, under `creg`, are her bit and her basis. The needle points up/down (rectilinear basis) or sideways (diagonal basis).";
 
-// ── Eve (only if espia = 1) ────────────────────────────────────────────
-if (espia == 1) {
-  h moneda[0];
-  measure_reset moneda[0] -> base_e[0];
-  if (base_e == 1) { h foton[0]; }
-  measure foton[0] -> bit_e[0];
+// ── Eve (only if eve = 1) ──────────────────────────────────────────────
+if (eve == 1) {
+  h coin[0];
+  measure_reset coin[0] -> basis_e[0];
+  if (basis_e == 1) { h photon[0]; }
+  measure photon[0] -> bit_e[0];
   // She resends what she read, in the basis she chose. If she chose
   // wrongly, the photon that travels on is no longer the one Alice sent.
-  if (base_e == 1) { h foton[0]; }
+  if (basis_e == 1) { h photon[0]; }
   breakpoint "Eve measured and resent. If her basis was not Alice's, the needle changed axis: that is the damage.";
 }
 
 // ── Bob ────────────────────────────────────────────────────────────────
-h moneda[0];
-measure_reset moneda[0] -> base_b[0];
-if (base_b == 1) { h foton[0]; }
-measure foton[0] -> bit_b[0];
-breakpoint "Bob measured. If base_a = base_b the bit is kept, and with no eavesdropper bit_b = bit_a always.";
+h coin[0];
+measure_reset coin[0] -> basis_b[0];
+if (basis_b == 1) { h photon[0]; }
+measure photon[0] -> bit_b[0];
+breakpoint "Bob measured. If basis_a = basis_b the bit is kept, and with no eavesdropper bit_b = bit_a always.";
 
-ui canal = html """
+ui channel = html """
 <h3 style="margin:0 0 6px">Quantum channel</h3>
 <div class="row">
   <label>Photons <input id="n" type="number" value="20000" min="100" max="500000"></label>
@@ -90,37 +90,37 @@ ui canal = html """
   <tr><td><b>Key error rate (QBER)</b></td><td id="t4">–</td></tr>
   <tr><td>Bits of the key that Eve knows</td><td id="t5">–</td></tr>
 </table>
-<p id="nota" style="color:var(--soft)">Send one batch without an eavesdropper and another with one. Then try adding noise with ⚙ → "Noise model": a real channel makes mistakes too, and Alice and Bob cannot tell noise from eavesdropping.</p>
+<p id="note" style="color:var(--soft)">Send one batch without an eavesdropper and another with one. Then try adding noise with ⚙ → "Noise model": a real channel makes mistakes too, and Alice and Bob cannot tell noise from eavesdropping.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    const n = +$('n').value, espia = $('eve').checked ? 1 : 0;
-    qr2.setParams({ espia });
+    const n = +$('n').value, eve = $('eve').checked ? 1 : 0;
+    qr2.setParams({ eve });
     await qr2.compile();
-    const lote = await qr2.shots(n);
-    let iguales = 0, errores = 0, sabe = 0;
-    for (const r of lote.results) {
+    const batch = await qr2.shots(n);
+    let matching = 0, errors = 0, known = 0;
+    for (const r of batch.results) {
       const c = r.cregs;
-      if (c.base_a !== c.base_b) continue;          // discarded in public
-      iguales += r.count;
-      if (c.bit_a !== c.bit_b) errores += r.count;
+      if (c.basis_a !== c.basis_b) continue;        // discarded in public
+      matching += r.count;
+      if (c.bit_a !== c.bit_b) errors += r.count;
       // Eve knows the bit if she measured in the right basis.
-      if (espia && c.base_e === c.base_a) sabe += r.count;
+      if (eve && c.basis_e === c.basis_a) known += r.count;
     }
-    const qber = iguales ? 100 * errores / iguales : 0;
+    const qber = matching ? 100 * errors / matching : 0;
     $('t1').textContent = n;
-    $('t2').textContent = `${iguales}  (${(100 * iguales / n).toFixed(1)} %)`;
-    $('t3').textContent = errores;
+    $('t2').textContent = `${matching}  (${(100 * matching / n).toFixed(1)} %)`;
+    $('t3').textContent = errors;
     $('t4').innerHTML = `<b style="color:${qber > 11 ? 'var(--err)' : qber > 1 ? 'var(--warn)' : 'var(--ok)'}">${qber.toFixed(2)} %</b>`;
-    $('t5').textContent = espia ? `${sabe}  (${(100 * sabe / Math.max(1, iguales)).toFixed(1)} %)` : '0';
-    $('nota').textContent = qber > 11
+    $('t5').textContent = eve ? `${known}  (${(100 * known / Math.max(1, matching)).toFixed(1)} %)` : '0';
+    $('note').textContent = qber > 11
       ? 'QBER above ~11 %: no secure key can be distilled. Alice and Bob discard everything and know there is someone in the middle (or too much noise).'
       : qber > 0.5
         ? 'There are errors, but few. With error correction and "privacy amplification" a shorter, secure key can still be extracted.'
         : 'No errors: nobody looked. Half the photons are discarded because the bases differ; the rest is the key.';
-  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  } catch (e) { $('note').textContent = 'Error: ' + e.message; }
   $('go').disabled = false;
 };
 </script>

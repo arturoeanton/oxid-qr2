@@ -1,15 +1,15 @@
-//! Aritmética compleja y matrices de compuertas en `f64`.
+//! Complex arithmetic and gate matrices in `f64`.
 //!
-//! **Por qué `f64` acá si el statevector guarda `f32`:** las compuertas se
-//! *componen* (gate fusion) y sus ángulos pueden ser minúsculos (la QFT usa
-//! rotaciones de `π / 2^k`). En `f32` un ángulo de `π/2^24` ya es
-//! indistinguible de 0 y `cos(θ)` redondea a exactamente 1: la compuerta deja
-//! de ser unitaria. Por eso toda la aritmética *de matrices* vive en doble
-//! precisión y recién al tocar las amplitudes se redondea a `f32`.
+//! **Why `f64` here when the statevector stores `f32`:** gates are
+//! *composed* (gate fusion) and their angles can be tiny (the QFT uses
+//! rotations of `π / 2^k`). In `f32` an angle of `π/2^24` is already
+//! indistinguishable from 0 and `cos(θ)` rounds to exactly 1: the gate is no
+//! longer unitary. That is why all *matrix* arithmetic lives in double
+//! precision and rounding to `f32` only happens when touching the amplitudes.
 
 use std::ops::{Add, Mul, Neg, Sub};
 
-/// Número complejo mínimo (evitamos dependencias en el crate del lenguaje).
+/// Minimal complex number (we avoid dependencies in the language crate).
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct C64 {
     pub re: f64,
@@ -50,7 +50,7 @@ impl C64 {
     pub fn scale(self, k: f64) -> Self {
         C64::new(self.re * k, self.im * k)
     }
-    /// Raíz cuadrada principal.
+    /// Principal square root.
     pub fn sqrt(self) -> Self {
         C64::from_polar(self.abs().sqrt(), self.arg() / 2.0)
     }
@@ -89,9 +89,9 @@ impl Neg for C64 {
     }
 }
 
-/// Matriz 2×2 (compuerta de 1 qubit). `m[fila][columna]`.
+/// 2×2 matrix (1-qubit gate). `m[row][column]`.
 pub type Mat2 = [[C64; 2]; 2];
-/// Matriz 4×4 (compuerta de 2 qubits `(a, b)`). Índice de base = `bit_a + 2·bit_b`.
+/// 4×4 matrix (2-qubit gate on `(a, b)`). Basis index = `bit_a + 2·bit_b`.
 pub type Mat4 = [[C64; 4]; 4];
 
 const Z0: C64 = C64::ZERO;
@@ -101,7 +101,7 @@ pub fn mat2_identity() -> Mat2 {
     [[O1, Z0], [Z0, O1]]
 }
 
-/// Producto `a · b` (primero actúa `b`, después `a`).
+/// Product `a · b` (`b` acts first, then `a`).
 pub fn mat2_mul(a: &Mat2, b: &Mat2) -> Mat2 {
     let mut r = [[Z0; 2]; 2];
     for i in 0..2 {
@@ -112,7 +112,7 @@ pub fn mat2_mul(a: &Mat2, b: &Mat2) -> Mat2 {
     r
 }
 
-/// Adjunta (transpuesta conjugada). Para una unitaria es su inversa.
+/// Adjoint (conjugate transpose). For a unitary it is the inverse.
 pub fn mat2_dagger(a: &Mat2) -> Mat2 {
     [[a[0][0].conj(), a[1][0].conj()], [a[0][1].conj(), a[1][1].conj()]]
 }
@@ -121,11 +121,11 @@ pub fn mat2_is_identity(a: &Mat2, eps: f64) -> bool {
     (a[0][0] - O1).abs() < eps && (a[1][1] - O1).abs() < eps && a[0][1].abs() < eps && a[1][0].abs() < eps
 }
 
-/// Raíz cuadrada de una unitaria 2×2: devuelve `V` con `V·V = U`.
+/// Square root of a 2×2 unitary: returns `V` with `V·V = U`.
 ///
-/// Se usa para descomponer compuertas multi-controladas en compuertas de 2
-/// qubits (construcción de Barenco et al.): `CC-U = C-V · CX · C-V† · CX · C-V`.
-/// Fórmula cerrada (Cayley–Hamilton): `√U = (U + s·I) / t` con `s = √det U`,
+/// Used to decompose multi-controlled gates into 2-qubit gates
+/// (construction of Barenco et al.): `CC-U = C-V · CX · C-V† · CX · C-V`.
+/// Closed form (Cayley–Hamilton): `√U = (U + s·I) / t` with `s = √det U`,
 /// `t = √(tr U + 2s)`.
 pub fn mat2_sqrt(u: &Mat2) -> Mat2 {
     let det = u[0][0] * u[1][1] - u[0][1] * u[1][0];
@@ -133,7 +133,7 @@ pub fn mat2_sqrt(u: &Mat2) -> Mat2 {
     let mut s = det.sqrt();
     let mut t2 = tr + s.scale(2.0);
     if t2.abs() < 1e-9 {
-        // La otra rama de la raíz (autovalores opuestos, p. ej. Z·e^{iφ}).
+        // The other branch of the root (opposite eigenvalues, e.g. Z·e^{iφ}).
         s = -s;
         t2 = tr + s.scale(2.0);
     }
@@ -181,8 +181,8 @@ pub fn mat4_dagger(a: &Mat4) -> Mat4 {
     r
 }
 
-/// Re-expresa una matriz definida sobre `(a, b)` como matriz sobre `(b, a)`:
-/// basta intercambiar los índices de base 1 (`|a=1,b=0>`) y 2 (`|a=0,b=1>`).
+/// Re-expresses a matrix defined on `(a, b)` as a matrix on `(b, a)`:
+/// it is enough to swap basis indices 1 (`|a=1,b=0>`) and 2 (`|a=0,b=1>`).
 pub fn mat4_swap_qubits(m: &Mat4) -> Mat4 {
     const P: [usize; 4] = [0, 2, 1, 3];
     let mut r = [[Z0; 4]; 4];
@@ -194,8 +194,8 @@ pub fn mat4_swap_qubits(m: &Mat4) -> Mat4 {
     r
 }
 
-/// Compuerta de 1 qubit embebida en el par `(a, b)`: `on_b = false` actúa
-/// sobre `a` (`m ⊗ I` en nuestra convención de índices), `true` sobre `b`.
+/// 1-qubit gate embedded in the pair `(a, b)`: `on_b = false` acts
+/// on `a` (`m ⊗ I` in our index convention), `true` on `b`.
 pub fn mat4_embed_1q(m: &Mat2, on_b: bool) -> Mat4 {
     let mut r = [[Z0; 4]; 4];
     for other in 0..2 {
@@ -212,7 +212,7 @@ pub fn mat4_embed_1q(m: &Mat2, on_b: bool) -> Mat4 {
     r
 }
 
-/// `m` controlada: `control_is_a = true` → control `a`, target `b`.
+/// Controlled `m`: `control_is_a = true` → control `a`, target `b`.
 pub fn mat4_controlled(m: &Mat2, control_is_a: bool) -> Mat4 {
     let mut r = mat4_identity();
     for i in 0..2 {
@@ -238,8 +238,8 @@ pub fn mat4_swap() -> Mat4 {
 
 
 // ---------------------------------------------------------------------------
-// Matrices densas de k qubits (fusión multi-qubit). `dim = 2^k`, row-major,
-// y el bit `j` del índice de base corresponde a `qubits[j]`.
+// Dense k-qubit matrices (multi-qubit fusion). `dim = 2^k`, row-major,
+// and bit `j` of the basis index corresponds to `qubits[j]`.
 // ---------------------------------------------------------------------------
 
 pub fn dense_identity(dim: usize) -> Vec<C64> {
@@ -250,7 +250,7 @@ pub fn dense_identity(dim: usize) -> Vec<C64> {
     m
 }
 
-/// Producto `a · b` de dos matrices `dim × dim`.
+/// Product `a · b` of two `dim × dim` matrices.
 pub fn dense_mul(a: &[C64], b: &[C64], dim: usize) -> Vec<C64> {
     let mut r = vec![C64::ZERO; dim * dim];
     for i in 0..dim {
@@ -267,8 +267,8 @@ pub fn dense_mul(a: &[C64], b: &[C64], dim: usize) -> Vec<C64> {
     r
 }
 
-/// Extiende `m` (definida sobre `from`) al espacio de `to ⊇ from`: `m ⊗ I` con
-/// los qubits en el orden de `to`.
+/// Extends `m` (defined on `from`) to the space of `to ⊇ from`: `m ⊗ I` with
+/// the qubits in the order of `to`.
 pub fn dense_embed(m: &[C64], from: &[u32], to: &[u32]) -> Vec<C64> {
     let (df, dt) = (1usize << from.len(), 1usize << to.len());
     let pos: Vec<usize> = from.iter().map(|q| to.iter().position(|t| t == q).expect("from ⊆ to")).collect();
@@ -290,7 +290,7 @@ pub fn dense_is_identity(m: &[C64], dim: usize, eps: f64) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Compuertas estándar
+// Standard gates
 // ---------------------------------------------------------------------------
 
 pub fn gate_h() -> Mat2 {
@@ -318,12 +318,12 @@ pub fn gate_ry(theta: f64) -> Mat2 {
     let (c, s) = ((theta / 2.0).cos(), (theta / 2.0).sin());
     [[C64::new(c, 0.0), C64::new(-s, 0.0)], [C64::new(s, 0.0), C64::new(c, 0.0)]]
 }
-/// √X: aplicada dos veces da X.
+/// √X: applied twice it gives X.
 pub fn gate_sx() -> Mat2 {
     let (p, n) = (C64::new(0.5, 0.5), C64::new(0.5, -0.5));
     [[p, n], [n, p]]
 }
-/// Rotación general de 1 qubit, con la convención de OpenQASM 3 / Qiskit:
+/// General 1-qubit rotation, with the OpenQASM 3 / Qiskit convention:
 /// `U(θ, φ, λ) = [[cos(θ/2), −e^{iλ}·sin(θ/2)], [e^{iφ}·sin(θ/2), e^{i(φ+λ)}·cos(θ/2)]]`.
 pub fn gate_u(theta: f64, phi: f64, lambda: f64) -> Mat2 {
     let (c, s) = ((theta / 2.0).cos(), (theta / 2.0).sin());
@@ -334,7 +334,7 @@ pub fn gate_rz(theta: f64) -> Mat2 {
 }
 
 // ---------------------------------------------------------------------------
-// Aritmética modular entera (para `mod_mul`, `pow_mod`, y el lowering de Shor)
+// Integer modular arithmetic (for `mod_mul`, `pow_mod`, and the lowering of Shor)
 // ---------------------------------------------------------------------------
 
 pub fn gcd(mut a: u64, mut b: u64) -> u64 {
@@ -366,7 +366,7 @@ pub fn pow_mod(mut base: u64, mut exp: u64, n: u64) -> u64 {
     acc
 }
 
-/// Inverso modular por Euclides extendido. `None` si `gcd(a, n) != 1`.
+/// Modular inverse by the extended Euclidean algorithm. `None` if `gcd(a, n) != 1`.
 pub fn mod_inv(a: u64, n: u64) -> Option<u64> {
     let (mut r0, mut r1) = (n as i128, (a % n) as i128);
     let (mut t0, mut t1) = (0i128, 1i128);
@@ -386,7 +386,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sqrt_de_unitarias() {
+    fn sqrt_of_unitaries() {
         for u in [gate_x(), gate_z(), gate_h(), gate_y(), gate_phase(0.3), gate_rx(1.1), mat2_identity()] {
             let v = mat2_sqrt(&u);
             let vv = mat2_mul(&v, &v);
@@ -395,13 +395,13 @@ mod tests {
                     assert!((vv[i][j] - u[i][j]).abs() < 1e-12, "V·V != U");
                 }
             }
-            // V también debe ser unitaria.
+            // V must also be unitary.
             assert!(mat2_is_identity(&mat2_mul(&v, &mat2_dagger(&v)), 1e-12));
         }
     }
 
     #[test]
-    fn inverso_modular() {
+    fn modular_inverse() {
         assert_eq!(mod_inv(7, 15), Some(13));
         assert_eq!(mod_inv(6, 15), None);
         assert_eq!(pow_mod(7, 4, 15), 1);

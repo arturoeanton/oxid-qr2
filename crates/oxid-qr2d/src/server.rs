@@ -1,22 +1,23 @@
-//! Rutas HTTP y puente WebSocket ↔ hilo de sesión.
+//! HTTP routes, and the bridge between a WebSocket and its session thread.
 
+use crate::ibm::config_dir;
 use crate::session::{Outgoing, Session};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::extract::Path;
-use axum::routing::{get, post};
+use axum::extract::{DefaultBodyLimit, Path};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-// Assets embebidos: el binario es autosuficiente (sin Node, sin bundler).
+// Embedded assets: the binary is self-contained (no Node, no bundler).
 const INDEX_HTML: &str = include_str!("../../../static/index.html");
 const STYLE_CSS: &str = include_str!("../../../static/style.css");
 const LAYOUT_JS: &str = include_str!("../../../static/layout.js");
 const APP_JS: &str = include_str!("../../../static/app.js");
 const IBM_JS: &str = include_str!("../../../static/ibm.js");
 const A11Y_JS: &str = include_str!("../../../static/a11y.js");
-/// Los módulos de `app.js` (`static/js/`), servidos en `/js/<nombre>`.
+/// The modules of `app.js` (`static/js/`), served at `/js/<name>`.
 const JS_MODULES: &[(&str, &str)] = &[
     ("chrome.js", include_str!("../../../static/js/chrome.js")),
     ("circuit.js", include_str!("../../../static/js/circuit.js")),
@@ -30,11 +31,12 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("session.js", include_str!("../../../static/js/session.js")),
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
+    ("store.js", include_str!("../../../static/js/store.js")),
 ];
 
 pub fn router() -> Router {
     Router::new()
-        .route("/", get(|| async { asset("text/html; charset=utf-8", INDEX_HTML) }))
+        .route("/", get(index))
         .route("/style.css", get(|| async { asset("text/css; charset=utf-8", STYLE_CSS) }))
         .route("/layout.js", get(|| async { asset("text/javascript; charset=utf-8", LAYOUT_JS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
@@ -49,40 +51,62 @@ pub fn router() -> Router {
         .route("/api/examples", get(examples))
         .route("/api/system", get(|| async { Json(crate::system::info()) }))
         .route("/ws", get(upgrade))
-        .route("/api/ibm/status", get(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::status()), Value::Null)))
-        .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| ibm(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
-        .route("/api/ibm/disconnect", post(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
-        .route("/api/ibm/devices", get(|h: HeaderMap| ibm(h, |_| crate::ibm::devices(), Value::Null)))
-        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| ibm(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
-        .route("/api/ibm/jobs", get(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            ibm(h, |b| crate::ibm::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true), b)
+        .route("/api/store/{table}", delete(|h: HeaderMap, Path(t): Path<String>| guarded(h, |t| saved(crate::store::clear(&config_dir(), text(t, "table"))), json!({"table": t}))))
+        .route("/api/store/{table}/{key}", put(|h: HeaderMap, Path((t, k)): Path<(String, String)>, Json(v): Json<Value>| {
+            guarded(h, |b| saved(crate::store::put(&config_dir(), text(b, "table"), text(b, "key"), &b["value"])), json!({"table": t, "key": k, "value": v}))
+        }).delete(|h: HeaderMap, Path((t, k)): Path<(String, String)>| {
+            guarded(h, |b| saved(crate::store::delete(&config_dir(), text(b, "table"), text(b, "key"))), json!({"table": t, "key": k}))
         }))
-        .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
-        .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
-        .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
+        .route("/api/ibm/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::status()), Value::Null)))
+        .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
+        .route("/api/ibm/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
+        .route("/api/ibm/devices", get(|h: HeaderMap| guarded(h, |_| crate::ibm::devices(), Value::Null)))
+        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
+        .route("/api/ibm/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
+            guarded(h, |b| crate::ibm::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true), b)
+        }))
+        .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
+        .layer(DefaultBodyLimit::max(16 << 20))
 }
 
 fn text<'a>(body: &'a Value, key: &str) -> &'a str {
     body[key].as_str().unwrap_or("")
 }
 
-/// `{"params": {"nombre": 1.5}}` → lista de parámetros del programa.
+/// `{"params": {"name": 1.5}}` → the program's parameter list.
 fn params(body: &Value) -> Vec<(String, f64)> {
     body["params"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()).unwrap_or_default()
 }
 
-/// Envoltorio de las rutas de IBM: sólo páginas de este servidor, trabajo
-/// bloqueante (HTTPS) fuera del reactor, y siempre `{ok, value | error}`.
-async fn ibm(headers: HeaderMap, work: impl FnOnce(&Value) -> Result<Value, String> + Send + 'static, input: Value) -> Response {
+/// Wrapper of the IBM and storage routes: only pages of this server, blocking
+/// work (HTTPS, disk) outside the reactor, and always `{ok, value | error}`.
+async fn guarded(headers: HeaderMap, work: impl FnOnce(&Value) -> Result<Value, String> + Send + 'static, input: Value) -> Response {
     if !same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, "origen no permitido").into_response();
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
-    let outcome = tokio::task::spawn_blocking(move || work(&input)).await.unwrap_or_else(|_| Err("Internal error while talking to IBM Quantum.".into()));
+    let outcome = tokio::task::spawn_blocking(move || work(&input)).await.unwrap_or_else(|_| Err("Internal error in the server.".into()));
     Json(match outcome {
         Ok(value) => json!({"ok": true, "value": value}),
         Err(error) => json!({"ok": false, "error": error}),
     })
     .into_response()
+}
+
+fn saved(outcome: Result<(), String>) -> Result<Value, String> {
+    outcome.map(|()| Value::Null)
+}
+
+/// The IDE, with everything it remembers embedded in the page. Not a separate
+/// request on purpose: the page starts with the right layout and projects,
+/// and another website cannot read it (it could load a script).
+async fn index() -> Response {
+    let stored = tokio::task::spawn_blocking(|| crate::store::load(&config_dir())).await;
+    let stored = stored.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(|e| json!({"error": e}));
+    // Inside <script> only `<` could end the element early.
+    let page = INDEX_HTML.replacen("<!--STORE-->", &stored.to_string().replace('<', "\\u003c"), 1);
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], page).into_response()
 }
 
 fn asset(mime: &'static str, body: &'static str) -> Response {
@@ -97,14 +121,14 @@ async fn examples() -> Json<Value> {
     Json(json!(list))
 }
 
-/// ¿El pedido viene de una página servida por este mismo servidor?
+/// Does the request come from a page served by this same server?
 ///
-/// Los navegadores mandan `Origin` en todo handshake WebSocket y CORS no
-/// aplica a WebSockets, así que este chequeo es la única barrera contra (1)
-/// otra web abierta en el navegador y (2) el panel `ui` de un programa, que
-/// corre en un iframe aislado de origen opaco (`Origin: null`): el panel sólo
-/// puede hablar con el motor a través del puente `postMessage` del IDE.
-/// Los clientes que no son navegadores (tests, scripts) no mandan `Origin`.
+/// Browsers send `Origin` in every WebSocket handshake, and CORS does not
+/// apply to WebSockets, so this check is the only barrier against (1) another
+/// website open in the browser and (2) a program's `ui` panel, which runs in
+/// an isolated iframe with an opaque origin (`Origin: null`): the panel can
+/// only talk to the engine through the IDE's `postMessage` bridge.
+/// Clients that are not browsers (tests, scripts) do not send `Origin`.
 pub fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else { return true };
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -113,20 +137,20 @@ pub fn same_origin(headers: &HeaderMap) -> bool {
 
 async fn upgrade(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if !same_origin(&headers) {
-        return (StatusCode::FORBIDDEN, "origen no permitido").into_response();
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
     ws.on_upgrade(socket)
 }
 
-/// Un hilo de SO por conexión hace la simulación; esta tarea async sólo
-/// transporta mensajes en ambos sentidos.
+/// One OS thread per connection does the simulation; this async task only
+/// carries messages both ways.
 async fn socket(mut ws: WebSocket) {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<String>();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Outgoing>();
     std::thread::Builder::new()
         .name("qr2-session".into())
         .spawn(move || Session::new(out_tx).run(cmd_rx))
-        .expect("no se pudo crear el hilo de sesión");
+        .expect("could not create the session thread");
     loop {
         tokio::select! {
             incoming = ws.recv() => match incoming {
@@ -150,5 +174,5 @@ async fn socket(mut ws: WebSocket) {
             }
         }
     }
-    // Al soltar `cmd_tx` el hilo de sesión termina y libera el statevector.
+    // Dropping `cmd_tx` ends the session thread and frees the state vector.
 }

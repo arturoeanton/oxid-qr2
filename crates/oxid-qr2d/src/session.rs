@@ -1,12 +1,12 @@
-//! Sesión de debugging: una por conexión WebSocket, en su propio hilo de SO.
+//! Debugging session: one per WebSocket connection, on its own OS thread.
 //!
-//! La simulación es cómputo pesado y bloqueante (rayon), así que **no** corre
-//! sobre el runtime async: el handler del WebSocket sólo reenvía mensajes por
-//! canales y este hilo hace el trabajo. El lazo alterna entre atender comandos
-//! y avanzar la máquina en rebanadas de ~12 ms, emitiendo telemetría a ≤ 30 FPS.
+//! Simulation is heavy, blocking computation (rayon), so it does **not** run
+//! on the async runtime: the WebSocket handler only forwards messages over
+//! channels and this thread does the work. The loop alternates between serving
+//! commands and advancing the machine in slices of ~12 ms, emitting telemetry at ≤ 30 FPS.
 //!
-//! * Control (cliente → servidor y eventos servidor → cliente): JSON de texto.
-//! * Telemetría (servidor → cliente): frames binarios (`qr2_engine::telemetry`).
+//! * Control (client → server, and server → client events): text JSON.
+//! * Telemetry (server → client): binary frames (`qr2_engine::telemetry`).
 
 use qr2_engine::rng::Rng64;
 use qr2_engine::telemetry::{encode_frame, FrameMeta, TelemetrySink, UdpSink};
@@ -25,33 +25,33 @@ pub enum Outgoing {
     Frame(Vec<u8>),
 }
 
-/// Parámetros de motor y compilador que la UI puede cambiar en caliente:
-/// viajan en cada `compile`, así que no hace falta reiniciar nada.
+/// Engine and compiler parameters the UI can change on the fly:
+/// they travel in every `compile`, so nothing has to be restarted.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct EngineSettings {
-    /// Nivel de Gate Fusion: `off`, `1q`, `2q`, `4q` (conos de 3–4 qubits). Vacío = el del backend.
+    /// Gate Fusion level: `off`, `1q`, `2q`, `4q` (cones of 3–4 qubits). Empty = the backend's.
     pub fusion: String,
-    /// Fusionar a través de sentencias (más compresión, pero «Step» pierde granularidad).
+    /// Fuse across statements (more compression, but "Step" loses granularity).
     pub fusion_global: bool,
-    /// Tile de cache-blocking: `auto`, `4mb`, `16mb`, `off`.
+    /// Cache-blocking tile: `auto`, `4mb`, `16mb`, `off`.
     pub tile: String,
-    /// MPS / CAMPS: dimensión de enlace máxima (0 = 64).
+    /// MPS / CAMPS: maximum bond dimension (0 = 64).
     pub chi_max: usize,
-    /// MPS / CAMPS: umbral de truncamiento del SVD (0 = 1e-12).
+    /// MPS / CAMPS: SVD truncation threshold (0 = 1e-12).
     pub svd_cutoff: f64,
-    /// MPS: absorber los Cliffords en un tableau (modo CAMPS).
+    /// MPS: absorb the Cliffords into a tableau (CAMPS mode).
     pub camps: bool,
-    /// Tope de RAM en GB (0 = 75 % de la RAM física).
+    /// RAM limit in GB (0 = 75 % of physical RAM).
     pub ram_guard_gb: f64,
-    /// Ruido: probabilidad de error tras una compuerta de 1 qubit, tras una
-    /// de 2 o más, y al leer una medición (0 = ideal).
+    /// Noise: probability of an error after a 1-qubit gate, after a gate
+    /// on 2 or more, and when reading out a measurement (0 = ideal).
     pub noise_1q: f64,
     pub noise_2q: f64,
     pub noise_readout: f64,
 }
 
-/// El modelo de ruido pedido, o `None` si la simulación es ideal.
+/// The requested noise model, or `None` if the simulation is ideal.
 pub fn noise_model(settings: &EngineSettings) -> Option<qr2_engine::NoiseModel> {
     let p = |v: f64| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let n = qr2_engine::NoiseModel { p1: p(settings.noise_1q), p2: p(settings.noise_2q), readout: p(settings.noise_readout) };
@@ -66,11 +66,11 @@ enum Command {
         backend: String,
         #[serde(default)]
         engine: EngineSettings,
-        /// Valores inyectados para los `param` del programa.
+        /// Values injected for the program's `param`s.
         #[serde(default)]
         params: BTreeMap<String, f64>,
-        /// Archivos de panel editados en el IDE (ruta → HTML): pisan a los del
-        /// disco, así se puede retocar un formulario y verlo sin reiniciar.
+        /// Panel files edited in the IDE (path → HTML): they override the ones on
+        /// disk, so a form can be tweaked and seen without restarting.
         #[serde(default)]
         assets: BTreeMap<String, String>,
     },
@@ -79,9 +79,9 @@ enum Command {
         delay_ms: u64,
     },
     Step,
-    /// Depurador hacia atrás: deshace la última sentencia.
+    /// Backward debugger: undoes the last statement.
     StepBack,
-    /// Depurador hacia atrás: vuelve al breakpoint anterior.
+    /// Backward debugger: returns to the previous breakpoint.
     PrevBreakpoint,
     NextBreakpoint,
     Pause,
@@ -89,7 +89,7 @@ enum Command {
     Collapse {
         qubit: usize,
     },
-    /// Traduce el programa a OpenQASM 3 estándar (no toca la máquina en curso).
+    /// Translates the program to standard OpenQASM 3 (does not touch the current machine).
     Export {
         source: String,
         #[serde(default)]
@@ -97,7 +97,7 @@ enum Command {
         #[serde(default)]
         assets: BTreeMap<String, String>,
     },
-    /// Estima la computadora tolerante a fallos que haría falta (no toca la máquina en curso).
+    /// Estimates the fault-tolerant computer that would be needed (does not touch the current machine).
     Estimate {
         source: String,
         #[serde(default)]
@@ -109,14 +109,14 @@ enum Command {
         #[serde(default)]
         budget: Option<f64>,
     },
-    /// Muchas corridas del programa compilado, de una sola vez: devuelve el
-    /// histograma de resultados clásicos (ver `qr2_engine::shots`).
+    /// Many shots of the compiled program in one go: returns the
+    /// histogram of classical results (see `qr2_engine::shots`).
     Shots {
         #[serde(default)]
         id: Value,
         count: u64,
     },
-    /// Función clásica genérica (`qr2_crypto::calls`), pedida por un panel `ui`.
+    /// Generic classical function (`qr2_crypto::calls`), requested by a `ui` panel.
     Call {
         #[serde(default)]
         id: Value,
@@ -133,7 +133,7 @@ enum Mode {
     Running { stop_at_breakpoints: bool, delay: Duration },
 }
 
-/// Topes para los HTML de panel que manda el editor en un `compile`.
+/// Limits for the panel HTML files the editor sends in a `compile`.
 const MAX_EDITED_ASSETS: usize = 16;
 const MAX_ASSET_BYTES: usize = 1 << 20;
 const STATE_IDLE: u8 = 0;
@@ -158,7 +158,7 @@ pub fn parse_backend(name: &str) -> Option<BackendKind> {
     }
 }
 
-/// Backend efectivo: `mps` con el interruptor CAMPS encendido es `Camps`.
+/// Effective backend: `mps` with the CAMPS switch on is `Camps`.
 pub fn resolve_backend(name: &str, settings: &EngineSettings) -> Option<BackendKind> {
     match parse_backend(name)? {
         BackendKind::Mps if settings.camps => Some(BackendKind::Camps),
@@ -166,14 +166,14 @@ pub fn resolve_backend(name: &str, settings: &EngineSettings) -> Option<BackendK
     }
 }
 
-/// ¿El backend guarda `2^n` amplitudes? (para reportar ancho de banda en GB/s)
+/// Does the backend store `2^n` amplitudes? (to report bandwidth in GB/s)
 fn is_dense(kind: BackendKind) -> bool {
     matches!(kind, BackendKind::ExactSoa | BackendKind::HybridOracle | BackendKind::Metal | BackendKind::BlockFp16)
 }
 
 pub fn compile_options(kind: BackendKind, settings: &EngineSettings) -> CompileOptions {
     let mut o = match kind {
-        // Los topes duros son los de cada backend; el límite real lo pone el RAM Guard.
+        // The hard limits are those of each backend; the real limit is set by the RAM Guard.
         BackendKind::ExactSoa => CompileOptions { max_qubits: 34, fuse_max_qubits: 4, ..CompileOptions::exact() },
         BackendKind::BlockFp16 => CompileOptions { max_qubits: 35, fuse_max_qubits: 4, ..CompileOptions::exact() },
         BackendKind::Metal => CompileOptions { max_qubits: 30, fuse_max_qubits: 4, ..CompileOptions::exact() },
@@ -182,12 +182,12 @@ pub fn compile_options(kind: BackendKind, settings: &EngineSettings) -> CompileO
         BackendKind::Camps => CompileOptions::camps(),
         BackendKind::Clifford => CompileOptions::clifford(),
     };
-    // Tableau y CAMPS necesitan ver cada compuerta sin fusionar para reconocer Cliffords.
+    // Tableau and CAMPS need to see every gate unfused to recognize Cliffords.
     if matches!(kind, BackendKind::Camps | BackendKind::Clifford) {
         return o;
     }
-    // Con ruido cada compuerta escrita es una compuerta física: si se
-    // fusionaran (o cancelaran), desaparecerían lugares donde hay errores.
+    // With noise, every gate written is a physical gate: if they were
+    // fused (or cancelled), places where errors occur would disappear.
     if noise_model(settings).is_some() {
         o.fuse_max_qubits = 0;
         o.fusion = Fusion::Off;
@@ -217,7 +217,7 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
     EngineConfig {
         chi_max: if settings.chi_max == 0 { defaults.chi_max } else { settings.chi_max.clamp(1, 512) },
         svd_cutoff: if settings.svd_cutoff > 0.0 { settings.svd_cutoff.clamp(1e-14, 1e-2) } else { defaults.svd_cutoff },
-        // Un tile debe entrar en la caché L2: 2^19 amplitudes × 8 B = 4 MB, 2^21 = 16 MB.
+        // A tile must fit in the L2 cache: 2^19 amplitudes × 8 B = 4 MB, 2^21 = 16 MB.
         tile_bits: match settings.tile.as_str() {
             "off" => 0,
             "16mb" => 21,
@@ -230,31 +230,31 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
 pub struct Session {
     tx: UnboundedSender<Outgoing>,
     machine: Option<Machine>,
-    /// Con qué se creó la máquina actual: lo necesita `shots` para crear más iguales.
+    /// What the current machine was created with: `shots` needs it to create more like it.
     shots_ctx: Option<(BackendKind, EngineConfig, Option<qr2_engine::NoiseModel>, u64)>,
     mode: Mode,
     state: u8,
     next_tick: Instant,
     last_frame: Instant,
-    /// Cuánto tardó el último snapshot: la telemetría se espacia para no
-    /// consumir más de ~20% del tiempo de cómputo.
+    /// How long the last snapshot took: telemetry is spaced out so as not to
+    /// use more than ~20% of the compute time.
     snapshot_cost: Duration,
     run_started: Instant,
     rng: Rng64,
     udp: Option<UdpSink>,
-    /// Ventana de medición de rendimiento: tiempo de cómputo puro y ops al inicio.
+    /// Performance measurement window: pure compute time and ops at the start.
     perf_busy: Duration,
     perf_ops: u64,
     perf_sent: Instant,
-    /// Acumulado de la corrida completa (para el promedio del evento `finished`).
+    /// Totals for the whole run (for the average in the `finished` event).
     run_busy: Duration,
     run_ops: u64,
 }
 
 impl Session {
     pub fn new(tx: UnboundedSender<Outgoing>) -> Self {
-        // Fase 2: si se define OXID_UDP_SINK=ip:puerto, cada frame se duplica
-        // por UDP crudo (ESP32 + LEDs) sin tocar nada más.
+        // Phase 2: if OXID_UDP_SINK=ip:port is set, every frame is duplicated
+        // over raw UDP (ESP32 + LEDs) without touching anything else.
         let udp = std::env::var("OXID_UDP_SINK").ok().and_then(|addr| UdpSink::connect(&addr).ok());
         let now = Instant::now();
         Session {
@@ -284,7 +284,7 @@ impl Session {
         self.send(json!({"type": "error", "msg": msg.into()}));
     }
 
-    /// Lazo principal del hilo de sesión. Termina cuando se cierra el WebSocket.
+    /// Main loop of the session thread. It ends when the WebSocket is closed.
     pub fn run(mut self, rx: Receiver<String>) {
         loop {
             let msg = match self.mode {
@@ -312,7 +312,7 @@ impl Session {
             match msg {
                 Some(text) => match serde_json::from_str::<Command>(&text) {
                     Ok(cmd) => self.handle(cmd),
-                    Err(e) => self.error(format!("comando inválido: {e}")),
+                    Err(e) => self.error(format!("invalid command: {e}")),
                 },
                 None => self.advance(),
             }
@@ -326,7 +326,7 @@ impl Session {
             Command::NextBreakpoint => self.start(true, Duration::ZERO),
             Command::Step => {
                 self.mode = Mode::Idle;
-                let Some(m) = self.machine.as_mut() else { return self.error("primero compilá un programa") };
+                let Some(m) = self.machine.as_mut() else { return self.error("compile a program first") };
                 let t0 = Instant::now();
                 let result = m.step_statement();
                 self.perf_busy += t0.elapsed();
@@ -363,8 +363,8 @@ impl Session {
                 if qubit >= m.program.n_qubits {
                     return;
                 }
-                // Colapso manual: una medición proyectiva real sobre el estado
-                // (regla de Born), no un efecto visual.
+                // Manual collapse: a real projective measurement on the state
+                // (Born rule), not a visual effect.
                 match m.measure(qubit, false) {
                     Ok(outcome) => {
                         self.send(json!({"type": "collapsed", "qubit": qubit, "outcome": outcome}));
@@ -392,10 +392,10 @@ impl Session {
             }
             Command::Shots { id, count } => {
                 let (Some(m), Some((kind, config, noise, budget))) = (self.machine.as_ref(), self.shots_ctx) else {
-                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "no hay un programa compilado"}));
+                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "there is no compiled program"}));
                 };
                 if count == 0 || count > 1_000_000 {
-                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "`shots` admite entre 1 y 1.000.000 corridas"}));
+                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "`shots` must be between 1 and 1,000,000"}));
                 }
                 let program = Arc::clone(&m.program);
                 let t0 = Instant::now();
@@ -414,7 +414,7 @@ impl Session {
                 }
             }
             Command::Call { id, name, args } => {
-                // El servidor no interpreta el pedido: lo despacha por nombre.
+                // The server does not interpret the request: it dispatches it by name.
                 let rng = &mut self.rng;
                 match qr2_crypto::calls::call(&name, &args, &mut || rng.next_u64()) {
                     Ok(value) => self.send(json!({"type": "result", "id": id, "ok": true, "value": value})),
@@ -431,14 +431,14 @@ impl Session {
             ev.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
             ev
         };
-        let Some(kind) = resolve_backend(backend, settings) else { return self.error(format!("backend desconocido `{backend}`")) };
+        let Some(kind) = resolve_backend(backend, settings) else { return self.error(format!("unknown backend `{backend}`")) };
         let t0 = Instant::now();
         let options = compile_options(kind, settings);
         let params: Vec<(String, f64)> = params.into_iter().collect();
         if edited.len() > MAX_EDITED_ASSETS || edited.values().any(|html| html.len() > MAX_ASSET_BYTES) {
-            return self.error("demasiados archivos de panel editados, o alguno es demasiado grande");
+            return self.error("too many edited panel files, or one of them is too large");
         }
-        // Primero lo editado en el IDE; si no, el archivo embebido o del disco.
+        // First what was edited in the IDE; otherwise, the embedded file or the one on disk.
         let load = |path: &str| edited.get(path).cloned().or_else(|| crate::examples::panel_asset(path));
         let env = CompileEnv { params: &params, assets: Some(&load) };
         let program = match compile_with(source, &options, env) {
@@ -449,18 +449,18 @@ impl Session {
             }
         };
         let compile_ms = t0.elapsed().as_secs_f64() * 1e3;
-        // Liberar el estado anterior ANTES de reservar el nuevo (pueden ser GB).
+        // Release the previous state BEFORE allocating the new one (they can be GBs).
         self.machine = None;
 
-        // RAM Guard: 2^n × bytes por amplitud, calculado antes de reservar nada.
+        // RAM Guard: 2^n × bytes per amplitude, computed before allocating anything.
         let config = engine_config(settings);
         let estimate = estimate_bytes(kind, program.n_qubits, &config);
         let guard = if settings.ram_guard_gb > 0.0 { (settings.ram_guard_gb * (1u64 << 30) as f64) as u64 } else { crate::system::default_guard_bytes() };
         let ram = json!({"estimate_bytes": estimate, "guard_bytes": guard});
         if estimate > guard {
             let msg = format!(
-                "RAM Guard: {} qubits en este backend necesitan {:.2} GB y el tope es {:.2} GB. \
-                 Probá Block-FP16 (mitad de memoria), MPS / CAMPS, o subí «Max RAM» en el panel de motor.",
+                "RAM Guard: {} qubits on this backend need {:.2} GB and the limit is {:.2} GB. \
+                 Try Block-FP16 (half the memory), MPS / CAMPS, or raise `Max RAM` in the engine panel.",
                 program.n_qubits,
                 estimate as f64 / (1u64 << 30) as f64,
                 guard as f64 / (1u64 << 30) as f64
@@ -495,16 +495,16 @@ impl Session {
         }
     }
 
-    /// Retrocede una sentencia, o hasta el breakpoint anterior.
+    /// Goes back one statement, or to the previous breakpoint.
     fn rewind(&mut self, to_breakpoint: bool) {
         self.mode = Mode::Idle;
-        let Some(m) = self.machine.as_mut() else { return self.error("primero compilá un programa") };
+        let Some(m) = self.machine.as_mut() else { return self.error("compile a program first") };
         let target = if to_breakpoint { m.prev_breakpoint() } else { m.prev_statement() };
         if let Err(e) = m.rewind_to(target) {
             return self.error(e.to_string());
         }
         self.state = if m.ticks == 0 { STATE_IDLE } else { STATE_PAUSED };
-        // Si se aterrizó justo después de un breakpoint, su mensaje vuelve a valer.
+        // If we landed right after a breakpoint, its message applies again.
         let landed = m.pc.checked_sub(1).filter(|_| to_breakpoint && target > 0).and_then(|i| m.program.ops.get(i)).and_then(|op| match &op.kind {
             qr2_lang::OpKind::Breakpoint { msg } => Some(Event::Breakpoint { msg: msg.clone(), line: op.line }),
             _ => None,
@@ -517,7 +517,7 @@ impl Session {
     }
 
     fn start(&mut self, stop_at_breakpoints: bool, delay: Duration) {
-        let Some(m) = self.machine.as_mut() else { return self.error("primero compilá un programa") };
+        let Some(m) = self.machine.as_mut() else { return self.error("compile a program first") };
         if m.finished() {
             m.reset();
         }
@@ -529,7 +529,7 @@ impl Session {
         self.run_ops = m.ops_done;
     }
 
-    /// Avanza la ejecución una rebanada de tiempo (o una sentencia en modo animado).
+    /// Advances execution by one time slice (or one statement in animated mode).
     fn advance(&mut self) {
         let Mode::Running { stop_at_breakpoints, delay } = self.mode else { return };
         let Some(m) = self.machine.as_mut() else {
@@ -598,7 +598,7 @@ impl Session {
         }
     }
 
-    /// Calcula el snapshot y lo emite como frame binario.
+    /// Computes the snapshot and emits it as a binary frame.
     fn frame(&mut self) {
         let Some(m) = self.machine.as_mut() else { return };
         let t0 = Instant::now();
@@ -619,7 +619,7 @@ impl Session {
         }
         let _ = self.tx.send(Outgoing::Frame(bytes));
         self.last_frame = Instant::now();
-        // Las variables `int` no viajan en el frame binario: van aparte, y sólo si hay.
+        // `int` variables do not travel in the binary frame: they go separately, and only if there are any.
         if let Some(m) = self.machine.as_ref().filter(|m| !m.program.vars.is_empty()) {
             let values: Vec<Value> = m.program.vars.iter().map(|v| {
                 let cells = &m.vars[v.slot as usize..(v.slot + v.len) as usize];
@@ -629,17 +629,17 @@ impl Session {
         }
     }
 
-    /// Telemetría física del motor: memoria real, compuertas/s y ancho de
-    /// banda efectivo (bytes de estado barridos por segundo). Con fusión y
-    /// cache-blocking el GB/s *efectivo* supera al de la DRAM: varias
-    /// compuertas viajan en una sola pasada por la memoria.
+    /// Physical telemetry of the engine: actual memory, gates/s and effective
+    /// bandwidth (bytes of state swept per second). With fusion and
+    /// cache-blocking the *effective* GB/s exceeds that of the DRAM: several
+    /// gates travel in a single pass over memory.
     fn perf(&mut self) {
         let Some(m) = self.machine.as_ref() else { return };
         let ops = m.ops_done.saturating_sub(self.perf_ops);
         let memory = m.backend.memory_bytes();
         let gates_per_s = rate(ops, self.perf_busy);
         let kind = m.backend.kind();
-        // El híbrido reserva dos statevectors, pero cada compuerta barre uno.
+        // The hybrid backend allocates two statevectors, but each gate sweeps one.
         let state_bytes = if kind == BackendKind::HybridOracle { 8usize << m.program.n_qubits } else { memory };
         let gb_per_s = match gates_per_s {
             Some(g) if is_dense(kind) => Some(g * state_bytes as f64 / 1e9),
@@ -652,12 +652,12 @@ impl Session {
     }
 }
 
-/// Operaciones por segundo de cómputo puro (`None` si la ventana es demasiado corta para medir).
+/// Operations per second of pure compute (`None` if the window is too short to measure).
 fn rate(ops: u64, busy: Duration) -> Option<f64> {
     (ops > 0 && busy > Duration::from_micros(20)).then(|| ops as f64 / busy.as_secs_f64())
 }
 
-/// Supuestos del estimador: los pedidos, o los de la literatura si faltan.
+/// Estimator assumptions: the requested ones, or those from the literature if missing.
 pub fn assumptions(error_rate: Option<f64>, budget: Option<f64>) -> qr2_lang::resources::Assumptions {
     let base = qr2_lang::resources::Assumptions::default();
     qr2_lang::resources::Assumptions {
@@ -667,7 +667,7 @@ pub fn assumptions(error_rate: Option<f64>, budget: Option<f64>) -> qr2_lang::re
     }
 }
 
-/// La estimación de recursos como JSON (lo usan el IDE y la línea de comandos).
+/// The resource estimate as JSON (used by the IDE and the command line).
 pub fn estimate_json(e: &qr2_lang::resources::Estimate) -> Value {
     let c = &e.census;
     json!({
@@ -692,9 +692,9 @@ pub fn estimate_json(e: &qr2_lang::resources::Estimate) -> Value {
     })
 }
 
-/// Sentencia (`group`) de cada operación del bytecode, comprimida por rachas
-/// `[grupo, cuántas, grupo, cuántas, …]`: con eso el IDE sabe qué parte del
-/// diagrama corresponde al contador de programa.
+/// Statement (`group`) of each bytecode operation, run-length encoded
+/// `[group, count, group, count, …]`: with it the IDE knows which part of the
+/// diagram corresponds to the program counter.
 fn group_runs(p: &Program) -> Vec<u32> {
     let mut runs: Vec<u32> = Vec::new();
     for op in &p.ops {

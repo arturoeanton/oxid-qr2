@@ -1,22 +1,22 @@
-//! `CliffordTableauBackend`: simulador de estabilizadores (Gottesman–Knill).
+//! `CliffordTableauBackend`: stabilizer simulator (Gottesman–Knill).
 //!
-//! ## La idea
-//! Un estado *estabilizador* de `n` qubits queda determinado por `n`
-//! operadores de Pauli que lo dejan fijo (`S_i|ψ> = |ψ>`). `|00…0>` es el
-//! estado estabilizado por `Z_0, …, Z_{n-1}`. Una compuerta de Clifford `U`
-//! transforma cada estabilizador en otro Pauli (`S → U S U†`), así que en vez
-//! de `2^n` amplitudes basta actualizar una **tabla de bits**.
+//! ## The idea
+//! A *stabilizer* state of `n` qubits is determined by `n` Pauli operators
+//! that leave it fixed (`S_i|ψ> = |ψ>`). `|00…0>` is the state stabilized by
+//! `Z_0, …, Z_{n-1}`. A Clifford gate `U` maps each stabilizer to another
+//! Pauli (`S → U S U†`), so instead of `2^n` amplitudes it is enough to update
+//! a **table of bits**.
 //!
-//! ## El tableau (Aaronson–Gottesman, 2004)
-//! `2n + 1` filas × `2n + 1` bits: las filas `0..n` son *desestabilizadores*,
-//! las `n..2n` estabilizadores y la última es de trabajo. Cada fila guarda los
-//! bits `x`, `z` de un Pauli por qubit y un bit de signo `r`. Memoria
-//! `O(n²)` bits y cada compuerta cuesta `O(n)`: 500 qubits entran en ~130 KB,
-//! donde un statevector necesitaría `2^500` amplitudes.
+//! ## The tableau (Aaronson–Gottesman, 2004)
+//! `2n + 1` rows × `2n + 1` bits: rows `0..n` are *destabilizers*, rows
+//! `n..2n` are stabilizers and the last one is scratch. Each row stores the
+//! `x`, `z` bits of one Pauli per qubit and a sign bit `r`. Memory is `O(n²)`
+//! bits and each gate costs `O(n)`: 500 qubits fit in ~130 KB, where a
+//! statevector would need `2^500` amplitudes.
 //!
-//! El precio: sólo `H`, `S`, `CNOT` y lo que se arma con ellas (`X`, `Y`, `Z`,
-//! `CZ`, `SWAP`…). Una sola `T` saca al estado del conjunto de estabilizadores;
-//! para eso existe el modo CAMPS ([`crate::camps`]).
+//! The price: only `H`, `S`, `CNOT` and whatever is built from them (`X`, `Y`,
+//! `Z`, `CZ`, `SWAP`…). A single `T` takes the state out of the stabilizer
+//! set; that is what the CAMPS mode ([`crate::camps`]) is for.
 
 use crate::pauli::{clifford_gates, CliffGate};
 use crate::rng::Rng64;
@@ -28,7 +28,7 @@ use qr2_lang::OpKind;
 #[derive(Clone)]
 pub struct CliffordTableauBackend {
     n: usize,
-    /// Palabras de 64 bits por fila.
+    /// 64-bit words per row.
     w: usize,
     x: Vec<u64>,
     z: Vec<u64>,
@@ -38,7 +38,7 @@ pub struct CliffordTableauBackend {
 impl CliffordTableauBackend {
     pub fn new(n: usize) -> Result<Self, EngineError> {
         if n == 0 || n > 4096 {
-            return Err(EngineError(format!("Clifford: cantidad de qubits inválida ({n})")));
+            return Err(EngineError(format!("Clifford: invalid number of qubits ({n})")));
         }
         let w = n.div_ceil(64);
         let mut t = CliffordTableauBackend { n, w, x: vec![0; (2 * n + 1) * w], z: vec![0; (2 * n + 1) * w], r: vec![false; 2 * n + 1] };
@@ -84,8 +84,8 @@ impl CliffordTableauBackend {
         }
     }
 
-    /// `fila h ← fila h · fila i`, con el signo correcto. El exponente de `i`
-    /// que aporta cada qubit se cuenta en paralelo por palabra con `popcount`.
+    /// `row h ← row h · row i`, with the correct sign. The exponent of `i`
+    /// contributed by each qubit is counted in parallel per word with `popcount`.
     fn rowsum(&mut self, h: usize, i: usize) {
         let w = self.w;
         let (mut plus, mut minus) = (0u32, 0u32);
@@ -102,17 +102,17 @@ impl CliffordTableauBackend {
         self.r[h] = total == 2;
     }
 
-    /// Valor esperado (−1, 0 o +1) del Pauli `X^x Z^z` hermítico sobre `q`
-    /// (`x = z = 1` significa `Y`).
+    /// Expectation value (−1, 0 or +1) of the Hermitian Pauli `X^x Z^z` on `q`
+    /// (`x = z = 1` means `Y`).
     fn expect(&mut self, q: usize, x: bool, z: bool) -> i32 {
         let (n, w) = (self.n, self.w);
         let anti = |s: &Self, row: usize| (x && Self::bit(&s.z, w, row, q)) ^ (z && Self::bit(&s.x, w, row, q));
-        // Si anticonmuta con algún estabilizador, el valor esperado es 0.
+        // If it anticommutes with some stabilizer, the expectation value is 0.
         if (n..2 * n).any(|row| anti(self, row)) {
             return 0;
         }
-        // Si no, ±P está en el grupo: es el producto de los estabilizadores
-        // cuyo desestabilizador compañero anticonmuta con P.
+        // Otherwise ±P is in the group: it is the product of the stabilizers
+        // whose partner destabilizer anticommutes with P.
         let s = 2 * n;
         self.x[s * w..].fill(0);
         self.z[s * w..].fill(0);
@@ -129,7 +129,7 @@ impl CliffordTableauBackend {
         }
     }
 
-    /// Mide todos los qubits sobre una copia: una muestra y su probabilidad `2^-k`.
+    /// Measures all the qubits on a copy: one sample and its probability `2^-k`.
     fn sample(&self, rng: &mut Rng64) -> (u64, f64) {
         let mut t = self.clone();
         let (mut index, mut prob) = (0u64, 1.0f64);
@@ -162,15 +162,15 @@ impl StateBackend for CliffordTableauBackend {
         self.z.fill(0);
         self.r.fill(false);
         for i in 0..self.n {
-            self.x[i * self.w + i / 64] |= 1 << (i % 64); // desestabilizador i = X_i
-            self.z[(i + self.n) * self.w + i / 64] |= 1 << (i % 64); // estabilizador i = Z_i
+            self.x[i * self.w + i / 64] |= 1 << (i % 64); // destabilizer i = X_i
+            self.z[(i + self.n) * self.w + i / 64] |= 1 << (i % 64); // stabilizer i = Z_i
         }
     }
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError> {
         let gates = clifford_gates(op).ok_or_else(|| {
             EngineError(
-                "el backend Clifford sólo ejecuta compuertas de Clifford (h, s, sdg, x, y, z, cnot, cz, swap…). \
-                 Para t, rotaciones o fases arbitrarias usá `MPS / CAMPS` con «Absorber Cliffords»."
+                "the Clifford backend only runs Clifford gates (h, s, sdg, x, y, z, cnot, cz, swap…). \
+                 For t, rotations or arbitrary phases use `MPS / CAMPS` with `Absorb Cliffords`."
                     .into(),
             )
         })?;
@@ -178,19 +178,19 @@ impl StateBackend for CliffordTableauBackend {
         Ok(())
     }
     fn prob_one(&mut self, q: usize) -> f64 {
-        // Z_q tiene valor esperado ±1 (resultado determinista) o 0 (moneda justa).
+        // Z_q has expectation value ±1 (deterministic outcome) or 0 (fair coin).
         (1.0 - self.expect(q, false, true) as f64) / 2.0
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
         let (n, w) = (self.n, self.w);
-        // Un estabilizador que anticonmuta con Z_q (tiene X en q) ⇒ resultado aleatorio.
+        // A stabilizer that anticommutes with Z_q (has X on q) ⇒ random outcome.
         let Some(p) = (n..2 * n).find(|&row| Self::bit(&self.x, w, row, q)) else { return };
         for row in 0..2 * n {
             if row != p && Self::bit(&self.x, w, row, q) {
                 self.rowsum(row, p);
             }
         }
-        // El viejo estabilizador pasa a ser desestabilizador y entra ±Z_q.
+        // The old stabilizer becomes a destabilizer and ±Z_q comes in.
         let (d, src) = ((p - n) * w, p * w);
         self.x.copy_within(src..src + w, d);
         self.z.copy_within(src..src + w, d);
@@ -201,14 +201,14 @@ impl StateBackend for CliffordTableauBackend {
         self.r[p] = outcome == 1;
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
-        // Vector de Bloch exacto de cada qubit: <X>, <Y>, <Z> ∈ {−1, 0, +1}.
+        // Exact Bloch vector of each qubit: <X>, <Y>, <Z> ∈ {−1, 0, +1}.
         let qubits = (0..self.n)
             .map(|q| {
                 let (ex, ey, ez) = (self.expect(q, true, false), self.expect(q, true, true), self.expect(q, false, true));
                 QubitTelemetry::from_rho((1 + ez) as f64 / 2.0, (1 - ez) as f64 / 2.0, ex as f64 / 2.0, ey as f64 / 2.0)
             })
             .collect();
-        // El soporte es un subespacio afín equiprobable: se muestrean algunos estados.
+        // The support is an affine subspace with equal probabilities: a few states are sampled.
         let samples = if top_k == 0 { 0 } else if self.n > 128 { 4 } else { top_k.min(32) };
         let mut rng = Rng64::new(0xC11F_F0AD);
         let mut top: Vec<BasisEntry> = Vec::new();
@@ -224,7 +224,7 @@ impl StateBackend for CliffordTableauBackend {
     fn norm_sqr(&mut self) -> f64 {
         1.0
     }
-    /// Sólo el **módulo**: el tableau no sigue la fase relativa de cada amplitud.
+    /// Only the **modulus**: the tableau does not track the relative phase of each amplitude.
     fn amplitude(&mut self, basis: u64) -> C64 {
         let mut t = self.clone();
         let mut prob = 1.0f64;

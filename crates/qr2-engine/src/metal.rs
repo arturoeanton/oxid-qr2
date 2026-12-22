@@ -1,32 +1,32 @@
-//! `MetalZeroCopyBackend`: statevector en la GPU de Apple Silicon **sin copias**.
+//! `MetalZeroCopyBackend`: statevector on the Apple Silicon GPU **without copies**.
 //!
-//! ## Por qué GPU, y por qué "zero-copy"
-//! Simular un statevector es un problema de **ancho de banda de memoria**, no
-//! de cómputo: cada compuerta lee y escribe todo el estado para hacer un
-//! puñado de multiplicaciones. En una PC clásica la GPU tiene su propia VRAM y
-//! hay que copiar el estado ida y vuelta por PCIe cada vez que la CPU quiere
-//! mirarlo (medir, colapsar, telemetría). En Apple Silicon la memoria es
-//! **unificada**: CPU y GPU ven las mismas páginas físicas.
+//! ## Why GPU, and why "zero-copy"
+//! Simulating a statevector is a **memory bandwidth** problem, not a compute
+//! one: each gate reads and writes the whole state to do a handful of
+//! multiplications. On a classic PC the GPU has its own VRAM, and the state has
+//! to be copied back and forth over PCIe every time the CPU wants to look at it
+//! (measurement, collapse, telemetry). On Apple Silicon memory is
+//! **unified**: CPU and GPU see the same physical pages.
 //!
-//! Este backend reserva el estado con alineación de página (16 KiB en ARM64
-//! de Apple) y lo envuelve con `newBufferWithBytesNoCopy`: el `MTLBuffer` es
-//! una *vista* de nuestra memoria. Las compuertas corren como kernels de
-//! cómputo en la GPU; la telemetría, la medición y el colapso usan los mismos
-//! kernels SoA de CPU directamente sobre esos bytes. Cero `memcpy`.
+//! This backend allocates the state with page alignment (16 KiB on Apple's
+//! ARM64) and wraps it with `newBufferWithBytesNoCopy`: the `MTLBuffer` is a
+//! *view* of our memory. Gates run as compute kernels on the GPU; telemetry,
+//! measurement and collapse use the same CPU SoA kernels directly on those
+//! bytes. Zero `memcpy`.
 //!
 //! ## Batching
-//! Encolar un command buffer cuesta decenas de microsegundos: mandar uno por
-//! compuerta desperdiciaría la GPU. `apply_batch` codifica **todas** las
-//! compuertas del lote en un único `MTLCommandBuffer` (los `dispatch` de un
-//! mismo encoder se ejecutan en serie, así que el orden está garantizado) y
-//! sincroniza una sola vez al final.
+//! Enqueuing a command buffer costs tens of microseconds: sending one per gate
+//! would waste the GPU. `apply_batch` encodes **all** the gates of the batch
+//! into a single `MTLCommandBuffer` (the `dispatch` calls of one encoder run
+//! serially, so the order is guaranteed) and synchronizes only once, at the
+//! end.
 //!
-//! ## Deriva de norma
-//! Metal no tiene `double`: el kernel hace los productos en `f32` (la CPU usa
-//! `f64` intermedio). Mitigaciones: (1) las matrices se fusionan en `f64` y
-//! se redondean una sola vez; (2) cada [`RENORM_EVERY`] compuertas se mide
-//! `||ψ||²` en CPU con acumuladores `f64` y, si se apartó de 1, se reescala;
-//! (3) la deriva residual se reporta en la telemetría.
+//! ## Norm drift
+//! Metal has no `double`: the kernel does the products in `f32` (the CPU uses
+//! intermediate `f64`). Mitigations: (1) matrices are fused in `f64` and
+//! rounded only once; (2) every [`RENORM_EVERY`] gates `||ψ||²` is measured on
+//! the CPU with `f64` accumulators and, if it has moved away from 1, the state
+//! is rescaled; (3) the residual drift is reported in the telemetry.
 
 use crate::kernels::*;
 use crate::soa::{reject_non_gate, snapshot_slices};
@@ -47,26 +47,26 @@ use std::ptr::NonNull;
 
 type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 
-/// Tamaño de página de Apple Silicon: `newBufferWithBytesNoCopy` exige que el
-/// puntero y la longitud sean múltiplos de la página.
+/// Apple Silicon page size: `newBufferWithBytesNoCopy` requires the pointer
+/// and the length to be multiples of the page.
 const PAGE: usize = 16 * 1024;
-/// Cada cuántas compuertas se verifica (y corrige) la norma.
+/// How often, in gates, the norm is checked (and corrected).
 const RENORM_EVERY: usize = 2048;
 
-/// Los dos kernels de cómputo, en Metal Shading Language.
+/// The two compute kernels, in Metal Shading Language.
 ///
-/// Indexación idéntica a la de CPU: plana, 1D y bitwise. El hilo `gid` de la
-/// grilla es el número de *grupo*; insertando ceros en las posiciones de los
-/// qubits activos se obtiene el índice base, y los demás miembros del grupo
-/// salen de encender esos bits. Grupos distintos no comparten amplitudes, así
-/// que no hay carreras entre hilos de GPU.
+/// Same indexing as on the CPU: flat, 1D and bitwise. The grid's thread `gid`
+/// is the *group* number; inserting zeros at the positions of the active
+/// qubits gives the base index, and the other members of the group come from
+/// setting those bits. Different groups share no amplitudes, so there are no
+/// races between GPU threads.
 const SHADER: &str = r#"
 #include <metal_stdlib>
 using namespace metal;
 
 struct Gate1 { uint t; uint cmask; float m[8]; };
 
-// Compuerta de 1 qubit con máscara de controles: [a0'; a1'] = M · [a0; a1].
+// 1-qubit gate with a control mask: [a0'; a1'] = M · [a0; a1].
 kernel void gate1(device float* re [[buffer(0)]], device float* im [[buffer(1)]],
                   constant Gate1& p [[buffer(2)]], uint gid [[thread_position_in_grid]]) {
     uint low = gid & ((1u << p.t) - 1u);
@@ -82,7 +82,7 @@ kernel void gate1(device float* re [[buffer(0)]], device float* im [[buffer(1)]]
 
 struct GateK { uint k; uint sorted[4]; uint offs[16]; float m[512]; };
 
-// Unitaria densa de k <= 4 qubits (bloques fusionados 4x4, 8x8, 16x16).
+// Dense unitary on k <= 4 qubits (fused 4x4, 8x8, 16x16 blocks).
 kernel void gatek(device float* re [[buffer(0)]], device float* im [[buffer(1)]],
                   constant GateK& p [[buffer(2)]], uint gid [[thread_position_in_grid]]) {
     uint base = gid;
@@ -103,7 +103,7 @@ kernel void gatek(device float* re [[buffer(0)]], device float* im [[buffer(1)]]
         for (uint col = 0; col < dim; col++) {
             float cr = p.m[2u * (row * 16u + col)];
             float ci = p.m[2u * (row * 16u + col) + 1u];
-            // fma: un solo redondeo por término (igual que en `gate1`).
+            // fma: a single rounding per term (same as in `gate1`).
             sr = fma(cr, vr[col], fma(-ci, vi[col], sr));
             si = fma(cr, vi[col], fma( ci, vr[col], si));
         }
@@ -128,46 +128,46 @@ struct GateKParams {
     m: [f32; 512],
 }
 
-/// Memoria alineada a página, propiedad nuestra y compartida con la GPU.
+/// Page-aligned memory, owned by us and shared with the GPU.
 struct PageBuf {
     ptr: *mut f32,
     len: usize,
     layout: Layout,
 }
 
-// SAFETY: es memoria propia sin aliasing fuera de este backend; el acceso se
-// serializa con `&mut self` y con `waitUntilCompleted` antes de leer en CPU.
+// SAFETY: this is our own memory with no aliasing outside this backend; access
+// is serialized with `&mut self` and with `waitUntilCompleted` before CPU reads.
 unsafe impl Send for PageBuf {}
 
 impl PageBuf {
     fn new(len: usize) -> Result<Self, EngineError> {
         let bytes = (len * 4).next_multiple_of(PAGE);
         let layout = Layout::from_size_align(bytes, PAGE).map_err(|e| EngineError(e.to_string()))?;
-        // SAFETY: layout de tamaño no nulo; se libera en Drop con el mismo layout.
+        // SAFETY: layout of non-zero size; freed in Drop with the same layout.
         let ptr = unsafe { alloc_zeroed(layout) } as *mut f32;
         if ptr.is_null() {
-            return Err(EngineError(format!("no se pudieron reservar {bytes} bytes alineados a página")));
+            return Err(EngineError(format!("could not allocate {bytes} page-aligned bytes")));
         }
         Ok(PageBuf { ptr, len, layout })
     }
     fn slice(&self) -> &[f32] {
-        // SAFETY: `ptr` apunta a `len` f32 inicializados y vivos mientras viva `self`.
+        // SAFETY: `ptr` points to `len` initialized f32, alive as long as `self` lives.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
     fn slice_mut(&mut self) -> &mut [f32] {
-        // SAFETY: ídem, con exclusividad garantizada por `&mut self`.
+        // SAFETY: same, with exclusivity guaranteed by `&mut self`.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
 
 impl Drop for PageBuf {
     fn drop(&mut self) {
-        // SAFETY: mismo puntero y layout que en `new`.
+        // SAFETY: same pointer and layout as in `new`.
         unsafe { dealloc(self.ptr as *mut u8, self.layout) }
     }
 }
 
-/// Objetos Metal del backend.
+/// The backend's Metal objects.
 struct Gpu {
     buf_re: Retained<ProtocolObject<dyn MTLBuffer>>,
     buf_im: Retained<ProtocolObject<dyn MTLBuffer>>,
@@ -176,15 +176,15 @@ struct Gpu {
     gatek: Pipeline,
 }
 
-// SAFETY: Apple documenta `MTLBuffer`, `MTLCommandQueue` y
-// `MTLComputePipelineState` como seguros entre hilos; además este backend sólo
-// los usa a través de `&mut self`, nunca desde dos hilos a la vez.
+// SAFETY: Apple documents `MTLBuffer`, `MTLCommandQueue` and
+// `MTLComputePipelineState` as thread-safe; besides, this backend only uses
+// them through `&mut self`, never from two threads at once.
 unsafe impl Send for Gpu {}
 
 pub struct MetalZeroCopyBackend {
     n: usize,
-    // ¡El orden importa! Los campos se destruyen en orden de declaración: los
-    // `MTLBuffer` (vistas) deben morir antes que la memoria que envuelven.
+    // Order matters! Fields are dropped in declaration order: the `MTLBuffer`s
+    // (views) must die before the memory they wrap.
     gpu: Gpu,
     re: PageBuf,
     im: PageBuf,
@@ -193,53 +193,53 @@ pub struct MetalZeroCopyBackend {
 }
 
 impl MetalZeroCopyBackend {
-    /// ¿Hay una GPU Metal utilizable en esta máquina?
+    /// Is there a usable Metal GPU on this machine?
     pub fn available() -> bool {
         MTLCreateSystemDefaultDevice().is_some()
     }
 
     pub fn new(n: usize) -> Result<Self, EngineError> {
         if n == 0 || n > 30 {
-            return Err(EngineError(format!("Metal Zero-Copy soporta de 1 a 30 qubits (pedido: {n})")));
+            return Err(EngineError(format!("Metal Zero-Copy supports 1 to 30 qubits (requested: {n})")));
         }
-        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| EngineError("no hay dispositivo Metal disponible".into()))?;
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| EngineError("no Metal device available".into()))?;
         let len = 1usize << n;
         let (mut re, im) = (PageBuf::new(len)?, PageBuf::new(len)?);
         if re.layout.size() > device.maxBufferLength() {
             return Err(EngineError(format!(
-                "el estado ({} MB por componente) supera el MTLBuffer máximo de esta GPU ({} MB)",
+                "the state ({} MB per component) exceeds this GPU's maximum MTLBuffer ({} MB)",
                 re.layout.size() >> 20,
                 device.maxBufferLength() >> 20
             )));
         }
         re.slice_mut()[0] = 1.0;
         let wrap = |b: &PageBuf| {
-            let ptr = NonNull::new(b.ptr.cast()).expect("PageBuf nunca es nulo");
-            // SAFETY: puntero y longitud alineados a página, memoria viva hasta
-            // después de destruir el MTLBuffer (ver orden de campos), sin
-            // deallocator: la memoria sigue siendo nuestra.
+            let ptr = NonNull::new(b.ptr.cast()).expect("PageBuf is never null");
+            // SAFETY: page-aligned pointer and length, memory alive until after the
+            // MTLBuffer is destroyed (see field order), no deallocator: the memory
+            // remains ours.
             unsafe { device.newBufferWithBytesNoCopy_length_options_deallocator(ptr, b.layout.size(), MTLResourceOptions::StorageModeShared, None) }
-                .ok_or_else(|| EngineError("Metal rechazó el buffer compartido sin copia".into()))
+                .ok_or_else(|| EngineError("Metal rejected the zero-copy shared buffer".into()))
         };
         let (buf_re, buf_im) = (wrap(&re)?, wrap(&im)?);
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(SHADER), None)
-            .map_err(|e| EngineError(format!("error compilando los kernels Metal: {}", e.localizedDescription())))?;
+            .map_err(|e| EngineError(format!("error compiling the Metal kernels: {}", e.localizedDescription())))?;
         let pipeline = |name: &str| -> Result<Pipeline, EngineError> {
-            let f = library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| EngineError(format!("kernel Metal `{name}` no encontrado")))?;
+            let f = library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| EngineError(format!("Metal kernel `{name}` not found")))?;
             device.newComputePipelineStateWithFunction_error(&f).map_err(|e| EngineError(e.localizedDescription().to_string()))
         };
-        let queue = device.newCommandQueue().ok_or_else(|| EngineError("no se pudo crear la cola de comandos Metal".into()))?;
+        let queue = device.newCommandQueue().ok_or_else(|| EngineError("could not create the Metal command queue".into()))?;
         let gpu = Gpu { buf_re, buf_im, queue, gate1: pipeline("gate1")?, gatek: pipeline("gatek")? };
         Ok(MetalZeroCopyBackend { n, gpu, re, im, since_renorm: 0, device_name: device.name().to_string() })
     }
 
-    /// Nombre de la GPU (para mostrar en la UI).
+    /// Name of the GPU (to show in the UI).
     pub fn device_name(&self) -> &str {
         &self.device_name
     }
 
-    /// Mide `||ψ||²` en CPU (f64) y reescala si la aritmética f32 de la GPU la corrió.
+    /// Measures `||ψ||²` on the CPU (f64) and rescales if the GPU's f32 arithmetic shifted it.
     fn renormalize(&mut self) {
         self.since_renorm = 0;
         let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), 0, true);
@@ -280,7 +280,7 @@ impl StateBackend for MetalZeroCopyBackend {
         let status = autoreleasepool(|_| {
             let cmd = gpu.queue.commandBuffer()?;
             let enc = cmd.computeCommandEncoder()?;
-            // SAFETY: índices 0 y 1 son los `[[buffer(n)]]` declarados en el shader.
+            // SAFETY: indices 0 and 1 are the `[[buffer(n)]]` declared in the shader.
             unsafe {
                 enc.setBuffer_offset_atIndex(Some(&gpu.buf_re), 0, 0);
                 enc.setBuffer_offset_atIndex(Some(&gpu.buf_im), 0, 1);
@@ -295,8 +295,8 @@ impl StateBackend for MetalZeroCopyBackend {
                     (p.m[2 * i], p.m[2 * i + 1]) = (c.re as f32, c.im as f32);
                 }
                 enc.setComputePipelineState(&gpu.gate1);
-                // SAFETY: `setBytes` copia `length` bytes del struct al command
-                // buffer antes de volver; `p` es `repr(C)` y coincide con `Gate1` del shader.
+                // SAFETY: `setBytes` copies `length` bytes of the struct into the command
+                // buffer before returning; `p` is `repr(C)` and matches the shader's `Gate1`.
                 unsafe { enc.setBytes_length_atIndex(NonNull::from(&p).cast(), std::mem::size_of::<Gate1Params>(), 2) };
                 dispatch(&gpu.gate1, len / 2);
             };
@@ -313,7 +313,7 @@ impl StateBackend for MetalZeroCopyBackend {
                     }
                 }
                 enc.setComputePipelineState(&gpu.gatek);
-                // SAFETY: ídem `gate1`, con el layout de `GateK`.
+                // SAFETY: same as `gate1`, with the layout of `GateK`.
                 unsafe { enc.setBytes_length_atIndex(NonNull::from(&*p).cast(), std::mem::size_of::<GateKParams>(), 2) };
                 dispatch(&gpu.gatek, len >> k);
             };
@@ -331,18 +331,18 @@ impl StateBackend for MetalZeroCopyBackend {
                         gate1(&x, *a, c | 1 << b);
                         gate1(&x, *b, c | 1 << a);
                     }
-                    _ => unreachable!("filtrado arriba con is_slice_unitary"),
+                    _ => unreachable!("filtered above with is_slice_unitary"),
                 }
             }
             enc.endEncoding();
             cmd.commit();
-            // Única sincronización del lote: después de esto la CPU puede leer
-            // las mismas páginas sin copiar nada.
+            // The batch's only synchronization: after this the CPU can read the same
+            // pages without copying anything.
             cmd.waitUntilCompleted();
             Some(cmd.status())
         });
         if status != Some(MTLCommandBufferStatus::Completed) {
-            return Err(EngineError(format!("el command buffer de Metal no se completó (estado {status:?})")));
+            return Err(EngineError(format!("the Metal command buffer did not complete (status {status:?})")));
         }
         self.since_renorm += ops.len();
         if self.since_renorm >= RENORM_EVERY {
@@ -356,7 +356,7 @@ impl StateBackend for MetalZeroCopyBackend {
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
         let [p0, p1, ..] = reduced_density(self.re.slice(), self.im.slice(), q, true);
-        // El colapso renormaliza por 1/√p: de paso absorbe la deriva acumulada.
+        // The collapse renormalizes by 1/√p: it also absorbs the accumulated drift.
         collapse(self.re.slice_mut(), self.im.slice_mut(), q, outcome, if outcome == 0 { p0 } else { p1 }, true);
         self.since_renorm = 0;
     }

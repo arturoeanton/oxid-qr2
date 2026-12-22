@@ -1,13 +1,13 @@
-//! # qr2-crypto — el lado clásico del laboratorio criptográfico
+//! # qr2-crypto — the classical side of the cryptography lab
 //!
-//! * [`rsa`]: generación de claves RSA chicas, cifrado y descifrado de texto.
-//! * [`shor`]: post-procesamiento de Shor (fracciones continuas → período →
-//!   factores) y generador del programa `.qr2` semiclásico.
-//! * [`calls`]: todo lo anterior como funciones invocables por nombre (JSON),
-//!   que es como las usa el panel HTML de una lección a través del IDE.
-//! * [`lattice`]: LWE de juguete, vector más cercano en 2D y un ML-KEM en miniatura.
-//! * [`hash`]: SHA-256, firmas de Lamport y árboles de Merkle.
-//! * [`pqc`]: extrapolación de recursos a RSA-2048 y comparativa con ML-KEM.
+//! * [`rsa`]: small RSA key generation, text encryption and decryption.
+//! * [`shor`]: Shor post-processing (continued fractions → period →
+//!   factors) and generator of the semiclassical `.qr2` program.
+//! * [`calls`]: all of the above as functions callable by name (JSON), which
+//!   is how a lesson's HTML panel uses them through the IDE.
+//! * [`lattice`]: toy LWE, closest vector in 2D and a miniature ML-KEM.
+//! * [`hash`]: SHA-256, Lamport signatures and Merkle trees.
+//! * [`pqc`]: resource extrapolation to RSA-2048 and comparison with ML-KEM.
 
 pub mod calls;
 pub mod hash;

@@ -1,10 +1,10 @@
-//! Datos de la máquina anfitriona para el panel de configuración del motor.
+//! Host machine data for the engine settings panel.
 
 use serde_json::{json, Value};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// RAM física en bytes (sin dependencias: `sysctl` en macOS, `/proc` en Linux).
+/// Physical RAM in bytes (no dependencies: `sysctl` on macOS, `/proc` on Linux).
 pub fn ram_bytes() -> u64 {
     static RAM: OnceLock<u64> = OnceLock::new();
     *RAM.get_or_init(|| {
@@ -17,13 +17,13 @@ pub fn ram_bytes() -> u64 {
             let kb = text.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse::<u64>().ok()?;
             Some(kb * 1024)
         };
-        // Si no se puede averiguar, un valor conservador.
+        // If it cannot be determined, a conservative value.
         sysctl().or_else(proc_meminfo).unwrap_or(8 << 30)
     })
 }
 
-/// Tope por defecto del "RAM Guard": 75 % de la RAM física, para dejarle
-/// lugar al sistema y no entrar en swap (que hunde el ancho de banda).
+/// Default limit of the "RAM Guard": 75 % of physical RAM, to leave
+/// room for the system and avoid swapping (which wrecks the bandwidth).
 pub fn default_guard_bytes() -> u64 {
     ram_bytes() / 4 * 3
 }

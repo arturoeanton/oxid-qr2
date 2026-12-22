@@ -1,6 +1,6 @@
 <h3 style="margin:0 0 4px">1 · The closest point</h3>
 <p style="color:var(--soft);margin:2px 0">The dots are a lattice. Click anywhere: the task is to find the closest lattice point. The method is the same with both bases (write the point in the basis and round), but it only works with the good one.</p>
-<svg id="ret" viewBox="0 0 320 220" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;cursor:crosshair"></svg>
+<svg id="lattice" viewBox="0 0 320 220" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px;cursor:crosshair"></svg>
 <div style="font-size:11px;color:var(--dim)">
   <span style="color:var(--ok)">━</span> good basis (private) &nbsp; <span style="color:var(--err)">━</span> bad basis (public) &nbsp; <span style="color:var(--warn)">✕</span> your point
 </div>
@@ -8,44 +8,44 @@
 
 <h3 style="margin:14px 0 4px">2 · Equations with error (LWE)</h3>
 <div class="row">
-  <label>Maximum noise: <b id="lr">2</b><input id="ruido" type="range" min="0" max="8" value="2"></label>
+  <label>Maximum noise: <b id="lr">2</b><input id="noise" type="range" min="0" max="8" value="2"></label>
   <button id="gen" class="primary">New secret</button>
   <button id="atk">Attack with Gauss</button>
 </div>
-<div id="sis" style="overflow:auto;max-height:170px"></div>
+<div id="system" style="overflow:auto;max-height:170px"></div>
 <p id="n2" style="color:var(--soft)">Each row is an equation: A·s + e = b (mod 257). A and b are public.</p>
 
 <h3 style="margin:14px 0 4px">3 · Encrypt a bit</h3>
 <div class="row">
   <button id="c0">Encrypt 0</button><button id="c1">Encrypt 1</button>
 </div>
-<svg id="recta" viewBox="0 0 320 46" style="width:100%"></svg>
+<svg id="number-line" viewBox="0 0 320 46" style="width:100%"></svg>
 <p id="n3" style="color:var(--soft)">Whoever has s computes d = v − u·s. Without noise it would give exactly 0 (bit 0) or q/2 (bit 1); with noise it lands nearby. As long as the accumulated noise does not exceed q/4, it reads correctly.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const Q = 257, N = 4, M = 10;
-const BUENA = [[4, 1], [-1, 4]], MALA = [[10, 11], [3, 5]];   // same lattice: MALA = U·BUENA with det(U) = 1
+const GOOD = [[4, 1], [-1, 4]], BAD = [[10, 11], [3, 5]];   // same lattice: BAD = U·GOOD with det(U) = 1
 const S = 9, CX = 160, CY = 110;                                 // scale and centre of the drawing
 const px = ([x, y]) => [CX + S * x, CY - S * y];
-let llave = null;
+let key = null;
 
-function retículo(extra = '') {
+function drawLattice(extra = '') {
   let out = '';
   for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) {
-    const [x, y] = px([i * BUENA[0][0] + j * BUENA[1][0], i * BUENA[0][1] + j * BUENA[1][1]]);
+    const [x, y] = px([i * GOOD[0][0] + j * GOOD[1][0], i * GOOD[0][1] + j * GOOD[1][1]]);
     if (x > 2 && x < 318 && y > 2 && y < 218) out += `<circle cx="${x}" cy="${y}" r="2" fill="#5b6777"/>`;
   }
-  const flecha = (v, color) => { const [x, y] = px(v); return `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="1.6"/><circle cx="${x}" cy="${y}" r="2.6" fill="${color}"/>`; };
-  out += flecha(MALA[0], '#ff5d6c') + flecha(MALA[1], '#ff5d6c') + flecha(BUENA[0], '#7ee787') + flecha(BUENA[1], '#7ee787');
-  $('ret').innerHTML = out + extra;
+  const arrow = (v, color) => { const [x, y] = px(v); return `<line x1="${CX}" y1="${CY}" x2="${x}" y2="${y}" stroke="${color}" stroke-width="1.6"/><circle cx="${x}" cy="${y}" r="2.6" fill="${color}"/>`; };
+  out += arrow(BAD[0], '#ff5d6c') + arrow(BAD[1], '#ff5d6c') + arrow(GOOD[0], '#7ee787') + arrow(GOOD[1], '#7ee787');
+  $('lattice').innerHTML = out + extra;
 }
-$('ret').onclick = async (ev) => {
-  const r = $('ret').getBoundingClientRect();
+$('lattice').onclick = async (ev) => {
+  const r = $('lattice').getBoundingClientRect();
   const p = [((ev.clientX - r.left) * 320 / r.width - CX) / S, (CY - (ev.clientY - r.top) * 220 / r.height) / S];
   try {
-    const [b, m] = [await qr2.call('lattice_cvp', BUENA, p), await qr2.call('lattice_cvp', MALA, p)];
+    const [b, m] = [await qr2.call('lattice_cvp', GOOD, p), await qr2.call('lattice_cvp', BAD, p)];
     const [tx, ty] = px(p), [gx, gy] = px(b.babai), [mx, my] = px(m.babai);
-    retículo(
+    drawLattice(
       `<line x1="${tx}" y1="${ty}" x2="${mx}" y2="${my}" stroke="#ff5d6c" stroke-dasharray="3 2"/><circle cx="${mx}" cy="${my}" r="5" fill="none" stroke="#ff5d6c" stroke-width="1.6"/>` +
       `<line x1="${tx}" y1="${ty}" x2="${gx}" y2="${gy}" stroke="#7ee787"/><circle cx="${gx}" cy="${gy}" r="5" fill="none" stroke="#7ee787" stroke-width="1.6"/>` +
       `<text x="${tx - 4}" y="${ty + 4}" fill="#ffb454" font-size="12">✕</text>`);
@@ -56,40 +56,40 @@ $('ret').onclick = async (ev) => {
   } catch (e) { $('n1').textContent = 'Error: ' + e.message; }
 };
 
-function tabla(marcar = []) {
-  const k = llave;
+function showTable(highlighted = []) {
+  const k = key;
   let out = '<table><tr><th colspan="' + N + '">A (public)</th><th>e (secret)</th><th>b (public)</th></tr>';
-  k.A.forEach((fila, i) => {
-    out += `<tr style="${marcar.includes(i) ? 'background:rgba(55,224,200,.10)' : ''}">` + fila.map((v) => `<td>${v}</td>`).join('') +
+  k.A.forEach((row, i) => {
+    out += `<tr style="${highlighted.includes(i) ? 'background:rgba(55,224,200,.10)' : ''}">` + row.map((v) => `<td>${v}</td>`).join('') +
       `<td style="color:${k.e[i] ? 'var(--warn)' : 'var(--dim)'}">${k.e[i] > 0 ? '+' : ''}${k.e[i]}</td><td><b>${k.b[i]}</b></td></tr>`;
   });
-  $('sis').innerHTML = out + '</table>';
+  $('system').innerHTML = out + '</table>';
 }
-async function generar() {
-  llave = await qr2.call('lwe_keygen', N, M, Q, +$('ruido').value);
-  tabla();
-  $('n2').innerHTML = `Secret s = (<b>${llave.s.join(', ')}</b>). Each row: A·s + e = b (mod ${Q}). A and b are public; s and e are hidden.`;
-  $('recta').innerHTML = '';
+async function generate() {
+  key = await qr2.call('lwe_keygen', N, M, Q, +$('noise').value);
+  showTable();
+  $('n2').innerHTML = `Secret s = (<b>${key.s.join(', ')}</b>). Each row: A·s + e = b (mod ${Q}). A and b are public; s and e are hidden.`;
+  $('number-line').innerHTML = '';
 }
-$('ruido').oninput = () => ($('lr').textContent = $('ruido').value);
-$('gen').onclick = () => generar().catch((e) => ($('n2').textContent = 'Error: ' + e.message));
+$('noise').oninput = () => ($('lr').textContent = $('noise').value);
+$('gen').onclick = () => generate().catch((e) => ($('n2').textContent = 'Error: ' + e.message));
 $('atk').onclick = async () => {
   try {
-    const r = await qr2.call('lwe_attack', llave.A, llave.b, Q);
-    const bien = r.ok && r.s.join() === llave.s.join();
+    const r = await qr2.call('lwe_attack', key.A, key.b, Q);
+    const correct = r.ok && r.s.join() === key.s.join();
     $('n2').innerHTML = !r.ok ? 'There are not enough equations.' :
       `Gauss, using the first ${N} equations, proposes s = (<b>${r.s.join(', ')}</b>). It satisfies ${r.fits} of the ${r.total} equations. ` +
-      (bien ? '<b style="color:var(--err)">Secret recovered</b>: without noise it is secondary-school algebra.' :
-              `<b style="color:var(--ok)">Not the secret</b> (it was ${llave.s.join(', ')}): an error of ±1 per row is enough to ruin the elimination.`);
+      (correct ? '<b style="color:var(--err)">Secret recovered</b>: without noise it is secondary-school algebra.' :
+              `<b style="color:var(--ok)">Not the secret</b> (it was ${key.s.join(', ')}): an error of ±1 per row is enough to ruin the elimination.`);
   } catch (e) { $('n2').textContent = 'Error: ' + e.message; }
 };
-async function cifrar(bit) {
+async function encrypt(bit) {
   try {
-    const c = await qr2.call('lwe_encrypt', llave.A, llave.b, Q, bit);
-    const d = await qr2.call('lwe_decrypt', llave.s, c.u, c.v, Q);
-    tabla(c.rows);
+    const c = await qr2.call('lwe_encrypt', key.A, key.b, Q, bit);
+    const d = await qr2.call('lwe_decrypt', key.s, c.u, c.v, Q);
+    showTable(c.rows);
     const X = (v) => 10 + 300 * v / Q;
-    $('recta').innerHTML = `<line x1="10" y1="22" x2="310" y2="22" stroke="#3a4656"/>` +
+    $('number-line').innerHTML = `<line x1="10" y1="22" x2="310" y2="22" stroke="#3a4656"/>` +
       `<rect x="${X(0)}" y="14" width="${X(Q / 4) - X(0)}" height="16" fill="rgba(126,231,135,.13)"/><rect x="${X(3 * Q / 4)}" y="14" width="${X(Q) - X(3 * Q / 4)}" height="16" fill="rgba(126,231,135,.13)"/>` +
       `<rect x="${X(Q / 4)}" y="14" width="${X(3 * Q / 4) - X(Q / 4)}" height="16" fill="rgba(180,140,255,.13)"/>` +
       `<text x="10" y="42" fill="#7b8794" font-size="9">0 → bit 0</text><text x="140" y="42" fill="#7b8794" font-size="9">q/2 → bit 1</text><text x="284" y="42" fill="#7b8794" font-size="9">q</text>` +
@@ -99,8 +99,8 @@ async function cifrar(bit) {
       `Without s, the pair (u, v) looks like pure chance.`;
   } catch (e) { $('n3').textContent = 'Error: ' + e.message; }
 }
-$('c0').onclick = () => cifrar(0);
-$('c1').onclick = () => cifrar(1);
-retículo();
-generar().catch((e) => ($('n2').textContent = 'Error: ' + e.message));
+$('c0').onclick = () => encrypt(0);
+$('c1').onclick = () => encrypt(1);
+drawLattice();
+generate().catch((e) => ($('n2').textContent = 'Error: ' + e.message));
 </script>

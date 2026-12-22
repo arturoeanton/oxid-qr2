@@ -1,8 +1,8 @@
-//! PRNG mínimo y reproducible (xoshiro256** sembrado con SplitMix64).
+//! Minimal, reproducible PRNG (xoshiro256** seeded with SplitMix64).
 //!
-//! La aleatoriedad cuántica del simulador es pseudo-aleatoria; en la Fase 2
-//! este generador es el punto donde se inyecta la entropía del TRNG físico
-//! del ESP32. Mantenerlo propio (≈30 líneas) evita atarse a la API de un crate.
+//! The simulator's quantum randomness is pseudo-random; in Phase 2 this
+//! generator is the point where entropy from the ESP32's physical TRNG is
+//! injected. Keeping our own (≈30 lines) avoids tying ourselves to a crate's API.
 
 #[derive(Clone, Debug)]
 pub struct Rng64 {
@@ -22,7 +22,7 @@ impl Rng64 {
         Rng64 { s: [next(), next(), next(), next()] }
     }
 
-    /// Semilla no determinista barata: reloj + dirección de pila.
+    /// Cheap non-deterministic seed: clock + stack address.
     pub fn from_entropy() -> Self {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
         let local = 0u8;
@@ -41,7 +41,7 @@ impl Rng64 {
         r
     }
 
-    /// Uniforme en `[0, 1)` con 53 bits de resolución.
+    /// Uniform in `[0, 1)` with 53 bits of resolution.
     pub fn next_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
     }

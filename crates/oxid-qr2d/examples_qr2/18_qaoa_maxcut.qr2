@@ -39,66 +39,66 @@ param gamma = 0.6;       // cost knob
 param beta = 0.4;        // mixer knob
 
 // The network: 5 nodes in a ring (0-1-2-3-4-0) plus a shortcut 0-2.
-let desde = [0, 1, 2, 3, 4, 0];
-let hasta = [1, 2, 3, 4, 0, 2];
+let edge_from = [0, 1, 2, 3, 4, 0];
+let edge_to = [1, 2, 3, 4, 0, 2];
 
-qreg nodo[5];
+qreg node[5];
 creg color[5];
 
-h nodo;
+h node;
 breakpoint "Step 1 · Every possible colouring (32) with the same probability.";
 
-for e in 0..len(desde) {
+for e in 0..len(edge_from) {
   // e^(+i·γ/2·Z·Z) on the edge: a different phase if the nodes differ.
-  cnot nodo[desde[e]], nodo[hasta[e]];
-  rz(-gamma) nodo[hasta[e]];
-  cnot nodo[desde[e]], nodo[hasta[e]];
+  cnot node[edge_from[e]], node[edge_to[e]];
+  rz(-gamma) node[edge_to[e]];
+  cnot node[edge_from[e]], node[edge_to[e]];
 }
 breakpoint "Step 2 · Cost. The probabilities have NOT changed (still 50 %): the information is in the phases. Switch to the Lab view and look at the spectrum: same sizes, different colours.";
 
 for i in 0..5 {
-  rx(2 * beta) nodo[i];
+  rx(2 * beta) node[i];
 }
 breakpoint "Step 3 · Mixer. Now the probabilities have changed: in the spectrum, the colourings that cut more edges have grown.";
 
-measure nodo -> color;
+measure node -> color;
 breakpoint "Measured: `color` is one colouring. Each bit is the colour of a node.";
 
-ui perillas = html """
+ui knobs = html """
 <h3 style="margin:0 0 6px">The knobs γ and β</h3>
 <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
   <div>
-    <canvas id="mapa" width="192" height="144" style="width:192px;height:144px;border:1px solid var(--line);border-radius:4px;cursor:crosshair;image-rendering:pixelated;background:var(--panel-2)"></canvas>
+    <canvas id="heatmap" width="192" height="144" style="width:192px;height:144px;border:1px solid var(--line);border-radius:4px;cursor:crosshair;image-rendering:pixelated;background:var(--panel-2)"></canvas>
     <div style="font-size:10.5px;color:var(--dim)">→ γ from 0 to π &nbsp; ↑ β from 0 to π/2<br>light = cuts more</div>
   </div>
-  <svg id="red" viewBox="0 0 150 140" style="width:150px"></svg>
+  <svg id="network" viewBox="0 0 150 140" style="width:150px"></svg>
 </div>
 <div class="row">
   <button id="go" class="primary">Explore</button>
-  <button id="medir">Measure with these knobs</button>
+  <button id="measure">Measure with these knobs</button>
 </div>
-<p id="nota" style="color:var(--soft)">“Explore” tries 192 pairs of knob settings and paints the average cut of each one. Then click on the map to choose a pair.</p>
+<p id="note" style="color:var(--soft)">“Explore” tries 192 pairs of knob settings and paints the average cut of each one. Then click on the map to choose a pair.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const E = [[0,1],[1,2],[2,3],[3,4],[4,0],[0,2]], N = 5, GX = 16, GY = 12, SHOTS = 2000;
-const corte = (bits) => E.reduce((s, [a, b]) => s + (((bits >> a) ^ (bits >> b)) & 1), 0);
-let maximo = 0;
-for (let b = 0; b < 32; b++) maximo = Math.max(maximo, corte(b));
-let gamma = 0.6, beta = 0.4, mapa = null;
+const cutSize = (bits) => E.reduce((s, [a, b]) => s + (((bits >> a) ^ (bits >> b)) & 1), 0);
+let maxCut = 0;
+for (let b = 0; b < 32; b++) maxCut = Math.max(maxCut, cutSize(b));
+let gamma = 0.6, beta = 0.4, heatmap = null;
 
-async function probar(g, b) {
+async function evaluate(g, b) {
   qr2.setParams({ gamma: g, beta: b });
   await qr2.compile();
-  const lote = await qr2.shots(SHOTS);
-  let suma = 0, mejor = { count: -1 };
-  for (const r of lote.results) {
-    suma += r.count * corte(r.cregs.color);
-    if (r.count > mejor.count) mejor = { count: r.count, bits: r.cregs.color };
+  const batch = await qr2.shots(SHOTS);
+  let sum = 0, best = { count: -1 };
+  for (const r of batch.results) {
+    sum += r.count * cutSize(r.cregs.color);
+    if (r.count > best.count) best = { count: r.count, bits: r.cregs.color };
   }
-  const optimas = lote.results.filter((r) => corte(r.cregs.color) === maximo).reduce((s, r) => s + r.count, 0);
-  return { medio: suma / SHOTS, bits: mejor.bits, optimas: optimas / SHOTS };
+  const optimal = batch.results.filter((r) => cutSize(r.cregs.color) === maxCut).reduce((s, r) => s + r.count, 0);
+  return { mean: sum / SHOTS, bits: best.bits, optimal: optimal / SHOTS };
 }
-function red(bits) {
+function network(bits) {
   const P = [0, 1, 2, 3, 4].map((i) => [75 + 52 * Math.sin(2 * Math.PI * i / 5), 68 - 52 * Math.cos(2 * Math.PI * i / 5)]);
   let out = '';
   for (const [a, b] of E) {
@@ -109,55 +109,55 @@ function red(bits) {
     const on = bits != null && ((bits >> i) & 1);
     out += `<circle cx="${x}" cy="${y}" r="11" fill="${bits == null ? '#131a24' : on ? '#b48cff' : '#ffb454'}" stroke="#1f2937"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" fill="#0e131b" font-weight="700">${i}</text>`;
   });
-  $('red').innerHTML = out;
+  $('network').innerHTML = out;
 }
-function pintar() {
-  const ctx = $('mapa').getContext('2d'), w = 192 / GX, h = 144 / GY;
+function draw() {
+  const ctx = $('heatmap').getContext('2d'), w = 192 / GX, h = 144 / GY;
   ctx.clearRect(0, 0, 192, 144);
-  if (mapa) for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
-    const v = mapa[j][i];
+  if (heatmap) for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
+    const v = heatmap[j][i];
     if (v == null) continue;
-    const k = Math.max(0, Math.min(1, (v - 2) / (maximo - 2)));
+    const k = Math.max(0, Math.min(1, (v - 2) / (maxCut - 2)));
     ctx.fillStyle = `rgb(${Math.round(20 + 35 * k)}, ${Math.round(30 + 194 * k)}, ${Math.round(45 + 155 * k)})`;
     ctx.fillRect(i * w, (GY - 1 - j) * h, w, h);
   }
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
   ctx.strokeRect(gamma / Math.PI * 192 - 4, (1 - beta / (Math.PI / 2)) * 144 - 4, 8, 8);
 }
-async function medir() {
-  const r = await probar(gamma, beta);
-  red(r.bits);
-  pintar();
-  $('nota').innerHTML = `γ = ${gamma.toFixed(2)}, β = ${beta.toFixed(2)} → average cut <b>${r.medio.toFixed(2)}</b> out of a possible ${maximo}. ` +
-    `An optimal colouring comes out <b>${(100 * r.optimas).toFixed(0)} %</b> of the time (at random it would be ${(100 * [...Array(32).keys()].filter((b) => corte(b) === maximo).length / 32).toFixed(0)} %). ` +
-    `The drawing shows the most frequent one: it cuts ${corte(r.bits)} edges (dashed).`;
+async function measure() {
+  const r = await evaluate(gamma, beta);
+  network(r.bits);
+  draw();
+  $('note').innerHTML = `γ = ${gamma.toFixed(2)}, β = ${beta.toFixed(2)} → average cut <b>${r.mean.toFixed(2)}</b> out of a possible ${maxCut}. ` +
+    `An optimal colouring comes out <b>${(100 * r.optimal).toFixed(0)} %</b> of the time (at random it would be ${(100 * [...Array(32).keys()].filter((b) => cutSize(b) === maxCut).length / 32).toFixed(0)} %). ` +
+    `The drawing shows the most frequent one: it cuts ${cutSize(r.bits)} edges (dashed).`;
 }
 $('go').onclick = async () => {
-  $('go').disabled = $('medir').disabled = true;
+  $('go').disabled = $('measure').disabled = true;
   try {
-    mapa = Array.from({ length: GY }, () => new Array(GX).fill(null));
-    let top = { medio: -1 };
+    heatmap = Array.from({ length: GY }, () => new Array(GX).fill(null));
+    let top = { mean: -1 };
     for (let j = 0; j < GY; j++) {
       for (let i = 0; i < GX; i++) {
         const g = Math.PI * (i + 0.5) / GX, b = (Math.PI / 2) * (j + 0.5) / GY;
-        const r = await probar(g, b);
-        mapa[j][i] = r.medio;
-        if (r.medio > top.medio) top = { medio: r.medio, g, b };
+        const r = await evaluate(g, b);
+        heatmap[j][i] = r.mean;
+        if (r.mean > top.mean) top = { mean: r.mean, g, b };
       }
-      pintar();
+      draw();
     }
     gamma = top.g; beta = top.b;
-    await medir();
-  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
-  $('go').disabled = $('medir').disabled = false;
+    await measure();
+  } catch (e) { $('note').textContent = 'Error: ' + e.message; }
+  $('go').disabled = $('measure').disabled = false;
 };
-$('medir').onclick = () => medir().catch((e) => ($('nota').textContent = 'Error: ' + e.message));
-$('mapa').onclick = (ev) => {
-  const r = $('mapa').getBoundingClientRect();
+$('measure').onclick = () => measure().catch((e) => ($('note').textContent = 'Error: ' + e.message));
+$('heatmap').onclick = (ev) => {
+  const r = $('heatmap').getBoundingClientRect();
   gamma = Math.PI * (ev.clientX - r.left) / r.width;
   beta = (Math.PI / 2) * (1 - (ev.clientY - r.top) / r.height);
-  medir().catch((e) => ($('nota').textContent = 'Error: ' + e.message));
+  measure().catch((e) => ($('note').textContent = 'Error: ' + e.message));
 };
-red(null); pintar();
+network(null); draw();
 </script>
 """;

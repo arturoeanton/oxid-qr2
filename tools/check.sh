@@ -11,7 +11,7 @@ out=$(python3 tools/ui/test_ui.py 2>&1) || { echo "$out" | grep -E "FAIL"; echo 
 echo "UI tests: $(echo "$out" | tail -1)"
 PY="${QISKIT_PYTHON:-$HOME/.venvs/qiskit/bin/python}"
 if [ -x "$PY" ]; then
-  out=$("$PY" tools/validar_con_qiskit.py 2>&1) || { echo "$out"; echo "Qiskit comparison failed"; exit 1; }
+  out=$("$PY" tools/compare_with_qiskit.py 2>&1) || { echo "$out"; echo "Qiskit comparison failed"; exit 1; }
   echo "Qiskit: $(echo "$out" | tail -1)"
 fi
 echo "all checks passed"

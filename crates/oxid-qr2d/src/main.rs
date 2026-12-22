@@ -2,9 +2,9 @@ use std::net::SocketAddr;
 
 #[tokio::main]
 async fn main() {
-    // Puerto: `--port N`, variable PORT, o 9000 por defecto.
+    // Port: `--port N`, the PORT variable, or 9000 by default.
     let args: Vec<String> = std::env::args().collect();
-    // Subcomandos sin IDE: `export` (→ OpenQASM 3) y `run` (resultado en JSON).
+    // Subcommands without the IDE: `export` (→ OpenQASM 3) and `run` (result as JSON).
     match args.get(1).map(String::as_str) {
         Some(command @ ("export" | "run" | "estimate")) => match oxid_qr2d::cli::run(command, &args[2..]) {
             Ok(text) => return println!("{text}"),
@@ -27,19 +27,19 @@ async fn main() {
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("No se pudo abrir {addr}: {e}  (probá `--port 9001`)");
+            eprintln!("Could not open {addr}: {e}  (try `--port 9001`)");
             std::process::exit(1);
         }
     };
-    println!("oxid-qr2d — laboratorio cuántico listo en  http://localhost:{port}");
+    println!("oxid-qr2d — quantum lab ready at  http://localhost:{port}");
     println!(
-        "  hilos de simulación: {}   ·   RAM Guard por defecto: {:.1} GB   ·   GPU Metal: {}",
+        "  simulation threads: {}   ·   default RAM Guard: {:.1} GB   ·   Metal GPU: {}",
         rayon_threads(),
         oxid_qr2d::system::default_guard_bytes() as f64 / (1u64 << 30) as f64,
-        if qr2_engine::metal_available() { "sí" } else { "no" }
+        if qr2_engine::metal_available() { "yes" } else { "no" }
     );
     if let Err(e) = axum::serve(listener, oxid_qr2d::server::router()).await {
-        eprintln!("error del servidor: {e}");
+        eprintln!("server error: {e}");
     }
 }
 

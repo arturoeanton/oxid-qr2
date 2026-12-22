@@ -41,13 +41,13 @@
 // with true randomness. H and measure is a perfect coin; eight coins,
 // eight bits. (Real ML-KEM uses 256.)
 
-qreg moneda[8];
+qreg coins[8];
 creg m[8];
 
-h moneda;
+h coins;
 breakpoint "Eight coins in the air: each qubit is in 0 and 1 at once, 50 % each.";
 
-measure moneda -> m;
+measure coins -> m;
 breakpoint "They have landed. `m` is the secret Alice is going to encapsulate. Nobody could have predicted it: there is no seed, it is quantum randomness.";
 
 ui kem = html "21_mini_ml_kem.html";

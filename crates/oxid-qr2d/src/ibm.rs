@@ -1,21 +1,21 @@
-//! Puente con **IBM Quantum Platform**: enviar un programa a una computadora
-//! cuántica de verdad y traer los resultados.
+//! Bridge to **IBM Quantum Platform**: send a program to a real quantum
+//! computer and bring back the results.
 //!
-//! ## Dónde vive la credencial
-//! La clave de API se guarda en `~/.config/oxid-qr2/ibm.json` con permisos
-//! `600`, fuera de cualquier repositorio. El navegador la manda UNA vez, al
-//! conectar; después sólo viaja de este proceso a IBM. Ninguna respuesta de
-//! este módulo la devuelve: el IDE sólo ve sus últimos cuatro caracteres.
+//! ## Where the credential lives
+//! The API key is stored in `~/.config/oxid-qr2/ibm.json` with permissions
+//! `600`, outside any repository. The browser sends it ONCE, when
+//! connecting; after that it only travels from this process to IBM. No
+//! response of this module returns it: the IDE only sees its last four characters.
 //!
-//! ## Qué se manda a IBM
-//! El circuito traducido a las compuertas nativas del dispositivo
-//! ([`qr2_lang::isa`]) como OpenQASM 3, la cantidad de mediciones y nada más:
-//! ni el código fuente, ni comentarios, ni nombres de archivos.
+//! ## What is sent to IBM
+//! The circuit translated to the native gates of the device
+//! ([`qr2_lang::isa`]) as OpenQASM 3, the number of shots and nothing else:
+//! no source code, no comments, no file names.
 //!
 //! ## API
-//! REST de Qiskit Runtime: `POST /v1/jobs` con la primitiva `sampler`
-//! (versión 2). La autenticación es un token IAM de IBM Cloud, que dura una
-//! hora y se renueva solo.
+//! Qiskit Runtime REST: `POST /v1/jobs` with the `sampler` primitive
+//! (version 2). Authentication is an IBM Cloud IAM token, which lasts one
+//! hour and is renewed automatically.
 
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -28,22 +28,22 @@ use std::time::{Duration, Instant};
 
 const IAM_URL: &str = "https://iam.cloud.ibm.com/identity/token";
 const API_VERSION: &str = "2026-04-15";
-/// Nombre con el que este cliente se identifica ante la API.
+/// Name this client identifies itself with to the API.
 const USER_AGENT: &str = "quantum-rest-client/0.1";
-/// Cuántos trabajos recuerda el historial local.
+/// How many jobs the local history remembers.
 const MAX_JOBS: usize = 50;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Credentials {
     pub api_key: String,
     pub crn: String,
-    /// `us` o `eu-de`.
+    /// `us` or `eu-de`.
     #[serde(default)]
     pub region: String,
 }
 
-/// Lo que se recuerda de cada trabajo enviado: lo necesario para leer sus
-/// resultados (qué bit es de qué registro) y para compararlos con el ideal.
+/// What is remembered about each submitted job: what is needed to read its
+/// results (which bit belongs to which register) and to compare them with the ideal.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: String,
@@ -52,39 +52,39 @@ pub struct JobRecord {
     pub created: String,
     pub shots: u64,
     pub n_clbits: usize,
-    /// `(nombre, primer bit, tamaño)` de cada registro clásico.
+    /// `(name, first bit, size)` of each classical register.
     pub cregs: Vec<(String, u32, u32)>,
     pub qubits: usize,
     pub physical: Vec<u32>,
     pub two_qubit_gates: usize,
     pub two_qubit_depth: usize,
     pub swaps: usize,
-    /// Resultado del simulador ideal con las mismas corridas (bits → veces).
+    /// Result of the ideal simulator with the same number of shots (bits → count).
     #[serde(default)]
     pub ideal: BTreeMap<String, u64>,
     #[serde(default)]
     pub status: String,
-    /// El mismo circuito nativo simulado acá con las tasas de error
-    /// publicadas del dispositivo (bits → veces).
+    /// The same native circuit simulated here with the device's published
+    /// error rates (bits → count).
     #[serde(default)]
     pub model: BTreeMap<String, u64>,
-    /// Tasas usadas por ese modelo: (dos qubits, lectura).
+    /// Rates used by that model: (two-qubit, readout).
     #[serde(default)]
     pub model_rates: Option<(f64, f64)>,
-    /// El trabajo corrió sólo en esta computadora (no se envió a IBM).
+    /// The job ran only on this computer (it was not sent to IBM).
     #[serde(default)]
     pub local: bool,
-    /// El modelo usó la calibración de cada qubit (no las medianas del chip).
+    /// The model used the calibration of each qubit (not the chip medians).
     #[serde(default)]
     pub model_calibrated: bool,
-    /// Resultado del dispositivo, una vez que terminó (bits → veces).
+    /// Result from the device, once it has finished (bits → count).
     #[serde(default)]
     pub counts: Option<BTreeMap<String, u64>>,
     #[serde(default)]
     pub error: Option<String>,
 }
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("OXID_QR2_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
@@ -92,7 +92,7 @@ fn config_dir() -> PathBuf {
     base.join("oxid-qr2")
 }
 
-/// Escribe un archivo que sólo su dueño puede leer.
+/// Writes a file that only its owner can read.
 fn write_private(name: &str, content: &str) -> Result<(), String> {
     let dir = config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -143,18 +143,18 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(40)).user_agent(USER_AGENT).build()
 }
 
-/// Token IAM vigente: `(huella de la clave, token, vencimiento)`.
+/// Current IAM token: `(key fingerprint, token, expiry)`.
 static TOKEN: Mutex<Option<(u64, String, Instant)>> = Mutex::new(None);
 
 fn fingerprint(key: &str) -> u64 {
     key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// Mensaje legible de una respuesta de error de IBM: `{"errors": [{"message": …}]}`.
-/// Explica un error de IBM en palabras llanas: qué pasó y qué hacer.
-/// `code` es el número del registro de errores de IBM Quantum (si vino),
-/// `http` el estado HTTP (0 si no aplica) y `message` el texto original.
-/// Lo que no se reconoce se muestra tal cual, con su código.
+/// Readable message from an IBM error response: `{"errors": [{"message": …}]}`.
+/// Explains an IBM error in plain words: what happened and what to do.
+/// `code` is the number from the IBM Quantum error registry (if there was one),
+/// `http` the HTTP status (0 if not applicable) and `message` the original text.
+/// Anything not recognized is shown as is, with its code.
 pub fn explain(code: Option<i64>, http: u16, message: &str) -> String {
     let known = match code {
         Some(1200 | 1201 | 1219) => Some("IBM did not accept the API key: it may be mistyped, expired or revoked. Create a new key in IBM Quantum Platform, then Disconnect and connect again."),
@@ -185,7 +185,7 @@ pub fn explain(code: Option<i64>, http: u16, message: &str) -> String {
         429 => "Too many requests in a short time. Wait a minute and try again.".into(),
         500..=599 => format!("IBM Quantum is having trouble right now{tag}. Nothing was lost: try again in a few minutes."),
         _ if detail.is_empty() => format!("IBM answered with an error{tag} and no explanation."),
-        // El mensaje original puede traer varias frases y enlaces: alcanza con la primera.
+        // The original message may contain several sentences and links: the first one is enough.
         _ => format!("IBM reported: {}{tag}", detail.split(" -- ").next().unwrap_or(detail)),
     }
 }
@@ -230,7 +230,7 @@ fn base_url(creds: &Credentials) -> &'static str {
     if creds.region == "eu-de" { "https://eu-de.quantum.cloud.ibm.com/api" } else { "https://quantum.cloud.ibm.com/api" }
 }
 
-/// Una llamada a la API de Qiskit Runtime. Devuelve `Null` si no hay cuerpo.
+/// One call to the Qiskit Runtime API. Returns `Null` if there is no body.
 fn api(creds: &Credentials, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
     let bearer = format!("Bearer {}", token(creds)?);
     let request = agent()
@@ -253,16 +253,16 @@ fn api(creds: &Credentials, method: &str, path: &str, body: Option<&Value>) -> R
     }
 }
 
-// ─────────────────────────── Estado y conexión ───────────────────────────
+// ─────────────────────────── Status and connection ───────────────────────────
 
 fn tail(text: &str, n: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     chars[chars.len().saturating_sub(n)..].iter().collect()
 }
 
-/// Lo que el IDE puede saber de la credencial: que existe y cómo termina.
+/// What the IDE may know about the credential: that it exists and how it ends.
 fn describe(creds: &Credentials) -> Value {
-    // El CRN termina en `…:<id de instancia>::`.
+    // The CRN ends in `…:<instance id>::`.
     let instance = creds.crn.trim_end_matches(':').rsplit(':').next().unwrap_or("").to_string();
     json!({
         "connected": true,
@@ -280,7 +280,7 @@ pub fn status() -> Value {
     }
 }
 
-/// Prueba la credencial contra IBM y, sólo si funciona, la guarda.
+/// Tests the credential against IBM and saves it only if it works.
 pub fn connect(api_key: &str, crn: &str, region: &str) -> Result<Value, String> {
     let creds = Credentials { api_key: api_key.trim().to_string(), crn: crn.trim().to_string(), region: if region == "eu-de" { "eu-de".into() } else { "us".into() } };
     if creds.api_key.len() < 20 || creds.api_key.contains(char::is_whitespace) {
@@ -294,7 +294,7 @@ pub fn connect(api_key: &str, crn: &str, region: &str) -> Result<Value, String> 
     Ok(describe(&creds))
 }
 
-/// Olvida la credencial (el historial de trabajos queda).
+/// Forgets the credential (the job history stays).
 pub fn disconnect() -> Value {
     let _ = std::fs::remove_file(config_dir().join("ibm.json"));
     *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -305,7 +305,7 @@ fn credentials() -> Result<Credentials, String> {
     load_credentials().ok_or_else(|| "Not connected to IBM Quantum.".to_string())
 }
 
-/// Dispositivos de la instancia y cuánto tiempo de cómputo queda.
+/// Devices of the instance and how much compute time is left.
 pub fn devices() -> Result<Value, String> {
     let creds = credentials()?;
     let list = api(&creds, "GET", "/v1/backends", None)?;
@@ -331,7 +331,7 @@ pub fn devices() -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
-    // El uso es informativo: si falla, los dispositivos se muestran igual.
+    // Usage is informative: if it fails, the devices are shown anyway.
     let usage = api(&creds, "GET", "/v1/instances/usage", None).ok().map(|u| {
         json!({
             "used_seconds": u["usage_consumed_seconds"],
@@ -343,9 +343,9 @@ pub fn devices() -> Result<Value, String> {
     Ok(json!({"devices": devices, "usage": usage}))
 }
 
-// ───────────────────────── Preparar y enviar ─────────────────────────
+// ───────────────────────── Prepare and submit ─────────────────────────
 
-/// Conectividad de cada dispositivo ya consultado (no cambia entre calibraciones).
+/// Connectivity of each device already queried (it does not change between calibrations).
 static TARGETS: Mutex<Option<HashMap<String, Arc<Target>>>> = Mutex::new(None);
 
 fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> {
@@ -366,29 +366,29 @@ fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> 
     Ok(target)
 }
 
-/// La última calibración de un dispositivo, qubit por qubit.
+/// The latest calibration of a device, qubit by qubit.
 #[derive(Clone, Debug, Default)]
 pub struct DeviceCal {
-    /// Lo que usa la traducción para elegir qubits: error de cada `cz` y de cada lectura.
+    /// What the translation uses to choose qubits: the error of each `cz` and of each readout.
     pub quality: Calibration,
-    /// Error del pulso `sx` de cada qubit (las `rz` son virtuales: no fallan).
+    /// Error of the `sx` pulse of each qubit (the `rz` are virtual: they do not fail).
     pub sx_error: Vec<f64>,
-    /// Tiempos de relajación y de desfase de cada qubit, en segundos.
+    /// Relaxation and dephasing times of each qubit, in seconds.
     pub t1: Vec<f64>,
     pub t2: Vec<f64>,
-    /// Lectura asimétrica: P(leer 0 | era 1) y P(leer 1 | era 0).
+    /// Asymmetric readout: P(read 0 | was 1) and P(read 1 | was 0).
     pub read0_given1: Vec<f64>,
     pub read1_given0: Vec<f64>,
-    /// Duración de cada `cz` y del pulso `sx`, en segundos.
+    /// Duration of each `cz` and of the `sx` pulse, in seconds.
     pub cz_seconds: HashMap<(u32, u32), f64>,
     pub sx_seconds: f64,
-    /// Cuándo calibró IBM por última vez (ISO-8601).
+    /// When IBM last calibrated it (ISO-8601).
     pub updated: String,
 }
 
 static CALIBRATIONS: Mutex<Option<HashMap<String, (Instant, Arc<DeviceCal>)>>> = Mutex::new(None);
 
-/// Convierte un valor con unidad de la API (`us`, `ns`, `ms`, `s`) a segundos.
+/// Converts an API value with a unit (`us`, `ns`, `ms`, `s`) to seconds.
 fn seconds(value: f64, unit: &str) -> f64 {
     value * match unit {
         "ns" => 1e-9,
@@ -412,7 +412,7 @@ fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
     cal.read0_given1 = per_qubit("prob_meas0_prep1", f64::NAN, false);
     cal.read1_given0 = per_qubit("prob_meas1_prep0", f64::NAN, false);
     for q in 0..n {
-        // Si falta el dato asimétrico, se usa el error de lectura promedio.
+        // If the asymmetric figure is missing, the average readout error is used.
         if cal.read0_given1[q].is_nan() { cal.read0_given1[q] = cal.quality.readout_error[q]; }
         if cal.read1_given0[q].is_nan() { cal.read1_given0[q] = cal.quality.readout_error[q]; }
     }
@@ -427,7 +427,7 @@ fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
             (Some("cz"), [a, b]) => {
                 let key = (*a.min(b), *a.max(b));
                 if let Some(e) = error {
-                    // La API lista cada par en los dos sentidos: queda el peor.
+                    // The API lists each pair in both directions: keep the worse one.
                     let slot = cal.quality.cz_error.entry(key).or_insert(e);
                     *slot = slot.max(e);
                 }
@@ -449,8 +449,8 @@ fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
     cal
 }
 
-/// La calibración de `backend` (se vuelve a pedir cada diez minutos). Si IBM
-/// no la entrega, `None`: la traducción sigue, sin elegir qubits por calidad.
+/// The calibration of `backend` (requested again every ten minutes). If IBM
+/// does not provide it, `None`: the translation goes on, without choosing qubits by quality.
 fn calibration_of(creds: &Credentials, backend: &str, n_qubits: usize) -> Option<Arc<DeviceCal>> {
     if let Some((at, cal)) = CALIBRATIONS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(backend)) {
         if at.elapsed() < Duration::from_secs(600) {
@@ -466,9 +466,9 @@ fn calibration_of(creds: &Credentials, backend: &str, n_qubits: usize) -> Option
     Some(cal)
 }
 
-/// Compila para hardware: todo en compuertas de a lo sumo dos qubits, sin fusionar.
+/// Compiles for hardware: everything in gates on at most two qubits, no fusion.
 fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
-    // Los paneles `ui` no viajan al dispositivo: cualquier archivo que pidan sirve vacío.
+    // The `ui` panels do not travel to the device: any file they ask for can be served empty.
     let assets = |_: &str| Some(String::new());
     let env = CompileEnv { params, assets: Some(&assets) };
     let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 127, ..CompileOptions::exact() };
@@ -476,7 +476,7 @@ fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Progra
 }
 
 fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&DeviceCal>) -> Value {
-    // Qué tan buenos son los qubits elegidos, contra lo típico del chip.
+    // How good the chosen qubits are, against what is typical of the chip.
     let quality = cal.map(|cal| {
         let median = |mut v: Vec<f64>| {
             v.sort_by(|a, b| a.total_cmp(b));
@@ -504,7 +504,7 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
     })
 }
 
-/// Traduce el programa para `backend` sin enviarlo: lo que el IDE muestra antes de confirmar.
+/// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
     let creds = credentials()?;
     let program = compile_for_hardware(source, params)?;
@@ -516,12 +516,12 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<
     Ok(out)
 }
 
-/// Bits clásicos como texto, con `c[0]` a la derecha (igual que el IDE).
+/// Classical bits as text, with `c[0]` on the right (same as the IDE).
 fn bit_string(value: u64, n: usize) -> String {
     (0..n).rev().map(|i| if (value >> i) & 1 == 1 { '1' } else { '0' }).collect()
 }
 
-/// Lo mismo, en el simulador ideal: la referencia contra la que se compara el dispositivo.
+/// The same, on the ideal simulator: the reference the device is compared against.
 fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<String, u64> {
     let assets = |_: &str| Some(String::new());
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
@@ -531,7 +531,7 @@ fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
-/// Tasas de error medianas que IBM publica para `backend`: (dos qubits, lectura).
+/// Median error rates that IBM publishes for `backend`: (two-qubit, readout).
 fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
     let list = api(creds, "GET", "/v1/backends", None).ok()?;
     let device = list["devices"].as_array()?.iter().find(|d| d["name"] == backend)?;
@@ -539,18 +539,18 @@ fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
     Some((metric("two_q_error_median")?, metric("readout_error_median")?))
 }
 
-/// Simula ACÁ el mismo circuito nativo que recibe el dispositivo, con un
-/// modelo de ruido armado con sus tasas publicadas.
+/// Simulates HERE the same native circuit the device receives, with a
+/// noise model built from its published rates.
 ///
-/// Es una aproximación gruesa, y conviene saber qué deja afuera: usa la
-/// mediana del chip (no la calibración de cada qubit), trata todo error como
-/// despolarización, y no modela la pérdida de estado mientras un qubit
-/// espera (T1/T2) ni la interferencia entre vecinos. Sirve para ver si el
-/// resultado del dispositivo es "el ruido esperable" o algo peor.
+/// It is a rough approximation, and it is worth knowing what it leaves out: it
+/// uses the chip median (not the calibration of each qubit), treats every error
+/// as depolarization, and does not model the loss of state while a qubit
+/// waits (T1/T2) or the crosstalk between neighbors. It is useful to see whether
+/// the device's result is "the expected noise" or something worse.
 ///
-/// Las `rz` son virtuales en el hardware (no fallan) pero acá cuentan como
-/// compuertas; por eso el error de un qubit se reparte: un pulso `sx` real
-/// viene acompañado, en promedio, de dos `rz`.
+/// The `rz` are virtual on the hardware (they do not fail) but here they count
+/// as gates; that is why the error of a qubit is spread out: a real `sx` pulse
+/// comes with, on average, two `rz`.
 fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64) -> BTreeMap<String, u64> {
     let (two_qubit, readout) = rates;
     let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout };
@@ -561,35 +561,35 @@ fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: 
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
-/// El ruido de cada operación del circuito nativo, según la calibración de
-/// los qubits físicos que le tocaron (`physical[i]` es el qubit `q[i]`).
+/// The noise of each operation of the native circuit, according to the
+/// calibration of the physical qubits it was given (`physical[i]` is qubit `q[i]`).
 ///
-/// Qué modela: el error de cada `cz` y de cada pulso `sx`/`x` como un Pauli
-/// al azar (las `rz` son virtuales y no fallan), la lectura con sus dos
-/// probabilidades distintas, y la pérdida de estado (T1, T2) de un qubit
-/// mientras espera a que su compañero termine otra compuerta o a que llegue
-/// la medición. Qué NO modela: interferencia entre vecinos, fugas fuera de
-/// |0>/|1>, errores coherentes (todo error es un Pauli al azar), ni el
-/// tiempo que dura la propia lectura.
+/// What it models: the error of each `cz` and of each `sx`/`x` pulse as a random
+/// Pauli (the `rz` are virtual and do not fail), readout with its two
+/// different probabilities, and the loss of state (T1, T2) of a qubit
+/// while it waits for its partner to finish another gate or for the measurement
+/// to arrive. What it does NOT model: crosstalk between neighbors, leakage out of
+/// |0>/|1>, coherent errors (every error is a random Pauli), or the
+/// duration of the readout itself.
 fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_engine::SiteNoise> {
     use qr2_lang::OpKind;
     let phys = |q: u32| physical.get(q as usize).copied().unwrap_or(q);
     let n = native.n_qubits;
     let mut clock = vec![0.0f64; n];
     let mut started = vec![false; n];
-    // Probabilidades de X, Y, Z tras esperar `gap` segundos (canal de relajación «twirleado»).
+    // Probabilities of X, Y, Z after waiting `gap` seconds (twirled relaxation channel).
     let idle = |q: u32, gap: f64| -> [f64; 3] {
         let (t1, t2) = (cal.t1.get(phys(q) as usize).copied().unwrap_or(100e-6), cal.t2.get(phys(q) as usize).copied().unwrap_or(100e-6));
         let px = (1.0 - (-gap / t1.max(1e-9)).exp()) / 4.0;
         let pz = ((1.0 - (-gap / t2.max(1e-9)).exp()) / 2.0 - px).max(0.0);
         [px, px, pz]
     };
-    // Sincroniza los qubits de una operación: los que llegan antes esperan.
+    // Synchronizes the qubits of an operation: those that arrive early wait.
     let meet = |qubits: &[u32], duration: f64, site: &mut qr2_engine::SiteNoise, clock: &mut Vec<f64>, started: &mut Vec<bool>| {
         let start = qubits.iter().filter(|q| started[**q as usize]).map(|q| clock[*q as usize]).fold(0.0, f64::max);
         for &q in qubits {
             let gap = start - clock[q as usize];
-            // Un qubit que todavía no hizo nada está en |0>: esperar no lo daña.
+            // A qubit that has not done anything yet is in |0>: waiting does not harm it.
             if started[q as usize] && gap > 0.0 {
                 site.idle.push((q, idle(q, gap)));
             }
@@ -603,7 +603,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
             OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
                 [] if m[0][1].norm_sqr() < 1e-18 && m[1][0].norm_sqr() < 1e-18 => {} // `rz`: virtual
                 [] => {
-                    // Error promedio de la compuerta → probabilidad de un Pauli: × (d+1)/d con d = 2.
+                    // Average gate error → probability of a Pauli: × (d+1)/d with d = 2.
                     site.depolarize = (cal.sx_error.get(phys(*target) as usize).copied().unwrap_or(3e-4) * 1.5).min(1.0);
                     meet(&[*target], cal.sx_seconds, &mut site, &mut clock, &mut started);
                 }
@@ -615,7 +615,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
                 _ => {}
             },
             OpKind::Measure { q, .. } => {
-                // Las lecturas se hacen juntas: cada qubit espera hasta el final de la última compuerta.
+                // Readouts happen together: each qubit waits until the end of the last gate.
                 let end = clock.iter().copied().fold(0.0, f64::max);
                 if started[*q as usize] && end > clock[*q as usize] {
                     site.idle.push((*q, idle(*q, end - clock[*q as usize])));
@@ -630,11 +630,11 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
     }).collect()
 }
 
-/// Simula acá el circuito nativo con el ruido calibrado de sus qubits.
+/// Simulates the native circuit here with the calibrated noise of its qubits.
 fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCal, shots: u64) -> BTreeMap<String, u64> {
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
-    // Cada corrida es una simulación completa: si es demasiado trabajo, no hay modelo.
+    // Each shot is a full simulation: if it is too much work, there is no model.
     if (native.ops.len() as f64) * (shots as f64) * (1u64 << native.n_qubits.min(40)) as f64 > 4e10 {
         return BTreeMap::new();
     }
@@ -644,11 +644,11 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
-/// Segundos desde 1970 como fecha ISO-8601 (UTC), sin dependencias.
+/// Seconds since 1970 as an ISO-8601 date (UTC), without dependencies.
 fn iso_now() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (days, rem) = (secs / 86_400, secs % 86_400);
-    // Algoritmo civil de Howard Hinnant (días → año-mes-día).
+    // Howard Hinnant's civil algorithm (days → year-month-day).
     let z = days as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -660,8 +660,8 @@ fn iso_now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-/// Envía el programa a `backend` (consume tiempo de cómputo de la instancia)
-/// o, con `local`, sólo lo simula acá con el ruido de ese dispositivo.
+/// Submits the program to `backend` (uses up the instance's compute time)
+/// or, with `local`, only simulates it here with that device's noise.
 pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool) -> Result<Value, String> {
     let creds = credentials()?;
     if !(1..=100_000).contains(&shots) {
@@ -675,9 +675,9 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
     let cal = calibration_of(&creds, backend, target.n_qubits);
     let quality = cal.as_deref().map(|c| &c.quality);
     let isa = to_isa_with(&program, &target, quality, true, true)?;
-    // El mismo circuito con nombres `q[i]`, para simularlo acá con ruido.
-    // Con calibración por qubit, el modelo usa las tasas de los qubits
-    // elegidos; si IBM no la entregó, las medianas del chip.
+    // The same circuit with `q[i]` names, to simulate it here with noise.
+    // With per-qubit calibration, the model uses the rates of the chosen
+    // qubits; if IBM did not provide it, the chip medians.
     let virtual_isa = if program.n_qubits <= 24 { to_isa_with(&program, &target, quality, false, true).ok() } else { None };
     let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
     let (model, rates, calibrated) = match (&virtual_isa, cal.as_deref()) {
@@ -734,15 +734,15 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
     Ok(job_json(&record))
 }
 
-// ───────────────────────────── Trabajos ─────────────────────────────
+// ───────────────────────────── Jobs ─────────────────────────────
 
 fn is_final(status: &str) -> bool {
     matches!(status, "Completed" | "Failed" | "Simulated") || status.starts_with("Cancelled")
 }
 
-/// Un trabajo como lo ve el IDE: con las filas del histograma ya armadas.
+/// A job as the IDE sees it: with the histogram rows already built.
 fn job_json(job: &JobRecord) -> Value {
-    // Por resultado: (dispositivo, ideal, modelo local con ruido).
+    // Per outcome: (device, ideal, local model with noise).
     let mut rows: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
     for (bits, n) in job.counts.iter().flatten() {
         rows.entry(bits).or_default().0 = *n;
@@ -764,7 +764,7 @@ fn job_json(job: &JobRecord) -> Value {
             json!({"bits": bits, "device": device, "ideal": ideal, "model": model, "cregs": cregs})
         })
         .collect();
-    // Fidelidad clásica (Hellinger) entre dos distribuciones: 1 = idénticas.
+    // Classical (Hellinger) fidelity between two distributions: 1 = identical.
     let agreement = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| {
         let (total_a, total_b) = (a.values().sum::<u64>().max(1) as f64, b.values().sum::<u64>().max(1) as f64);
         let overlap: f64 = a.iter().map(|(bits, n)| (*n as f64 / total_a * *b.get(bits).unwrap_or(&0) as f64 / total_b).sqrt()).sum();
@@ -785,12 +785,12 @@ fn job_json(job: &JobRecord) -> Value {
     })
 }
 
-/// Historial local, tal como quedó la última vez que se consultó cada trabajo.
+/// Local history, as it was the last time each job was queried.
 pub fn jobs() -> Value {
     json!(load_jobs().iter().map(job_json).collect::<Vec<_>>())
 }
 
-/// Muestras del sampler: una cadena hexadecimal por corrida (`"0x3"`).
+/// Sampler samples: one hexadecimal string per shot (`"0x3"`).
 fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u64>> {
     let data = results["results"][0]["data"].as_object()?;
     let samples = data.get("c").or_else(|| data.values().next())?["samples"].as_array()?;
@@ -802,7 +802,7 @@ fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u
     Some(counts)
 }
 
-/// Consulta el estado de un trabajo en IBM y, si terminó, trae los resultados.
+/// Queries the status of a job at IBM and, if it has finished, fetches the results.
 pub fn refresh(id: &str) -> Result<Value, String> {
     let known = load_jobs().into_iter().find(|j| j.id == id).ok_or("That job is not in the local history.")?;
     if known.local || (is_final(&known.status) && (known.counts.is_some() || known.status != "Completed")) {
@@ -838,7 +838,7 @@ pub fn cancel(id: &str) -> Result<Value, String> {
     update_job(id, |job| job.status = "Cancelled".into()).map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
 }
 
-/// Quita un trabajo del historial local (no lo borra de IBM).
+/// Removes a job from the local history (does not delete it from IBM).
 pub fn forget(id: &str) -> Value {
     let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
     let mut jobs = load_jobs();
@@ -852,7 +852,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn las_muestras_se_cuentan_y_se_reparten_en_registros() {
+    fn samples_are_counted_and_split_into_registers() {
         let results = json!({"results": [{"data": {"c": {"samples": ["0x3", "0x0", "0x3", "0x5"], "num_bits": 3}}}]});
         let counts = decode_samples(&results, 3).unwrap();
         assert_eq!(counts.get("011"), Some(&2));
@@ -867,14 +867,14 @@ mod tests {
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
         assert_eq!((row["cregs"][0]["value"].clone(), row["cregs"][1]["value"].clone()), (json!(1), json!(1)));
-        // Coincidencia parcial: √(0.5·0.5) + √(0.25·0.5) al cuadrado.
+        // Partial overlap: √(0.5·0.5) + √(0.25·0.5), squared.
         let expected = (0.5f64 + (0.125f64).sqrt()).powi(2);
         assert!((view["fidelity"].as_f64().unwrap() - expected).abs() < 1e-9);
     }
 
     #[test]
-    fn los_errores_de_ibm_se_explican() {
-        // Respuestas reales de la API (texto recortado).
+    fn ibm_errors_are_explained() {
+        // Real API responses (text trimmed).
         let gone = error_text(404, r#"{"errors":[{"code":1291,"message":"Job not found. Job ID: abc","solution":"Verify the job ID"}],"trace":"x"}"#);
         assert!(gone.contains("Remove it from the list"), "{gone}");
         assert!(error_text(404, r#"{"errors":[{"code":"not_found","message":"device not found"}]}"#).contains("Pick one from the list"));
@@ -883,19 +883,19 @@ mod tests {
         assert!(explain(Some(1250), 0, "Instance usage allocation exceeded").contains("Simulate here first"));
         assert!(error_text(429, "").contains("Wait a minute"));
         assert!(error_text(503, "<html>").contains("try again"));
-        // Lo desconocido se muestra con su código y sin la parte de enlaces.
+        // Unknown errors are shown with their code and without the links part.
         let unknown = explain(Some(4242), 400, "Something new happened. -- see https://example.invalid");
         assert_eq!(unknown, "IBM reported: Something new happened. (IBM code 4242)");
         assert!(error_text(400, r#"{"errors":[{"message":"Provided API key could not be found."}]}"#).contains("44 characters"));
     }
 
     #[test]
-    fn la_fecha_y_el_resumen_de_la_credencial() {
+    fn date_and_credential_summary() {
         assert!(iso_now().starts_with("20") && iso_now().ends_with('Z'));
         let creds = Credentials { api_key: "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH".into(), crn: "crn:v1:bluemix:public:quantum-computing:us-east:a/acct:1234-5678-instance::".into(), region: String::new() };
         let view = describe(&creds);
         assert_eq!(view["key_hint"], json!("EFGH"));
-        assert!(!view.to_string().contains("abcdefgh"), "la clave nunca sale completa");
+        assert!(!view.to_string().contains("abcdefgh"), "the full key never leaves");
         assert_eq!(error_text(401, "{}"), "IBM rejected the credentials. The API key may have been revoked: Disconnect and connect again with a new key.");
     }
 }

@@ -33,8 +33,8 @@
 // key gives a text that makes sense").
 
 param bits = 5;          // size of the key (2 to 10)
-param clave = 19;        // the right key
-param vueltas = 4;       // Grover iterations: the ideal is (π/4)·√(2^bits)
+param key = 19;          // the right key
+param iterations = 4;    // Grover iterations: the ideal is (π/4)·√(2^bits)
 
 qreg k[bits];
 creg c[bits];
@@ -42,10 +42,10 @@ creg c[bits];
 h k;
 breakpoint "All the possible keys at once, each with probability 1 / 2^bits.";
 
-for v in 0..vueltas {
+for v in 0..iterations {
   compute {
     for i in 0..bits {
-      if ((clave >> i) % 2 == 0) { x k[i]; }
+      if ((key >> i) % 2 == 0) { x k[i]; }
     }
   }
   action { ctrl(k[0..bits - 1]) z k[bits - 1]; }
@@ -59,4 +59,4 @@ for v in 0..vueltas {
 measure k -> c;
 breakpoint "Measured. If the number of iterations was just right, c is the key.";
 
-ui costo = html "23_grover_against_aes.html";
+ui cost = html "23_grover_against_aes.html";

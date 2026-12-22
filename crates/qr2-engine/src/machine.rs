@@ -1,9 +1,9 @@
-//! Ejecutor del bytecode QBC: el "procesador" híbrido clásico-cuántico.
+//! QBC bytecode executor: the hybrid classical-quantum "processor".
 //!
-//! El backend sólo sabe aplicar unitarias y colapsar; todo lo clásico vive
-//! acá: contador de programa, registro de bits medidos, condiciones
-//! `if (c == v)`, breakpoints y la regla de Born para elegir el resultado de
-//! una medición.
+//! The backend only knows how to apply unitaries and collapse; everything
+//! classical lives here: program counter, register of measured bits,
+//! `if (c == v)` conditions, breakpoints, and the Born rule that picks the
+//! outcome of a measurement.
 
 use crate::rng::Rng64;
 use crate::{BackendKind, CpuSoaBackend, EngineError, HybridOracleBackend, MpsSvdBackend, StateBackend};
@@ -13,14 +13,14 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// Se ejecutó una operación común.
+    /// An ordinary operation was executed.
     Advanced,
     Breakpoint { msg: String, line: u32 },
     Measured { qubit: u32, clbit: u32, outcome: u8 },
     Finished,
 }
 
-/// ¿La GPU Metal está disponible? (siempre `false` fuera de macOS)
+/// Is the Metal GPU available? (always `false` outside macOS)
 pub fn metal_available() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -32,17 +32,17 @@ pub fn metal_available() -> bool {
     }
 }
 
-/// Parámetros de motor ajustables en caliente desde la UI.
+/// Engine parameters that can be adjusted live from the UI.
 #[derive(Clone, Copy, Debug)]
 pub struct EngineConfig {
-    /// Dimensión de enlace máxima (MPS / CAMPS).
+    /// Maximum bond dimension (MPS / CAMPS).
     pub chi_max: usize,
-    /// Peso relativo `λ²/Σλ²` por debajo del cual el SVD trunca.
+    /// Relative weight `λ²/Σλ²` below which the SVD truncates.
     pub svd_cutoff: f64,
-    /// log2 del tile de cache-blocking en amplitudes (0 = apagado).
-    /// 19 ≈ 4 MB, 21 ≈ 16 MB (8 bytes por amplitud).
+    /// log2 of the cache-blocking tile, in amplitudes (0 = off).
+    /// 19 ≈ 4 MB, 21 ≈ 16 MB (8 bytes per amplitude).
     pub tile_bits: usize,
-    /// MPS en modo CAMPS: los Cliffords se absorben en un tableau.
+    /// MPS in CAMPS mode: Cliffords are absorbed into a tableau.
     pub camps: bool,
 }
 
@@ -52,21 +52,21 @@ impl Default for EngineConfig {
     }
 }
 
-/// Bytes que va a reservar un backend para `n` qubits, **antes** de reservarlos.
-/// Es lo que consulta el "RAM Guard" del IDE (`2^n × bytes por amplitud` para
-/// los densos; cotas del peor caso para MPS y tableau). Satura en `u64::MAX`.
+/// Bytes a backend will allocate for `n` qubits, **before** allocating them.
+/// This is what the IDE's "RAM Guard" queries (`2^n × bytes per amplitude` for
+/// the dense ones; worst-case bounds for MPS and tableau). Saturates at `u64::MAX`.
 pub fn estimate_bytes(kind: BackendKind, n: usize, cfg: &EngineConfig) -> u64 {
     let amps = |bytes_per_amp: u64| if n >= 60 { u64::MAX } else { (1u64 << n).saturating_mul(bytes_per_amp) };
     let n64 = n as u64;
     let tableau = 2 * (2 * n64 + 1) * n64.div_ceil(64) * 8;
-    // Cada tensor MPS es a lo sumo χ × 2 × χ complejos f64, y χ no supera 2^(n/2).
+    // Each MPS tensor is at most χ × 2 × χ f64 complexes, and χ never exceeds 2^(n/2).
     let chi = (cfg.chi_max as u64).min(1u64 << (n / 2).min(32));
     let mps = n64.saturating_mul(chi * chi * 2 * 16);
     match kind {
         BackendKind::ExactSoa | BackendKind::Metal => amps(8),
-        // El oráculo permuta fuera de lugar: necesita un segundo statevector.
+        // The oracle permutes out of place: it needs a second statevector.
         BackendKind::HybridOracle => amps(16),
-        // 2 × f16 por amplitud + un `scale: f32` cada 256.
+        // 2 × f16 per amplitude + one `scale: f32` every 256.
         BackendKind::BlockFp16 => amps(4).saturating_add(amps(4) / 256),
         BackendKind::Mps if !cfg.camps => mps,
         BackendKind::Mps | BackendKind::Camps => mps.saturating_add(tableau),
@@ -85,7 +85,7 @@ pub fn create_backend(kind: BackendKind, n_qubits: usize, cfg: &EngineConfig) ->
         #[cfg(target_os = "macos")]
         BackendKind::Metal => Box::new(crate::MetalZeroCopyBackend::new(n_qubits)?),
         #[cfg(not(target_os = "macos"))]
-        other => return Err(EngineError(format!("backend {other:?} no disponible en esta plataforma"))),
+        other => return Err(EngineError(format!("backend {other:?} not available on this platform"))),
     })
 }
 
@@ -93,12 +93,12 @@ fn cond_holds(cond: &Option<Cond>, clbits: u64) -> bool {
     cond.as_ref().is_none_or(|c| c.bits.iter().enumerate().fold(0u64, |v, (i, &b)| v | ((clbits >> b) & 1) << i) == c.value)
 }
 
-/// Ejecuta una operación de la máquina **clásica** (una marca de control de
-/// flujo o una asignación) y devuelve el próximo contador de programa.
+/// Executes one operation of the **classical** machine (a control-flow marker
+/// or an assignment) and returns the next program counter.
 ///
-/// Es una función pura sobre el estado clásico: la usa la ejecución real y
-/// también el depurador, que la recorre "en seco" para saber por dónde pasó
-/// el programa sin volver a simular los qubits.
+/// It is a pure function of the classical state: real execution uses it, and
+/// so does the debugger, which walks through it as a "dry run" to find out
+/// which path the program took without simulating the qubits again.
 fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i64]) -> Result<usize, String> {
     use qr2_lang::{Dest, Flow};
     match &op.kind {
@@ -108,12 +108,12 @@ fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i6
                 None => true,
             };
             Ok(match kind {
-                // Condición falsa: saltar después de la marca de cierre.
+                // False condition: jump past the closing marker.
                 Flow::While | Flow::If if !holds => *target as usize + 1,
                 Flow::While | Flow::If | Flow::EndIf => pc + 1,
-                // Fin del cuerpo: volver a evaluar la condición.
+                // End of the body: evaluate the condition again.
                 Flow::EndWhile => *target as usize,
-                // Fin de la rama verdadera: saltear la rama `else`.
+                // End of the true branch: skip the `else` branch.
                 Flow::Else => *target as usize + 1,
             })
         }
@@ -124,7 +124,7 @@ fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i6
                 Dest::Elem { base, len, index } => {
                     let i = index.eval(*clbits, vars)?;
                     if i < 0 || i >= *len as i64 {
-                        return Err(format!("índice {i} fuera de rango (el arreglo tiene {len} elementos)"));
+                        return Err(format!("index {i} out of range (the array has {len} elements)"));
                     }
                     vars[*base as usize + i as usize] = v;
                 }
@@ -142,55 +142,55 @@ fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i6
 pub struct Machine {
     pub program: Arc<Program>,
     pub backend: Box<dyn StateBackend>,
-    /// Índice de la próxima operación a ejecutar.
+    /// Index of the next operation to execute.
     pub pc: usize,
-    /// Bits clásicos (bit `i` = clbit `i`).
+    /// Classical bits (bit `i` = clbit `i`).
     pub clbits: u64,
-    /// Memoria clásica de ejecución: las variables `int` del programa.
+    /// Classical runtime memory: the program's `int` variables.
     pub vars: Vec<i64>,
-    /// Línea de fuente de la última operación ejecutada (0 = ninguna).
+    /// Source line of the last executed operation (0 = none).
     pub last_line: u32,
-    /// Operaciones ejecutadas desde la creación (para medir throughput).
+    /// Operations executed since creation (to measure throughput).
     pub ops_done: u64,
-    /// Operaciones consumidas en ESTA corrida. Sin bucles coincide con `pc`;
-    /// con un `while`, `pc` vuelve atrás y `ticks` no. Es el "reloj" del
-    /// depurador hacia atrás.
+    /// Operations consumed in THIS run. Without loops it matches `pc`; with a
+    /// `while`, `pc` goes back and `ticks` does not. It is the "clock" of the
+    /// backwards debugger.
     pub ticks: u64,
     rng: Rng64,
-    /// Estado del generador al empezar esta corrida (ver [`Machine::rewind_to`]).
+    /// State of the generator at the start of this run (see [`Machine::rewind_to`]).
     rng0: Rng64,
-    /// Bitácora de colapsos de esta corrida, en orden: es lo único de una
-    /// ejecución que no se puede volver a calcular.
+    /// Journal of this run's collapses, in order: the only part of an execution
+    /// that cannot be computed again.
     journal: Vec<Recorded>,
-    /// Al repetir una corrida: los colapsos que deben salir igual que antes.
+    /// When repeating a run: the collapses that must come out the same as before.
     forced: std::collections::VecDeque<Recorded>,
-    /// Modelo de ruido activo (`None` = simulación ideal).
+    /// Active noise model (`None` = ideal simulation).
     noise: Option<NoiseModel>,
-    /// Generador propio del ruido: así los errores no desplazan la secuencia
-    /// de las mediciones, y al retroceder se repiten exactamente los mismos.
+    /// Separate generator for the noise: this way errors do not shift the sequence
+    /// of the measurements, and rewinding repeats exactly the same ones.
     noise_rng: Rng64,
     noise_rng0: Rng64,
-    /// Errores inyectados en esta corrida (compuertas + lecturas).
+    /// Errors injected in this run (gates + readouts).
     pub noise_events: u64,
 }
 
-/// Modelo de ruido por **trayectorias cuánticas**.
+/// Noise model based on **quantum trajectories**.
 ///
-/// Un dispositivo real no aplica `U`: aplica `U` y, cada tanto, un error. La
-/// descripción exacta es una matriz de densidad (2^n × 2^n: el doble de
-/// qubits en memoria). La alternativa que usan los simuladores grandes es
-/// *sortear*: después de cada compuerta se tira una moneda cargada y, si
-/// sale, se aplica un error concreto. Cada corrida es una "trayectoria"
-/// posible; el promedio de muchas reproduce la matriz de densidad. No cuesta
-/// memoria extra y funciona igual en todos los backends.
+/// A real device does not apply `U`: it applies `U` and, every so often, an
+/// error. The exact description is a density matrix (2^n × 2^n: twice the
+/// qubits in memory). The alternative used by large simulators is to *draw*:
+/// after each gate a biased coin is tossed and, if it comes up, one specific
+/// error is applied. Each run is one possible "trajectory"; the average of many
+/// reproduces the density matrix. It costs no extra memory and works the same
+/// on every backend.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoiseModel {
-    /// Despolarización tras una compuerta de 1 qubit: con esta probabilidad
-    /// el qubit recibe un X, Y o Z al azar.
+    /// Depolarization after a 1-qubit gate: with this probability the qubit
+    /// receives a random X, Y or Z.
     pub p1: f64,
-    /// Ídem para cada qubit de una compuerta de 2 o más qubits (las más ruidosas).
+    /// Same, for each qubit of a gate on 2 or more qubits (the noisiest ones).
     pub p2: f64,
-    /// Error de lectura: probabilidad de anotar el bit contrario al medido.
+    /// Readout error: probability of recording the opposite of the measured bit.
     pub readout: f64,
 }
 
@@ -200,21 +200,21 @@ impl NoiseModel {
     }
 }
 
-/// Un colapso ya ocurrido: una medición del programa o un click del usuario.
+/// A collapse that already happened: a program measurement or a user click.
 #[derive(Clone, Copy, Debug)]
 struct Recorded {
-    /// Valor de `ticks` justo antes del colapso.
+    /// Value of `ticks` right before the collapse.
     tick: u64,
     q: u32,
-    /// Resultado físico (a lo que colapsó el estado).
+    /// Physical outcome (what the state collapsed to).
     outcome: u8,
-    /// Lo que quedó anotado en el bit clásico (difiere si hubo error de lectura).
+    /// What was recorded in the classical bit (differs if there was a readout error).
     seen: u8,
     reset: bool,
     manual: bool,
 }
 
-/// Tope de operaciones de una corrida sin pausas: corta los bucles infinitos.
+/// Cap on the operations of a run without pauses: cuts off infinite loops.
 pub const MAX_TICKS: u64 = 2_000_000_000;
 
 impl Machine {
@@ -224,7 +224,7 @@ impl Machine {
         Machine { program, backend, pc: 0, clbits: 0, vars, last_line: 0, ops_done: 0, ticks: 0, rng0: rng.clone(), noise: None, noise_rng0: Rng64::new(rng.clone().next_u64()), noise_rng: Rng64::new(rng.clone().next_u64()), noise_events: 0, rng, journal: Vec::new(), forced: Default::default() }
     }
 
-    /// Vuelve todo el estado (cuántico y clásico) al comienzo.
+    /// Returns the whole state (quantum and classical) to the beginning.
     fn clear(&mut self) {
         self.backend.reset();
         self.pc = 0;
@@ -235,9 +235,9 @@ impl Machine {
         self.noise_events = 0;
     }
 
-    /// Activa (o apaga, con `None`) el modelo de ruido. Cada compuerta es un
-    /// lugar donde puede ocurrir un error; mientras el sorteo no saque
-    /// ninguno, las compuertas se siguen ejecutando por lotes (ver
+    /// Enables (or disables, with `None`) the noise model. Every gate is a place
+    /// where an error can occur; as long as the draw yields none, gates keep
+    /// being executed in batches (see
     /// [`Machine::exec_batch`]).
     pub fn set_noise(&mut self, noise: Option<NoiseModel>) {
         self.noise = noise.filter(|n| !n.is_ideal());
@@ -247,10 +247,10 @@ impl Machine {
         self.noise
     }
 
-    /// Sortea un error de despolarización sobre cada qubit que tocó la
-    /// compuerta. Devuelve los que salieron: (qubit, 0 = X · 1 = Y · 2 = Z).
-    /// El orden de los sorteos es siempre el mismo, se ejecute de a una
-    /// compuerta o por lotes: misma semilla, mismos errores.
+    /// Draws a depolarization error on each qubit the gate touched. Returns the
+    /// ones that came up: (qubit, 0 = X · 1 = Y · 2 = Z).
+    /// The order of the draws is always the same, whether gates are executed one
+    /// at a time or in batches: same seed, same errors.
     fn draw_errors(&mut self, qubits: &[u32]) -> Vec<(u32, u8)> {
         let Some(noise) = self.noise else { return Vec::new() };
         let p = if qubits.len() == 1 { noise.p1 } else { noise.p2 };
@@ -286,7 +286,7 @@ impl Machine {
 
     pub fn reset(&mut self) {
         self.clear();
-        // Corrida nueva, línea de tiempo nueva.
+        // New run, new timeline.
         self.noise_rng0 = self.noise_rng.clone();
         self.rng0 = self.rng.clone();
         self.journal.clear();
@@ -297,22 +297,22 @@ impl Machine {
         self.pc >= self.program.ops.len()
     }
 
-    /// Medición proyectiva en la base computacional.
+    /// Projective measurement in the computational basis.
     ///
-    /// Regla de Born: sale `1` con probabilidad `p1 = ρ11`. Luego el estado
-    /// *colapsa*: se proyecta sobre el resultado y se renormaliza. Con `reset`
-    /// el qubit se devuelve a `|0>` (si salió 1 se le aplica X) para reciclarlo:
-    /// es la base de la QFT semiclásica.
+    /// Born rule: the outcome is `1` with probability `p1 = ρ11`. The state then
+    /// *collapses*: it is projected onto the outcome and renormalized. With `reset`
+    /// the qubit is returned to `|0>` (if the outcome was 1, X is applied) so it can
+    /// be recycled: this is the basis of the semiclassical QFT.
     ///
-    /// Llamada desde afuera es un colapso *manual* (el click sobre un qubit en
-    /// el IDE): queda anotado para poder reproducirlo al retroceder.
+    /// Called from outside, it is a *manual* collapse (the click on a qubit in the
+    /// IDE): it is recorded so it can be reproduced when rewinding.
     pub fn measure(&mut self, q: usize, reset: bool) -> Result<u8, EngineError> {
         self.collapse_recorded(q, reset, true)
     }
 
-    /// Colapsa y anota. Si se está repitiendo una corrida y este colapso ya
-    /// ocurrió, sale el mismo resultado (pero el generador avanza igual, para
-    /// que lo que siga use la misma secuencia).
+    /// Collapses and records. If a run is being repeated and this collapse already
+    /// happened, the same outcome comes out (but the generator advances anyway, so
+    /// that whatever follows uses the same sequence).
     fn collapse_recorded(&mut self, q: usize, reset: bool, manual: bool) -> Result<u8, EngineError> {
         let tick = self.ticks;
         let replayed = match self.forced.front() {
@@ -332,10 +332,10 @@ impl Machine {
         Ok(outcome)
     }
 
-    /// Recorre la parte **clásica** de la corrida hasta `goal` sin tocar el
-    /// estado cuántico (los resultados de las mediciones salen de la
-    /// bitácora) y devuelve dónde empezó la última sentencia y dónde quedó
-    /// detenido el último breakpoint, ambos estrictamente antes de `goal`.
+    /// Walks the **classical** part of the run up to `goal` without touching the
+    /// quantum state (measurement outcomes come from the journal) and returns where
+    /// the last statement started and where the last breakpoint stopped, both
+    /// strictly before `goal`.
     fn trace(&self, goal: u64) -> (u64, u64) {
         let ops = &self.program.ops;
         let (mut pc, mut tick, mut clbits, mut vars) = (0usize, 0u64, 0u64, vec![0i64; self.vars.len()]);
@@ -357,7 +357,7 @@ impl Machine {
                     }
                     OpKind::Breakpoint { .. } if tick + 1 < goal => breakpoint = tick + 1,
                     OpKind::Flow { .. } | OpKind::Assign { .. } => {
-                        // Si fallara acá ya habría fallado en la corrida real.
+                        // If this failed here, it would already have failed in the real run.
                         next = classical_step(op, pc, &mut clbits, &mut vars).unwrap_or(next);
                     }
                     _ => {}
@@ -369,30 +369,30 @@ impl Machine {
         (statement, breakpoint)
     }
 
-    /// Momento (`ticks`) en que empezó la sentencia anterior al punto actual
-    /// (o la sentencia en curso, si la máquina quedó detenida a mitad de una).
+    /// Time (`ticks`) at which the statement before the current point started
+    /// (or the current statement, if the machine stopped in the middle of one).
     pub fn prev_statement(&self) -> u64 {
         self.trace(self.ticks).0
     }
 
-    /// Momento en que la máquina quedó detenida en el breakpoint anterior (0 si no hay).
+    /// Time at which the machine stopped at the previous breakpoint (0 if there is none).
     pub fn prev_breakpoint(&self) -> u64 {
         self.trace(self.ticks).1
     }
 
-    /// **Viaje en el tiempo**: deja la máquina como estaba cuando llevaba
-    /// `target` operaciones ejecutadas (un momento por el que ya pasó).
+    /// **Time travel**: leaves the machine as it was when it had executed `target`
+    /// operations (a moment it has already gone through).
     ///
-    /// Una compuerta se podría deshacer aplicando su inversa, pero una
-    /// medición no, y los backends aproximados (MPS truncado, FP16) tampoco
-    /// son reversibles. Lo que sí vale para los siete backends es *repetir*:
-    /// se vuelve a `|00…0>` y se reejecuta hasta `target`. Lo único que no se
-    /// puede recalcular, el resultado de cada colapso, sale de la bitácora:
-    /// se fuerza el mismo resultado en lugar de sortearlo. El generador se
-    /// rebobina y consume un número por colapso, igual que la primera vez,
-    /// así que lo que venga después de `target` sigue la misma secuencia.
+    /// A gate could be undone by applying its inverse, but a measurement cannot,
+    /// and the approximate backends (truncated MPS, FP16) are not reversible
+    /// either. What does work for all seven backends is *repeating*: go back to
+    /// `|00…0>` and re-execute up to `target`. The only thing that cannot be
+    /// recomputed, the outcome of each collapse, comes from the journal: the same
+    /// outcome is forced instead of being drawn. The generator is rewound and
+    /// consumes one number per collapse, just like the first time, so whatever
+    /// comes after `target` follows the same sequence.
     ///
-    /// Cuesta tiempo proporcional a `target` y nada de memoria.
+    /// It costs time proportional to `target` and no memory.
     pub fn rewind_to(&mut self, target: u64) -> Result<(), EngineError> {
         let target = target.min(self.ticks);
         let past = std::mem::take(&mut self.journal);
@@ -407,11 +407,11 @@ impl Machine {
 
     fn replay(&mut self, target: u64) -> Result<(), EngineError> {
         while self.ticks < target && !self.finished() {
-            // Colapsos manuales hechos mientras la máquina estaba detenida acá.
+            // Manual collapses made while the machine was stopped here.
             while let Some(r) = self.forced.front().copied().filter(|r| r.manual && r.tick == self.ticks) {
                 self.collapse_recorded(r.q as usize, r.reset, true)?;
             }
-            // Las unitarias van en lote, sin pasarse del próximo colapso pendiente.
+            // Unitaries go in a batch, without going past the next pending collapse.
             let limit = self.forced.front().map(|r| r.tick).filter(|&t| t > self.ticks).unwrap_or(target).min(target);
             if self.exec_batch((limit - self.ticks) as usize, None)? == 0 {
                 self.exec_next()?;
@@ -420,25 +420,25 @@ impl Machine {
         Ok(())
     }
 
-    /// Ejecuta exactamente una operación del bytecode.
+    /// Executes exactly one bytecode operation.
     pub fn exec_next(&mut self) -> Result<Event, EngineError> {
         let program = Arc::clone(&self.program);
         let Some(op) = program.ops.get(self.pc) else { return Ok(Event::Finished) };
         if self.ticks >= MAX_TICKS {
-            return Err(EngineError(format!("la corrida superó las {MAX_TICKS} operaciones: probablemente un `while` que nunca termina")));
+            return Err(EngineError(format!("the run exceeded {MAX_TICKS} operations: probably a `while` that never ends")));
         }
         let at = self.pc;
         self.pc += 1;
         self.ops_done += 1;
         self.last_line = op.line;
-        // Control clásico: la op sólo corre si los bits medidos coinciden.
+        // Classical control: the op only runs if the measured bits match.
         if !self.cond_holds(&op.cond) {
             self.ticks += 1;
             return Ok(Event::Advanced);
         }
         if op.is_classical() {
-            // Control de flujo y asignaciones: sólo mueven el estado clásico.
-            self.pc = classical_step(op, at, &mut self.clbits, &mut self.vars).map_err(|msg| EngineError(format!("línea {}: {msg}", op.line)))?;
+            // Control flow and assignments: they only change the classical state.
+            self.pc = classical_step(op, at, &mut self.clbits, &mut self.vars).map_err(|msg| EngineError(format!("line {}: {msg}", op.line)))?;
             self.ticks += 1;
             return Ok(Event::Advanced);
         }
@@ -452,7 +452,7 @@ impl Machine {
             OpKind::Breakpoint { msg } => Ok(Event::Breakpoint { msg: msg.clone(), line: op.line }),
             OpKind::Measure { q, c, reset } => {
                 let mut outcome = self.collapse_recorded(*q as usize, *reset, false)?;
-                // Error de lectura: el estado colapsó bien, pero se anota el bit contrario.
+                // Readout error: the state collapsed correctly, but the opposite bit is recorded.
                 if self.noise.is_some_and(|n| n.readout > 0.0 && self.noise_rng.next_f64() < n.readout) {
                     outcome ^= 1;
                     self.noise_events += 1;
@@ -471,35 +471,35 @@ impl Machine {
         }
     }
 
-    /// ¿Se cumple el control clásico de la op (o no tiene)?
+    /// Does the op's classical control hold (or does it have none)?
     fn cond_holds(&self, cond: &Option<Cond>) -> bool {
         cond_holds(cond, self.clbits)
     }
 
-    /// Junta la racha de unitarias que empieza en `pc` (hasta `max`, y
-    /// opcionalmente sólo del grupo `group`) y la entrega al backend como un
-    /// único lote. Devuelve cuántas ops consumió (0 = la próxima op no es
-    /// agrupable: medición o breakpoint).
+    /// Gathers the streak of unitaries starting at `pc` (up to `max`, and
+    /// optionally only from group `group`) and hands it to the backend as a single
+    /// batch. Returns how many ops it consumed (0 = the next op cannot be
+    /// batched: a measurement or a breakpoint).
     ///
-    /// Feed-forward: dentro de una racha no hay mediciones, así que los bits
-    /// clásicos no cambian y cada `if (creg == v)` se resuelve acá mismo: la
-    /// op entra al lote o se saltea. Además, las compuertas de 1 qubit
-    /// consecutivas sobre el mismo qubit se multiplican en una sola 2×2. En la
-    /// QFT semiclásica eso convierte las k correcciones de fase del bit k
-    /// (k barridas del estado completo) en UNA barrida.
+    /// Feed-forward: there are no measurements within a streak, so the classical
+    /// bits do not change and each `if (creg == v)` is resolved right here: the op
+    /// either joins the batch or is skipped. In addition, consecutive 1-qubit gates
+    /// on the same qubit are multiplied into a single 2×2. In the semiclassical
+    /// QFT that turns the k phase corrections of bit k (k sweeps of the full
+    /// state) into ONE sweep.
     ///
-    /// Con ruido: tras cada compuerta del lote se sortean sus errores, igual
-    /// que al ejecutar de a una. El lote se corta en la primera compuerta a
-    /// la que le tocó un error, que se aplica enseguida. Como casi todas las
-    /// compuertas salen limpias, casi todo corre por lotes.
+    /// With noise: after each gate in the batch its errors are drawn, just as when
+    /// executing one at a time. The batch is cut at the first gate that was hit by
+    /// an error, which is applied right away. Since almost all gates come out
+    /// clean, almost everything runs in batches.
     pub(crate) fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
         let noisy = self.noise.is_some();
         let mut errors: Vec<(u32, u8)> = Vec::new();
         let program = Arc::clone(&self.program);
         let ops = &program.ops;
         let mut end = self.pc;
-        // Cada entrada del lote es una op del programa (`Ok(índice)`) o un
-        // producto calculado recién (`Err(índice en merged)`).
+        // Each batch entry is either a program op (`Ok(index)`) or a freshly
+        // computed product (`Err(index into merged)`).
         let mut order: Vec<Result<usize, usize>> = Vec::new();
         let mut merged: Vec<OpKind> = Vec::new();
         while end < ops.len() && end - self.pc < max && ops[end].is_unitary() && group.is_none_or(|g| ops[end].group == g) {
@@ -521,7 +521,7 @@ impl Machine {
                     Err(i) => &merged[*i],
                 }));
                 if let Some((before, _)) = previous.filter(|(_, t)| *t == target) {
-                    // `before` se aplica primero: el producto es m · before.
+                    // `before` is applied first: the product is m · before.
                     let product = OpKind::Gate { name: "u", m: mat2_mul(&m, &before), target, controls: Vec::new() };
                     match order.last_mut() {
                         Some(Err(i)) => merged[*i] = product,
@@ -529,7 +529,7 @@ impl Machine {
                             merged.push(product);
                             *slot = Err(merged.len() - 1);
                         }
-                        None => unreachable!("`previous` sale de la última entrada"),
+                        None => unreachable!("`previous` comes from the last entry"),
                     }
                     if !errors.is_empty() {
                         break;
@@ -558,8 +558,8 @@ impl Machine {
         Ok(count)
     }
 
-    /// Ejecuta una *sentencia* completa (todas las ops del mismo grupo).
-    /// Si aparece un breakpoint se devuelve de inmediato.
+    /// Executes a complete *statement* (all the ops of the same group).
+    /// If a breakpoint shows up, it returns immediately.
     pub fn step_statement(&mut self) -> Result<Event, EngineError> {
         if self.finished() {
             return Ok(Event::Finished);
@@ -576,8 +576,8 @@ impl Machine {
         Ok(if self.finished() { Event::Finished } else { Event::Advanced })
     }
 
-    /// Corre hasta el próximo breakpoint o hasta agotar `budget` (para que la
-    /// sesión pueda intercalar telemetría y atender comandos).
+    /// Runs until the next breakpoint or until `budget` is exhausted (so that the
+    /// session can interleave telemetry and handle commands).
     pub fn run_slice(&mut self, budget: std::time::Duration, stop_at_breakpoints: bool) -> Result<Event, EngineError> {
         let start = std::time::Instant::now();
         loop {
@@ -597,7 +597,7 @@ impl Machine {
         }
     }
 
-    /// Corre todo el programa ignorando breakpoints.
+    /// Runs the whole program, ignoring breakpoints.
     pub fn run_to_end(&mut self) -> Result<(), EngineError> {
         while !self.finished() {
             if self.exec_batch(64, None)? == 0 {
@@ -607,7 +607,7 @@ impl Machine {
         Ok(())
     }
 
-    /// Valor entero de un registro clásico.
+    /// Integer value of a classical register.
     pub fn creg(&self, name: &str) -> Option<u64> {
         self.program.creg_value(name, self.clbits)
     }

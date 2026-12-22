@@ -44,7 +44,7 @@ def in_panel(ide, steps, done, timeout=60):
     panel.close()
 
 click = lambda sel: f"document.querySelector({json.dumps(sel)}).click()"
-note_has = lambda word: f"document.getElementById('nota').textContent.includes({json.dumps(word)})"
+note_has = lambda word: f"document.getElementById('note').textContent.includes({json.dumps(word)})"
 
 
 @shot("01-overview")
@@ -101,10 +101,7 @@ def resources(ide):
 @shot("06-form")
 def form(ide):
     ide.open("08_hello_form")
-    r = ide.rect("[data-panel=ui] iframe")
-    ide.mouse(r[0] + 70, r[1] + 100)
-    ide.wait(f"{STATE} === 'finished'", what="the form's run")
-    time.sleep(1)
+    in_panel(ide, [click("#measure_btn")], "document.getElementById('output').textContent.includes('out of 50')")
     save(ide, "06-form")
 
 @shot("07-control-flow")
@@ -120,9 +117,8 @@ def noise_and_help(ide):
     ide.click("[data-help=language]")
     save(ide, "16-help")
     ide.key("Escape", vk=27)
-    r = ide.rect("[data-panel=ui] iframe")
-    ide.mouse(r[0] + r[2] - 50, r[1] + 67)
-    time.sleep(4)
+    in_panel(ide, [click("button")], "!document.querySelector('button').disabled")
+    time.sleep(1)
     save(ide, "08-noise")
 
 @shot("09-export-qasm", "10-project")
@@ -143,10 +139,10 @@ def export_and_project(ide):
 def algorithms(ide):
     for lesson, steps, done, name in [
         ("15_phase_estimation", [click("#go")], note_has("5/16"), "17-phase-estimation"),
-        ("16_bb84_key_distribution", [click("#go")], "document.getElementById('nota').textContent.length > 40", "18-bb84"),
+        ("16_bb84_key_distribution", [click("#go")], "document.getElementById('note').textContent.length > 40", "18-bb84"),
         ("17_trotter_spin_chain", [click("#go")], note_has("ifference"), "19-trotter"),
         ("18_qaoa_maxcut", [click("#go")], note_has("verage cut"), "20-qaoa"),
-        ("19_vqe_hydrogen", [click("#sweep")], "document.getElementById('nota').textContent.length > 40", "21-vqe"),
+        ("19_vqe_hydrogen", [click("#sweep")], "document.getElementById('note').textContent.length > 40", "21-vqe"),
     ]:
         ide.open(lesson)
         next_breakpoint(ide, 2)
@@ -159,11 +155,11 @@ def algorithms(ide):
 def post_quantum(ide):
     settled = "[...document.querySelectorAll('p[id]')].some(p => p.textContent.length > 40)"
     for lesson, steps, name in [
-        ("20_lattices_and_lwe", ["(() => { const s = document.getElementById('ret'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('click', {clientX: r.left + r.width * 0.60, clientY: r.top + r.height * 0.36, bubbles: true})); })()",
+        ("20_lattices_and_lwe", ["(() => { const s = document.getElementById('lattice'), r = s.getBoundingClientRect(); s.dispatchEvent(new MouseEvent('click', {clientX: r.left + r.width * 0.60, clientY: r.top + r.height * 0.36, bubbles: true})); })()",
                                 click("#gen"), click("#c1"), click("#atk")], "22-lattices-lwe"),
         ("21_mini_ml_kem", [click("#b1"), click("#b2"), click("#b3")], "23-ml-kem"),
-        ("22_hash_signatures", [click("#firmar"), "document.getElementById('msg').value = 'pay 9999 to Eve'", click("#firmar"),
-                                "document.querySelector('g[data-hoja=\"5\"]').dispatchEvent(new MouseEvent('click', {bubbles: true}))"], "24-hash-signatures"),
+        ("22_hash_signatures", [click("#sign"), "document.getElementById('msg').value = 'pay 9999 to Eve'", click("#sign"),
+                                "document.querySelector('g[data-leaf=\"5\"]').dispatchEvent(new MouseEvent('click', {bubbles: true}))"], "24-hash-signatures"),
         ("23_grover_against_aes", [click("#go")], "25-grover-aes"),
     ]:
         ide.open(lesson)
@@ -198,7 +194,7 @@ def next_lesson(ide):
     ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip")
     time.sleep(1.0)
     save(ide, "30-next-lesson")
-    ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
+    ide.js("fetch('/api/store/settings/lessonsDone', { method: 'DELETE' }).then(r => r.json())")
 
 
 @shot("29-phone")

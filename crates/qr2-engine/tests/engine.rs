@@ -1,5 +1,5 @@
-//! Tests del motor: unitariedad, corrección de los kernels paralelos contra un
-//! simulador de referencia ingenuo, equivalencia SoA ↔ MPS y oráculo ↔ compuertas.
+//! Engine tests: unitarity, correctness of the parallel kernels against a
+//! naive reference simulator, SoA ↔ MPS and oracle ↔ gates equivalence.
 
 use qr2_engine::rng::Rng64;
 use qr2_engine::*;
@@ -16,7 +16,7 @@ fn machine(src: &str, kind: BackendKind, seed: u64) -> Machine {
         BackendKind::Camps => CompileOptions::camps(),
         _ => CompileOptions::exact(),
     };
-    let p = Arc::new(compile(src, &opts).unwrap_or_else(|e| panic!("no compila: {e}")));
+    let p = Arc::new(compile(src, &opts).unwrap_or_else(|e| panic!("does not compile: {e}")));
     let b = create_backend(kind, p.n_qubits, &EngineConfig::default()).unwrap();
     Machine::new(p, b, Some(seed))
 }
@@ -28,7 +28,7 @@ fn run(src: &str, kind: BackendKind) -> Machine {
 }
 
 // ---------------------------------------------------------------------------
-// Simulador de referencia: lo más simple posible, en f64, sin paralelismo.
+// Reference simulator: as simple as possible, in f64, no parallelism.
 // ---------------------------------------------------------------------------
 
 struct Naive(Vec<C64>);
@@ -82,15 +82,15 @@ fn random_u(rng: &mut Rng64) -> Mat2 {
     mat2_mul(&gate_rz(a(rng)), &mat2_mul(&gate_ry(a(rng)), &gate_rz(a(rng))))
 }
 
-/// Circuito aleatorio que mezcla todos los tipos de op y ejercita strides
-/// bajos, altos, y pares (lo, hi) en los tres regímenes del driver de 2 qubits.
+/// Random circuit that mixes every kind of op and exercises low and high
+/// strides, and (lo, hi) pairs in the three regimes of the 2-qubit driver.
 fn random_ops(n: u32, count: usize, seed: u64) -> Vec<OpKind> {
     let mut rng = Rng64::new(seed);
     let mut ops = Vec::new();
     let pick = |rng: &mut Rng64, k: usize| -> Vec<u32> {
         let mut v: Vec<u32> = Vec::new();
         while v.len() < k {
-            // Sesgo hacia los extremos (qubits más bajos y más altos).
+            // Bias towards the ends (lowest and highest qubits).
             let q = match rng.next_u64() % 3 {
                 0 => rng.next_u64() % 3,
                 1 => n as u64 - 1 - rng.next_u64() % 3,
@@ -142,8 +142,8 @@ fn random_ops(n: u32, count: usize, seed: u64) -> Vec<OpKind> {
 }
 
 #[test]
-fn kernels_paralelos_coinciden_con_referencia() {
-    // n = 6 → camino secuencial; n = 16 y 18 → caminos paralelos (stride bajo, alto y ambos altos).
+fn parallel_kernels_match_the_reference() {
+    // n = 6 → sequential path; n = 16 and 18 → parallel paths (low stride, high stride and both high).
     for (n, count) in [(6u32, 300), (16, 160), (18, 160)] {
         let ops = random_ops(n, count, 42 + n as u64);
         let mut fast = CpuSoaBackend::new(n as usize, 0).unwrap();
@@ -156,35 +156,35 @@ fn kernels_paralelos_coinciden_con_referencia() {
         for (i, s) in slow.0.iter().enumerate() {
             worst = worst.max((fast.amplitude(i as u64) - *s).abs());
         }
-        assert!(worst < 2e-5, "n={n}: diferencia máxima {worst}");
-        // Unitariedad: ||ψ||² = 1 ± 1e-5 aun guardando en f32.
+        assert!(worst < 2e-5, "n={n}: maximum difference {worst}");
+        // Unitarity: ||ψ||² = 1 ± 1e-5 even when storing in f32.
         let norm = fast.norm_sqr();
-        assert!((norm - 1.0).abs() < 1e-5, "n={n}: norma² = {norm}");
+        assert!((norm - 1.0).abs() < 1e-5, "n={n}: norm² = {norm}");
     }
 }
 
 #[test]
-fn bell_y_bloch() {
+fn bell_and_bloch() {
     let mut m = run("qreg q[2]; h q[0]; cnot q[0], q[1];", BackendKind::ExactSoa);
     let s = std::f64::consts::FRAC_1_SQRT_2;
     assert!((m.backend.amplitude(0).re - s).abs() < 1e-6);
     assert!((m.backend.amplitude(3).re - s).abs() < 1e-6);
     assert!(m.backend.amplitude(1).abs() < 1e-7);
     let snap = m.backend.snapshot(4);
-    // Cada mitad de un par de Bell está máximamente mezclada: pureza ½.
+    // Each half of a Bell pair is maximally mixed: purity ½.
     for q in &snap.qubits {
         assert!((q.purity - 0.5).abs() < 1e-6 && (q.p1 - 0.5).abs() < 1e-6);
     }
     assert_eq!(snap.top.len(), 2);
 
-    // |+i> = S·H|0>: y = +1 (verifica la convención de signo de ρ).
+    // |+i> = S·H|0>: y = +1 (checks the sign convention of ρ).
     let mut m = run("qreg q[1]; h q[0]; s q[0];", BackendKind::ExactSoa);
     let q = m.backend.snapshot(0).qubits[0];
     assert!((q.y - 1.0).abs() < 1e-6 && q.x.abs() < 1e-6 && (q.purity - 1.0).abs() < 1e-6);
 }
 
 #[test]
-fn qft_coincide_con_la_formula() {
+fn qft_matches_the_formula() {
     // QFT|x> = 2^{-n/2} Σ_k e^{2πi·x·k/2^n} |k>
     let n = 6;
     for x in [0u64, 1, 5, 37, 63] {
@@ -195,7 +195,7 @@ fn qft_coincide_con_la_formula() {
             let want = C64::from_polar(1.0 / (dim as f64).sqrt(), 2.0 * std::f64::consts::PI * (x * k) as f64 / dim as f64);
             assert!((m.backend.amplitude(k) - want).abs() < 1e-6, "x={x} k={k}");
         }
-        // iqft deshace qft; la QFT aproximada con cutoff amplio también.
+        // iqft undoes qft; so does the approximate QFT with a generous cutoff.
         let mut m = run(&format!("qreg q[{n}]; {prep} qft q; iqft q;"), BackendKind::ExactSoa);
         assert!((m.backend.amplitude(x).re - 1.0).abs() < 1e-5);
         let mut m = run(&format!("qreg q[{n}]; {prep} aqft(4) q; inv {{ aqft(4) q; }}"), BackendKind::ExactSoa);
@@ -203,13 +203,13 @@ fn qft_coincide_con_la_formula() {
     }
 }
 
-const CIRCUITO_MIXTO: &str = r#"
+const MIXED_CIRCUIT: &str = r#"
     qreg q[9];
     h q[0];
     for i in 0..8 { cnot q[i], q[i+1]; }          // GHZ
     for i in 0..9 { ry(0.3 + 0.2*i) q[i]; rz(0.1*i*i) q[i]; }
     qft q[0..6];
-    ctrl(q[8], q[1]) rx(0.7) q[4];                 // multi-controlada de largo alcance
+    ctrl(q[8], q[1]) rx(0.7) q[4];                 // long-range multi-controlled
     ctrl(q[0]) swap q[2], q[7];
     compute { h q[3]; cnot q[3], q[5]; } action { ctrl(q[5], q[6], q[7]) z q[8]; } uncompute;
     iqft q[3..9];
@@ -217,20 +217,20 @@ const CIRCUITO_MIXTO: &str = r#"
 "#;
 
 #[test]
-fn soa_y_mps_son_equivalentes_con_chi_suficiente() {
-    let mut exact = run(CIRCUITO_MIXTO, BackendKind::ExactSoa);
-    let mut mps = run(CIRCUITO_MIXTO, BackendKind::Mps);
+fn soa_and_mps_are_equivalent_with_enough_chi() {
+    let mut exact = run(MIXED_CIRCUIT, BackendKind::ExactSoa);
+    let mut mps = run(MIXED_CIRCUIT, BackendKind::Mps);
     assert!((exact.backend.norm_sqr() - 1.0).abs() < 1e-5);
     assert!((mps.backend.norm_sqr() - 1.0).abs() < 1e-9);
     let mut worst = 0f64;
     for i in 0..(1u64 << 9) {
         worst = worst.max((exact.backend.amplitude(i) - mps.backend.amplitude(i)).abs());
     }
-    assert!(worst < 1e-5, "amplitudes SoA vs MPS difieren en {worst}");
+    assert!(worst < 1e-5, "SoA vs MPS amplitudes differ by {worst}");
 
-    // La telemetría (matrices reducidas) también debe coincidir.
+    // The telemetry (reduced matrices) must match too.
     let (a, b) = (exact.backend.snapshot(8), mps.backend.snapshot(8));
-    assert!((b.fidelity - 1.0).abs() < 1e-6, "con χ = 64 y 9 qubits no debe truncar");
+    assert!((b.fidelity - 1.0).abs() < 1e-6, "with χ = 64 and 9 qubits it must not truncate");
     for (x, y) in a.qubits.iter().zip(&b.qubits) {
         for (u, v) in [(x.p1, y.p1), (x.x, y.x), (x.y, y.y), (x.z, y.z), (x.purity, y.purity)] {
             assert!((u - v).abs() < 1e-4, "{x:?} vs {y:?}");
@@ -240,8 +240,8 @@ fn soa_y_mps_son_equivalentes_con_chi_suficiente() {
 }
 
 #[test]
-fn fusion_no_cambia_el_estado() {
-    let base = compile(CIRCUITO_MIXTO, &CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
+fn fusion_does_not_change_the_state() {
+    let base = compile(MIXED_CIRCUIT, &CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
     let exec = |p: qr2_lang::Program| {
         let n = p.n_qubits;
         let mut m = Machine::new(Arc::new(p), create_backend(BackendKind::ExactSoa, n, &EngineConfig::default()).unwrap(), Some(1));
@@ -250,26 +250,26 @@ fn fusion_no_cambia_el_estado() {
     };
     let n_base = base.ops.len();
     let mut a = exec(base);
-    // Niveles 1Q, 2Q y conos de 3–4 qubits (matrices 8×8 y 16×16).
+    // Levels 1Q, 2Q and cones of 3–4 qubits (8×8 and 16×16 matrices).
     let mut prev = n_base;
     for k in 1..=4 {
-        let fused = compile(CIRCUITO_MIXTO, &CompileOptions { fusion: Fusion::Global, fuse_max_qubits: k, ..CompileOptions::exact() }).unwrap();
-        assert!(fused.ops.len() <= prev, "k={k}: más fusión no puede dar más ops");
+        let fused = compile(MIXED_CIRCUIT, &CompileOptions { fusion: Fusion::Global, fuse_max_qubits: k, ..CompileOptions::exact() }).unwrap();
+        assert!(fused.ops.len() <= prev, "k={k}: more fusion cannot give more ops");
         prev = fused.ops.len();
         if k >= 3 {
-            assert!(fused.ops.iter().any(|o| matches!(o.kind, OpKind::GateK { .. })), "k={k}: debe haber bloques densos");
+            assert!(fused.ops.iter().any(|o| matches!(o.kind, OpKind::GateK { .. })), "k={k}: there must be dense blocks");
         }
         let mut b = exec(fused);
         for i in 0..(1u64 << 9) {
             assert!((a.backend.amplitude(i) - b.backend.amplitude(i)).abs() < 1e-5, "k={k}");
         }
     }
-    assert!(prev * 3 < n_base, "la fusión k=4 debe comprimir fuerte: {prev} vs {n_base}");
+    assert!(prev * 3 < n_base, "k=4 fusion must compress heavily: {prev} vs {n_base}");
 }
 
 #[test]
-fn cache_blocking_por_tiles_coincide_con_referencia() {
-    // Mismo circuito aleatorio, entregado como lote a un backend con tiles de 2^10.
+fn tiled_cache_blocking_matches_the_reference() {
+    // Same random circuit, delivered as a batch to a backend with 2^10 tiles.
     for (n, tile) in [(16u32, 10usize), (18, 12)] {
         let ops = random_ops(n, 200, 7 + n as u64);
         let mut tiled = CpuSoaBackend::new(n as usize, tile).unwrap();
@@ -280,13 +280,13 @@ fn cache_blocking_por_tiles_coincide_con_referencia() {
         }
         ops.iter().for_each(|op| slow.apply(op));
         let worst = slow.0.iter().enumerate().map(|(i, s)| (tiled.amplitude(i as u64) - *s).abs()).fold(0f64, f64::max);
-        assert!(worst < 2e-5, "n={n}: diferencia máxima {worst}");
+        assert!(worst < 2e-5, "n={n}: maximum difference {worst}");
     }
 }
 
 #[test]
-fn kernel_denso_de_k_qubits() {
-    // Bloques de 3 y 4 qubits en posiciones bajas, altas y mezcladas, n secuencial y paralelo.
+fn dense_k_qubit_kernel() {
+    // Blocks of 3 and 4 qubits at low, high and mixed positions, sequential and parallel n.
     for n in [7u32, 17] {
         let mut rng = Rng64::new(n as u64);
         let mut fast = CpuSoaBackend::new(n as usize, 0).unwrap();
@@ -297,7 +297,7 @@ fn kernel_denso_de_k_qubits() {
             slow.apply(&h);
         }
         for qubits in [vec![0u32, 1, 2], vec![n - 1, 0, n - 2, 3], vec![5, n - 1, 2], vec![n - 4, n - 3, n - 2, n - 1]] {
-            // Unitaria densa = producto de compuertas embebidas; la referencia las aplica una por una.
+            // Dense unitary = product of embedded gates; the reference applies them one by one.
             let dim = 1usize << qubits.len();
             let mut acc = dense_identity(dim);
             for step in 0..6 {
@@ -313,11 +313,11 @@ fn kernel_denso_de_k_qubits() {
             fast.apply(&OpKind::GateK { qubits, m: acc }).unwrap();
         }
         let worst = slow.0.iter().enumerate().map(|(i, s)| (fast.amplitude(i as u64) - *s).abs()).fold(0f64, f64::max);
-        assert!(worst < 1e-5, "n={n}: diferencia máxima {worst}");
+        assert!(worst < 1e-5, "n={n}: maximum difference {worst}");
     }
 }
 
-/// QPE de Shor con registro de conteo completo: mismo fuente, dos compilaciones.
+/// Shor's QPE with a full counting register: same source, two compilations.
 fn shor_qpe(n_mod: u64, a: u64, n: u32, m: u32) -> String {
     format!(
         "let N = {n_mod}; let a = {a}; qreg cnt[{m}]; qreg work[{n}];
@@ -327,46 +327,46 @@ fn shor_qpe(n_mod: u64, a: u64, n: u32, m: u32) -> String {
     )
 }
 
-fn oraculo_vs_compuertas(n_mod: u64, a: u64, n: u32, m: u32) {
+fn oracle_vs_gates(n_mod: u64, a: u64, n: u32, m: u32) {
     let src = shor_qpe(n_mod, a, n, m);
     let mut hybrid = run(&src, BackendKind::HybridOracle);
     let mut gates = run(&src, BackendKind::ExactSoa);
     let shared = (n + m) as u64;
-    assert_eq!(gates.program.n_qubits as u64, shared + n as u64 + 2, "ancillas de Beauregard");
-    // Las ancillas ocupan los bits altos y deben volver a |0>: toda la norma
-    // vive en los primeros 2^(n+m) índices y amplitud por amplitud (módulo y
-    // FASE) coincide con el oráculo.
+    assert_eq!(gates.program.n_qubits as u64, shared + n as u64 + 2, "Beauregard ancillas");
+    // The ancillas take the high bits and must return to |0>: the whole norm
+    // lives in the first 2^(n+m) indices and, amplitude by amplitude (magnitude
+    // and PHASE), it matches the oracle.
     let (mut worst, mut weight) = (0f64, 0f64);
     for i in 0..(1u64 << shared) {
         let g = gates.backend.amplitude(i);
         weight += g.norm_sqr();
         worst = worst.max((g - hybrid.backend.amplitude(i)).abs());
     }
-    assert!((weight - 1.0).abs() < 1e-4, "N={n_mod}: las ancillas no volvieron a |0> (peso {weight})");
-    assert!(worst < 2e-4, "N={n_mod}: oráculo y compuertas difieren en {worst}");
+    assert!((weight - 1.0).abs() < 1e-4, "N={n_mod}: the ancillas did not return to |0> (weight {weight})");
+    assert!(worst < 2e-4, "N={n_mod}: oracle and gates differ by {worst}");
     assert!((gates.backend.norm_sqr() - 1.0).abs() < 1e-4);
 }
 
 #[test]
-fn mod_mul_compuertas_equivale_al_oraculo_n15() {
-    oraculo_vs_compuertas(15, 7, 4, 8);
-    oraculo_vs_compuertas(15, 2, 4, 4);
+fn mod_mul_gates_match_the_oracle_n15() {
+    oracle_vs_gates(15, 7, 4, 8);
+    oracle_vs_gates(15, 2, 4, 4);
 }
 
 #[test]
-fn mod_mul_compuertas_equivale_al_oraculo_n21_y_n35() {
-    oraculo_vs_compuertas(21, 2, 5, 6);
-    oraculo_vs_compuertas(35, 3, 6, 5);
+fn mod_mul_gates_match_the_oracle_n21_and_n35() {
+    oracle_vs_gates(21, 2, 5, 6);
+    oracle_vs_gates(35, 3, 6, 5);
 }
 
 #[test]
-fn mod_mul_compuertas_equivale_al_oraculo_n143() {
-    oraculo_vs_compuertas(143, 5, 8, 4);
+fn mod_mul_gates_match_the_oracle_n143() {
+    oracle_vs_gates(143, 5, 8, 4);
 }
 
 #[test]
-fn oraculo_es_la_permutacion_correcta() {
-    // |x> → |7x mod 15> para x < 15, identidad para x = 15; controlado por c.
+fn oracle_is_the_correct_permutation() {
+    // |x> → |7x mod 15> for x < 15, identity for x = 15; controlled by c.
     for x in 0..16u64 {
         for ctrl in 0..2u64 {
             let prep: String = (0..4).filter(|i| x >> i & 1 == 1).map(|i| format!("x w[{i}];")).collect();
@@ -382,17 +382,17 @@ fn oraculo_es_la_permutacion_correcta() {
 }
 
 #[test]
-fn medicion_born_y_colapso() {
-    // H|0> medido muchas veces: ~50/50.
+fn born_measurement_and_collapse() {
+    // H|0> measured many times: ~50/50.
     let mut ones = 0;
     for seed in 0..400 {
         let mut m = machine("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0];", BackendKind::ExactSoa, seed);
         m.run_to_end().unwrap();
         ones += m.clbits;
     }
-    assert!((150..250).contains(&ones), "sesgo sospechoso: {ones}/400");
+    assert!((150..250).contains(&ones), "suspicious bias: {ones}/400");
 
-    // Bell: los resultados siempre coinciden; tras medir el estado queda normalizado.
+    // Bell: the outcomes always agree; after measuring, the state stays normalized.
     for kind in [BackendKind::ExactSoa, BackendKind::Mps] {
         for seed in 0..20 {
             let mut m = machine("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;", kind, seed);
@@ -402,7 +402,7 @@ fn medicion_born_y_colapso() {
         }
     }
 
-    // measure_reset recicla el qubit: siempre queda en |0>.
+    // measure_reset recycles the qubit: it always ends in |0>.
     for seed in 0..10 {
         let mut m = machine("qreg q[1]; creg c[1]; h q[0]; measure_reset q[0] -> c[0];", BackendKind::ExactSoa, seed);
         m.run_to_end().unwrap();
@@ -411,7 +411,7 @@ fn medicion_born_y_colapso() {
 }
 
 #[test]
-fn teleportacion_reconstruye_el_estado() {
+fn teleportation_rebuilds_the_state() {
     let src = r#"
         qreg msg[1]; qreg alice[1]; qreg bob[1]; creg mz[1]; creg mx[1];
         ry(1.1) msg[0]; phase(0.7) msg[0];
@@ -428,20 +428,20 @@ fn teleportacion_reconstruye_el_estado() {
             let mut m = machine(src, kind, seed);
             m.run_to_end().unwrap();
             seen.insert(m.clbits);
-            // Si la teleportación funcionó, deshacer la preparación deja a Bob en |0>.
-            assert!(m.backend.prob_one(2) < 1e-6, "seed {seed}: Bob no recibió el estado");
+            // If the teleportation worked, undoing the preparation leaves Bob in |0>.
+            assert!(m.backend.prob_one(2) < 1e-6, "seed {seed}: Bob did not receive the state");
         }
     }
-    assert!(seen.len() >= 3, "deberían verse varios resultados de medición");
+    assert!(seen.len() >= 3, "several measurement outcomes should be seen");
 }
 
 #[test]
-fn step_y_breakpoints() {
-    let mut m = machine("qreg q[3];\nh q;\nbreakpoint \"hola\";\nqft q;\nx q[0];", BackendKind::ExactSoa, 1);
-    assert_eq!(m.step_statement().unwrap(), Event::Advanced); // `h q;` = 3 ops, 1 sentencia
+fn step_and_breakpoints() {
+    let mut m = machine("qreg q[3];\nh q;\nbreakpoint \"hello\";\nqft q;\nx q[0];", BackendKind::ExactSoa, 1);
+    assert_eq!(m.step_statement().unwrap(), Event::Advanced); // `h q;` = 3 ops, 1 statement
     assert_eq!(m.pc, 3);
-    assert_eq!(m.step_statement().unwrap(), Event::Breakpoint { msg: "hola".into(), line: 3 });
-    assert_eq!(m.step_statement().unwrap(), Event::Advanced); // todo el qft de una
+    assert_eq!(m.step_statement().unwrap(), Event::Breakpoint { msg: "hello".into(), line: 3 });
+    assert_eq!(m.step_statement().unwrap(), Event::Advanced); // the whole qft at once
     assert_eq!(m.last_line, 4);
     assert_eq!(m.step_statement().unwrap(), Event::Finished);
     m.reset();
@@ -451,27 +451,27 @@ fn step_y_breakpoints() {
 }
 
 #[test]
-fn mps_ghz_de_60_qubits() {
+fn mps_ghz_of_60_qubits() {
     let src = "qreg q[60]; h q[0]; for i in 0..59 { cnot q[i], q[i+1]; }";
     let mut m = run(src, BackendKind::Mps);
     let snap = m.backend.snapshot(8);
-    // 2^60 amplitudes densas serían ~9 exabytes; el MPS usa unos pocos KB.
-    assert!(m.backend.memory_bytes() < 64 * 1024, "memoria MPS: {} bytes", m.backend.memory_bytes());
+    // 2^60 dense amplitudes would be ~9 exabytes; the MPS uses a few KB.
+    assert!(m.backend.memory_bytes() < 64 * 1024, "MPS memory: {} bytes", m.backend.memory_bytes());
     assert_eq!(snap.bonds.len(), 59);
     for b in &snap.bonds {
         assert_eq!(b.chi, 2);
-        assert!((b.entropy - 1.0).abs() < 1e-6, "S = 1 bit en cada corte de un GHZ");
+        assert!((b.entropy - 1.0).abs() < 1e-6, "S = 1 bit at every cut of a GHZ");
     }
     for q in &snap.qubits {
         assert!((q.purity - 0.5).abs() < 1e-6 && (q.p1 - 0.5).abs() < 1e-6);
     }
-    // El muestreo encuentra exactamente |00…0> y |11…1>, cada uno con P = ½.
+    // Sampling finds exactly |00…0> and |11…1>, each with P = ½.
     assert_eq!(snap.top.len(), 2);
     let all_ones = (1u64 << 60) - 1;
     assert!(snap.top.iter().all(|t| (t.index == 0 || t.index == all_ones) && (t.prob - 0.5).abs() < 1e-6));
     assert!((snap.spectrum[0] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
 
-    // "Acción fantasmal": colapsar el qubit 0 define a los otros 59 al instante.
+    // "Spooky action": collapsing qubit 0 fixes the other 59 instantly.
     m.backend.collapse(0, 1);
     let snap = m.backend.snapshot(4);
     assert!(snap.qubits.iter().all(|q| (q.p1 - 1.0).abs() < 1e-6 && (q.purity - 1.0).abs() < 1e-6));
@@ -480,8 +480,8 @@ fn mps_ghz_de_60_qubits() {
 }
 
 #[test]
-fn mps_truncamiento_reduce_la_fidelidad() {
-    // Un circuito que entrelaza fuerte no entra en χ = 2: la fidelidad debe caer.
+fn mps_truncation_reduces_the_fidelity() {
+    // A strongly entangling circuit does not fit in χ = 2: the fidelity must drop.
     let mut src = String::from("qreg q[10]; h q;");
     for layer in 0..4 {
         for i in 0..9 {
@@ -498,19 +498,19 @@ fn mps_truncamiento_reduce_la_fidelidad() {
     };
     let (f_full, chi_full) = run_chi(64);
     let (f_trunc, chi_trunc) = run_chi(2);
-    assert!((f_full - 1.0).abs() < 1e-9 && chi_full > 2, "χ necesario = {chi_full}");
-    assert!(f_trunc < 0.999 && chi_trunc <= 2, "fidelidad truncada = {f_trunc}");
+    assert!((f_full - 1.0).abs() < 1e-9 && chi_full > 2, "required χ = {chi_full}");
+    assert!(f_trunc < 0.999 && chi_trunc <= 2, "truncated fidelity = {f_trunc}");
 }
 
 // ---------------------------------------------------------------------------
-// Fase 1.5: backends alternativos contra CpuSoaBackend
+// Phase 1.5: alternative backends against CpuSoaBackend
 // ---------------------------------------------------------------------------
 
 const QFT_12: &str = "qreg q[12]; x q[0]; x q[3]; x q[7]; h q[10]; qft q; rz(0.3) q[5]; iqft q[2..12];";
 
-/// Compara probabilidades de medición (marginales por qubit y de los estados
-/// base dominantes) de `kind` contra el statevector f32 de referencia.
-fn mismas_probabilidades(src: &str, kind: BackendKind, tol: f64) -> f64 {
+/// Compares measurement probabilities (per-qubit marginals and those of the
+/// dominant basis states) of `kind` against the reference f32 statevector.
+fn same_probabilities(src: &str, kind: BackendKind, tol: f64) -> f64 {
     let mut reference = run(src, BackendKind::ExactSoa);
     let mut other = run(src, kind);
     let (a, b) = (reference.backend.snapshot(32), other.backend.snapshot(32));
@@ -523,55 +523,55 @@ fn mismas_probabilidades(src: &str, kind: BackendKind, tol: f64) -> f64 {
         let p = other.backend.amplitude(t.index).norm_sqr();
         worst = worst.max((t.prob as f64 - p).abs());
     }
-    assert!(worst < tol, "{kind:?}: probabilidades difieren en {worst} (tolerancia {tol})");
+    assert!(worst < tol, "{kind:?}: probabilities differ by {worst} (tolerance {tol})");
     (other.backend.norm_sqr() - 1.0).abs()
 }
 
 #[test]
-fn blockfp16_coincide_con_soa_en_qft_y_shor() {
-    let drift = mismas_probabilidades(QFT_12, BackendKind::BlockFp16, 1e-3);
-    assert!(drift < 1e-3, "deriva de norma QFT: {drift}");
-    let drift = mismas_probabilidades(CIRCUITO_MIXTO, BackendKind::BlockFp16, 1e-3);
-    assert!(drift < 1e-3, "deriva de norma circuito mixto: {drift}");
-    // Shor N = 15 con compuertas puras: 18 qubits, ~1500 compuertas.
-    let drift = mismas_probabilidades(&shor_qpe(15, 7, 4, 8), BackendKind::BlockFp16, 1e-3);
-    assert!(drift < 5e-3, "deriva de norma Shor: {drift}");
+fn blockfp16_matches_soa_on_qft_and_shor() {
+    let drift = same_probabilities(QFT_12, BackendKind::BlockFp16, 1e-3);
+    assert!(drift < 1e-3, "QFT norm drift: {drift}");
+    let drift = same_probabilities(MIXED_CIRCUIT, BackendKind::BlockFp16, 1e-3);
+    assert!(drift < 1e-3, "mixed-circuit norm drift: {drift}");
+    // Shor N = 15 with pure gates: 18 qubits, ~1500 gates.
+    let drift = same_probabilities(&shor_qpe(15, 7, 4, 8), BackendKind::BlockFp16, 1e-3);
+    assert!(drift < 5e-3, "Shor norm drift: {drift}");
 }
 
 #[test]
-fn blockfp16_no_sufre_underflow_y_usa_la_mitad_de_ram() {
-    // Superposición uniforme de 22 qubits: cada amplitud vale 2^-11, y con más
-    // qubits caería bajo el mínimo normal de f16 (2^-14). El `scale` por bloque
-    // conserva toda la mantisa sin importar la magnitud global.
+fn blockfp16_does_not_underflow_and_uses_half_the_ram() {
+    // Uniform superposition of 22 qubits: each amplitude is 2^-11, and with more
+    // qubits it would fall below the smallest normal f16 (2^-14). The per-block
+    // `scale` keeps the full mantissa whatever the global magnitude.
     let n = 22;
     let mut m = run(&format!("qreg q[{n}]; h q;"), BackendKind::BlockFp16);
     assert!((m.backend.norm_sqr() - 1.0).abs() < 1e-6);
     let want = (0.5f64).powi(n / 2);
     assert!((m.backend.amplitude(123_456).re - want).abs() < want * 1e-6);
     let dense = 8usize << n;
-    assert!(m.backend.memory_bytes() * 100 < dense * 51, "debe ocupar ~50% de un statevector f32");
-    // Medición y colapso sobre un qubit bajo (dentro del bloque) y uno alto (índice de bloque).
+    assert!(m.backend.memory_bytes() * 100 < dense * 51, "50% de un statevector f32~must take ~50% of an f32 statevector~50% de un statevector f32");
+    // Measurement and collapse on a low qubit (inside the block) and a high one (block index).
     for q in [3usize, 20] {
         m.backend.collapse(q, 1);
         assert!((m.backend.prob_one(q) - 1.0).abs() < 1e-6 && (m.backend.norm_sqr() - 1.0).abs() < 1e-4);
     }
-    // Estados chicos (menos de un bloque) también funcionan.
+    // Small states (less than one block) work too.
     let mut m = run("qreg q[3]; h q[0]; cnot q[0], q[1]; cnot q[1], q[2];", BackendKind::BlockFp16);
     assert!((m.backend.amplitude(7).norm_sqr() - 0.5).abs() < 1e-3);
 }
 
 #[test]
-fn metal_coincide_con_soa_en_qft_y_shor() {
+fn metal_matches_soa_on_qft_and_shor() {
     if !metal_available() {
-        eprintln!("sin GPU Metal en esta máquina: test omitido");
+        eprintln!("no Metal GPU on this machine: test skipped");
         return;
     }
-    for src in [QFT_12, CIRCUITO_MIXTO, &shor_qpe(15, 7, 4, 8)] {
-        let drift = mismas_probabilidades(src, BackendKind::Metal, 1e-5);
-        assert!(drift < 1e-4, "deriva de norma en GPU: {drift}");
+    for src in [QFT_12, MIXED_CIRCUIT, &shor_qpe(15, 7, 4, 8)] {
+        let drift = same_probabilities(src, BackendKind::Metal, 1e-5);
+        assert!(drift < 1e-4, "norm drift on the GPU: {drift}");
     }
-    // Bloques densos de 3–4 qubits y lotes grandes en un único command buffer.
-    let fused = compile(CIRCUITO_MIXTO, &CompileOptions { fusion: Fusion::Global, fuse_max_qubits: 4, ..CompileOptions::exact() }).unwrap();
+    // Dense blocks of 3–4 qubits and large batches in a single command buffer.
+    let fused = compile(MIXED_CIRCUIT, &CompileOptions { fusion: Fusion::Global, fuse_max_qubits: 4, ..CompileOptions::exact() }).unwrap();
     let n = fused.n_qubits;
     let exec = |kind| {
         let mut m = Machine::new(Arc::new(fused.clone()), create_backend(kind, n, &EngineConfig::default()).unwrap(), Some(5));
@@ -582,24 +582,24 @@ fn metal_coincide_con_soa_en_qft_y_shor() {
     for i in 0..(1u64 << n) {
         assert!((cpu.backend.amplitude(i) - gpu.backend.amplitude(i)).abs() < 2e-5);
     }
-    // Medición + colapso sobre la memoria compartida, sin copias.
+    // Measurement + collapse on shared memory, without copies.
     gpu.backend.collapse(2, 1);
     assert!((gpu.backend.prob_one(2) - 1.0).abs() < 1e-6 && (gpu.backend.norm_sqr() - 1.0).abs() < 1e-5);
 }
 
 // ---------------------------------------------------------------------------
-// Clifford (tableau) y CAMPS
+// Clifford (tableau) and CAMPS
 // ---------------------------------------------------------------------------
 
-/// Circuito aleatorio en sintaxis `.qr2`; `no_clifford` agrega t, rotaciones y cphase.
-fn circuito_aleatorio(n: u64, pasos: usize, seed: u64, no_clifford: bool) -> String {
+/// Random circuit in `.qr2` syntax; `non_clifford` adds t, rotations and cphase.
+fn random_program(n: u64, steps: usize, seed: u64, non_clifford: bool) -> String {
     let mut rng = Rng64::new(seed);
     let mut src = format!("qreg q[{n}];\n");
-    for _ in 0..pasos {
+    for _ in 0..steps {
         let a = rng.next_u64() % n;
         let b = (a + 1 + rng.next_u64() % (n - 1)) % n;
         let ang = rng.next_f64() * 6.0;
-        src += &match rng.next_u64() % if no_clifford { 16 } else { 11 } {
+        src += &match rng.next_u64() % if non_clifford { 16 } else { 11 } {
             0 => format!("h q[{a}];"),
             1 => format!("s q[{a}];"),
             2 => format!("sdg q[{a}];"),
@@ -623,57 +623,57 @@ fn circuito_aleatorio(n: u64, pasos: usize, seed: u64, no_clifford: bool) -> Str
 }
 
 #[test]
-fn clifford_tableau_coincide_con_statevector() {
+fn clifford_tableau_matches_statevector() {
     for seed in 0..6 {
-        let src = circuito_aleatorio(8, 120, seed, false);
+        let src = random_program(8, 120, seed, false);
         let (mut a, mut b) = (run(&src, BackendKind::ExactSoa), run(&src, BackendKind::Clifford));
         let (sa, sb) = (a.backend.snapshot(0), b.backend.snapshot(8));
         for (x, y) in sa.qubits.iter().zip(&sb.qubits) {
             assert!((x.p1 - y.p1).abs() < 1e-5 && (x.x - y.x).abs() < 1e-5 && (x.y - y.y).abs() < 1e-5, "seed {seed}");
         }
-        // Módulo de las amplitudes: dentro y fuera del soporte.
+        // Magnitude of the amplitudes: inside and outside the support.
         for i in 0..256u64 {
             assert!((a.backend.amplitude(i).abs() - b.backend.amplitude(i).abs()).abs() < 1e-5, "seed {seed}, |amp({i})|");
         }
-        // Cada muestra del top-K cae en el soporte con la probabilidad correcta.
+        // Every sample in the top-K falls in the support with the right probability.
         for t in &sb.top {
             assert!((a.backend.amplitude(t.index).norm_sqr() - t.prob as f64).abs() < 1e-5);
         }
-        // Colapsar en ambos y volver a comparar.
+        // Collapse in both and compare again.
         let q = (seed % 8) as usize;
         let outcome = (a.backend.prob_one(q) > 0.75) as u8;
         a.backend.collapse(q, outcome);
         b.backend.collapse(q, outcome);
         for k in 0..8 {
-            assert!((a.backend.prob_one(k) - b.backend.prob_one(k)).abs() < 1e-5, "seed {seed}: post-colapso q{k}");
+            assert!((a.backend.prob_one(k) - b.backend.prob_one(k)).abs() < 1e-5, "seed {seed}: post-collapse q{k}");
         }
     }
 }
 
 #[test]
-fn clifford_ghz_de_500_qubits_y_rechazo_de_no_clifford() {
+fn clifford_ghz_of_500_qubits_and_rejection_of_non_clifford() {
     let mut m = run("qreg q[500]; creg c[2]; h q[0]; for i in 0..499 { cnot q[i], q[i+1]; } measure q[17] -> c[0]; measure q[499] -> c[1];", BackendKind::Clifford);
-    // GHZ: una sola moneda decide los 500 qubits.
+    // GHZ: a single coin decides all 500 qubits.
     let c = m.creg("c").unwrap();
-    assert!(c == 0 || c == 3, "los extremos del GHZ deben coincidir: {c}");
+    assert!(c == 0 || c == 3, "the two ends of the GHZ must agree: {c}");
     for q in [0usize, 250, 498] {
         assert_eq!(m.backend.prob_one(q), if c == 3 { 1.0 } else { 0.0 });
     }
-    assert!(m.backend.memory_bytes() < 300_000, "el tableau de 500 qubits ocupa ~130 KB");
+    assert!(m.backend.memory_bytes() < 300_000, "130 KB~the 500-qubit tableau takes ~130 KB~130 KB");
     let p = compile("qreg q[2]; h q[0]; t q[0];", &CompileOptions::clifford()).unwrap();
     let mut m = Machine::new(Arc::new(p), create_backend(BackendKind::Clifford, 2, &EngineConfig::default()).unwrap(), Some(1));
     assert!(m.run_to_end().unwrap_err().0.contains("Clifford"));
 }
 
 #[test]
-fn camps_coincide_con_statevector() {
+fn camps_matches_statevector() {
     for seed in 0..5 {
-        let src = circuito_aleatorio(7, 90, 100 + seed, true);
+        let src = random_program(7, 90, 100 + seed, true);
         let (mut a, mut b) = (run(&src, BackendKind::ExactSoa), run(&src, BackendKind::Camps));
-        // Las amplitudes coinciden salvo la fase global que absorbe el tableau.
+        // The amplitudes match up to the global phase the tableau absorbs.
         let k = (0..128u64).max_by(|&i, &j| a.backend.amplitude(i).norm_sqr().total_cmp(&a.backend.amplitude(j).norm_sqr())).unwrap();
         let ph = a.backend.amplitude(k) * b.backend.amplitude(k).inv();
-        assert!((ph.abs() - 1.0).abs() < 1e-4, "seed {seed}: |fase global| = {}", ph.abs());
+        assert!((ph.abs() - 1.0).abs() < 1e-4, "seed {seed}: |global phase| = {}", ph.abs());
         for i in 0..128u64 {
             assert!((a.backend.amplitude(i) - ph * b.backend.amplitude(i)).abs() < 1e-4, "seed {seed}, amp {i}");
         }
@@ -687,22 +687,22 @@ fn camps_coincide_con_statevector() {
         a.backend.collapse(q, outcome);
         b.backend.collapse(q, outcome);
         for k in 0..7 {
-            assert!((a.backend.prob_one(k) - b.backend.prob_one(k)).abs() < 1e-4, "seed {seed}: post-colapso q{k}");
+            assert!((a.backend.prob_one(k) - b.backend.prob_one(k)).abs() < 1e-4, "seed {seed}: post-collapse q{k}");
         }
     }
-    mismas_probabilidades(QFT_12, BackendKind::Camps, 1e-4);
+    same_probabilities(QFT_12, BackendKind::Camps, 1e-4);
 }
 
 #[test]
-fn camps_absorbe_el_entrelazamiento_clifford() {
-    // GHZ de 80 qubits + capa de T + des-GHZ parcial. Para un MPS plano el GHZ
-    // cuesta χ = 2 en cada corte; en CAMPS el GHZ vive en el tableau y las T
-    // (diagonales) se convierten en rotaciones de una sola cadena: χ ≤ 2 y el
-    // MPS interno arranca en χ = 1.
+fn camps_absorbs_clifford_entanglement() {
+    // GHZ of 80 qubits + a layer of T + partial un-GHZ. For a plain MPS the GHZ
+    // costs χ = 2 at every cut; in CAMPS the GHZ lives in the tableau and the T
+    // (diagonal) become rotations of a single string: χ ≤ 2 and the
+    // inner MPS starts at χ = 1.
     let ghz = "qreg q[80]; h q[0]; for i in 0..79 { cnot q[i], q[i+1]; }";
     let mut m = run(ghz, BackendKind::Camps);
     let s = m.backend.snapshot(4);
-    assert!(s.bonds.iter().all(|b| b.chi == 1), "un circuito Clifford puro no debe tocar el MPS");
+    assert!(s.bonds.iter().all(|b| b.chi == 1), "a pure Clifford circuit must not touch the MPS");
     assert!(s.qubits.iter().all(|q| (q.p1 - 0.5).abs() < 1e-9 && q.purity < 0.51));
     assert!(s.top.iter().all(|t| (t.prob - 0.5).abs() < 1e-6 && (t.index == 0 || t.index == u64::MAX)));
     let mut m = run(&format!("{ghz} t q[40]; rz(0.3) q[7]; creg c[2]; measure q[3] -> c[0]; measure q[77] -> c[1];"), BackendKind::Camps);
@@ -712,19 +712,19 @@ fn camps_absorbe_el_entrelazamiento_clifford() {
 }
 
 #[test]
-fn mps_con_qr_y_cutoff_configurable() {
-    // El movimiento del centro por QR no altera el estado ni los λ.
-    let mut m = run(CIRCUITO_MIXTO, BackendKind::Mps);
-    let mut r = run(CIRCUITO_MIXTO, BackendKind::ExactSoa);
+fn mps_with_qr_and_configurable_cutoff() {
+    // Moving the center by QR changes neither the state nor the λ.
+    let mut m = run(MIXED_CIRCUIT, BackendKind::Mps);
+    let mut r = run(MIXED_CIRCUIT, BackendKind::ExactSoa);
     for q in [8usize, 0, 4, 7, 1] {
         assert!((m.backend.prob_one(q) - r.backend.prob_one(q)).abs() < 1e-6);
     }
     for i in (0..512u64).step_by(7) {
         assert!((m.backend.amplitude(i) - r.backend.amplitude(i)).abs() < 1e-6);
     }
-    // Un cutoff agresivo descarta más peso que uno fino.
+    // An aggressive cutoff discards more weight than a fine one.
     let fid = |cutoff: f64| {
-        let p = compile(CIRCUITO_MIXTO, &CompileOptions::mps()).unwrap();
+        let p = compile(MIXED_CIRCUIT, &CompileOptions::mps()).unwrap();
         let cfg = EngineConfig { svd_cutoff: cutoff, ..EngineConfig::default() };
         let mut m = Machine::new(Arc::new(p), create_backend(BackendKind::Mps, 9, &cfg).unwrap(), Some(1));
         m.run_to_end().unwrap();
@@ -734,11 +734,11 @@ fn mps_con_qr_y_cutoff_configurable() {
 }
 
 // ---------------------------------------------------------------------------
-// OpenQASM: mismo estado que el .qr2 equivalente, y exportar → importar es fiel
+// OpenQASM: same state as the equivalent .qr2, and export → import is faithful
 // ---------------------------------------------------------------------------
 
-/// Mayor diferencia de amplitudes entre dos programas, ignorando la fase global.
-fn distancia(a: &str, b: &str) -> f64 {
+/// Largest amplitude difference between two programs, ignoring the global phase.
+fn distance(a: &str, b: &str) -> f64 {
     let (mut x, mut y) = (run(a, BackendKind::ExactSoa), run(b, BackendKind::ExactSoa));
     assert_eq!(x.program.n_qubits, y.program.n_qubits);
     let dim = 1u64 << x.program.n_qubits;
@@ -749,7 +749,7 @@ fn distancia(a: &str, b: &str) -> f64 {
 }
 
 #[test]
-fn qasm_compuertas_estandar_equivalen_a_las_nativas() {
+fn qasm_standard_gates_match_the_native_ones() {
     let qasm = r#"OPENQASM 3.0;
 include "stdgates.inc";
 qubit[4] q;
@@ -770,7 +770,7 @@ negctrl @ ry(0.9) q[2], q[3];
 inv @ pow(3) @ t q[1];
 ctrl @ gphase(0.4) q[2];
 "#;
-    let nativo = "qreg q[4]; h q;
+    let native = "qreg q[4]; h q;
         u(0.3, 0.7, -1.1) q[0]; u(pi/2, 0.4, 0.9) q[1]; phase(0.25) q[2]; sx q[3];
         ctrl(q[0]) rz(0.6) q[1]; ctrl(q[1]) ry(1.3) q[2]; ctrl(q[2]) h q[3];
         ctrl(q[0]) swap q[1], q[2];
@@ -781,40 +781,40 @@ ctrl @ gphase(0.4) q[2];
         x q[2]; ctrl(q[2]) ry(0.9) q[3]; x q[2];
         tdg q[1]; tdg q[1]; tdg q[1];
         phase(0.4) q[2];";
-    assert!(distancia(qasm, nativo) < 1e-6);
+    assert!(distance(qasm, native) < 1e-6);
 }
 
 #[test]
-fn qasm_gate_definido_por_el_usuario_y_broadcast() {
-    // Una QFT escrita como la exporta Qiskit: compuertas propias, parámetros y bucles.
+fn qasm_user_defined_gate_and_broadcast() {
+    // A QFT written the way Qiskit exports it: custom gates, parameters and loops.
     let qasm = r#"OPENQASM 3.0;
 include "stdgates.inc";
 gate rot(k) c, t { cp(2 * pi / 2 ** k) c, t; }
-gate mi_qft a, b, c {
+gate my_qft a, b, c {
   h c; rot(2) b, c; rot(3) a, c;
   h b; rot(2) a, b;
   h a;
   swap a, c;
 }
-gate fase_global a { gphase(pi / 3); x a; }
+gate global_phase a { gphase(pi / 3); x a; }
 qubit[3] q;
 qubit[3] r;
 x q[0]; x q[2];
-mi_qft q[0], q[1], q[2];
-cx q, r;                 // broadcast: tres CNOT, uno por índice
-ctrl @ fase_global q[0], r[1];
+my_qft q[0], q[1], q[2];
+cx q, r;                 // broadcast: three CNOTs, one per index
+ctrl @ global_phase q[0], r[1];
 for int i in [2:-1:0] { rz(pi / (i + 1)) r[i]; }
 for int j in {0, 2} { h r[j]; }
 "#;
-    let nativo = "qreg q[3]; qreg r[3]; x q[0]; x q[2]; qft q; cnot q, r;
+    let native = "qreg q[3]; qreg r[3]; x q[0]; x q[2]; qft q; cnot q, r;
         phase(pi/3) q[0]; cnot q[0], r[1];
         rz(pi/3) r[2]; rz(pi/2) r[1]; rz(pi) r[0]; h r[0]; h r[2];";
-    assert!(distancia(qasm, nativo) < 1e-6);
+    assert!(distance(qasm, native) < 1e-6);
 }
 
 #[test]
-fn qasm_teleportacion_con_feed_forward_y_reset() {
-    // Mediciones a mitad de circuito, correcciones condicionadas y `reset`.
+fn qasm_teleportation_with_feed_forward_and_reset() {
+    // Mid-circuit measurements, conditional corrections and `reset`.
     let qasm = r#"OPENQASM 3.0;
 include "stdgates.inc";
 qubit[3] q;
@@ -827,7 +827,7 @@ m[0] = measure q[0];
 m[1] = measure q[1];
 if (m[1] == 1) x q[2];
 if (m[0]) z q[2];
-ry(-1.1) q[2];           // deshace el estado teleportado: q[2] vuelve a |0>
+ry(-1.1) q[2];           // undoes the teleported state: q[2] returns to |0>
 reset q[0]; reset q[1];
 r = measure q[2];
 if (m == 3 && r == 0) { x q[0]; }
@@ -835,25 +835,25 @@ if (m == 3 && r == 0) { x q[0]; }
     for seed in 0..12 {
         let mut m = machine(qasm, BackendKind::ExactSoa, seed);
         m.run_to_end().unwrap();
-        assert_eq!(m.creg("r"), Some(0), "la teleportación debe ser exacta (semilla {seed})");
-        // Tras los `reset`, q[1] y q[2] están en |0>; q[0] sólo se invierte si m == 3.
-        let esperado = u64::from(m.creg("m") == Some(3));
-        assert!((m.backend.amplitude(esperado).abs() - 1.0).abs() < 1e-5, "semilla {seed}");
+        assert_eq!(m.creg("r"), Some(0), "the teleportation must be exact (seed {seed})");
+        // After the `reset`s, q[1] and q[2] are in |0>; q[0] is flipped only if m == 3.
+        let expected = u64::from(m.creg("m") == Some(3));
+        assert!((m.backend.amplitude(expected).abs() - 1.0).abs() < 1e-5, "seed {seed}");
     }
 }
 
 #[test]
-fn exportar_e_importar_qasm_conserva_el_circuito() {
-    // Con la misma semilla, el original y su ida-y-vuelta por OpenQASM deben
-    // medir lo mismo y terminar en el mismo estado.
-    let programas = [
+fn exporting_and_importing_qasm_preserves_the_circuit() {
+    // With the same seed, the original and its OpenQASM round trip must
+    // measure the same and end in the same state.
+    let programs = [
         "qreg q[5]; creg c[5]; h q; qft q; ctrl(q[0], q[1], q[2]) x q[3]; aqft(2) q[1..5]; measure q[0] -> c[0];
          if (c[0] == 1) { ry(0.3) q[1]; swap q[1], q[4]; } ctrl(q[4]) swap q[1], q[2]; inv { sx q[3]; u(0.2, 1.4, -0.6) q[2]; }
          ctrl(q[1]) { u(1.0, 0.3, 0.8) q[2]; gphase(0.7) q[2]; } measure_reset q[3] -> c[3]; if (c == 9) x q[0];",
         "qreg w[4]; qreg k[1]; creg f[3]; x w[0]; for i in 0..3 { h k[0]; ctrl(k[0]) mod_mul(pow_mod(7, 2**(2-i), 15), 15) w;
          for j in 0..i { if (f[j] == 1) phase(-pi / 2**(i-j)) k[0]; } h k[0]; measure_reset k[0] -> f[i]; }",
     ];
-    for src in programas {
+    for src in programs {
         let text = qr2_lang::export_qasm(src, Default::default()).unwrap();
         let off = CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
         for seed in 0..5 {
@@ -864,31 +864,31 @@ fn exportar_e_importar_qasm_conserva_el_circuito() {
                 m.run_to_end().unwrap();
                 m
             });
-            assert_eq!(pair[0].clbits, pair[1].clbits, "mismas mediciones (semilla {seed})\n{text}");
+            assert_eq!(pair[0].clbits, pair[1].clbits, "same measurements (seed {seed})\n{text}");
             let n = pair[0].program.n_qubits;
             for q in 0..n {
                 let (a, b) = (pair[0].backend.prob_one(q), pair[1].backend.prob_one(q));
                 assert!((a - b).abs() < 1e-5, "qubit {q}: {a} vs {b}\n{text}");
             }
             let overlap = (0..1u64 << n).fold(C64::ZERO, |acc, i| acc + pair[0].backend.amplitude(i).conj() * pair[1].backend.amplitude(i));
-            assert!((overlap.abs() - 1.0).abs() < 1e-4, "fidelidad {}\n{text}", overlap.abs());
+            assert!((overlap.abs() - 1.0).abs() < 1e-4, "fidelity {}\n{text}", overlap.abs());
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Depurador hacia atrás
+// Backward debugger
 // ---------------------------------------------------------------------------
 
-/// Programa con todo lo que complica retroceder: mediciones a mitad de camino,
-/// control clásico, reset y breakpoints.
-const VIAJE: &str = "qreg q[4]; creg c[3];
+/// Program with everything that complicates going back: mid-circuit measurements,
+/// classical control, reset and breakpoints.
+const JOURNEY: &str = "qreg q[4]; creg c[3];
 h q[0]; cnot q[0], q[1]; ry(0.7) q[2];
-breakpoint \"uno\";
+breakpoint \"one\";
 measure q[0] -> c[0];
 if (c[0] == 1) x q[3];
 h q[2]; cnot q[2], q[3]; t q[3];
-breakpoint \"dos\";
+breakpoint \"two\";
 measure_reset q[2] -> c[1];
 ry(1.1) q[2]; cnot q[2], q[1];
 measure q[1] -> c[2];
@@ -899,51 +899,51 @@ fn amplitudes(m: &mut Machine) -> Vec<C64> {
 }
 
 #[test]
-fn retroceder_devuelve_exactamente_el_estado_de_ese_momento() {
+fn going_back_returns_exactly_the_state_of_that_moment() {
     for kind in [BackendKind::ExactSoa, BackendKind::Mps, BackendKind::BlockFp16] {
         for seed in 1..6 {
-            // Corrida de referencia: se anota el estado en cada punto.
-            let mut m = machine(VIAJE, kind, seed);
+            // Reference run: the state is recorded at every point.
+            let mut m = machine(JOURNEY, kind, seed);
             let total = m.program.ops.len();
             let mut history = vec![(amplitudes(&mut m), m.clbits)];
             while !m.finished() {
                 m.exec_next().unwrap();
                 history.push((amplitudes(&mut m), m.clbits));
             }
-            // Desde el final, saltar hacia atrás a cada punto y comparar.
+            // From the end, jump back to every point and compare.
             for target in (0..total).rev() {
                 m.rewind_to(target as u64).unwrap();
-                assert_eq!((m.pc, m.clbits), (target, history[target].1), "{kind:?} semilla {seed}");
+                assert_eq!((m.pc, m.clbits), (target, history[target].1), "{kind:?} seed {seed}");
                 let now = amplitudes(&mut m);
                 let diff = now.iter().zip(&history[target].0).map(|(a, b)| (*a - *b).norm_sqr()).sum::<f64>();
-                // FP16 comprime con pérdida: repetir en lotes distintos redondea distinto.
+                // FP16 compression is lossy: repeating in different batches rounds differently.
                 let tolerance = if kind == BackendKind::BlockFp16 { 1e-5 } else { 1e-9 };
-                assert!(diff < tolerance, "{kind:?} semilla {seed} pc {target}: diferencia {diff}");
+                assert!(diff < tolerance, "{kind:?} seed {seed} pc {target}: difference {diff}");
             }
-            // Y desde el principio, volver a correr da el mismo final: misma línea de tiempo.
+            // And from the beginning, running again gives the same ending: same timeline.
             m.run_to_end().unwrap();
-            assert_eq!(m.clbits, history[total].1, "{kind:?} semilla {seed}");
+            assert_eq!(m.clbits, history[total].1, "{kind:?} seed {seed}");
         }
     }
 }
 
 #[test]
-fn retroceder_recuerda_los_colapsos_manuales_y_navega_por_sentencias() {
+fn going_back_remembers_manual_collapses_and_navigates_by_statement() {
     let mut m = machine("qreg q[2]; creg c[2];\nh q[0]; h q[1];\nbreakpoint \"a\";\ncz q[0], q[1];\nbreakpoint \"b\";\nmeasure q -> c;", BackendKind::ExactSoa, 9);
     while m.pc < 3 {
-        m.exec_next().unwrap(); // hasta después del breakpoint "a"
+        m.exec_next().unwrap(); // until after breakpoint "a"
     }
-    let outcome = m.measure(0, false).unwrap(); // click del usuario sobre q[0]
+    let outcome = m.measure(0, false).unwrap(); // user click on q[0]
     m.run_to_end().unwrap();
     assert_eq!(m.clbits & 1, outcome as u64);
     let end = m.clbits;
-    // Breakpoint anterior desde el final: el "b". Uno más atrás: el "a".
+    // Previous breakpoint from the end: "b". One further back: "a".
     assert_eq!(m.prev_breakpoint(), 5);
     m.rewind_to(5).unwrap();
     assert_eq!(m.prev_breakpoint(), 3);
-    // El colapso manual ocurrió estando en pc = 3: al volver a pc = 5 sigue hecho.
+    // The manual collapse happened at pc = 3: on returning to pc = 5 it still holds.
     assert!((m.backend.prob_one(0) - outcome as f64).abs() < 1e-6);
-    // Paso atrás: deshace la sentencia `cz` (pc 3) y queda antes de ella.
+    // Step back: undoes the `cz` statement (pc 3) and stops before it.
     assert_eq!(m.prev_statement(), 4);
     m.rewind_to(4).unwrap();
     assert_eq!(m.prev_statement(), 3);
@@ -952,45 +952,45 @@ fn retroceder_recuerda_los_colapsos_manuales_y_navega_por_sentencias() {
 }
 
 // ---------------------------------------------------------------------------
-// Control de flujo en ejecución
+// Run-time control flow
 // ---------------------------------------------------------------------------
 
 #[test]
-fn while_repite_hasta_medir_un_uno() {
-    // "Repetir hasta que salga": el número de vueltas depende de las mediciones.
-    let src = "qreg q[1]; creg c[1]; int vueltas = 0;
+fn while_repeats_until_a_one_is_measured() {
+    // "Repeat until it comes out": the number of iterations depends on the measurements.
+    let src = "qreg q[1]; creg c[1]; int rounds = 0;
 while (c[0] == 0) {
   h q[0];
   measure_reset q[0] -> c[0];
-  vueltas = vueltas + 1;
+  rounds = rounds + 1;
 }";
-    let mut distintas = std::collections::BTreeSet::new();
+    let mut distinct = std::collections::BTreeSet::new();
     for seed in 1..40 {
         let mut m = machine(src, BackendKind::ExactSoa, seed);
         m.run_to_end().unwrap();
-        assert_eq!(m.clbits, 1, "semilla {seed}");
+        assert_eq!(m.clbits, 1, "seed {seed}");
         assert!(m.vars[0] >= 1);
-        // Cada vuelta son 5 operaciones (while, h, measure, asignación, fin) y la salida, 1 más.
-        assert_eq!(m.ticks, 1 + 5 * m.vars[0] as u64 + 1, "semilla {seed}");
-        distintas.insert(m.vars[0]);
+        // Each iteration is 5 operations (while, h, measure, assignment, end) and the exit, 1 more.
+        assert_eq!(m.ticks, 1 + 5 * m.vars[0] as u64 + 1, "seed {seed}");
+        distinct.insert(m.vars[0]);
     }
-    assert!(distintas.len() >= 3, "el número de vueltas debería variar: {distintas:?}");
+    assert!(distinct.len() >= 3, "the number of iterations should vary: {distinct:?}");
 }
 
 #[test]
-fn if_else_switch_def_y_arreglos_en_ejecucion() {
+fn if_else_switch_def_and_arrays_at_run_time() {
     let src = "qreg q[3]; creg c[3]; creg r[2];
-let angulos = [0, pi, pi];
-int a[3]; int i = 0; int suma = 0;
-def preparar(theta) t { ry(theta) t; }
-for k in 0..3 { preparar(angulos[k]) q[k]; }
+let angles = [0, pi, pi];
+int a[3]; int i = 0; int sum = 0;
+def prepare(theta) t { ry(theta) t; }
+for k in 0..3 { prepare(angles[k]) q[k]; }
 measure q -> c;
 while (i < 3) {
   a[i] = (c >> i) & 1;
-  suma = suma + a[i];
+  sum = sum + a[i];
   i = i + 1;
 }
-if (suma == 2 && a[0] == 0) { r[0] = 1; } else { r[0] = 0; }
+if (sum == 2 && a[0] == 0) { r[0] = 1; } else { r[0] = 0; }
 switch (c) {
   case 0, 1 { r[1] = 0; }
   case 6 { r[1] = 1; }
@@ -999,7 +999,7 @@ switch (c) {
     for kind in [BackendKind::ExactSoa, BackendKind::Mps, BackendKind::Clifford] {
         let mut m = machine(src, kind, 3);
         m.run_to_end().unwrap();
-        // q = |0 1 1> → c = 6; a = [0, 1, 1]; suma = 2.
+        // q = |0 1 1> → c = 6; a = [0, 1, 1]; sum = 2.
         assert_eq!(m.creg("c"), Some(6), "{kind:?}");
         assert_eq!((m.vars[0..3].to_vec(), m.vars[3], m.vars[4]), (vec![0, 1, 1], 3, 2), "{kind:?}");
         assert_eq!(m.creg("r"), Some(3), "{kind:?}");
@@ -1007,8 +1007,8 @@ switch (c) {
 }
 
 #[test]
-fn la_fusion_no_cruza_los_saltos_y_los_errores_de_ejecucion_se_informan() {
-    // Con y sin fusión el resultado es el mismo aunque el cuerpo se repita.
+fn fusion_does_not_cross_jumps_and_run_time_errors_are_reported() {
+    // With and without fusion the result is the same even though the body repeats.
     let src = "qreg q[2]; creg c[2]; int n = 0;
 h q[0]; t q[0];
 while (n < 5) { h q[0]; t q[0]; cnot q[0], q[1]; h q[1]; n = n + 1; }
@@ -1024,21 +1024,21 @@ h q[0];";
     for basis in 0..4 {
         assert!((fused.backend.amplitude(basis) - plain.backend.amplitude(basis)).norm_sqr() < 1e-10);
     }
-    assert!(fused.program.ops.len() < plain.program.ops.len(), "la fusión debería actuar dentro del cuerpo");
-    // Índice fuera de rango y división por cero: error con la línea, no un pánico.
+    assert!(fused.program.ops.len() < plain.program.ops.len(), "fusion should act inside the body");
+    // Index out of range and division by zero: an error with the line, not a panic.
     let mut m = machine("qreg q[1]; int a[2]; int i = 5;\na[i] = 1;", BackendKind::ExactSoa, 1);
-    assert!(m.run_to_end().unwrap_err().to_string().contains("línea 2"));
+    assert!(m.run_to_end().unwrap_err().to_string().contains("line 2"));
     let mut m = machine("qreg q[1]; int z = 0; int w = 0;\nw = 7 / z;", BackendKind::ExactSoa, 1);
-    assert!(m.run_to_end().unwrap_err().to_string().contains("división por cero"));
+    assert!(m.run_to_end().unwrap_err().to_string().contains("division by zero"));
 }
 
 #[test]
-fn retroceder_dentro_de_un_bucle() {
+fn going_back_inside_a_loop() {
     let src = "qreg q[1]; creg c[1]; int n = 0;
 while (n < 4) {
   h q[0];
   measure q[0] -> c[0];
-  breakpoint \"vuelta\";
+  breakpoint \"iteration\";
   n = n + 1;
 }";
     let mut m = machine(src, BackendKind::ExactSoa, 11);
@@ -1049,25 +1049,25 @@ while (n < 4) {
     }
     let total = m.ticks;
     assert_eq!(total as usize + 1, history.len());
-    // Sólo se puede ir hacia atrás: los momentos se visitan de mayor a menor.
+    // It is only possible to go backwards: the moments are visited from last to first.
     for target in (0..total).rev().step_by(3) {
         m.rewind_to(target).unwrap();
-        assert_eq!((m.pc, m.clbits, m.vars.clone()), history[target as usize], "momento {target}");
+        assert_eq!((m.pc, m.clbits, m.vars.clone()), history[target as usize], "moment {target}");
     }
     m.run_to_end().unwrap();
     assert_eq!((m.ticks, m.clbits), (total, history[total as usize].1));
-    // El breakpoint anterior, desde el final, es el de la cuarta vuelta (n todavía vale 3).
+    // The previous breakpoint, from the end, is the one in the fourth iteration (n is still 3).
     let stop = m.prev_breakpoint();
     m.rewind_to(stop).unwrap();
     assert_eq!((m.vars[0], m.clbits), (3, history[total as usize].1));
-    // Y el anterior a ése, el de la tercera.
+    // And the one before that, in the third.
     let stop = m.prev_breakpoint();
     m.rewind_to(stop).unwrap();
     assert_eq!(m.vars[0], 2);
 }
 
 // ---------------------------------------------------------------------------
-// Ruido
+// Noise
 // ---------------------------------------------------------------------------
 
 fn noisy(src: &str, kind: BackendKind, seed: u64, noise: NoiseModel) -> Machine {
@@ -1080,8 +1080,8 @@ fn noisy(src: &str, kind: BackendKind, seed: u64, noise: NoiseModel) -> Machine 
 }
 
 #[test]
-fn el_ruido_tiene_la_estadistica_esperada() {
-    // Un X/Y/Z al azar con probabilidad p: X e Y dan vuelta el bit → 2p/3.
+fn noise_has_the_expected_statistics() {
+    // A random X/Y/Z with probability p: X and Y flip the bit → 2p/3.
     let src = "qreg q[1]; creg c[1]; id q[0]; measure q[0] -> c[0];";
     for kind in [BackendKind::ExactSoa, BackendKind::Clifford] {
         let flips = (0..3000).filter(|&s| {
@@ -1091,7 +1091,7 @@ fn el_ruido_tiene_la_estadistica_esperada() {
         }).count() as f64 / 3000.0;
         assert!((flips - 0.2).abs() < 0.03, "{kind:?}: {flips}");
     }
-    // El error de lectura no toca el estado: sólo el bit anotado.
+    // The readout error does not touch the state: only the recorded bit.
     let wrong = (0..3000).filter(|&s| {
         let mut m = noisy(src, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.1 });
         m.run_to_end().unwrap();
@@ -1099,7 +1099,7 @@ fn el_ruido_tiene_la_estadistica_esperada() {
         m.clbits == 1
     }).count() as f64 / 3000.0;
     assert!((wrong - 0.1).abs() < 0.025, "{wrong}");
-    // Las compuertas de 2 qubits usan su propia tasa, por qubit.
+    // 2-qubit gates use their own rate, per qubit.
     let pair = "qreg q[2]; creg c[2]; cnot q[0], q[1]; measure q -> c;";
     let hit = (0..3000).filter(|&s| {
         let mut m = noisy(pair, BackendKind::ExactSoa, s, NoiseModel { p1: 0.0, p2: 0.3, readout: 0.0 });
@@ -1107,7 +1107,7 @@ fn el_ruido_tiene_la_estadistica_esperada() {
         m.clbits != 0
     }).count() as f64 / 3000.0;
     assert!((hit - (1.0 - 0.8 * 0.8)).abs() < 0.03, "{hit}");
-    // Sin ruido (o con todo en cero) la máquina es la de siempre.
+    // Without noise (or with everything at zero) the machine is the usual one.
     let mut m = noisy(src, BackendKind::ExactSoa, 1, NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0 });
     assert!(m.noise().is_none());
     m.run_to_end().unwrap();
@@ -1115,7 +1115,7 @@ fn el_ruido_tiene_la_estadistica_esperada() {
 }
 
 #[test]
-fn retroceder_con_ruido_repite_los_mismos_errores() {
+fn going_back_with_noise_repeats_the_same_errors() {
     let src = "qreg q[3]; creg c[3]; for i in 0..6 { h q; cnot q[0], q[1]; cnot q[1], q[2]; measure q[i % 3] -> c[i % 3]; }";
     let noise = NoiseModel { p1: 0.2, p2: 0.2, readout: 0.2 };
     for seed in 1..6 {
@@ -1130,38 +1130,38 @@ fn retroceder_con_ruido_repite_los_mismos_errores() {
         for target in (0..history.len()).rev().step_by(4) {
             m.rewind_to(target as u64).unwrap();
             let (bits, events, amps) = &history[target];
-            assert_eq!((m.clbits, m.noise_events), (*bits, *events), "semilla {seed}, momento {target}");
+            assert_eq!((m.clbits, m.noise_events), (*bits, *events), "seed {seed}, moment {target}");
             for (b, a) in amps.iter().enumerate() {
                 assert!((m.backend.amplitude(b as u64) - *a).norm_sqr() < 1e-18);
             }
         }
-        // Y hacia adelante otra vez, la misma trayectoria.
+        // And forwards again, the same trajectory.
         m.run_to_end().unwrap();
-        assert_eq!((m.clbits, m.noise_events), (end_bits, end_events), "semilla {seed}");
+        assert_eq!((m.clbits, m.noise_events), (end_bits, end_events), "seed {seed}");
     }
 }
 
 #[test]
-fn el_codigo_de_repeticion_protege_por_debajo_del_umbral() {
+fn repetition_code_protects_below_the_threshold() {
     let src = include_str!("../../oxid-qr2d/examples_qr2/14_noise_and_correction.qr2");
     let rate = |p1: f64| {
         let (mut plain, mut coded) = (0, 0);
         for seed in 0..1500 {
             let mut m = noisy(src, BackendKind::Clifford, seed, NoiseModel { p1, p2: 0.0, readout: 0.0 });
             m.run_to_end().unwrap();
-            plain += (m.creg("plano") != Some(1)) as u32;
-            coded += (m.creg("logico") != Some(1)) as u32;
+            plain += (m.creg("plain") != Some(1)) as u32;
+            coded += (m.creg("logical") != Some(1)) as u32;
         }
         (plain as f64 / 1500.0, coded as f64 / 1500.0)
     };
     let (plain, coded) = rate(0.04);
-    assert!(plain > 0.06 && coded < plain / 2.0, "con 4 %: solo {plain}, codificado {coded}");
-    // Sin ruido ninguno falla.
+    assert!(plain > 0.06 && coded < plain / 2.0, "at 4 %: lone {plain}, encoded {coded}");
+    // Without noise neither fails.
     assert_eq!(rate(0.0), (0.0, 0.0));
 }
 
 // ---------------------------------------------------------------------------
-// Muchas corridas baratas
+// Many cheap shots
 // ---------------------------------------------------------------------------
 
 fn shots_of(src: &str, kind: BackendKind, noise: Option<NoiseModel>, shots: u64, threads: usize) -> ShotsReport {
@@ -1171,13 +1171,13 @@ fn shots_of(src: &str, kind: BackendKind, noise: Option<NoiseModel>, shots: u64,
 }
 
 #[test]
-fn muestrear_el_estado_final_da_la_misma_estadistica_que_repetir() {
-    // ry(1.0) → P(1) = sin²(0.5) ≈ 0.2298, entrelazado con un segundo qubit, y un tercero en 50/50.
+fn sampling_the_final_state_gives_the_same_statistics_as_repeating() {
+    // ry(1.0) → P(1) = sin²(0.5) ≈ 0.2298, entangled with a second qubit, and a third at 50/50.
     let src = "qreg q[3]; creg c[3]; ry(1.0) q[0]; cnot q[0], q[1]; h q[2]; breakpoint \"x\"; measure q[0] -> c[2]; measure q[1] -> c[0]; measure q[2] -> c[1];";
     let n = 40_000;
     let fast = shots_of(src, BackendKind::ExactSoa, None, n, 0);
     assert_eq!(fast.strategy, "sampled");
-    // El Clifford no sabe muestrear: mismo programa (sin la rotación) por trayectorias.
+    // The Clifford backend cannot sample: same program (without the rotation) by trajectories.
     let slow = shots_of(src, BackendKind::Mps, None, n, 0);
     assert_eq!(slow.strategy, "trajectories");
     let p1 = 0.5f64.sin().powi(2);
@@ -1190,37 +1190,37 @@ fn muestrear_el_estado_final_da_la_misma_estadistica_que_repetir() {
     }
     assert_eq!(fast.counts.values().sum::<u64>(), n);
     assert_eq!(fast.counts.len(), 4);
-    // Una medición a mitad de camino, un `if` o un `while` obligan a simular cada corrida.
+    // A mid-circuit measurement, an `if` or a `while` force simulating every shot.
     for src in ["qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[1]; measure q[1] -> c[1];", "qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) x q[0];", "qreg q[1]; creg c[1]; h q[0]; measure_reset q[0] -> c[0];"] {
         assert_eq!(shots_of(src, BackendKind::ExactSoa, None, 50, 0).strategy, "trajectories", "{src}");
     }
 }
 
 #[test]
-fn las_trayectorias_en_paralelo_no_cambian_la_estadistica() {
+fn parallel_trajectories_do_not_change_the_statistics() {
     let src = include_str!("../../oxid-qr2d/examples_qr2/14_noise_and_correction.qr2");
     let noise = Some(NoiseModel { p1: 0.04, p2: 0.0, readout: 0.0 });
     let p = Arc::new(compile(src, &CompileOptions::clifford()).unwrap());
     let rate = |r: &ShotsReport| {
         let total: u64 = r.counts.values().sum();
         let bad = |name: &str| r.counts.iter().filter(|(bits, _)| p.creg_value(name, **bits) != Some(1)).map(|(_, n)| n).sum::<u64>() as f64 / total as f64;
-        (bad("plano"), bad("logico"))
+        (bad("plain"), bad("logical"))
     };
     let one = shots_of(src, BackendKind::Clifford, noise, 6000, 1);
     let many = shots_of(src, BackendKind::Clifford, noise, 6000, 0);
     assert_eq!((one.threads, one.strategy), (1, "trajectories"));
     assert_eq!(many.counts.values().sum::<u64>(), 6000);
     let ((p1, c1), (p2, c2)) = (rate(&one), rate(&many));
-    assert!((p1 - p2).abs() < 0.02 && (c1 - c2).abs() < 0.015, "1 hilo {p1}/{c1}, varios {p2}/{c2}");
+    assert!((p1 - p2).abs() < 0.02 && (c1 - c2).abs() < 0.015, "1 thread {p1}/{c1}, several {p2}/{c2}");
     assert!(c2 < p2 / 2.0 && many.noise_events > 0);
-    // Misma semilla y mismos hilos → mismo resultado exacto.
+    // Same seed and same threads → exactly the same result.
     assert_eq!(shots_of(src, BackendKind::Clifford, noise, 500, 2).counts, shots_of(src, BackendKind::Clifford, noise, 500, 2).counts);
 }
 
-/// Traduce `src` a compuertas nativas sobre una fila y verifica que sólo
-/// salgan `rz/sx/x/cz` entre vecinos y que el estado final sea el mismo
-/// (salvo fase global y el reacomodo que deja el ruteo).
-fn nativo_equivale(src: &str) {
+/// Translates `src` to native gates on a line and checks that only
+/// `rz/sx/x/cz` between neighbors come out and that the final state is the same
+/// (up to a global phase and the rearrangement left by routing).
+fn native_matches(src: &str) {
     use qr2_lang::isa::{final_positions, to_isa, Target};
     let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let program = compile(src, &opts).unwrap();
@@ -1229,31 +1229,31 @@ fn nativo_equivale(src: &str) {
     let isa = to_isa(&program, &target, false, false).unwrap();
     for line in isa.qasm.lines().skip(3) {
         let gate = line.split(|c| c == ' ' || c == '(').next().unwrap();
-        assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "compuerta no nativa `{line}` en `{src}`");
+        assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "non-native gate `{line}` in `{src}`");
         if gate == "cz" {
             let idx: Vec<i64> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-            assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` no es entre vecinos");
+            assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` is not between neighbors");
         }
     }
     let pos = final_positions(&program, &target).unwrap();
     let mut a = run(src, BackendKind::ExactSoa);
     let mut b = run(&isa.qasm, BackendKind::ExactSoa);
-    // Índice de base del original → índice en la fila tras el ruteo.
+    // Basis index of the original → index on the line after routing.
     let moved = |x: u64| (0..n).fold(0u64, |y, l| y | (((x >> l) & 1) << pos[l]));
     let big = (0..1u64 << n).max_by(|x, y| a.backend.amplitude(*x).norm_sqr().total_cmp(&a.backend.amplitude(*y).norm_sqr())).unwrap();
     let (ra, rb) = (a.backend.amplitude(big), b.backend.amplitude(moved(big)));
-    assert!((ra.abs() - rb.abs()).abs() < 1e-5, "módulos distintos en `{src}`");
+    assert!((ra.abs() - rb.abs()).abs() < 1e-5, "different magnitudes in `{src}`");
     let phase = rb * ra.conj().scale(1.0 / ra.norm_sqr());
     for x in 0..1u64 << n {
         let d = (a.backend.amplitude(x) * phase - b.backend.amplitude(moved(x))).abs();
-        assert!(d < 1e-4, "`{src}`: amplitud {x} difiere en {d}");
+        assert!(d < 1e-4, "`{src}`: amplitude {x} differs by {d}");
     }
     }
 
-/// Circuitos al azar (semilla fija): 60 programas de 2 a 6 qubits con todas
-/// las compuertas que el traductor dice soportar, mezcladas sin criterio.
+/// Random circuits (fixed seed): 60 programs of 2 to 6 qubits with every
+/// gate the translator claims to support, mixed indiscriminately.
 #[test]
-fn el_circuito_nativo_aguanta_circuitos_al_azar() {
+fn native_circuit_withstands_random_circuits() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = move |m: u64| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -1292,16 +1292,16 @@ fn el_circuito_nativo_aguanta_circuitos_al_azar() {
             };
             src.push('\n');
         }
-        let caught = std::panic::catch_unwind(|| nativo_equivale(&src));
-        assert!(caught.is_ok(), "caso {case} falla:\n{src}");
+        let caught = std::panic::catch_unwind(|| native_matches(&src));
+        assert!(caught.is_ok(), "case {case} fails:\n{src}");
     }
 }
 
-/// El traductor a compuertas nativas (`rz`, `sx`, `x`, `cz` entre vecinos
-/// de una fila) no cambia la física: mismo estado, salvo una fase global y
-/// el reacomodo de qubits que deja el ruteo.
+/// The translator to native gates (`rz`, `sx`, `x`, `cz` between neighbors
+/// on a line) does not change the physics: same state, up to a global phase and
+/// the qubit rearrangement left by routing.
 #[test]
-fn el_circuito_nativo_da_el_mismo_estado() {
+fn native_circuit_gives_the_same_state() {
     use qr2_lang::isa::{to_isa, Target};
     let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let programs = [
@@ -1313,20 +1313,20 @@ fn el_circuito_nativo_da_el_mismo_estado() {
         "qreg q[5]; h q; ctrl(q[0..4]) z q[4]; h q; sdg q[1]; ctrl(q[4], q[0]) rx(0.3) q[2];",
     ];
     for src in programs {
-        nativo_equivale(src);
+        native_matches(src);
     }
-    // Lo que el hardware no puede hacer todavía se rechaza con un mensaje claro.
+    // What the hardware cannot do yet is rejected with a clear message.
     let dynamic = compile("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c == 1) { x q[0]; }", &opts).unwrap();
     assert!(to_isa(&dynamic, &Target::line(4), true, true).unwrap_err().contains("run"));
     let silent = compile("qreg q[1]; h q[0];", &opts).unwrap();
     assert!(to_isa(&silent, &Target::line(4), true, true).unwrap_err().contains("measure"));
 }
 
-/// Con ruido, ejecutar por lotes da exactamente la misma corrida que ejecutar
-/// de a una compuerta: mismos errores sorteados, mismos bits medidos, mismo
-/// estado. (El lote se corta donde cae un error; ver `Machine::exec_batch`.)
+/// With noise, running in batches gives exactly the same run as executing
+/// one gate at a time: same drawn errors, same measured bits, same
+/// state. (The batch is cut where an error falls; see `Machine::exec_batch`.)
 #[test]
-fn con_ruido_el_lote_equivale_a_ir_de_a_una_compuerta() {
+fn with_noise_a_batch_equals_going_one_gate_at_a_time() {
     let src = "qreg q[6]; creg c[6]; h q; \
         cnot q[0], q[1]; t q[1]; ry(0.3) q[2]; cz q[2], q[3]; rx(1.1) q[3]; rz(0.4) q[3]; ccx q[0], q[1], q[4]; \
         measure q[0] -> c[0]; if (c == 1) { x q[5]; } h q[5]; s q[5]; cnot q[5], q[2]; qft q; \
@@ -1342,33 +1342,33 @@ fn con_ruido_el_lote_equivale_a_ir_de_a_una_compuerta() {
         let mut batch = machine(src, BackendKind::ExactSoa, seed);
         batch.set_noise(noise);
         batch.run_to_end().unwrap();
-        assert_eq!(one.clbits, batch.clbits, "semilla {seed}: bits distintos");
-        assert_eq!(one.noise_events, batch.noise_events, "semilla {seed}: cantidad de errores distinta");
+        assert_eq!(one.clbits, batch.clbits, "seed {seed}: different bits");
+        assert_eq!(one.noise_events, batch.noise_events, "seed {seed}: different number of errors");
         for x in 0..64u64 {
             let d = (one.backend.amplitude(x) - batch.backend.amplitude(x)).abs();
-            assert!(d < 1e-4, "semilla {seed}: amplitud {x} difiere en {d}");
+            assert!(d < 1e-4, "seed {seed}: amplitude {x} differs by {d}");
         }
         total_events += batch.noise_events;
     }
-    assert!(total_events > 200, "el test tiene que ejercitar errores de verdad (hubo {total_events})");
+    assert!(total_events > 200, "the test has to exercise real errors (there were {total_events})");
 }
 
-/// El ruido por operación hace lo que dice: sin ruido reproduce el caso
-/// ideal, la lectura asimétrica sesga en el sentido correcto, y un error
-/// seguro tras una compuerta siempre deja huella.
+/// Per-operation noise does what it says: without noise it reproduces the
+/// ideal case, asymmetric readout biases in the right direction, and a certain
+/// error after a gate always leaves a trace.
 #[test]
-fn ruido_por_operacion() {
+fn per_operation_noise() {
     use qr2_engine::{run_shots_sites, SiteNoise};
     let cfg = EngineConfig::default();
     let compile_plain = |src: &str| Arc::new(compile(src, &CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() }).unwrap());
-    // 1. Sin ruido: un par de Bell da sólo 00 y 11.
+    // 1. Without noise: a Bell pair gives only 00 and 11.
     let bell = compile_plain("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;");
     let quiet = vec![SiteNoise::default(); bell.ops.len()];
     let r = run_shots_sites(&bell, BackendKind::ExactSoa, &cfg, &quiet, 3, 4000, 1 << 30).unwrap();
     assert_eq!(r.noise_events, 0);
     assert_eq!(r.counts.keys().copied().collect::<Vec<_>>(), vec![0b00, 0b11]);
     assert!((r.counts[&0] as f64 / 4000.0 - 0.5).abs() < 0.04);
-    // 2. Lectura asimétrica: |1> se lee 0 el 30 % de las veces; |0> nunca se lee mal.
+    // 2. Asymmetric readout: |1> reads as 0 30 % of the time; |0> is never misread.
     let one = compile_plain("qreg q[2]; creg c[2]; x q[0]; measure q -> c;");
     let mut sites = vec![SiteNoise::default(); one.ops.len()];
     for (site, op) in sites.iter_mut().zip(&one.ops) {
@@ -1377,20 +1377,20 @@ fn ruido_por_operacion() {
         }
     }
     let r = run_shots_sites(&one, BackendKind::ExactSoa, &cfg, &sites, 5, 20_000, 1 << 30).unwrap();
-    assert!(r.counts.keys().all(|k| k & 0b10 == 0), "el qubit en |0> nunca debería leerse 1");
+    assert!(r.counts.keys().all(|k| k & 0b10 == 0), "the qubit in |0> should never read as 1");
     assert!((*r.counts.get(&0).unwrap_or(&0) as f64 / 20_000.0 - 0.3).abs() < 0.02);
-    // 3. Un Pauli seguro tras la única compuerta: X o Y (2 de 3) deshacen el `x`.
+    // 3. A certain Pauli after the only gate: X or Y (2 out of 3) undo the `x`.
     let mut sites = vec![SiteNoise::default(); one.ops.len()];
     sites[0].depolarize = 1.0;
     let r = run_shots_sites(&one, BackendKind::ExactSoa, &cfg, &sites, 9, 12_000, 1 << 30).unwrap();
     assert_eq!(r.noise_events, 12_000);
     assert!((*r.counts.get(&0).unwrap_or(&0) as f64 / 12_000.0 - 2.0 / 3.0).abs() < 0.03);
-    // 4. Espera con pérdida de fase antes de la segunda `h`: h·Z·h = X.
+    // 4. Waiting with loss of phase before the second `h`: h·Z·h = X.
     let wait = compile_plain("qreg q[1]; creg c[1]; h q[0]; h q[0]; measure q -> c;");
     let mut sites = vec![SiteNoise::default(); wait.ops.len()];
     sites[1].idle = vec![(0, [0.0, 0.0, 0.25])];
     let r = run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &sites, 2, 20_000, 1 << 30).unwrap();
     assert!((*r.counts.get(&1).unwrap_or(&0) as f64 / 20_000.0 - 0.25).abs() < 0.02);
-    // 5. Un modelo de otro tamaño se rechaza.
+    // 5. A model of another size is rejected.
     assert!(run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &[], 1, 10, 1 << 30).is_err());
 }

@@ -1,38 +1,38 @@
-//! Comparativa conceptual RSA vs. criptografía post-cuántica (ML-KEM).
+//! Conceptual comparison of RSA vs. post-quantum cryptography (ML-KEM).
 //!
-//! ## Por qué Shor rompe RSA y no rompe retículos
-//! Shor es, en el fondo, un algoritmo para el **problema del subgrupo oculto
-//! abeliano**: `f(x) = a^x mod N` es periódica (`f(x + r) = f(x)`) y la QFT
-//! sobre el grupo cíclico `Z_{2^m}` convierte esa periodicidad en picos de
-//! interferencia. Factorización (RSA), logaritmo discreto (DH, DSA) y curvas
-//! elípticas (ECDH, ECDSA) comparten esa estructura periódica abeliana.
+//! ## Why Shor breaks RSA and does not break lattices
+//! Shor is, at heart, an algorithm for the **abelian hidden subgroup
+//! problem**: `f(x) = a^x mod N` is periodic (`f(x + r) = f(x)`) and the QFT
+//! over the cyclic group `Z_{2^m}` turns that periodicity into interference
+//! peaks. Factoring (RSA), discrete logarithms (DH, DSA) and elliptic curves
+//! (ECDH, ECDSA) share that abelian periodic structure.
 //!
-//! **ML-KEM** (Kyber, FIPS 203) se apoya en *Module-LWE*: dado `A` y
-//! `b = A·s + e (mod q)` con un error chico `e`, hallar `s`. El ruido `e`
-//! destruye cualquier periodicidad exacta: no hay función periódica que la QFT
-//! pueda "escuchar". El mejor ataque cuántico conocido es Grover sobre
-//! reducción de retículos, que sólo da una mejora polinomial y se compensa
-//! con parámetros apenas más grandes.
+//! **ML-KEM** (Kyber, FIPS 203) rests on *Module-LWE*: given `A` and
+//! `b = A·s + e (mod q)` with a small error `e`, find `s`. The noise `e`
+//! destroys any exact periodicity: there is no periodic function for the QFT
+//! to "listen" to. The best known quantum attack is Grover on top of lattice
+//! reduction, which gives only a polynomial improvement and is offset with
+//! slightly larger parameters.
 
 use qr2_lang::lower::beauregard_gate_count;
 
-/// Recursos para correr Shor sobre un RSA de `bits` bits.
+/// Resources to run Shor on a `bits`-bit RSA modulus.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShorEstimate {
     pub bits: u64,
-    /// Qubits lógicos del circuito 100% compuertas de este simulador
-    /// (Beauregard con QFT semiclásica): `2n + 3`.
+    /// Logical qubits of this simulator's 100% gate-based circuit
+    /// (Beauregard with semiclassical QFT): `2n + 3`.
     pub logical_qubits_beauregard: u64,
-    /// Qubits que usa el backend híbrido (oráculo + control reciclado): `n + 1`.
-    /// No es un circuito físico: sirve para simular, no para atacar.
+    /// Qubits used by the hybrid backend (oracle + recycled control): `n + 1`.
+    /// This is not a physical circuit: it is for simulating, not for attacking.
     pub simulator_qubits_hybrid: u64,
-    /// Compuertas elementales de nuestro lowering sin optimizar: `2n` multiplicaciones
-    /// modulares controladas, cada una `O(n³)` ⇒ `O(n⁴)` en total.
+    /// Elementary gates of our unoptimized lowering: `2n` controlled modular
+    /// multiplications, each `O(n³)` ⇒ `O(n⁴)` in total.
     pub gates_beauregard: f64,
-    /// Compuertas Toffoli del mejor circuito publicado (Gidney–Ekerå 2019):
+    /// Toffoli gates of the best published circuit (Gidney–Ekerå 2019):
     /// `0.3·n³ + 0.0005·n³·log2(n)`.
     pub toffoli_gidney_ekera: f64,
-    /// Qubits lógicos de Gidney–Ekerå: `3n + 0.002·n·log2(n)`.
+    /// Logical qubits of Gidney–Ekerå: `3n + 0.002·n·log2(n)`.
     pub logical_qubits_gidney_ekera: f64,
 }
 
@@ -48,28 +48,28 @@ pub fn shor_estimate(bits: u64) -> ShorEstimate {
     }
 }
 
-/// Estimaciones publicadas de qubits **físicos** (ruidosos, código de superficie)
-/// para factorizar RSA-2048.
+/// Published estimates of **physical** qubits (noisy, surface code) to
+/// factor RSA-2048.
 pub const RSA2048_PHYSICAL_ESTIMATES: &[(&str, &str, &str)] = &[
     ("Gidney & Ekerå (2019)", "≈ 20 million physical qubits", "≈ 8 hours"),
     ("Gidney (2025)", "< 1 million physical qubits", "< 1 week"),
 ];
 
-/// Parámetros de un esquema de encapsulamiento de clave.
+/// Parameters of a key encapsulation scheme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KemParams {
     pub name: &'static str,
     pub problem: &'static str,
     pub public_key_bytes: u32,
     pub ciphertext_bytes: u32,
-    /// Bits de seguridad clásica aproximados.
+    /// Approximate bits of classical security.
     pub classical_security_bits: u32,
-    /// ¿Caería ante una computadora cuántica grande y tolerante a fallos?
-    /// (No es su estado actual: hoy ninguno de estos esquemas está roto.)
+    /// Would it fall to a large, fault-tolerant quantum computer?
+    /// (This is not its current status: today none of these schemes is broken.)
     pub vulnerable_to_shor: bool,
-    /// Cómo se lo atacaría con una computadora cuántica.
+    /// How it would be attacked with a quantum computer.
     pub quantum_attack: &'static str,
-    /// Qué máquina haría falta según las estimaciones publicadas.
+    /// What machine would be needed according to the published estimates.
     pub quantum_cost: &'static str,
 }
 
@@ -131,50 +131,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extrapolacion_rsa_2048() {
+    fn rsa_2048_extrapolation() {
         let e = shor_estimate(2048);
         assert_eq!(e.logical_qubits_beauregard, 4099);
         assert_eq!(e.simulator_qubits_hybrid, 2049);
-        // Gidney–Ekerå: ~2.6·10⁹ Toffolis y ~6200 qubits lógicos.
+        // Gidney–Ekerå: ~2.6·10⁹ Toffolis and ~6200 logical qubits.
         assert!((2.5e9..2.8e9).contains(&e.toffoli_gidney_ekera));
         assert!((6100.0..6300.0).contains(&e.logical_qubits_gidney_ekera));
-        // Nuestro circuito ingenuo es O(n⁴): varios órdenes de magnitud peor.
+        // Our naive circuit is O(n⁴): several orders of magnitude worse.
         assert!(e.gates_beauregard > 1e13);
     }
 
     #[test]
-    fn el_conteo_analitico_acota_al_lowering_real() {
+    fn the_analytic_count_bounds_the_actual_lowering() {
         use qr2_lang::{compile, CompileOptions, Fusion};
         for (n, modulus, a) in [(4u64, 15u64, 7u64), (6, 35, 3), (8, 143, 5)] {
             let src = format!("qreg c[1]; qreg w[{n}]; ctrl(c[0]) mod_mul({a}, {modulus}) w;");
             let p = compile(&src, &CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
             let bound = beauregard_gate_count(n);
             let real = p.ops.len() as f64;
-            assert!(real <= bound && real > 0.6 * bound, "n={n}: real {real} vs cota {bound}");
+            assert!(real <= bound && real > 0.6 * bound, "n={n}: actual {real} vs bound {bound}");
         }
     }
 }
 
-/// Costo de buscar una clave de `bits` bits probando una por una.
+/// Cost of searching for a `bits`-bit key by trying them one by one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroverCost {
-    /// log2 de las pruebas clásicas esperadas: la mitad del espacio, `2^(bits−1)`.
+    /// log2 of the expected classical trials: half the space, `2^(bits−1)`.
     pub log2_classical: f64,
-    /// log2 de las iteraciones de Grover: `(π/4)·2^(bits/2)`.
+    /// log2 of the Grover iterations: `(π/4)·2^(bits/2)`.
     pub log2_grover: f64,
-    /// log10 de los años que llevaría cada una a `rate` operaciones por segundo.
+    /// log10 of the years each one would take at `rate` operations per second.
     pub log10_years_classical: f64,
     pub log10_years_grover: f64,
 }
 
-/// Grover da una ventaja **cuadrática**, no exponencial: una clave de `bits`
-/// bits pasa a costar como una de `bits/2`. Además sus iteraciones van una
-/// detrás de la otra: repartir el trabajo entre `M` máquinas sólo lo acelera
-/// `√M` veces (Zalka, 1999), mientras que la búsqueda clásica se acelera `M`.
+/// Grover gives a **quadratic** advantage, not an exponential one: a
+/// `bits`-bit key ends up costing as much as a `bits/2`-bit one. Moreover, its
+/// iterations run one after another: splitting the work among `M` machines
+/// only speeds it up by `√M` (Zalka, 1999), whereas classical search speeds up
+/// by `M`.
 ///
-/// Los años son un piso muy optimista: cuentan una iteración como UNA
-/// operación, cuando cada una es un circuito completo del cifrado con
-/// corrección de errores.
+/// The years are a very optimistic lower bound: they count one iteration as
+/// ONE operation, when each is a full circuit of the cipher with error
+/// correction.
 pub fn grover_cost(bits: f64, rate: f64) -> GroverCost {
     let log2_classical = bits - 1.0;
     let log2_grover = bits / 2.0 + (std::f64::consts::PI / 4.0).log2();

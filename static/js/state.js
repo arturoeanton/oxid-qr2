@@ -1,40 +1,40 @@
-// Estado compartido de la aplicación y utilidades mínimas.
+// Shared application state and minimal utilities.
 
 export const $ = (id) => document.getElementById(id);
 export const TAU = Math.PI * 2;
 
 // ─────────────────────────────────────────────────────────────────────────
-// Estado de la aplicación
+// Application state
 // ─────────────────────────────────────────────────────────────────────────
 export const app = {
   ws: null,
   examples: [],
-  system: null,          // /api/system: RAM, núcleos, GPU
-  compiled: null,        // metadatos del último `compiled` ok
-  project: null,         // nombre del proyecto propio abierto (null = lección o archivo suelto)
-  docs: [],              // pestañas del editor: el .qr2 y el HTML de cada panel `ui` que viene de un archivo
-  doc: 0,                // pestaña visible
-  dirty: true,           // el fuente, los parámetros o el motor cambiaron desde la última compilación
-  pending: null,         // comando a enviar apenas compile
-  params: {},            // valores inyectados por el panel (`set_params`)
-  frame: null,           // último frame decodificado
-  disp: [],              // valores interpolados que realmente se dibujan
+  system: null,          // /api/system: RAM, cores, GPU
+  compiled: null,        // metadata of the last successful `compiled`
+  project: null,         // name of the open user project (null = lesson or loose file)
+  docs: [],              // editor tabs: the .qr2 and the HTML of every `ui` panel that comes from a file
+  doc: 0,                // visible tab
+  dirty: true,           // the source, the parameters or the engine changed since the last compilation
+  pending: null,         // command to send as soon as it compiles
+  params: {},            // values injected by the panel (`set_params`)
+  frame: null,           // last decoded frame
+  disp: [],              // interpolated values that are actually drawn
   activeLine: 0,
-  vars: [],              // variables `int` de ejecución (último valor conocido)
-  circ: null,            // diagrama de circuito ya acomodado en columnas
+  vars: [],              // run-time `int` variables (last known value)
+  circ: null,            // circuit diagram already arranged in columns
   errorLine: 0,
   lineEls: [],
   specMode: 'state',
-  out: 'log',            // pestaña visible del panel Output
-  mode: 'learn',         // vista: learn (lo esencial) o lab (todo)
-  shots: [],             // valores de los creg al terminar cada corrida
+  out: 'log',            // visible tab of the Output panel
+  mode: 'learn',         // view: learn (the essentials) or lab (everything)
+  shots: [],             // creg values at the end of every run
   hover: -1,
-  panels: [],            // paneles `ui` montados: {name, html, iframe}
+  panels: [],            // mounted `ui` panels: {name, html, iframe}
   lastClbits: null,
   perf: null,
 };
 
-// ── Formato de números ──
+// ── Number formatting ──
 export function fmtBytes(b) {
   if (b < 1024) return `${b} B`;
   if (b < 1 << 20) return `${(b / 1024).toFixed(1)} KB`;

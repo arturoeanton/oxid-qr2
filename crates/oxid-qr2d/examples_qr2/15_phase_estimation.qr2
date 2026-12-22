@@ -35,7 +35,7 @@
 //
 // With `bits` counting qubits you read `bits` binary digits of φ.
 
-param fase = 0.3125;     // φ, in turns. 0.3125 = 5/16 = 0.0101 in binary
+param phi = 0.3125;      // φ, in turns. 0.3125 = 5/16 = 0.0101 in binary
 param bits = 4;          // counting qubits = binary digits that are read
 
 qreg cnt[bits];          // counting register
@@ -50,7 +50,7 @@ breakpoint "Step 1 · The count is in a superposition of all the numbers from 0 
 
 for k in 0..bits {
   // U applied 2^k times = a single rotation 2^k times larger.
-  ctrl(cnt[k]) phase(2 * pi * fase * 2**k) u[0];
+  ctrl(cnt[k]) phase(2 * pi * phi * 2**k) u[0];
 }
 breakpoint "Step 2 · Phase kickback. u did not change, but each counting qubit rotated by 2^k · φ turns: look at the colours of the needles. There is still no number in sight.";
 
@@ -60,7 +60,7 @@ breakpoint "Step 3 · The inverse QFT gathers everything into a single value. P�
 measure cnt -> c;
 breakpoint "Read out: c / 2^bits is the estimate of φ. With φ = 5/16 and 4 bits you get c = 5, always.";
 
-ui fase = html """
+ui phi = html """
 <h3 style="margin:0 0 6px">What phase does U have?</h3>
 <div class="row">
   <label>true φ: <b id="lf">0.3125</b>
@@ -71,30 +71,30 @@ ui fase = html """
 </div>
 <div id="bars" style="display:flex;align-items:flex-end;gap:1px;height:120px;border-bottom:1px solid var(--line);margin-top:8px"></div>
 <div style="display:flex;justify-content:space-between;color:var(--dim);font-size:10.5px"><span>0</span><span>estimate of φ</span><span>1</span></div>
-<p id="nota" style="color:var(--soft)">Move φ and measure. If φ·2^bits is a whole number you get a single result. If not, the answer is shared between the two nearest neighbours: to sharpen it you need more bits.</p>
+<p id="note" style="color:var(--soft)">Move φ and measure. If φ·2^bits is a whole number you get a single result. If not, the answer is shared between the two nearest neighbours: to sharpen it you need more bits.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 $('f').oninput = () => ($('lf').textContent = (+$('f').value).toFixed(4));
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    const fase = +$('f').value, bits = +$('b').value, n = 4000;
-    qr2.setParams({ fase, bits });
+    const phi = +$('f').value, bits = +$('b').value, n = 4000;
+    qr2.setParams({ phi, bits });
     await qr2.compile();
-    const lote = await qr2.shots(n);
+    const batch = await qr2.shots(n);
     const size = 2 ** bits, counts = new Array(size).fill(0);
-    for (const r of lote.results) counts[r.cregs.c] += r.count;
+    for (const r of batch.results) counts[r.cregs.c] += r.count;
     const top = Math.max(...counts);
-    const real = fase * size;
+    const real = phi * size;
     $('bars').innerHTML = counts.map((v, i) => {
       const near = Math.abs(i - real) < 0.5 || Math.abs(i - real + size) < 0.5;
       return `<div title="c = ${i} → φ ≈ ${(i / size).toFixed(4)} · ${v} times" style="flex:1;height:${Math.max(1, 100 * v / top)}%;background:${near ? 'var(--accent)' : 'var(--accent-2)'};opacity:${v ? 1 : .15}"></div>`;
     }).join('');
     const best = counts.indexOf(top);
-    $('nota').innerHTML = `Most frequent: <b>c = ${best}</b>, that is φ ≈ ${best}/${size} = <b>${(best / size).toFixed(4)}</b> (${(100 * top / n).toFixed(0)} % of the time). ` +
-      `The true one is ${fase.toFixed(4)}; with ${bits} bits the maximum error is ${(0.5 / size).toFixed(4)}. ` +
+    $('note').innerHTML = `Most frequent: <b>c = ${best}</b>, that is φ ≈ ${best}/${size} = <b>${(best / size).toFixed(4)}</b> (${(100 * top / n).toFixed(0)} % of the time). ` +
+      `The true one is ${phi.toFixed(4)}; with ${bits} bits the maximum error is ${(0.5 / size).toFixed(4)}. ` +
       (Number.isInteger(+(real.toFixed(9))) ? 'It lands exactly on a value: a single peak.' : 'It does not land exactly: the peak is spread out. Try more bits.');
-  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  } catch (e) { $('note').textContent = 'Error: ' + e.message; }
   $('go').disabled = false;
 };
 </script>

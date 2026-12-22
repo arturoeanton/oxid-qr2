@@ -5,22 +5,22 @@
   legend { color: var(--dim); padding: 0 4px; }
   .kv { white-space: pre-wrap; word-break: break-all; color: var(--soft); margin: 6px 0 0; }
   .kv b { color: var(--warn); }
-  .nota { color: var(--dim); font-size: 11px; margin-top: 4px; }
-  #vivo { border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+  .note { color: var(--dim); font-size: 11px; margin-top: 4px; }
+  #live { border: 1px solid var(--accent); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
   #dial { font-size: 15px; letter-spacing: 1px; word-break: break-all; color: #3a4757; min-height: 22px; }
   #dial b { color: var(--accent); text-shadow: 0 0 8px rgba(55, 224, 200, .6); font-weight: 600; }
-  #reloj { color: var(--warn); font-variant-numeric: tabular-nums; }
-  #traza { color: var(--dim); font-size: 11.5px; white-space: pre-wrap; margin-top: 6px; }
-  #traza .ok { color: var(--accent); }
-  #abierta { border: 1px solid var(--ok); background: rgba(126, 231, 135, .06); border-radius: 6px; padding: 10px; margin-bottom: 8px; }
-  #factores { font-size: 17px; color: var(--ok); font-weight: 700; word-break: break-all; }
-  #claro { display: block; font-size: 22px; color: var(--text); font-weight: 700; margin: 8px 0 2px; min-height: 30px; word-break: break-word; }
-  #claro::after { content: "▌"; color: var(--accent); animation: parpadeo 1s steps(1) infinite; }
-  @keyframes parpadeo { 50% { opacity: 0; } }
-  .dato { border-left: 3px solid var(--accent-2); padding: 3px 9px; margin: 6px 0; color: var(--soft); }
-  .dato b { color: var(--text); }
-  tr.medido td { color: var(--accent); }
-  tr.imposible td { color: var(--err); }
+  #clock { color: var(--warn); font-variant-numeric: tabular-nums; }
+  #trace { color: var(--dim); font-size: 11.5px; white-space: pre-wrap; margin-top: 6px; }
+  #trace .ok { color: var(--accent); }
+  #opened { border: 1px solid var(--ok); background: rgba(126, 231, 135, .06); border-radius: 6px; padding: 10px; margin-bottom: 8px; }
+  #factors { font-size: 17px; color: var(--ok); font-weight: 700; word-break: break-all; }
+  #plaintext { display: block; font-size: 22px; color: var(--text); font-weight: 700; margin: 8px 0 2px; min-height: 30px; word-break: break-word; }
+  #plaintext::after { content: "▌"; color: var(--accent); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .fact { border-left: 3px solid var(--accent-2); padding: 3px 9px; margin: 6px 0; color: var(--soft); }
+  .fact b { color: var(--text); }
+  tr.measured td { color: var(--accent); }
+  tr.impossible td { color: var(--err); }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
 </style>
 
@@ -39,144 +39,144 @@
         <option value="26">RSA-26 · 2 GB · ~25 s</option>
       </select>
     </label>
-    <button id="cerrar">Lock the vault</button>
+    <button id="lock">Lock the vault</button>
   </div>
-  <div class="nota">Times per quantum measurement; sometimes two or three are needed.</div>
-  <div class="kv" id="clave">A random RSA key is generated and the private part is thrown away: only N, e and the ciphertext remain.</div>
-  <div class="kv" id="cifrado"></div>
+  <div class="note">Times per quantum measurement; sometimes two or three are needed.</div>
+  <div class="kv" id="key">A random RSA key is generated and the private part is thrown away: only N, e and the ciphertext remain.</div>
+  <div class="kv" id="ciphertext"></div>
 </fieldset>
 
-<button id="romper" class="primary" disabled style="width:100%; margin-bottom:8px">⚛ Break the vault with Shor</button>
+<button id="crack" class="primary" disabled style="width:100%; margin-bottom:8px">⚛ Break the vault with Shor</button>
 
-<div id="vivo" hidden>
-  <div>Measured phase, bit by bit <span id="reloj" style="float:right">0.0 s</span></div>
+<div id="live" hidden>
+  <div>Measured phase, bit by bit <span id="clock" style="float:right">0.0 s</span></div>
   <div id="dial"></div>
-  <div id="traza"></div>
+  <div id="trace"></div>
 </div>
 
-<div id="abierta" hidden>
-  <div id="factores"></div>
-  <span id="claro"></span>
-  <div class="nota" id="resumen"></div>
+<div id="opened" hidden>
+  <div id="factors"></div>
+  <span id="plaintext"></span>
+  <div class="note" id="summary"></div>
 </div>
 
-<div id="escala" hidden>
-  <div class="dato" id="record"></div>
+<div id="scale" hidden>
+  <div class="fact" id="record"></div>
   <table>
     <thead><tr><th>key</th><th>qubits</th><th class="n">simulator RAM</th><th class="n">time</th></tr></thead>
-    <tbody id="escalera"></tbody>
+    <tbody id="ladder"></tbody>
   </table>
-  <div class="dato" id="moraleja"></div>
+  <div class="fact" id="moral"></div>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let boveda = null;          // { n, e, bits, cifrado }
-let medidas = {};           // key bits → seconds per measurement (the ones you have already broken)
-let corrida = null;         // { m, desde } while the circuit is running
+let vault = null;          // { n, e, bits, ciphertext }
+let timings = {};           // key bits → seconds per measurement (the ones you have already broken)
+let current = null;         // { m, since } while the circuit is running
 
 // ── Formats ──────────────────────────────────────────────────────────────
-const miles = (v) => Math.round(v).toLocaleString('en');
-const seg = (s) => s.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
-function potencia10(log10) {            // readable 10^x even if it does not fit in an f64
+const grouped = (v) => Math.round(v).toLocaleString('en');
+const secs = (s) => s.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' s';
+function power10(log10) {            // readable 10^x even if it does not fit in an f64
   const e = Math.floor(log10);
   return `${(10 ** (log10 - e)).toFixed(1).replace('.', '.')} × 10^${e}`;
 }
 function bytes(log2) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
   const i = Math.floor(log2 / 10);
-  return i < u.length ? `${miles(2 ** (log2 - 10 * i))} ${u[i]}` : `${potencia10(log2 * Math.log10(2))} bytes`;
+  return i < u.length ? `${grouped(2 ** (log2 - 10 * i))} ${u[i]}` : `${power10(log2 * Math.log10(2))} bytes`;
 }
-function duracion(log10s) {             // log10 of seconds → text
+function duration(log10s) {             // log10 of seconds → text
   const s = 10 ** log10s;
-  if (log10s < 2) return s < 1 ? `${miles(s * 1000)} ms` : seg(s);
-  if (s < 7200) return `${miles(s / 60)} min`;
-  if (s < 172800) return `${miles(s / 3600)} hours`;
-  if (s < 3.15e7) return `${miles(s / 86400)} days`;
+  if (log10s < 2) return s < 1 ? `${grouped(s * 1000)} ms` : secs(s);
+  if (s < 7200) return `${grouped(s / 60)} min`;
+  if (s < 172800) return `${grouped(s / 3600)} hours`;
+  if (s < 3.15e7) return `${grouped(s / 86400)} days`;
   const logA = log10s - Math.log10(3.156e7);
-  return logA < 6 ? `${miles(10 ** logA)} years` : `${potencia10(logA)} years`;
+  return logA < 6 ? `${grouped(10 ** logA)} years` : `${power10(logA)} years`;
 }
 
 // ── 1 · Lock: new key + encryption ───────────────────────────────────────
-async function cifrar() {
-  if (!boveda) return;
+async function encrypt() {
+  if (!vault) return;
   try {
-    boveda.cifrado = await qr2.call('rsa_encrypt', boveda.n, boveda.e, $('msg').value);
-    $('cifrado').textContent = 'Ciphertext (the only thing the attacker sees):\n';
+    vault.ciphertext = await qr2.call('rsa_encrypt', vault.n, vault.e, $('msg').value);
+    $('ciphertext').textContent = 'Ciphertext (the only thing the attacker sees):\n';
     const b = document.createElement('b');
-    b.textContent = boveda.cifrado.join(' ');
-    $('cifrado').append(b);
-    $('romper').disabled = false;
+    b.textContent = vault.ciphertext.join(' ');
+    $('ciphertext').append(b);
+    $('crack').disabled = false;
   } catch (e) {
-    boveda.cifrado = null;
-    $('cifrado').textContent = '✗ ' + e.message;
-    $('romper').disabled = true;
+    vault.ciphertext = null;
+    $('ciphertext').textContent = '✗ ' + e.message;
+    $('crack').disabled = true;
   }
 }
-$('cerrar').onclick = async () => {
-  $('romper').disabled = true;          // until the new key is ready
+$('lock').onclick = async () => {
+  $('crack').disabled = true;          // until the new key is ready
   const k = await qr2.call('rsa_keygen', +$('bits').value);
-  boveda = { ...k, cifrado: null };
-  $('clave').innerHTML = `${k.bits}-bit public key:  N = <b>${miles(k.n)}</b>   e = <b>${k.e}</b>`;
-  for (const id of ['vivo', 'abierta', 'escala']) $(id).hidden = true;
-  await cifrar();
+  vault = { ...k, ciphertext: null };
+  $('key').innerHTML = `${k.bits}-bit public key:  N = <b>${grouped(k.n)}</b>   e = <b>${k.e}</b>`;
+  for (const id of ['live', 'opened', 'scale']) $(id).hidden = true;
+  await encrypt();
 };
-$('msg').onchange = cifrar;
+$('msg').onchange = encrypt;
 
 // ── Live: the phase bits as the engine measures them ─────────────────────
-function pintarDial(y, hechos, m) {
-  // fase[0] (the first to be measured) is the least significant bit: the
+function drawDial(y, done, m) {
+  // phase_bits[0] (the first to be measured) is the least significant bit: the
   // dial fills from right to left.
   const bin = y.toString(2).padStart(m, '0');
   const dial = $('dial');
-  dial.textContent = '·'.repeat(m - hechos);
+  dial.textContent = '·'.repeat(m - done);
   const b = document.createElement('b');
-  b.textContent = bin.slice(m - hechos);
+  b.textContent = bin.slice(m - done);
   dial.append(b);
 }
 qr2.on('measurement', (ev) => {
-  if (!corrida || ev.cregs.fase == null) return;
-  const hechos = ev.total ? Math.min(corrida.m, Math.round(corrida.m * ev.pc / ev.total)) : 0;
-  pintarDial(ev.cregs.fase, hechos, corrida.m);
+  if (!current || ev.cregs.phase_bits == null) return;
+  const done = ev.total ? Math.min(current.m, Math.round(current.m * ev.pc / ev.total)) : 0;
+  drawDial(ev.cregs.phase_bits, done, current.m);
 });
-function traza(texto, clase) {
+function trace(text, kind) {
   const d = document.createElement('div');
-  if (clase) d.className = clase;
-  d.textContent = texto;
-  $('traza').append(d);
+  if (kind) d.className = kind;
+  d.textContent = text;
+  $('trace').append(d);
   d.scrollIntoView({ block: 'nearest' });
 }
 
 // ── 2 · Shor: random base → circuit → continued fractions → gcd ──────────
 async function shor(N) {
-  let mediciones = 0, cuantico = 0;
-  for (let intento = 1; intento <= 12; intento++) {
+  let measurements = 0, quantumTime = 0;
+  for (let attempt = 1; attempt <= 12; attempt++) {
     const a = await qr2.call('random_coprime', N);
     qr2.setParams({ N, a });
     const prog = await qr2.compile();
-    const m = prog.cregs.find((c) => c.name === 'fase').size;
-    traza(`base a = ${miles(a)} · ${prog.n_qubits} qubits · ${miles(prog.ops)} operations`);
-    for (let tiro = 0; tiro < 24; tiro++) {
-      corrida = { m };
-      pintarDial(0, 0, m);
+    const m = prog.cregs.find((c) => c.name === 'phase_bits').size;
+    trace(`base a = ${grouped(a)} · ${prog.n_qubits} qubits · ${grouped(prog.ops)} operations`);
+    for (let shot = 0; shot < 24; shot++) {
+      current = { m };
+      drawDial(0, 0, m);
       const t0 = performance.now();
-      const fin = await qr2.run();
-      corrida = null;
-      cuantico += (performance.now() - t0) / 1000;
-      mediciones++;
-      const y = fin.cregs.fase;
-      pintarDial(y, m, m);
+      const end = await qr2.run();
+      current = null;
+      quantumTime += (performance.now() - t0) / 1000;
+      measurements++;
+      const y = end.cregs.phase_bits;
+      drawDial(y, m, m);
       const at = await qr2.call('period_from_phase', y, m, a, N);
       if (!at.period) {
-        traza(`  measurement ${mediciones}: y = ${miles(y)} → no period (${y === 0 ? 's = 0 came out' : 'the fraction fell short'}). Again.`);
+        trace(`  measurement ${measurements}: y = ${grouped(y)} → no period (${y === 0 ? 's = 0 came out' : 'the fraction fell short'}). Again.`);
         continue;
       }
       const f = await qr2.call('factors_from_period', a, at.period, N);
       if (f.ok) {
-        traza(`  measurement ${mediciones}: y / 2^${m} ≈ ${at.hit.s}/${at.hit.r} → period r = ${miles(at.period)} → gcd(${miles(f.root)} ± 1, N)`, 'ok');
-        return { p: f.p, q: f.q, a, r: at.period, mediciones, qubits: prog.n_qubits, porMedicion: cuantico / mediciones };
+        trace(`  measurement ${measurements}: y / 2^${m} ≈ ${at.hit.s}/${at.hit.r} → period r = ${grouped(at.period)} → gcd(${grouped(f.root)} ± 1, N)`, 'ok');
+        return { p: f.p, q: f.q, a, r: at.period, measurements, qubits: prog.n_qubits, perMeasurement: quantumTime / measurements };
       }
-      traza(`  measurement ${mediciones}: r = ${miles(at.period)} is no use (${f.reason === 'odd_period' ? 'it is odd' : 'a^(r/2) ≡ −1: trivial factors'}). Changing base.`);
+      trace(`  measurement ${measurements}: r = ${grouped(at.period)} is no use (${f.reason === 'odd_period' ? 'it is odd' : 'a^(r/2) ≡ −1: trivial factors'}). Changing base.`);
       break;
     }
   }
@@ -184,71 +184,71 @@ async function shor(N) {
 }
 
 // ── 3 · Reveal and put the result in scale ───────────────────────────────
-function teclear(destino, texto) {
-  destino.textContent = '';
+function typeOut(target, text) {
+  target.textContent = '';
   let i = 0;
-  const reloj = setInterval(() => {
-    destino.textContent = texto.slice(0, ++i);
-    if (i >= texto.length) clearInterval(reloj);
+  const clock = setInterval(() => {
+    target.textContent = text.slice(0, ++i);
+    if (i >= text.length) clearInterval(clock);
   }, 55);
 }
-function escalera(rota) {
+function ladder(broken) {
   // Reference for extrapolating: the largest key you measured. The cost per
   // measurement grows as n · 2^n (2n rounds over 2^(n+1) amplitudes).
-  const ref = Math.max(...Object.keys(medidas).map(Number));
-  const tRef = Math.log10(Math.max(medidas[ref], 1e-3));
-  const cuerpo = $('escalera');
-  cuerpo.innerHTML = '';
-  const filas = [...new Set([...Object.keys(medidas).map(Number), 32, 40, 64, 128, 2048])].sort((x, y) => x - y);
-  for (const n of filas) {
-    const medido = medidas[n] != null;
+  const ref = Math.max(...Object.keys(timings).map(Number));
+  const tRef = Math.log10(Math.max(timings[ref], 1e-3));
+  const body = $('ladder');
+  body.innerHTML = '';
+  const rows = [...new Set([...Object.keys(timings).map(Number), 32, 40, 64, 128, 2048])].sort((x, y) => x - y);
+  for (const n of rows) {
+    const measured = timings[n] != null;
     const log2ram = n + 1 + 4;                          // 2^(n+1) amplitudes × 16 B
-    const log10t = medido ? Math.log10(Math.max(medidas[n], 1e-3)) : tRef + (n - ref) * Math.log10(2) + Math.log10(n / ref);
+    const log10t = measured ? Math.log10(Math.max(timings[n], 1e-3)) : tRef + (n - ref) * Math.log10(2) + Math.log10(n / ref);
     const tr = document.createElement('tr');
-    tr.className = medido ? 'medido' : n >= 64 ? 'imposible' : '';
-    const celdas = [`RSA-${n}`, n + 1, bytes(log2ram), (medido ? '' : '≈ ') + duracion(log10t) + (medido ? ' ✔' : '')];
-    celdas.forEach((texto, i) => {
+    tr.className = measured ? 'measured' : n >= 64 ? 'impossible' : '';
+    const cells = [`RSA-${n}`, n + 1, bytes(log2ram), (measured ? '' : '≈ ') + duration(log10t) + (measured ? ' ✔' : '')];
+    cells.forEach((text, i) => {
       const td = document.createElement('td');
       if (i >= 2) td.className = 'n';
-      td.textContent = texto;
+      td.textContent = text;
       tr.append(td);
     });
-    cuerpo.append(tr);
+    body.append(tr);
   }
-  $('record').innerHTML = `The largest number factored with Shor on <b>real quantum hardware</b> is <b>21 = 3 × 7</b> (2012; before that, 15 in 2001). Yours, N = <b>${miles(rota.n)}</b>, is <b>${miles(rota.n / 21)} times</b> larger… because this is a perfect simulation, with no noise.`;
-  const atomos = (2048 + 5) * Math.log10(2) - 80;
-  $('moraleja').innerHTML = `The catch is in the RAM column: it <b>doubles with every bit</b>. Simulating RSA-2048 asks for ${potencia10((2048 + 5) * Math.log10(2))} bytes: even if every atom in the observable universe (~10^80) stored one byte, you would still be short by a factor of 10^${Math.floor(atomos)}. A real quantum computer does not need that memory: a few <b>thousand logical qubits</b> without errors are enough. That is why nobody breaks RSA by simulating, and why the race is for the hardware (lesson 10: what comes next).`;
-  $('escala').hidden = false;
+  $('record').innerHTML = `The largest number factored with Shor on <b>real quantum hardware</b> is <b>21 = 3 × 7</b> (2012; before that, 15 in 2001). Yours, N = <b>${grouped(broken.n)}</b>, is <b>${grouped(broken.n / 21)} times</b> larger… because this is a perfect simulation, with no noise.`;
+  const atoms = (2048 + 5) * Math.log10(2) - 80;
+  $('moral').innerHTML = `The catch is in the RAM column: it <b>doubles with every bit</b>. Simulating RSA-2048 asks for ${power10((2048 + 5) * Math.log10(2))} bytes: even if every atom in the observable universe (~10^80) stored one byte, you would still be short by a factor of 10^${Math.floor(atoms)}. A real quantum computer does not need that memory: a few <b>thousand logical qubits</b> without errors are enough. That is why nobody breaks RSA by simulating, and why the race is for the hardware (lesson 10: what comes next).`;
+  $('scale').hidden = false;
 }
 
-$('romper').onclick = async () => {
-  const b = boveda;                     // the vault under attack (it does not change halfway through)
-  for (const id of ['romper', 'cerrar']) $(id).disabled = true;
-  for (const id of ['abierta', 'escala']) $(id).hidden = true;
-  $('vivo').hidden = false;
-  $('vivo').scrollIntoView({ block: 'start' });
-  $('traza').textContent = '';
+$('crack').onclick = async () => {
+  const b = vault;                     // the vault under attack (it does not change halfway through)
+  for (const id of ['crack', 'lock']) $(id).disabled = true;
+  for (const id of ['opened', 'scale']) $(id).hidden = true;
+  $('live').hidden = false;
+  $('live').scrollIntoView({ block: 'start' });
+  $('trace').textContent = '';
   $('dial').textContent = '';
   const t0 = performance.now();
-  const reloj = setInterval(() => { $('reloj').textContent = seg((performance.now() - t0) / 1000); }, 100);
+  const clock = setInterval(() => { $('clock').textContent = secs((performance.now() - t0) / 1000); }, 100);
   try {
     const s = await shor(b.n);
     const priv = await qr2.call('rsa_private_key', s.p, s.q, b.e);
-    const claro = await qr2.call('rsa_decrypt', b.n, priv.d, b.cifrado);
+    const plaintext = await qr2.call('rsa_decrypt', b.n, priv.d, b.ciphertext);
     const total = (performance.now() - t0) / 1000;
-    medidas[b.bits] = s.porMedicion;
-    $('factores').textContent = `N = ${miles(b.n)} = ${miles(s.p)} × ${miles(s.q)}`;
-    $('resumen').textContent = `Private key rebuilt: d = ${miles(priv.d)} · ${s.mediciones} ${s.mediciones === 1 ? 'quantum measurement' : 'quantum measurements'} · ${s.qubits} qubits · ${seg(total)} in total`;
-    $('abierta').hidden = false;
-    teclear($('claro'), claro);
-    escalera(b);
-    $('abierta').scrollIntoView({ block: 'nearest' });
+    timings[b.bits] = s.perMeasurement;
+    $('factors').textContent = `N = ${grouped(b.n)} = ${grouped(s.p)} × ${grouped(s.q)}`;
+    $('summary').textContent = `Private key rebuilt: d = ${grouped(priv.d)} · ${s.measurements} ${s.measurements === 1 ? 'quantum measurement' : 'quantum measurements'} · ${s.qubits} qubits · ${secs(total)} in total`;
+    $('opened').hidden = false;
+    typeOut($('plaintext'), plaintext);
+    ladder(b);
+    $('opened').scrollIntoView({ block: 'nearest' });
   } catch (e) {
-    corrida = null;
-    traza('✗ ' + e.message);
+    current = null;
+    trace('✗ ' + e.message);
   }
-  clearInterval(reloj);
-  $('cerrar').disabled = false;
-  $('romper').disabled = !(boveda && boveda.cifrado);
+  clearInterval(clock);
+  $('lock').disabled = false;
+  $('crack').disabled = !(vault && vault.ciphertext);
 };
 </script>

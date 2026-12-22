@@ -1,20 +1,20 @@
-//! Lowering: HIR → compuertas elementales.
+//! Lowering: HIR → elementary gates.
 //!
-//! * `qft` / `iqft` / `aqft` siempre se expanden a `H` + fases controladas + swaps.
-//! * `mod_mul` tiene **dos modos**:
-//!   - `Oracle`: queda como primitiva; el backend híbrido la ejecuta como una
-//!     permutación exacta de índices del statevector.
-//!   - `Gates`: se descompone por completo con la construcción de
-//!     **Beauregard (2003)** basada en el sumador de Draper en el espacio de
-//!     Fourier. Sin trucos: sólo `H`, `X`, `CNOT`, fases (multi)controladas y swaps.
-//! * Con `arity2`, toda compuerta multi-controlada se reduce a compuertas de
-//!   ≤ 2 qubits (lo único que un MPS sabe aplicar localmente).
+//! * `qft` / `iqft` / `aqft` are always expanded to `H` + controlled phases + swaps.
+//! * `mod_mul` has **two modes**:
+//!   - `Oracle`: stays as a primitive; the hybrid backend runs it as an
+//!     exact permutation of statevector indices.
+//!   - `Gates`: fully decomposed with the construction of
+//!     **Beauregard (2003)**, based on Draper's adder in Fourier
+//!     space. No tricks: only `H`, `X`, `CNOT`, (multi-)controlled phases and swaps.
+//! * With `arity2`, every multi-controlled gate is reduced to gates on
+//!   ≤ 2 qubits (the only thing an MPS can apply locally).
 //!
-//! ## Sumador de Draper en una línea
-//! La QFT lleva `|b>` a `Σ_k e^{2πi·b·k/M} |k>`. Multiplicar la amplitud de
-//! cada `|k>` por `e^{2πi·a·k/M}` (¡sólo fases de 1 qubit, una por bit de `k`!)
-//! y antitransformar deja `|b + a mod M>`. Sumar una constante clásica cuesta
-//! cero qubits extra y ninguna compuerta de 2 qubits.
+//! ## Draper's adder in one line
+//! The QFT takes `|b>` to `Σ_k e^{2πi·b·k/M} |k>`. Multiplying the amplitude of
+//! each `|k>` by `e^{2πi·a·k/M}` (only 1-qubit phases, one per bit of `k`!)
+//! and transforming back leaves `|b + a mod M>`. Adding a classical constant costs
+//! zero extra qubits and no 2-qubit gates.
 
 use crate::ir::{Op, OpKind, Reg};
 use crate::math::*;
@@ -23,13 +23,13 @@ use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModMulMode {
-    /// `mod_mul` queda como oráculo reversible (backend híbrido).
+    /// `mod_mul` stays as a reversible oracle (hybrid backend).
     Oracle,
-    /// `mod_mul` se descompone a compuertas elementales (Beauregard).
+    /// `mod_mul` is decomposed into elementary gates (Beauregard).
     Gates,
 }
 
-/// Emisor: hereda línea / grupo / condición clásica de la op de origen.
+/// Emitter: inherits line / group / classical condition from the source op.
 struct Emit<'a> {
     out: &'a mut Vec<Op>,
     src: &'a Op,
@@ -42,7 +42,7 @@ impl Emit<'_> {
     fn gate(&mut self, name: &'static str, m: Mat2, target: u32, controls: &[u32]) {
         self.op(OpKind::Gate { name, m, target, controls: controls.to_vec() });
     }
-    /// Fase `e^{iθ}` sobre `|1>` de `target`. Las fases triviales se omiten.
+    /// Phase `e^{iθ}` on `|1>` of `target`. Trivial phases are omitted.
     fn phase(&mut self, theta: f64, target: u32, controls: &[u32]) {
         let t = theta.rem_euclid(2.0 * PI);
         if t.abs() < 1e-14 || (t - 2.0 * PI).abs() < 1e-14 {
@@ -52,7 +52,7 @@ impl Emit<'_> {
     }
 }
 
-/// Invierte una secuencia de ops puramente unitarias de bajo nivel.
+/// Inverts a sequence of purely unitary low-level ops.
 fn invert_low(ops: Vec<Op>) -> Vec<Op> {
     ops.into_iter()
         .rev()
@@ -61,24 +61,24 @@ fn invert_low(ops: Vec<Op>) -> Vec<Op> {
                 OpKind::Gate { m, .. } => *m = mat2_dagger(m),
                 OpKind::Gate2 { m, .. } => **m = mat4_dagger(m),
                 OpKind::Swap { .. } => {}
-                _ => unreachable!("invert_low sólo recibe compuertas elementales"),
+                _ => unreachable!("invert_low only receives elementary gates"),
             }
             op
         })
         .collect()
 }
 
-/// QFT sobre `q` (q[0] = bit menos significativo):
+/// QFT on `q` (q[0] = least significant bit):
 /// `|x> → 2^{-m/2} Σ_k e^{2πi·x·k/2^m} |k>`.
 ///
-/// Circuito de libro: de MSB a LSB, `H` y luego fases controladas `π/2^d`
-/// por cada qubit a distancia `d` por debajo. Tras eso el bit `j` de `k` queda
-/// en el qubit `m-1-j` (orden invertido); los `swap` finales lo acomodan.
-/// Con `swaps = false` se omiten (el sumador de Draper compensa el orden
-/// invertido gratis, eligiendo a qué qubit le aplica cada fase).
+/// Textbook circuit: from MSB to LSB, `H` and then controlled phases `π/2^d`
+/// for each qubit at distance `d` below. After that, bit `j` of `k` ends up
+/// in qubit `m-1-j` (reversed order); the final `swap`s put it in place.
+/// With `swaps = false` they are omitted (Draper's adder compensates for the
+/// reversed order for free, by choosing which qubit each phase is applied to).
 ///
-/// `cutoff = Some(c)` es la **QFT aproximada**: se descartan las rotaciones con
-/// `d > c`, cuyo ángulo `π/2^d` es despreciable frente al ruido.
+/// `cutoff = Some(c)` is the **approximate QFT**: rotations with `d > c` are
+/// dropped, since their angle `π/2^d` is negligible compared with the noise.
 fn qft_forward(e: &mut Emit, q: &[u32], controls: &[u32], cutoff: Option<u32>, swaps: bool) {
     let m = q.len();
     for i in (0..m).rev() {
@@ -110,13 +110,13 @@ fn qft(e: &mut Emit, q: &[u32], controls: &[u32], cutoff: Option<u32>, swaps: bo
     }
 }
 
-/// `φADD(val)`: suma la constante `val` al registro `b`, que está en el
-/// espacio de Fourier *sin swaps* (el bit `j` de `k` vive en `b[m-1-j]`).
+/// `φADD(val)`: adds the constant `val` to register `b`, which is in
+/// Fourier space *without swaps* (bit `j` of `k` lives in `b[m-1-j]`).
 fn phi_add(e: &mut Emit, b: &[u32], val: u64, controls: &[u32], subtract: bool) {
     let m = b.len();
     let modulus = 1u128 << m;
     for j in 0..m {
-        // θ_j = 2π · val · 2^j / 2^m, reducido módulo 2π con aritmética entera exacta.
+        // θ_j = 2π · val · 2^j / 2^m, reduced modulo 2π with exact integer arithmetic.
         let k = ((val as u128) << j) % modulus;
         if k == 0 {
             continue;
@@ -126,13 +126,13 @@ fn phi_add(e: &mut Emit, b: &[u32], val: u64, controls: &[u32], subtract: bool) 
     }
 }
 
-/// Sumador modular de Beauregard: `b → (b + val) mod N`, con `b` en Fourier,
-/// controlado por `controls`. Requiere `b < N` y usa 1 ancilla `flag` que
-/// vuelve a `|0>`.
+/// Beauregard's modular adder: `b → (b + val) mod N`, with `b` in Fourier space,
+/// controlled by `controls`. Requires `b < N` and uses 1 ancilla `flag` that
+/// returns to `|0>`.
 ///
-/// Idea: sumar `val`, restar `N`; si quedó negativo (MSB = 1) volver a sumar
-/// `N`. El MSB se copia a `flag`, y los pasos 5–7 lo des-computan comparando
-/// contra `val` (si `b+val mod N >= val` no hubo desborde).
+/// Idea: add `val`, subtract `N`; if it went negative (MSB = 1), add `N`
+/// back. The MSB is copied to `flag`, and steps 5–7 uncompute it by comparing
+/// against `val` (if `b+val mod N >= val` there was no overflow).
 fn phi_add_mod(e: &mut Emit, b: &[u32], flag: u32, val: u64, n: u64, controls: &[u32]) {
     let msb = *b.last().unwrap();
     phi_add(e, b, val, controls, false); // 1. b + val
@@ -140,9 +140,9 @@ fn phi_add_mod(e: &mut Emit, b: &[u32], flag: u32, val: u64, n: u64, controls: &
     qft(e, b, &[], None, false, true); //    3. MSB → flag
     e.gate("x", gate_x(), flag, &[msb]);
     qft(e, b, &[], None, false, false);
-    phi_add(e, b, n, &[flag], false); //     4. + N si fue negativo
+    phi_add(e, b, n, &[flag], false); //     4. + N if it was negative
     phi_add(e, b, val, controls, true); //   5. - val
-    qft(e, b, &[], None, false, true); //    6. des-computar flag
+    qft(e, b, &[], None, false, true); //    6. uncompute flag
     e.gate("x", gate_x(), msb, &[]);
     e.gate("x", gate_x(), flag, &[msb]);
     e.gate("x", gate_x(), msb, &[]);
@@ -150,8 +150,8 @@ fn phi_add_mod(e: &mut Emit, b: &[u32], flag: u32, val: u64, n: u64, controls: &
     phi_add(e, b, val, controls, false); //  7. + val
 }
 
-/// `CMULT(a) mod N`: `|x>|b> → |x>|b + a·x mod N>` (suma-desplazamiento:
-/// por cada bit `x_i` encendido se suma `a·2^i mod N`).
+/// `CMULT(a) mod N`: `|x>|b> → |x>|b + a·x mod N>` (shift-and-add:
+/// for each set bit `x_i`, `a·2^i mod N` is added).
 fn cmult(e: &mut Emit, x: &[u32], b: &[u32], flag: u32, a: u64, n: u64, controls: &[u32]) {
     qft(e, b, &[], None, false, false);
     for (i, &xi) in x.iter().enumerate() {
@@ -163,25 +163,25 @@ fn cmult(e: &mut Emit, x: &[u32], b: &[u32], flag: u32, a: u64, n: u64, controls
     qft(e, b, &[], None, false, true);
 }
 
-/// **Precondición: `x < N`.** Es la que cumple Shor (el registro arranca en
-/// `|1>` y nunca sale de `[0, N)`). Para una superposición que incluya estados
-/// `x >= N` este circuito NO es la identidad sobre ellos: deja sucias las
-/// ancillas. El backend híbrido sí los deja fijos (su oráculo es una
-/// permutación explícita), así que ahí los dos backends divergen. Cubrir ese
-/// caso con compuertas exige un comparador extra; se dejó afuera a propósito.
+/// **Precondition: `x < N`.** Shor satisfies it (the register starts at
+/// `|1>` and never leaves `[0, N)`). For a superposition that includes states
+/// `x >= N` this circuit is NOT the identity on them: it leaves the ancillas
+/// dirty. The hybrid backend does leave them fixed (its oracle is an
+/// explicit permutation), so there the two backends diverge. Covering that
+/// case with gates requires an extra comparator; it was left out on purpose.
 ///
-/// Multiplicación modular controlada in-place `|x> → |a·x mod N>`:
+/// In-place controlled modular multiplication `|x> → |a·x mod N>`:
 /// 1. `|x>|0>      → |x>|a·x>`        (CMULT(a))
-/// 2. `|x>|a·x>    → |a·x>|x>`        (swap controlado)
-/// 3. `|a·x>|x>    → |a·x>|x - a⁻¹·a·x> = |a·x>|0>`   (CMULT(a⁻¹) invertido)
+/// 2. `|x>|a·x>    → |a·x>|x>`        (controlled swap)
+/// 3. `|a·x>|x>    → |a·x>|x - a⁻¹·a·x> = |a·x>|0>`   (CMULT(a⁻¹) inverted)
 fn mod_mul_gates(e: &mut Emit, x: &[u32], anc: &[u32], a: u64, n: u64, controls: &[u32]) {
     if a == 1 {
-        return; // multiplicar por 1 es la identidad
+        return; // multiplying by 1 is the identity
     }
     let nb = x.len();
     let b = &anc[..nb + 1];
     let flag = anc[nb + 1];
-    let a_inv = mod_inv(a, n).expect("gcd(a, N) = 1 ya fue verificado en la elaboración");
+    let a_inv = mod_inv(a, n).expect("gcd(a, N) = 1 was already checked during elaboration");
     cmult(e, x, b, flag, a, n, controls);
     for i in 0..nb {
         e.op(OpKind::Swap { a: x[i], b: b[i], controls: controls.to_vec() });
@@ -191,9 +191,9 @@ fn mod_mul_gates(e: &mut Emit, x: &[u32], anc: &[u32], a: u64, n: u64, controls:
     e.out.extend(invert_low(tmp));
 }
 
-/// Compuerta multi-controlada → compuertas de ≤ 2 qubits (Barenco et al., lema 7.5):
-/// `C^k(U) = C(V)[c_k→t] · C^{k-1}(X)[→c_k] · C(V†)[c_k→t] · C^{k-1}(X)[→c_k] · C^{k-1}(V)[→t]`, con `V² = U`.
-/// Exponencial en `k`, pero exacta y sin ancillas: perfecta para circuitos didácticos.
+/// Multi-controlled gate → gates on ≤ 2 qubits (Barenco et al., lemma 7.5):
+/// `C^k(U) = C(V)[c_k→t] · C^{k-1}(X)[→c_k] · C(V†)[c_k→t] · C^{k-1}(X)[→c_k] · C^{k-1}(V)[→t]`, with `V² = U`.
+/// Exponential in `k`, but exact and without ancillas: perfect for teaching circuits.
 fn multi_controlled(e: &mut Emit, name: &'static str, m: &Mat2, target: u32, controls: &[u32]) {
     if controls.len() <= 1 {
         e.gate(name, *m, target, controls);
@@ -210,13 +210,13 @@ fn multi_controlled(e: &mut Emit, name: &'static str, m: &Mat2, target: u32, con
 
 pub struct LowerOutput {
     pub ops: Vec<Op>,
-    /// Registro de ancillas creado por el compilador (si hizo falta).
+    /// Ancilla register created by the compiler (if one was needed).
     pub ancilla: Option<Reg>,
 }
 
 pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Result<LowerOutput, Diag> {
-    // Ancillas para Beauregard: registro acumulador `b` de n+1 qubits + 1 flag.
-    // Se comparten entre todos los `mod_mul` (cada uno las devuelve a |0>).
+    // Ancillas for Beauregard: accumulator register `b` of n+1 qubits + 1 flag.
+    // They are shared among all the `mod_mul`s (each one returns them to |0>).
     let anc_size = if mode == ModMulMode::Gates {
         hir.iter()
             .filter_map(|op| match &op.kind {
@@ -230,7 +230,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
     let ancilla = anc_size.map(|size| Reg { name: "anc".into(), start: n_qubits, size, ancilla: true });
     let anc: Vec<u32> = ancilla.iter().flat_map(|r| r.start..r.start + r.size).collect();
 
-    // Pasada 1: primitivas de alto nivel → compuertas (posiblemente multi-controladas).
+    // Pass 1: high-level primitives → gates (possibly multi-controlled).
     let mut pass1 = Vec::with_capacity(hir.len());
     for op in &hir {
         let mut e = Emit { out: &mut pass1, src: op };
@@ -246,7 +246,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
         return Ok(LowerOutput { ops: pass1, ancilla });
     }
 
-    // Pasada 2 (MPS): todo a ≤ 2 qubits.
+    // Pass 2 (MPS): everything to ≤ 2 qubits.
     let mut pass2 = Vec::with_capacity(pass1.len());
     for op in &pass1 {
         let mut e = Emit { out: &mut pass2, src: op };
@@ -263,7 +263,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
                 e.gate("x", gate_x(), *a, &[*b]);
             }
             OpKind::ModMul { .. } => {
-                return Err(Diag { line: op.line, col: 1, msg: "este backend no soporta `mod_mul` como oráculo".into() });
+                return Err(Diag { line: op.line, col: 1, msg: "this backend does not support `mod_mul` as an oracle".into() });
             }
             _ => pass2.push(op.clone()),
         }
@@ -271,12 +271,12 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
     Ok(LowerOutput { ops: pass2, ancilla })
 }
 
-/// Cantidad exacta de compuertas que emite el lowering `Gates` para un
-/// `mod_mul` controlado genérico sobre `n` bits (cota superior: asume que
-/// ninguna fase es trivial). Sirve para extrapolar el costo de Shor a RSA-2048.
+/// Exact number of gates emitted by the `Gates` lowering for a generic
+/// controlled `mod_mul` on `n` bits (upper bound: assumes that no
+/// phase is trivial). Used to extrapolate the cost of Shor to RSA-2048.
 pub fn beauregard_gate_count(n: u64) -> f64 {
     let n = n as f64;
-    let m = n + 1.0; // tamaño del acumulador
+    let m = n + 1.0; // accumulator size
     let qft = m + m * (m - 1.0) / 2.0;
     let add_mod = 5.0 * m + 4.0 * qft + 5.0;
     let cmult = n * add_mod + 2.0 * qft;

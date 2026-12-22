@@ -1,17 +1,17 @@
-//! Backends de statevector denso en CPU: [`CpuSoaBackend`] y [`HybridOracleBackend`].
+//! Dense statevector backends on the CPU: [`CpuSoaBackend`] and [`HybridOracleBackend`].
 //!
-//! Los kernels viven en [`crate::kernels`]; acá está el dueño de la memoria y
-//! dos optimizaciones de alto nivel:
+//! The kernels live in [`crate::kernels`]; here are the owner of the memory and
+//! two high-level optimizations:
 //!
-//! ## Cache-blocking por tiles
-//! Una compuerta suelta barre todo el estado: a 26+ qubits eso es leer y
-//! escribir GBs de DRAM para hacer 2 multiplicaciones por amplitud. Pero una
-//! compuerta sobre qubits `< T` sólo mezcla amplitudes **dentro** de cada
-//! bloque contiguo de `2^T`. Entonces una *racha* de compuertas locales se
-//! puede aplicar tile por tile: se trae un tile a L2 (4–16 MB), se le aplican
-//! TODAS las compuertas de la racha, y recién ahí se pasa al siguiente. La RAM
-//! se recorre una vez por racha en lugar de una vez por compuerta, y cada hilo
-//! de rayon trabaja sobre su propio tile (`par_chunks_mut`: sin races).
+//! ## Cache blocking by tiles
+//! A single gate sweeps the whole state: at 26+ qubits that means reading and
+//! writing GBs of DRAM to do 2 multiplications per amplitude. But a gate on
+//! qubits `< T` only mixes amplitudes **within** each contiguous block of
+//! `2^T`. So a *streak* of local gates can be applied tile by tile: a tile is
+//! brought into L2 (4–16 MB), ALL the gates of the streak are applied to it, and
+//! only then do we move on to the next one. RAM is traversed once per streak
+//! instead of once per gate, and each rayon thread works on its own tile
+//! (`par_chunks_mut`: no races).
 
 use crate::kernels::*;
 use crate::telemetry::{QubitTelemetry, Snapshot};
@@ -20,25 +20,25 @@ use qr2_lang::math::*;
 use qr2_lang::OpKind;
 use rayon::prelude::*;
 
-/// Statevector denso exacto: `2^n` amplitudes complejas en dos `Vec<f32>`
-/// planos, indexados sólo con aritmética de bits.
+/// Exact dense statevector: `2^n` complex amplitudes in two flat `Vec<f32>`,
+/// indexed only with bit arithmetic.
 pub struct CpuSoaBackend {
     n: usize,
     re: Vec<f32>,
     im: Vec<f32>,
-    /// Buffers de trabajo para la permutación del oráculo (se reusan).
+    /// Work buffers for the oracle permutation (reused).
     scratch_re: Vec<f32>,
     scratch_im: Vec<f32>,
-    /// log2 del tile de cache-blocking en amplitudes (0 = desactivado).
+    /// log2 of the cache-blocking tile, in amplitudes (0 = disabled).
     tile_bits: usize,
-    /// Compuertas aplicadas desde la última corrección de norma.
+    /// Gates applied since the last norm correction.
     since_renorm: usize,
 }
 
-/// Cada cuántas compuertas se corrige la norma (ver [`CpuSoaBackend::renormalize`]).
+/// How often, in gates, the norm is corrected (see [`CpuSoaBackend::renormalize`]).
 const RENORM_EVERY: usize = 1024;
 
-/// Aplica un lote de unitarias sobre `(re, im)` agrupando rachas locales en tiles.
+/// Applies a batch of unitaries to `(re, im)`, grouping local streaks into tiles.
 pub fn apply_batch_tiled(re: &mut [f32], im: &mut [f32], ops: &[&OpKind], tile_bits: usize) {
     let n_bits = re.len().trailing_zeros() as usize;
     let local = |op: &OpKind| tile_bits > 0 && tile_bits < n_bits && (max_qubit(op) as usize) < tile_bits;
@@ -64,7 +64,7 @@ pub fn apply_batch_tiled(re: &mut [f32], im: &mut [f32], ops: &[&OpKind], tile_b
     }
 }
 
-/// Telemetría completa a partir de un par de slices (compartida con Metal).
+/// Full telemetry from a pair of slices (shared with Metal).
 pub fn snapshot_slices(re: &[f32], im: &[f32], n: usize, top_k: usize) -> Snapshot {
     let mut norm = 1.0;
     let qubits = (0..n)
@@ -80,7 +80,7 @@ pub fn snapshot_slices(re: &[f32], im: &[f32], n: usize, top_k: usize) -> Snapsh
 impl CpuSoaBackend {
     pub fn new(n: usize, tile_bits: usize) -> Result<Self, EngineError> {
         if n == 0 || n > 34 {
-            return Err(EngineError(format!("el statevector denso soporta de 1 a 34 qubits (pedido: {n})")));
+            return Err(EngineError(format!("the dense statevector supports 1 to 34 qubits (requested: {n})")));
         }
         let len = 1usize << n;
         let mut re = vec![0f32; len];
@@ -88,14 +88,14 @@ impl CpuSoaBackend {
         Ok(CpuSoaBackend { n, re, im: vec![0f32; len], scratch_re: Vec::new(), scratch_im: Vec::new(), tile_bits, since_renorm: 0 })
     }
 
-    /// Corrige la deriva de la norma cada [`RENORM_EVERY`] compuertas.
+    /// Corrects the norm drift every [`RENORM_EVERY`] gates.
     ///
-    /// Una matriz unitaria redondeada a `f32` deja de serlo por ~10⁻⁸, y ese
-    /// sesgo siempre empuja para el mismo lado: tras decenas de miles de
-    /// compuertas (la aritmética modular de Shor) la norma se aleja de 1 en la
-    /// cuarta cifra. La evolución exacta conserva la norma, así que
-    /// reescalar el estado no cambia la física: sólo quita el sesgo. Cuesta
-    /// una pasada de lectura cada mil compuertas.
+    /// A unitary matrix rounded to `f32` stops being unitary by ~10⁻⁸, and that
+    /// bias always pushes the same way: after tens of thousands of gates (Shor's
+    /// modular arithmetic) the norm departs from 1 in the fourth digit. Exact
+    /// evolution preserves the norm, so rescaling the state does not change the
+    /// physics: it only removes the bias. It costs one read pass every thousand
+    /// gates.
     fn renormalize(&mut self, applied: usize) {
         self.since_renorm += applied;
         if self.since_renorm < RENORM_EVERY {
@@ -113,17 +113,17 @@ impl CpuSoaBackend {
         }
     }
 
-    /// **Oráculo reversible**: `|x> → |a·x mod N>` sobre el registro `targets`
-    /// como permutación exacta de amplitudes, en una única pasada `O(2^n)`.
+    /// **Reversible oracle**: `|x> → |a·x mod N>` on the register `targets` as an
+    /// exact permutation of amplitudes, in a single `O(2^n)` pass.
     ///
-    /// Es unitaria (una permutación de la base lo es) y equivale al circuito de
-    /// miles de compuertas de Beauregard; lo que se ahorra es *simular* la
-    /// aritmética, no la mecánica cuántica: superposición, fases, interferencia
-    /// y colapso siguen siendo los del statevector completo.
+    /// It is unitary (a permutation of the basis is) and equivalent to Beauregard's
+    /// circuit of thousands of gates; what is saved is *simulating* the arithmetic,
+    /// not the quantum mechanics: superposition, phases, interference and collapse
+    /// are still those of the full statevector.
     ///
-    /// Se arma por *gather*: la amplitud destino `j` viene de `π⁻¹(j)`, con
-    /// `x_origen = a⁻¹ · x_destino mod N`. Cada hilo escribe un trozo propio del
-    /// arreglo nuevo y sólo lee del viejo: sin races.
+    /// It is built by *gather*: the destination amplitude `j` comes from `π⁻¹(j)`,
+    /// with `x_source = a⁻¹ · x_dest mod N`. Each thread writes its own chunk of the
+    /// new array and only reads from the old one: no races.
     pub fn apply_modmul(&mut self, a: u64, n: u64, targets: &[u32], cmask: usize) -> Result<(), EngineError> {
         let a_inv = mod_inv(a, n).ok_or_else(|| EngineError(format!("mod_mul: gcd({a}, {n}) != 1")))?;
         if a % n == 1 {
@@ -141,8 +141,8 @@ impl CpuSoaBackend {
         let (re, im) = (&self.re, &self.im);
         self.scratch_re.par_chunks_mut(CHUNK).zip(self.scratch_im.par_chunks_mut(CHUNK)).enumerate().for_each(|(ci, (r, i))| {
             let base = ci * CHUNK;
-            // Último (x, a⁻¹·x mod n) calculado: si el próximo x es el siguiente
-            // entero, el producto sale con una suma en vez de un `%` (caro).
+            // Last (x, a⁻¹·x mod n) computed: if the next x is the following integer,
+            // the product takes one addition instead of a `%` (expensive).
             let mut last: Option<(u64, u64)> = None;
             for j in 0..r.len() {
                 let idx = base + j;
@@ -178,12 +178,12 @@ impl CpuSoaBackend {
     }
 }
 
-/// Error estándar para operaciones que un statevector de compuertas puras no ejecuta.
+/// Standard error for operations a pure-gate statevector does not execute.
 pub fn reject_non_gate(op: &OpKind) -> EngineError {
     EngineError(match op {
-        OpKind::ModMul { .. } => "este backend sólo ejecuta compuertas elementales: `mod_mul` debe compilarse con lowering `Gates`".into(),
-        OpKind::Qft { .. } => "`qft` sin expandir: error interno del compilador".into(),
-        _ => "operación no unitaria enviada al backend".into(),
+        OpKind::ModMul { .. } => "this backend only runs elementary gates: `mod_mul` must be compiled with `Gates` lowering".into(),
+        OpKind::Qft { .. } => "unexpanded `qft`: internal compiler error".into(),
+        _ => "non-unitary operation sent to the backend".into(),
     })
 }
 
@@ -241,13 +241,13 @@ impl StateBackend for CpuSoaBackend {
     }
 }
 
-/// Statevector exacto + aritmética modular reversible in-place.
+/// Exact statevector + in-place reversible modular arithmetic.
 ///
-/// Todo lo cuántico (H, fases, QFT, medición, colapso) corre sobre el mismo
-/// statevector complejo que [`CpuSoaBackend`]; la única diferencia es que
-/// `ctrl mod_mul(a, N)` se ejecuta como permutación de índices en vez de
-/// descomponerse en sumadores. Combinado con la QFT semiclásica (1 qubit de
-/// control reciclado) Shor sobre un RSA de `L` bits usa sólo `L + 1` qubits.
+/// Everything quantum (H, phases, QFT, measurement, collapse) runs on the same
+/// complex statevector as [`CpuSoaBackend`]; the only difference is that
+/// `ctrl mod_mul(a, N)` is executed as an index permutation instead of being
+/// decomposed into adders. Combined with the semiclassical QFT (1 recycled
+/// control qubit), Shor on an `L`-bit RSA uses only `L + 1` qubits.
 pub struct HybridOracleBackend(pub CpuSoaBackend);
 
 impl HybridOracleBackend {
@@ -273,7 +273,7 @@ impl StateBackend for HybridOracleBackend {
         }
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
-        // Las rachas de compuertas van por tiles; cada `mod_mul` corta la racha.
+        // Streaks of gates go by tiles; each `mod_mul` cuts the streak.
         for part in ops.split_inclusive(|op| matches!(op, OpKind::ModMul { .. })) {
             let (gates, oracle) = match part.split_last() {
                 Some((last, rest)) if matches!(last, OpKind::ModMul { .. }) => (rest, Some(*last)),

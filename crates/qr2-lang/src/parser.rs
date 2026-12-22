@@ -1,26 +1,26 @@
-//! AST y parser recursivo descendente de `.qr2`.
+//! AST and recursive descent parser for `.qr2`.
 //!
-//! Gramática (informal):
+//! Grammar (informal):
 //! ```text
-//! programa := sentencia*
-//! sentencia :=
+//! program   := statement*
+//! statement :=
 //!     'qreg' ID '[' expr ']' ';'            | 'creg' ID '[' expr ']' ';'
 //!   | 'let' ID '=' expr ';'
-//!   | 'for' ID 'in' expr '..' expr bloque
-//!   | 'let' ID '=' '[' exprs ']' ';'        // arreglo constante
-//!   | 'int' ID ['[' expr ']'] ['=' expr] ';' // variable (o arreglo) de EJECUCIÓN
-//!   | ID ['[' expr ']'] '=' expr ';'        // asignación en ejecución
-//!   | 'if' '(' expr ')' cuerpo ['else' cuerpo]   // estático si la condición se conoce al compilar; si no, en ejecución
-//!   | 'while' '(' expr ')' bloque           // siempre en ejecución
-//!   | 'switch' '(' expr ')' '{' ('case' exprs bloque)* ['default' bloque] '}'
-//!   | 'def' ID ['(' ids ')'] ids bloque     // subrutina: parámetros numéricos y operandos cuánticos
-//!   | 'ctrl' '(' qargs ')' cuerpo           // modificador: agrega controles
-//!   | 'inv' cuerpo                          // modificador: adjunta (inversa)
-//!   | 'compute' bloque 'action' bloque 'uncompute' ';'
+//!   | 'for' ID 'in' expr '..' expr block
+//!   | 'let' ID '=' '[' exprs ']' ';'        // constant array
+//!   | 'int' ID ['[' expr ']'] ['=' expr] ';' // RUNTIME variable (or array)
+//!   | ID ['[' expr ']'] '=' expr ';'        // run time assignment
+//!   | 'if' '(' expr ')' body ['else' body]  // static if the condition is known at compile time; otherwise, at run time
+//!   | 'while' '(' expr ')' block            // always at run time
+//!   | 'switch' '(' expr ')' '{' ('case' exprs block)* ['default' block] '}'
+//!   | 'def' ID ['(' ids ')'] ids block      // subroutine: numeric parameters and quantum operands
+//!   | 'ctrl' '(' qargs ')' body             // modifier: adds controls
+//!   | 'inv' body                            // modifier: adjoint (inverse)
+//!   | 'compute' block 'action' block 'uncompute' ';'
 //!   | ('measure' | 'measure_reset') qarg '->' qarg ';'
 //!   | 'breakpoint' STRING ';'
-//!   | ID ['(' exprs ')'] qargs ';'          // compuerta
-//! cuerpo := bloque | sentencia
+//!   | ID ['(' exprs ')'] qargs ';'          // gate
+//! body   := block | statement
 //! qarg   := ID | ID '[' expr ']' | ID '[' expr '..' expr ']'
 //! ```
 
@@ -31,10 +31,10 @@ use crate::Diag;
 pub enum Expr {
     Num(f64),
     Ident(String, Pos),
-    /// `nombre[expr]` — sólo tiene sentido como bit clásico dentro de un `if`.
+    /// `name[expr]` — only makes sense as a classical bit inside an `if`.
     Index(String, Box<Expr>, Pos),
     Neg(Box<Expr>),
-    /// `!expr`: negación lógica.
+    /// `!expr`: logical negation.
     Not(Box<Expr>),
     Bin(Box<Expr>, &'static str, Box<Expr>, Pos),
     Call(String, Vec<Expr>, Pos),
@@ -47,7 +47,7 @@ pub enum Sel {
     Range(Expr, Expr),
 }
 
-/// Referencia a (parte de) un registro: `q`, `q[3]`, `q[0..4]`.
+/// Reference to (part of) a register: `q`, `q[3]`, `q[0..4]`.
 #[derive(Clone, Debug)]
 pub struct QArg {
     pub name: String,
@@ -66,21 +66,21 @@ pub enum StmtKind {
     QReg { name: String, size: Expr },
     CReg { name: String, size: Expr },
     Let { name: String, value: Expr },
-    /// `param N = 15;` — constante que un formulario puede sobreescribir.
+    /// `param N = 15;` — constant that a form can override.
     Param { name: String, value: Expr },
-    /// `ui panel = html "archivo.html";` o `ui panel = html """…""";`
+    /// `ui panel = html "file.html";` or `ui panel = html """…""";`
     Ui { name: String, source: UiSource, source_pos: Pos },
     For { var: String, lo: Expr, hi: Expr, body: Vec<Stmt> },
-    /// `let xs = [1, 2, 3];` — arreglo constante (se indexa con `xs[i]`).
+    /// `let xs = [1, 2, 3];` — constant array (indexed with `xs[i]`).
     LetArray { name: String, items: Vec<Expr> },
-    /// `int i = 0;` / `int a[4];` — memoria clásica que vive en ejecución.
+    /// `int i = 0;` / `int a[4];` — classical memory that lives at run time.
     Int { name: String, size: Option<Expr>, init: Option<Expr> },
-    /// `i = i + 1;`, `a[k] = 0;`, `c = 5;` — asignación en ejecución.
+    /// `i = i + 1;`, `a[k] = 0;`, `c = 5;` — run time assignment.
     Assign { name: String, index: Option<Expr>, value: Expr },
     If { cond: Expr, body: Vec<Stmt>, otherwise: Option<Vec<Stmt>> },
     While { cond: Expr, body: Vec<Stmt> },
     Switch { value: Expr, cases: Vec<(Vec<Expr>, Vec<Stmt>)>, default: Option<Vec<Stmt>> },
-    /// `def nombre(p1, p2) a, b { … }` — subrutina que se expande en cada llamada.
+    /// `def name(p1, p2) a, b { … }` — subroutine expanded at each call.
     Def { name: String, params: Vec<String>, qargs: Vec<String>, body: Vec<Stmt> },
     Ctrl { controls: Vec<QArg>, body: Vec<Stmt> },
     Inv { body: Vec<Stmt> },
@@ -90,12 +90,12 @@ pub enum StmtKind {
     Gate { name: String, params: Vec<Expr>, args: Vec<QArg> },
 }
 
-/// De dónde sale el HTML de un panel `ui`.
+/// Where the HTML of a `ui` panel comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiSource {
-    /// Ruta relativa a un archivo `.html`.
+    /// Relative path to an `.html` file.
     File(String),
-    /// HTML escrito en el propio `.qr2` entre comillas triples.
+    /// HTML written in the `.qr2` itself between triple quotes.
     Inline(String),
 }
 
@@ -142,16 +142,16 @@ impl Parser {
         match self.peek() {
             Tok::Ident(s) => format!("`{s}`"),
             Tok::Num(n) => format!("`{n}`"),
-            Tok::Str(_) | Tok::RawStr(_) => "una cadena".into(),
+            Tok::Str(_) | Tok::RawStr(_) => "a string".into(),
             Tok::Sym(s) => format!("`{s}`"),
-            Tok::Eof => "fin de archivo".into(),
+            Tok::Eof => "end of file".into(),
         }
     }
     fn expect_sym(&mut self, s: &str) -> PResult<()> {
         if self.eat_sym(s) {
             Ok(())
         } else {
-            Err(Diag::new(self.pos(), format!("se esperaba `{s}` pero se encontró {}", self.describe())))
+            Err(Diag::new(self.pos(), format!("expected `{s}` but found {}", self.describe())))
         }
     }
     fn expect_kw(&mut self, s: &str) -> PResult<()> {
@@ -159,7 +159,7 @@ impl Parser {
             self.bump();
             Ok(())
         } else {
-            Err(Diag::new(self.pos(), format!("se esperaba `{s}` pero se encontró {}", self.describe())))
+            Err(Diag::new(self.pos(), format!("expected `{s}` but found {}", self.describe())))
         }
     }
     fn ident(&mut self, what: &str) -> PResult<String> {
@@ -168,7 +168,7 @@ impl Parser {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(Diag::new(self.pos(), format!("se esperaba {what} pero se encontró {}", self.describe()))),
+            _ => Err(Diag::new(self.pos(), format!("expected {what} but found {}", self.describe()))),
         }
     }
 
@@ -185,7 +185,7 @@ impl Parser {
         let mut out = Vec::new();
         while !self.is_sym("}") {
             if *self.peek() == Tok::Eof {
-                return Err(Diag::new(self.pos(), "bloque sin cerrar: falta `}`"));
+                return Err(Diag::new(self.pos(), "unclosed block: missing `}`"));
             }
             out.push(self.stmt()?);
         }
@@ -193,7 +193,7 @@ impl Parser {
         Ok(out)
     }
 
-    /// Un bloque `{ ... }` o una única sentencia (para `ctrl(c) x t;`).
+    /// A block `{ ... }` or a single statement (for `ctrl(c) x t;`).
     fn body(&mut self) -> PResult<Vec<Stmt>> {
         if self.is_sym("{") {
             self.block()
@@ -204,10 +204,10 @@ impl Parser {
 
     fn stmt(&mut self) -> PResult<Stmt> {
         let pos = self.pos();
-        let name = self.ident("una sentencia")?;
+        let name = self.ident("a statement")?;
         let kind = match name.as_str() {
             "qreg" | "creg" => {
-                let reg = self.ident("el nombre del registro")?;
+                let reg = self.ident("the register name")?;
                 self.expect_sym("[")?;
                 let size = self.expr()?;
                 self.expect_sym("]")?;
@@ -219,7 +219,7 @@ impl Parser {
                 }
             }
             "let" => {
-                let var = self.ident("el nombre de la constante")?;
+                let var = self.ident("the constant name")?;
                 self.expect_sym("=")?;
                 if self.eat_sym("[") {
                     let mut items = Vec::new();
@@ -239,7 +239,7 @@ impl Parser {
                 }
             }
             "int" => {
-                let var = self.ident("el nombre de la variable")?;
+                let var = self.ident("the variable name")?;
                 let size = if self.eat_sym("[") {
                     let size = self.expr()?;
                     self.expect_sym("]")?;
@@ -265,7 +265,7 @@ impl Parser {
                 let (mut cases, mut default) = (Vec::new(), None);
                 while !self.eat_sym("}") {
                     let at = self.pos();
-                    match self.ident("`case` o `default`")?.as_str() {
+                    match self.ident("`case` or `default`")?.as_str() {
                         "case" => {
                             let mut values = vec![self.expr()?];
                             while self.eat_sym(",") {
@@ -274,17 +274,17 @@ impl Parser {
                             cases.push((values, self.block()?));
                         }
                         "default" if default.is_none() => default = Some(self.block()?),
-                        other => return Err(Diag::new(at, format!("dentro de `switch` se esperaba `case` o un único `default`, no `{other}`"))),
+                        other => return Err(Diag::new(at, format!("expected `case` or a single `default` inside `switch`, not `{other}`"))),
                     }
                 }
                 StmtKind::Switch { value, cases, default }
             }
             "def" => {
-                let def = self.ident("el nombre de la subrutina")?;
+                let def = self.ident("the subroutine name")?;
                 let mut params = Vec::new();
                 if self.eat_sym("(") {
                     while !self.is_sym(")") {
-                        params.push(self.ident("el nombre de un parámetro")?);
+                        params.push(self.ident("a parameter name")?);
                         if !self.eat_sym(",") {
                             break;
                         }
@@ -293,7 +293,7 @@ impl Parser {
                 }
                 let mut qargs = Vec::new();
                 while !self.is_sym("{") {
-                    qargs.push(self.ident("el nombre de un operando cuántico")?);
+                    qargs.push(self.ident("a quantum operand name")?);
                     if !self.eat_sym(",") {
                         break;
                     }
@@ -301,14 +301,14 @@ impl Parser {
                 StmtKind::Def { name: def, params, qargs, body: self.block()? }
             }
             "param" => {
-                let var = self.ident("el nombre del parámetro")?;
+                let var = self.ident("the parameter name")?;
                 self.expect_sym("=")?;
                 let value = self.expr()?;
                 self.expect_sym(";")?;
                 StmtKind::Param { name: var, value }
             }
             "ui" => {
-                let panel = self.ident("el nombre del panel")?;
+                let panel = self.ident("the panel name")?;
                 self.expect_sym("=")?;
                 self.expect_kw("html")?;
                 let source_pos = self.pos();
@@ -318,7 +318,7 @@ impl Parser {
                     _ => {
                         return Err(Diag::new(
                             source_pos,
-                            "después de `html` va una ruta entre comillas (\"panel.html\") o HTML entre comillas triples (\"\"\" … \"\"\")",
+                            "`html` must be followed by a quoted path (\"panel.html\") or HTML in triple quotes (\"\"\" … \"\"\")",
                         ))
                     }
                 };
@@ -326,7 +326,7 @@ impl Parser {
                 StmtKind::Ui { name: panel, source, source_pos }
             }
             "for" => {
-                let var = self.ident("la variable del `for`")?;
+                let var = self.ident("the `for` variable")?;
                 self.expect_kw("in")?;
                 let lo = self.expr()?;
                 self.expect_sym("..")?;
@@ -382,12 +382,12 @@ impl Parser {
                 StmtKind::Breakpoint(msg)
             }
             "action" | "uncompute" => {
-                return Err(Diag::new(pos, format!("`{name}` sólo puede aparecer después de un bloque `compute {{ ... }}`")));
+                return Err(Diag::new(pos, format!("`{name}` can only appear after a `compute {{ ... }}` block")));
             }
             "else" | "case" | "default" => {
-                return Err(Diag::new(pos, format!("`{name}` suelto: sólo puede aparecer como parte de un `if` o de un `switch`")));
+                return Err(Diag::new(pos, format!("stray `{name}`: it can only appear as part of an `if` or a `switch`")));
             }
-            // `i = …;` o `a[k] = …;`: asignación (una compuerta nunca sigue con `=` ni con `[`).
+            // `i = …;` or `a[k] = …;`: assignment (a gate is never followed by `=` or `[`).
             _ if self.is_sym("=") || self.is_sym("[") => {
                 let index = if self.eat_sym("[") {
                     let index = self.expr()?;
@@ -417,14 +417,14 @@ impl Parser {
                 let args = self.qargs().and_then(|args| self.expect_sym(";").map(|_| args));
                 let args = match args {
                     Ok(args) => args,
-                    // Una palabra clave mal escrita (`mesure q -> c;`) se lee como
-                    // compuerta y falla más adelante: el error útil es el del nombre.
+                    // A misspelled keyword (`mesure q -> c;`) is read as a gate and
+                    // fails later on: the useful error is the one about the name.
                     Err(mut e) => {
                         const KEYWORDS: &[&str] = &["measure", "reset", "breakpoint", "qreg", "creg", "let", "param", "def", "ctrl", "while", "switch", "int"];
                         if !crate::elab::KNOWN_GATES.contains(&name.as_str()) {
                             let hint = crate::elab::did_you_mean(&name, KEYWORDS.iter().copied());
                             if !hint.is_empty() {
-                                e = Diag::new(pos, format!("`{name}` no es una sentencia conocida{hint}"));
+                                e = Diag::new(pos, format!("`{name}` is not a known statement{hint}"));
                             }
                         }
                         return Err(e);
@@ -446,7 +446,7 @@ impl Parser {
 
     fn qarg(&mut self) -> PResult<QArg> {
         let pos = self.pos();
-        let name = self.ident("un registro (p. ej. `q` o `q[0]`)")?;
+        let name = self.ident("a register (e.g. `q` or `q[0]`)")?;
         let sel = if self.eat_sym("[") {
             let a = self.expr()?;
             let sel = if self.eat_sym("..") { Sel::Range(a, self.expr()?) } else { Sel::Index(a) };
@@ -458,9 +458,9 @@ impl Parser {
         Ok(QArg { name, sel, pos })
     }
 
-    // --- Expresiones clásicas (se evalúan 100% en compilación) -------------
-    // (o en ejecución, si mencionan un `creg` o una variable `int`).
-    // Precedencia, de menor a mayor: ||, &&, comparación, | ^, &, << >>, + -, * / %, unario - !, **
+    // --- Classical expressions (evaluated 100% at compile time) ------------
+    // (or at run time, if they mention a `creg` or an `int` variable).
+    // Precedence, lowest to highest: ||, &&, comparison, | ^, &, << >>, + -, * / %, unary - !, **
 
     pub fn expr(&mut self) -> PResult<Expr> {
         self.binary_level(&["||"], Self::logic_and)
@@ -525,7 +525,7 @@ impl Parser {
         if self.is_sym("**") {
             let pos = self.pos();
             self.bump();
-            let exp = self.unary()?; // asociativa a derecha: 2**3**2 = 2**9
+            let exp = self.unary()?; // right-associative: 2**3**2 = 2**9
             return Ok(Expr::Bin(Box::new(base), "**", Box::new(exp), pos));
         }
         Ok(base)
@@ -565,7 +565,7 @@ impl Parser {
                 self.expect_sym(")")?;
                 Ok(e)
             }
-            _ => Err(Diag::new(pos, format!("se esperaba una expresión pero se encontró {}", self.describe()))),
+            _ => Err(Diag::new(pos, format!("expected an expression but found {}", self.describe()))),
         }
     }
 }

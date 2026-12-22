@@ -31,7 +31,7 @@
 //      "Hybrid Oracle" backend simply reorders the amplitudes in memory.
 //
 //  (2) Fused feed-forward. The phase corrections depend on bits already
-//      measured (`if (fase[j] == 1)`). The engine resolves them on the
+//      measured (`if (phase_bits[j] == 1)`). The engine resolves them on the
 //      spot and multiplies all those that touch the same qubit — plus the
 //      final H — into ONE 2×2 matrix: a single sweep of the state instead
 //      of up to 52.
@@ -45,7 +45,7 @@ let m = 2 * n;                // phase bits: enough to isolate s/r
 
 qreg work[n];      // a^x mod N
 qreg ctrl[1];      // the only control qubit, measured and recycled m times
-creg fase[m];      // y ≈ s · 2^m / r
+creg phase_bits[m];  // y ≈ s · 2^m / r
 
 x work[0];         // |work> = |1> = sum of all the eigenvectors of U
 
@@ -55,13 +55,13 @@ for k in 0..m {
   ctrl(ctrl[0]) mod_mul(pow_mod(a, 2**(m-1-k), N), N) work;
   // Semiclassical inverse QFT: the bits already measured correct the phase.
   for j in 0..k {
-    if (fase[j] == 1) phase(-pi / 2**(k-j)) ctrl[0];
+    if (phase_bits[j] == 1) phase(-pi / 2**(k-j)) ctrl[0];
   }
   h ctrl[0];
-  measure_reset ctrl[0] -> fase[k];
+  measure_reset ctrl[0] -> phase_bits[k];
 }
 
 // Practical limit: m = 2n must fit in an exact 53-bit integer (the numbers
 // of the language and of JavaScript are f64), that is, n ≤ 26.
 
-ui boveda = html "11_rsa_vault.html";
+ui vault = html "11_rsa_vault.html";

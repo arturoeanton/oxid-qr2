@@ -1,23 +1,23 @@
-//! Muchas corridas baratas.
+//! Many cheap shots.
 //!
-//! Repetir un programa K veces no tiene por qué costar K simulaciones:
+//! Repeating a program K times need not cost K simulations:
 //!
-//! * **Muestreo** — si no hay ruido y todas las mediciones están al final,
-//!   el estado justo antes de medir es siempre el mismo. Se simula UNA vez y
-//!   se sortean K resultados de su distribución de probabilidades (regla de
-//!   Born). El costo extra es una pasada sobre las amplitudes.
+//! * **Sampling** — if there is no noise and all the measurements are at the
+//!   end, the state just before measuring is always the same. It is simulated
+//!   ONCE and K outcomes are drawn from its probability distribution (Born
+//!   rule). The extra cost is one pass over the amplitudes.
 //!
-//! * **Trayectorias en paralelo** — con ruido, mediciones intermedias o
-//!   control de flujo cada corrida es distinta de verdad. Pero son
-//!   independientes entre sí, así que se reparten entre los núcleos: cada
-//!   hilo tiene su propio estado y su propio generador.
+//! * **Parallel trajectories** — with noise, mid-circuit measurements or
+//!   control flow, each run is genuinely different. But the runs are
+//!   independent of each other, so they are spread across the cores: each
+//!   thread has its own state and its own generator.
 //!
-//! * **Marcos de Pauli** — con el backend Clifford, si el programa no toma
-//!   decisiones en ejecución, se simula una corrida de referencia y las demás
-//!   se siguen como diferencias de Pauli, 64 por palabra ([`crate::frames`]).
+//! * **Pauli frames** — with the Clifford backend, if the program makes no
+//!   run-time decisions, one reference run is simulated and the others are
+//!   tracked as Pauli differences, 64 per word ([`crate::frames`]).
 //!
-//! Las tres estrategias producen la misma estadística que el bucle ingenuo
-//! (lo verifican los tests); sólo cambia cuánto tardan.
+//! All three strategies produce the same statistics as the naive loop (the
+//! tests verify it); only the time they take changes.
 
 use crate::machine::{create_backend, estimate_bytes, EngineConfig, Machine, NoiseModel};
 use crate::rng::Rng64;
@@ -26,21 +26,21 @@ use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Resultado de un lote de corridas.
+/// Result of a batch of shots.
 #[derive(Clone, Debug)]
 pub struct ShotsReport {
-    /// Bits clásicos al final de la corrida (como entero) → cuántas veces salió.
+    /// Classical bits at the end of the run (as an integer) → how many times they came up.
     pub counts: BTreeMap<u64, u64>,
-    /// `"sampled"`, `"frames"` o `"trajectories"`.
+    /// `"sampled"`, `"frames"` or `"trajectories"`.
     pub strategy: &'static str,
-    /// Hilos usados.
+    /// Threads used.
     pub threads: usize,
-    /// Errores de ruido inyectados, sumados sobre todas las corridas.
+    /// Injected noise errors, summed over all the shots.
     pub noise_events: u64,
 }
 
-/// Índice de la primera medición si el programa se puede muestrear: nada de
-/// control clásico y, desde la primera medición, sólo mediciones simples.
+/// Index of the first measurement if the program can be sampled: no classical
+/// control and, from the first measurement on, only plain measurements.
 pub fn terminal_measurements(program: &Program) -> Option<usize> {
     let ops = &program.ops;
     if ops.iter().any(|o| o.is_classical() || o.cond.is_some()) {
@@ -50,13 +50,13 @@ pub fn terminal_measurements(program: &Program) -> Option<usize> {
     ops[first..].iter().all(|o| matches!(o.kind, OpKind::Measure { reset: false, .. } | OpKind::Breakpoint { .. })).then_some(first)
 }
 
-/// Corre el programa `shots` veces y cuenta los resultados clásicos.
+/// Runs the program `shots` times and counts the classical outcomes.
 ///
-/// `max_threads = 0` usa todos los núcleos (acotado por la memoria: cada hilo
-/// necesita su propio estado, y `ram_budget` es el total permitido).
+/// `max_threads = 0` uses all the cores (bounded by memory: each thread needs
+/// its own state, and `ram_budget` is the total allowed).
 pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64) -> Result<ShotsReport, EngineError> {
     let noise = noise.filter(|n| !n.is_ideal());
-    // Clifford: una corrida de referencia y 64 corridas por palabra (ver `frames`).
+    // Clifford: one reference run and 64 runs per word (see `frames`).
     if kind == BackendKind::Clifford {
         if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads) {
             return Ok(report);
@@ -69,8 +69,8 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
             }
         }
     }
-    // ¿Cuántos estados entran en memoria a la vez? Los estados grandes ya usan
-    // todos los núcleos por dentro: ahí conviene una sola trayectoria por vez.
+    // How many states fit in memory at once? Large states already use all the
+    // cores internally: there, a single trajectory at a time is best.
     let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut threads = if max_threads == 0 { cores } else { max_threads.min(cores) };
@@ -98,7 +98,7 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
     } else {
         std::thread::scope(|scope| {
             let handles: Vec<_> = plan.iter().map(|&p| scope.spawn(move || run(p))).collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("una trayectoria terminó con pánico".into())))).collect()
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
         })
     };
     let (mut counts, mut noise_events) = (BTreeMap::new(), 0);
@@ -112,7 +112,7 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
     Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events })
 }
 
-/// Una simulación + K sorteos. `None` si el backend no sabe muestrear.
+/// One simulation + K draws. `None` if the backend cannot sample.
 fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: u64, shots: u64, first: usize) -> Result<Option<ShotsReport>, EngineError> {
     let backend = create_backend(kind, program.n_qubits, cfg)?;
     let mut m = Machine::new(Arc::clone(program), backend, Some(seed));
@@ -125,7 +125,7 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
     let mut draws: Vec<f64> = (0..shots).map(|_| rng.next_f64()).collect();
     draws.sort_by(|a, b| a.total_cmp(b));
     let Some(states) = m.backend.sample_basis(&draws) else { return Ok(None) };
-    // Cada medición copia un qubit a su bit clásico.
+    // Each measurement copies a qubit to its classical bit.
     let wiring: Vec<(u32, u32)> = program.ops[first..].iter().filter_map(|o| if let OpKind::Measure { q, c, .. } = o.kind { Some((q, c)) } else { None }).collect();
     let mut counts = BTreeMap::new();
     for basis in states {
@@ -135,26 +135,26 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
     Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0 }))
 }
 
-/// Ruido propio de UNA operación del programa: lo que hace falta para
-/// imitar un dispositivo concreto, donde cada qubit y cada acoplamiento
-/// tienen su propia tasa de error.
+/// Noise specific to ONE program operation: what is needed to mimic a
+/// particular device, where each qubit and each coupling has its own error
+/// rate.
 #[derive(Clone, Debug, Default)]
 pub struct SiteNoise {
-    /// Antes de la operación: por cada qubit que estuvo esperando, la
-    /// probabilidad de que reciba un X, un Y o un Z (pérdida de estado).
+    /// Before the operation: for each qubit that was waiting, the probability
+    /// that it receives an X, a Y or a Z (state decay).
     pub idle: Vec<(u32, [f64; 3])>,
-    /// Después de la operación: probabilidad de que sus qubits reciban un
-    /// Pauli al azar distinto de la identidad (3 opciones con un qubit, 15 con dos).
+    /// After the operation: probability that its qubits receive a random
+    /// non-identity Pauli (3 options with one qubit, 15 with two).
     pub depolarize: f64,
-    /// En una medición: P(anotar 1 | salió 0) y P(anotar 0 | salió 1).
+    /// In a measurement: P(record 1 | outcome 0) and P(record 0 | outcome 1).
     pub flip: [f64; 2],
 }
 
-/// Como [`run_shots`], con un ruido distinto en cada operación
-/// (`sites[i]` corresponde a `program.ops[i]`). Siempre por trayectorias.
+/// Like [`run_shots`], with different noise on each operation
+/// (`sites[i]` corresponds to `program.ops[i]`). Always uses trajectories.
 pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64) -> Result<ShotsReport, EngineError> {
     if sites.len() != program.ops.len() {
-        return Err(EngineError(format!("el modelo de ruido describe {} operaciones y el programa tiene {}", sites.len(), program.ops.len())));
+        return Err(EngineError(format!("the noise model describes {} operations and the program has {}", sites.len(), program.ops.len())));
     }
     let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
@@ -202,7 +202,7 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
                     }
                     crate::Event::Advanced if runs && site.depolarize > 0.0 && op.is_unitary() => {
                         if rng.next_f64() < site.depolarize {
-                            // Un Pauli al azar sobre los qubits de la compuerta, nunca la identidad.
+                            // A random Pauli on the gate's qubits, never the identity.
                             let qubits = op.qubits();
                             let code = 1 + rng.next_u64() % ((1u64 << (2 * qubits.len().min(31))) - 1);
                             for (k, q) in qubits.iter().enumerate() {
@@ -226,7 +226,7 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
     } else {
         std::thread::scope(|scope| {
             let handles: Vec<_> = plan.iter().map(|&p| scope.spawn(move || run(p))).collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("una trayectoria terminó con pánico".into())))).collect()
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
         })
     };
     let (mut counts, mut noise_events) = (BTreeMap::new(), 0);

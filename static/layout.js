@@ -1,27 +1,27 @@
-// oxid-qr2 — Dock de paneles en JS vanilla (sin dependencias).
+// oxid-qr2 — Panel dock in vanilla JS (no dependencies).
 //
-// Toma cada <section data-panel="id" data-title="…" data-zone="left|center|right|bottom">
-// y le agrega un encabezado con: arrastre (drag & drop entre zonas), menú
-// «mover a» (alternativa accesible al arrastre), colapsar y maximizar (Esc
-// para volver). Entre zonas y entre paneles hay divisores arrastrables. Todo
-// el estado (orden, tamaños, colapsados) se guarda en localStorage.
+// Takes every <section data-panel="id" data-title="…" data-zone="left|center|right|bottom">
+// and gives it a header with dragging (drag & drop between zones), a "move to"
+// menu (the accessible alternative to dragging), collapse and maximize (Esc to
+// go back). There are draggable splitters between zones and between panels. The
+// state (order, sizes, collapsed) is kept by the caller (`saved`, `onSave`).
 //
-// Este archivo no sabe nada del simulador: sólo acomoda cajas.
+// This file knows nothing about the simulator: it only arranges boxes.
 (function () {
   'use strict';
   const ZONES = ['left', 'center', 'right', 'bottom'];
   const ZONE_LABEL = { left: 'Left', center: 'Center', right: 'Right', bottom: 'Bottom' };
   const narrow = window.matchMedia('(max-width: 900px)');
 
-  const dock = { root: null, key: '', panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null, hidden: {} };
+  const dock = { root: null, saved: null, onSave: () => {}, panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null, hidden: {} };
 
-  // ── Estado ────────────────────────────────────────────────────────────
+  // ── State ─────────────────────────────────────────────────────────────
   function defaults() {
     const zones = { left: [], center: [], right: [], bottom: [] }, weight = {}, collapsedNarrow = {};
     for (const [id, p] of Object.entries(dock.panels)) {
       zones[p.home].push(id);
       weight[id] = p.weight;
-      // En pantallas angostas todo arranca colapsado salvo lo esencial.
+      // On narrow screens everything starts collapsed except the essentials.
       if (!dock.narrowOpen.includes(id)) collapsedNarrow[id] = true;
     }
     return { v: 1, zones, weight, size: { left: 0.31, right: 0.27, bottom: 230 }, collapsed: {}, collapsedNarrow };
@@ -30,9 +30,9 @@
   function load() {
     const base = defaults();
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(dock.key) || 'null'); } catch { /* estado corrupto: se ignora */ }
+    saved = dock.saved;
     if (!saved || saved.v !== 1 || typeof saved.zones !== 'object') return base;
-    // Validar: cada panel conocido exactamente una vez; los desconocidos se descartan.
+    // Validate: every known panel exactly once; unknown ones are dropped.
     const seen = new Set(), zones = { left: [], center: [], right: [], bottom: [] };
     for (const z of ZONES) {
       for (const id of Array.isArray(saved.zones[z]) ? saved.zones[z] : []) {
@@ -53,13 +53,13 @@
   }
 
   function save() {
-    try { localStorage.setItem(dock.key, JSON.stringify(dock.state)); } catch { /* sin almacenamiento: no se persiste */ }
+    dock.onSave(dock.state);
   }
   const collapsedMap = () => (narrow.matches ? dock.state.collapsedNarrow : dock.state.collapsed);
   const isCollapsed = (id) => !!collapsedMap()[id];
   const zoneOf = (id) => ZONES.find((z) => dock.state.zones[z].includes(id));
 
-  // ── Construcción ──────────────────────────────────────────────────────
+  // ── Construction ──────────────────────────────────────────────────────
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -91,7 +91,7 @@
     head.append(btns);
     section.prepend(head);
 
-    // Arrastre: sólo desde el encabezado "vacío", no desde sus controles.
+    // Dragging: only from the empty part of the header, not from its controls.
     head.addEventListener('pointerdown', (ev) => { head.draggable = !ev.target.closest('button, select, input, label, a'); });
     head.addEventListener('dragstart', (ev) => {
       if (section.classList.contains('maximized')) return ev.preventDefault();
@@ -132,8 +132,8 @@
   }
 
   // ── Render ────────────────────────────────────────────────────────────
-  /** En pantallas angostas todo va en una columna: primero lo que se mira
-   *  (qubits y circuito), después el editor. Se mueve sólo la zona central. */
+  /** On narrow screens everything is one column: first what you look at
+   *  (qubits and circuit), then the editor. Only the centre zone moves. */
   function orderZones() {
     const row = dock.zones.center.parentElement, first = row.firstElementChild === dock.zones.center;
     if (narrow.matches && !first) row.prepend(dock.zones.center);
@@ -144,10 +144,10 @@
     const st = dock.state;
     orderZones();
     for (const z of ZONES) {
-      // Los paneles ocultos (sin contenido, o fuera del modo de vista) no ocupan lugar.
+      // Hidden panels (no content, or outside the view mode) take no space.
       const zone = dock.zones[z], ids = st.zones[z].filter((id) => !dock.hidden[id]);
       const column = z !== 'bottom';
-      // Lista deseada: paneles con un divisor entre cada par de vecinos expandidos.
+      // Desired list: panels with a splitter between every two expanded neighbours.
       const wanted = [];
       ids.forEach((id, i) => {
         const p = dock.panels[id];
@@ -165,10 +165,10 @@
         }
         wanted.push(p.el);
       });
-      // Sincronizar sin re-insertar los paneles que ya están en su lugar: mover
-      // un <iframe> en el DOM lo recarga, y eso reiniciaría el panel del programa.
-      // Los ocultos siguen en el documento (en un depósito invisible): el resto de la
-      // aplicación los sigue encontrando por id.
+      // Synchronize without re-inserting panels that are already in place: moving
+      // an <iframe> in the DOM reloads it, which would restart the program's panel.
+      // Hidden ones stay in the document (in an invisible store), so the rest of
+      // the application still finds them by id.
       for (const id of st.zones[z]) if (dock.hidden[id] && dock.panels[id].el.parentElement !== dock.limbo) dock.limbo.append(dock.panels[id].el);
       for (const child of [...zone.children]) if (!ids.some((id) => dock.panels[id].el === child)) child.remove();
       wanted.forEach((node, i) => { if (zone.children[i] !== node) zone.insertBefore(node, zone.children[i] || null); });
@@ -183,7 +183,7 @@
     save();
   }
 
-  // ── Acciones ──────────────────────────────────────────────────────────
+  // ── Actions ───────────────────────────────────────────────────────────
   function setCollapsed(id, value) {
     if (!dock.panels[id] || isCollapsed(id) === value) return;
     collapsedMap()[id] = value;
@@ -224,7 +224,7 @@
       b.addEventListener('click', (ev) => { ev.stopPropagation(); menu.remove(); move(id, z); });
       menu.append(b);
     }
-    // Va sobre <body> y con posición fija: el panel recorta su contenido (overflow).
+    // On <body> with a fixed position: the panel clips its content (overflow).
     menu.dataset.for = id;
     document.body.append(menu);
     const r = button.getBoundingClientRect();
@@ -233,7 +233,7 @@
     setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
   }
 
-  // ── Drag & drop entre zonas ───────────────────────────────────────────
+  // ── Drag & drop between zones ─────────────────────────────────────────
   function dropIndex(ev, z) {
     const column = z !== 'bottom' || narrow.matches;
     const els = dock.state.zones[z].map((id) => dock.panels[id].el);
@@ -271,12 +271,12 @@
     dock.dragId = null;
   }
 
-  // ── Divisores ─────────────────────────────────────────────────────────
+  // ── Splitters ─────────────────────────────────────────────────────────
   function trackPointer(ev, handle, onMove) {
     ev.preventDefault();
     handle.setPointerCapture(ev.pointerId);
     handle.classList.add('active');
-    // Mientras se arrastra, los iframes no deben tragarse los eventos del puntero.
+    // While dragging, iframes must not swallow the pointer events.
     document.body.style.userSelect = 'none';
     document.querySelectorAll('iframe').forEach((f) => (f.style.pointerEvents = 'none'));
     const move = (e) => onMove(e);
@@ -318,11 +318,11 @@
     });
   }
 
-  // ── API pública ───────────────────────────────────────────────────────
+  // ── Public API ────────────────────────────────────────────────────────
   window.Dock = {
-    /** `store`: contenedor con las <section data-panel>; `narrowOpen`: ids que quedan abiertos en pantallas angostas. */
-    init({ root, store, storageKey, narrowOpen = [], onChange = null }) {
-      Object.assign(dock, { root, key: storageKey, narrowOpen, onChange });
+    /** `store`: container with the <section data-panel>; `narrowOpen`: ids that stay open on narrow screens. */
+    init({ root, store, saved = null, onSave = () => {}, narrowOpen = [], onChange = null }) {
+      Object.assign(dock, { root, saved, onSave, narrowOpen, onChange });
       store.querySelectorAll(':scope > section[data-panel]').forEach(buildPanel);
       buildSkeleton();
       dock.state = load();
@@ -335,7 +335,7 @@
         document.querySelectorAll('.move-menu').forEach((m) => m.remove());
       });
     },
-    /** Vuelve a la disposición original y olvida lo guardado. */
+    /** Back to the original arrangement. */
     reset() {
       document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
       dock.state = defaults();
@@ -343,7 +343,7 @@
     },
     collapse: setCollapsed,
     isCollapsed,
-    /** Saca (o devuelve) un panel de la vista sin tocar la disposición guardada. */
+    /** Takes a panel out of view (or brings it back) without touching the saved arrangement. */
     setHidden(id, value) {
       if (!dock.panels[id] || !!dock.hidden[id] === !!value) return;
       dock.hidden[id] = !!value;

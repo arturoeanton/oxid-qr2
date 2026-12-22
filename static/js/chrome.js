@@ -1,11 +1,12 @@
-// Menú Project, cajón del motor, modos de vista, paleta y ayuda.
+// Project menu, engine drawer, view modes, palette and help.
 import { $, app } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
 import { lessonThread, openEntry } from './projects.js';
+import { setting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Menú «Project», cajón del motor, modos de vista y paleta de comandos
+// Project menu, engine drawer, view modes and command palette
 // ─────────────────────────────────────────────────────────────────────────
 function commands() {
   const click = (id) => () => $(id).click();
@@ -20,7 +21,7 @@ function commands() {
     ['Compile now', () => send(compileCmd())],
     ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
     ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
-    // Lo mismo que hacer click sobre un qubit del visor.
+    // The same as clicking a qubit in the viewer.
     ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
     ['New project…', click('btn-new')],
     ['Save a copy as my project…', click('btn-copy')],
@@ -44,6 +45,9 @@ function commands() {
     ['Clear the log', click('btn-log-clear')],
     ['Wrap long lines: toggle', () => $('chk-wrap').click()],
     ['Reset layout', click('btn-layout-reset')],
+    ...(lessonThread().current ? [['Restore the original lesson', click('btn-reload')]] : []),
+    ['Reset all settings…', click('btn-reset-settings')],
+    ['Delete all projects…', click('btn-delete-all')],
   ];
   if (!$('btn-archive').hidden) list.push([`${$('btn-archive').textContent} this project`, click('btn-archive')], ['Delete this project', click('btn-delete')]);
   for (const o of $('sel-backend').options) if (!o.disabled) list.push([`Backend: ${o.textContent}`, () => { $('sel-backend').value = o.value; $('sel-backend').dispatchEvent(new Event('change')); }]);
@@ -93,7 +97,7 @@ export function initChrome() {
   $('btn-help-close').onclick = () => { $('help').hidden = true; };
   $('help').onclick = (ev) => { if (ev.target === $('help')) $('help').hidden = true; };
   document.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => openHelp(b.dataset.help)));
-  // Menú desplegable: se cierra al elegir o al hacer click afuera.
+  // Drop-down menu: it closes on choosing an entry or clicking outside.
   const menu = $('menu-project'), btn = menu.querySelector('.menu-btn'), list = menu.querySelector('.menu-list');
   const setMenu = (open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
   btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); };
@@ -110,9 +114,7 @@ export function initChrome() {
     else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
     else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
-  let mode = 'learn';
-  try { mode = localStorage.getItem('oxid-qr2.mode') || 'learn'; } catch { /* sin almacenamiento */ }
-  setMode(mode);
+  setMode(setting('mode', 'learn'));
   showOutput('log');
 }
 

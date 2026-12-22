@@ -1,31 +1,31 @@
-// El panel `ui` del programa: iframe aislado y puente postMessage.
+// The program's `ui` panel: isolated iframe and postMessage bridge.
 import { $, app } from './state.js';
 import { compileCmd, exec, send } from './session.js';
 import { log } from './log.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Panel del programa: iframe aislado + puente postMessage
+// Program panel: isolated iframe + postMessage bridge
 // ─────────────────────────────────────────────────────────────────────────
 //
-// Modelo de seguridad: el HTML de un `ui` es código que viene con el programa,
-// así que se trata como no confiable.
-//   · <iframe sandbox="allow-scripts"> SIN allow-same-origin: origen opaco. No
-//     puede leer el DOM del IDE, ni cookies, ni localStorage, ni navegar la
-//     página, ni abrir ventanas.
-//   · Content-Security-Policy `default-src 'none'`: sin red (fetch, WebSocket,
-//     imágenes o scripts externos). Sólo su propio HTML/CSS/JS inline.
-//   · Lo único que puede hacer es postMessage con este protocolo, y el IDE
-//     valida cada mensaje. El servidor además rechaza WebSockets con otro origen.
+// Security model: the HTML of a `ui` is code that comes with the program,
+// so it is treated as untrusted.
+//   · <iframe sandbox="allow-scripts"> WITHOUT allow-same-origin: opaque
+//     origin. It cannot read the IDE's DOM, cookies or localStorage, navigate
+//     the page or open windows.
+//   · Content-Security-Policy `default-src 'none'`: no network (fetch,
+//     WebSocket, external images or scripts). Only its own inline HTML/CSS/JS.
+//   · All it can do is postMessage with this protocol, and the IDE validates
+//     every message. The server also rejects WebSockets from another origin.
 //
-// Protocolo (todos los mensajes llevan `qr2: 1`):
+// Protocol (every message carries `qr2: 1`):
 //   panel → IDE   set_params {params}, compile, run, step, reset,
 //                 call {id, fn, args}, log {text}
 //   IDE → panel   compiled {ok, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
 //                 result {id, ok, value | error}
 //
-// Dentro del iframe se inyecta además el objeto `qr2`, un envoltorio de ~30
-// líneas sobre ese protocolo (promesas para compile / run / call).
+// The iframe also gets the `qr2` object, a wrapper of ~30 lines over this
+// protocol (promises for compile / run / call).
 const PANEL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
 const PANEL_STYLE = `
   :root { --bg:#0e131b; --panel-2:#131a24; --line:#1f2937; --text:#d7dee8; --soft:#b6c0cc; --dim:#7b8794;
@@ -47,7 +47,7 @@ const PANEL_STYLE = `
   th { color: var(--dim); font-weight: 600; }
   code { color: var(--accent); }
 `;
-// Envoltorio que corre DENTRO del iframe (se serializa con toString()).
+// Wrapper that runs INSIDE the iframe (it is serialized with toString()).
 function panelBridge() {
   const handlers = {}, calls = new Map();
   let waiters = [], seq = 0;
@@ -93,7 +93,7 @@ const panelDoc = (html) =>
 
 let panelSeq = 0;
 export function mountPanels(list) {
-  // Si el programa declara los mismos paneles, se conservan (con su estado).
+  // If the program declares the same panels, they are kept (with their state).
   const same = list.length === app.panels.length && list.every((u, i) => u.name === app.panels[i].name && u.html === app.panels[i].html);
   if (same) return;
   for (const p of app.panels) p.iframe.remove();
@@ -118,7 +118,7 @@ export function mountPanels(list) {
   }
   showPanel(0);
   Dock.setTitle('ui', list.length === 1 ? `Program panel · ${list[0].name}` : 'Program panel');
-  // Sin formulario el panel no existe: no hay nada que mostrar.
+  // Without a form the panel does not exist: there is nothing to show.
   Dock.setHidden('ui', list.length === 0);
   if (list.length) Dock.collapse('ui', false);
 }
@@ -127,7 +127,7 @@ function showPanel(index) {
   [...$('ui-tabs').children].forEach((b, i) => b.classList.toggle('active', i === index));
 }
 export function post(panel, type, data) {
-  // El iframe tiene origen opaco: no hay otro targetOrigin posible que '*'.
+  // The iframe has an opaque origin: no targetOrigin other than '*' is possible.
   panel.iframe.contentWindow?.postMessage({ qr2: 1, type, ...data }, '*');
 }
 export function toPanels(type, data) { for (const p of app.panels) post(p, type, data); }

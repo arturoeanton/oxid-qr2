@@ -36,4 +36,4 @@ breakpoint "STAGE 2 — One controlled modular multiplication.\nWith \"CPU SoA (
 h ctl[0];
 breakpoint "STAGE 3 — Interference.\nIn the full algorithm the inverse QFT would go here. Use the \"Program panel\" to see how all this scales up to RSA-2048.";
 
-ui recursos = html "10_post_quantum.html";
+ui resources = html "10_post_quantum.html";

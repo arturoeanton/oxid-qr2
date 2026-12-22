@@ -1,23 +1,25 @@
-//! # oxid-qr2d — el laboratorio en un único binario
+//! # oxid-qr2d — the whole lab in a single binary
 //!
-//! Servidor `axum` que embebe el IDE web (HTML + CSS + JS vanilla, vía
-//! `include_str!`) y expone:
+//! An `axum` server that embeds the web IDE (HTML + CSS + vanilla JS, through
+//! `include_str!`) and exposes:
 //!
-//! * `GET /`             → IDE
-//! * `GET /api/examples` → currículum de lecciones `.qr2` (cada una puede traer su panel `ui`)
-//! * `GET /api/system`   → RAM, núcleos y GPU del anfitrión (para el RAM Guard)
-//! * `GET /ws`           → sesión de debugging (JSON de control + frames binarios)
-//! * `/api/ibm/*`        → puente con IBM Quantum Platform (ver [`ibm`])
+//! * `GET /`             → the IDE, with what the user has stored
+//! * `GET /api/examples` → the `.qr2` lessons (each one may bring its `ui` panel)
+//! * `GET /api/system`   → RAM, cores and GPU of this computer (for the RAM Guard)
+//! * `GET /ws`           → debugging session (JSON control messages + binary frames)
+//! * `/api/store/*`      → projects and settings, in SQLite (see [`store`])
+//! * `/api/ibm/*`        → bridge to IBM Quantum Platform (see [`ibm`])
 //!
-//! El mismo binario también funciona sin IDE: `oxid-qr2d export` y `oxid-qr2d run` (ver [`cli`]).
+//! The same binary also works without the IDE: `oxid-qr2d export` and `oxid-qr2d run` (see [`cli`]).
 //!
-//! El servidor es **genérico**: no conoce ningún algoritmo. Lo específico de
-//! cada demo vive en su `.qr2` (circuito + `param` + panel `ui`) y en la caja
-//! de herramientas clásica `qr2_crypto::calls`, que se invoca por nombre.
+//! The server is **generic**: it knows no algorithm. What is specific to each
+//! demo lives in its `.qr2` (circuit + `param` + `ui` panel) and in the
+//! classical toolbox `qr2_crypto::calls`, which is called by name.
 
 pub mod cli;
 pub mod examples;
 pub mod ibm;
 pub mod server;
 pub mod session;
+pub mod store;
 pub mod system;

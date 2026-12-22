@@ -1,7 +1,7 @@
-// Protocolo binario de telemetría: decodifica los frames del motor.
+// Binary telemetry protocol: decodes the engine's frames.
 
 // ─────────────────────────────────────────────────────────────────────────
-// Protocolo binario de telemetría (ver qr2-engine/src/telemetry.rs)
+// Binary telemetry protocol (see qr2-engine/src/telemetry.rs)
 // ─────────────────────────────────────────────────────────────────────────
 const MAGIC = 0x32525851; // "QXR2"
 const STATES = ['idle', 'running', 'paused', 'finished'];
@@ -22,7 +22,7 @@ export function decodeFrame(buf) {
     nClbits: dv.getUint16(46, true),
   };
   let off = 48;
-  // N × 5 f32: p1, x, y, φ, pureza — leídos sin copiar desde el ArrayBuffer.
+  // N × 5 f32: p1, x, y, φ, purity — read without copying from the ArrayBuffer.
   f.qubits = new Float32Array(buf, off, n * 5);
   off += n * 20;
   f.top = [];

@@ -45,7 +45,7 @@ breakpoint "1D cluster state: each qubit entangled with its two neighbours.\nAga
 // Now Ising-like dynamics (Trotter): local rotations + a ZZ interaction
 // between neighbours. Each layer can double χ: watch more singular values
 // appear, smaller and smaller.
-for capa in 0..3 {
+for layer in 0..3 {
   rx(0.45) q;
   for i in 0..n-1 {
     // e^{-i·θ/2·Z⊗Z} = CNOT · Rz(θ) · CNOT

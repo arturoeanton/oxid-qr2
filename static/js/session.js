@@ -1,4 +1,4 @@
-// La sesión con el servidor: WebSocket, comandos y eventos.
+// The session with the server: WebSocket, commands and events.
 import { $, app, fmtBytes, fmtMs, fmtRate } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
@@ -16,17 +16,17 @@ export function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => { app.ws = ws; app.everConnected = true; setState('idle'); app.dirty = true; setOffline(false); };
-  // Un corte breve (recarga, reinicio del servidor) no merece un cartel: se espera un momento.
+  // A short interruption (reload, server restart) does not deserve a banner: wait a moment.
   ws.onclose = () => { app.ws = null; setState('off'); setOffline(true); setTimeout(connect, 1200); };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') onEvent(JSON.parse(ev.data));
     else { const f = decodeFrame(ev.data); if (f) onFrame(f); }
   };
 }
-/** Cartel de «sin conexión con el simulador» y controles de ejecución apagados. */
+/** "No connection to the simulator" banner, with the run controls switched off. */
 let offlineTimer = 0, offlineWanted = false;
 function setOffline(off) {
-  // Cada reintento fallido vuelve a pasar por acá: el reloj no se reinicia.
+  // Every failed retry comes through here again: the clock does not restart.
   if (off === offlineWanted) return;
   offlineWanted = off;
   clearTimeout(offlineTimer);
@@ -41,7 +41,7 @@ function setOffline(off) {
 }
 export function send(obj) { if (app.ws && app.ws.readyState === 1) app.ws.send(JSON.stringify(obj)); }
 
-/** Configuración de motor tal como está en el panel: viaja en cada `compile`. */
+/** Engine settings as they are in the panel: they travel with every `compile`. */
 function engineSettings() {
   return {
     fusion: $('eng-fusion').value,
@@ -56,19 +56,19 @@ function engineSettings() {
     noise_readout: (+$('eng-nr').value || 0) / 100,
   };
 }
-/** HTML de panel que el servidor no tiene: los del proyecto y los retocados en el editor. */
+/** Panel HTML the server does not have: the project's and the ones edited here. */
 export function editedAssets() {
   const assets = {};
   for (const d of app.docs) if (d.kind === 'html' && (d.local || d.text !== d.original)) assets[d.name] = d.text;
   return assets;
 }
 export function compileCmd() {
-  // Los HTML de panel retocados en el editor viajan con la compilación.
+  // Panel HTML edited here travels with the compilation.
   const assets = {};
   Object.assign(assets, editedAssets());
   return { cmd: 'compile', source: app.docs[0].text, backend: $('sel-backend').value, engine: engineSettings(), params: app.params, assets };
 }
-/** Envía un comando de ejecución, compilando antes si algo cambió. */
+/** Sends a run command, compiling first if something changed. */
 export function exec(cmd) {
   if (app.dirty || !app.compiled) { app.pending = cmd; send(compileCmd()); } else send(cmd);
 }
@@ -94,7 +94,7 @@ function onEvent(ev) {
     }
     case 'perf': return onPerf(ev);
     case 'result': {
-      // Respuesta a un `call` de un panel: el id es [clave del panel, id del panel].
+      // Reply to a panel's `call`: the id is [panel key, panel's own id].
       const [key, id] = Array.isArray(ev.id) ? ev.id : [];
       const panel = app.panels.find((p) => p.key === key);
       if (panel) post(panel, 'result', { id, ok: ev.ok, value: ev.value, error: ev.error });
@@ -102,7 +102,7 @@ function onEvent(ev) {
     }
     case 'exported': {
       if (!ev.ok) return log('err', 'export', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
-      // La traducción se abre en una pestaña propia, al lado del programa.
+      // The translation opens in its own tab, next to the program.
       const name = app.docs[0].name.replace(/\.[^.]*$/, '') + '.export.qasm';
       app.docs = app.docs.filter((d) => d.kind !== 'export');
       app.docs.push({ kind: 'export', name, text: ev.text });

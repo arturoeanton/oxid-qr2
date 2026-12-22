@@ -1,33 +1,35 @@
-//! `BlockFp16Backend`: statevector comprimido con **punto flotante por bloques**.
+//! `BlockFp16Backend`: statevector compressed with **block floating point**.
 //!
-//! ## El problema
-//! `f32` cuesta 8 bytes por amplitud compleja: 128 GB alcanzan para 33 qubits.
-//! `f16` cuesta la mitad, pero su menor número normal es `2^-14 ≈ 6·10⁻⁵`: en
-//! una superposición uniforme de 30 qubits cada amplitud vale `2^-15` y un
-//! `f16` puro ya está en zona subnormal, perdiendo bits de mantisa.
+//! ## The problem
+//! `f32` costs 8 bytes per complex amplitude: 128 GB is enough for 33 qubits.
+//! `f16` costs half as much, but its smallest normal number is
+//! `2^-14 ≈ 6·10⁻⁵`: in a uniform superposition of 30 qubits each amplitude is
+//! `2^-15`, and a plain `f16` is already in the subnormal range, losing
+//! mantissa bits.
 //!
-//! ## La solución: exponente compartido por bloque
-//! El estado se parte en bloques de 256 amplitudes. Cada bloque guarda
+//! ## The solution: one shared exponent per block
+//! The state is split into blocks of 256 amplitudes. Each block stores
 //!
 //! ```text
-//!   scale: f32                         (el mayor |componente| del bloque)
-//!   256 × (re: f16, im: f16)           normalizados a [-1, 1]
+//!   scale: f32                         (the largest |component| in the block)
+//!   256 × (re: f16, im: f16)           normalized to [-1, 1]
 //! ```
 //!
-//! o sea `4 + 4/256 ≈ 4.016` bytes por amplitud: **+1 qubit en la misma RAM**.
-//! Como las amplitudes vecinas suelen tener magnitudes parecidas, los 11 bits
-//! de mantisa del `f16` se gastan en precisión relativa *dentro* del bloque y
-//! el rango dinámico global lo pone el `f32` del `scale`.
+//! that is, `4 + 4/256 ≈ 4.016` bytes per amplitude: **+1 qubit in the same RAM**.
+//! Since neighbouring amplitudes tend to have similar magnitudes, the 11
+//! mantissa bits of the `f16` are spent on relative precision *within* the
+//! block, and the global dynamic range comes from the `f32` `scale`.
 //!
-//! ## Cómo se aplican compuertas
-//! Nunca se descomprime el estado entero. Para una racha de compuertas se
-//! calcula qué qubits "altos" (≥ 8) toca; los bloques se agrupan de a `2^h`
-//! (los que difieren sólo en esos bits), cada grupo se descomprime a un buffer
-//! `f32` chico que vive en caché, se le aplican **todas** las compuertas de la
-//! racha con los kernels SoA comunes, y se recomprime una sola vez. Es
-//! cache-blocking y además minimiza los redondeos a `f16` (cada recompresión
-//! introduce un error relativo ≲ 2.4·10⁻⁴ por componente; la deriva de norma
-//! resultante se reporta en la telemetría).
+//! ## How gates are applied
+//! The whole state is never decompressed. For a run of consecutive gates we
+//! work out which "high" qubits (≥ 8) it touches; the blocks are grouped in
+//! sets of `2^h` (those that differ only in those bits), each group is
+//! decompressed into a small `f32` buffer that lives in cache, **all** the
+//! gates in the run are applied to it with the common SoA kernels, and it is
+//! recompressed only once. This is cache blocking, and it also minimizes the
+//! rounding to `f16` (each recompression introduces a relative error
+//! ≲ 2.4·10⁻⁴ per component; the resulting norm drift is reported in the
+//! telemetry).
 
 use crate::kernels::*;
 use crate::soa::reject_non_gate;
@@ -39,21 +41,21 @@ use qr2_lang::math::C64;
 use qr2_lang::OpKind;
 use rayon::prelude::*;
 
-/// log2 del tamaño de bloque (256 amplitudes).
+/// log2 of the block size (256 amplitudes).
 const BLOCK_BITS: usize = 8;
-/// Máximo de qubits altos por racha: buffers de `256 · 2^6` amplitudes = 128 KiB.
+/// Maximum number of high qubits per run: buffers of `256 · 2^6` amplitudes = 128 KiB.
 const MAX_HIGH: usize = 6;
 
 pub struct BlockFp16Backend {
     n: usize,
-    /// Tamaño real de bloque: 256, o `2^n` si el estado es más chico.
+    /// Actual block size: 256, or `2^n` if the state is smaller.
     block: usize,
     re: Vec<f16>,
     im: Vec<f16>,
     scale: Vec<f32>,
 }
 
-/// Descomprime un bloque: `valor = f16 · scale`.
+/// Decompresses a block: `value = f16 · scale`.
 #[inline]
 fn decode(src_re: &[f16], src_im: &[f16], scale: f32, re: &mut [f32], im: &mut [f32]) {
     src_re.convert_to_f32_slice(re);
@@ -63,7 +65,7 @@ fn decode(src_re: &[f16], src_im: &[f16], scale: f32, re: &mut [f32], im: &mut [
     }
 }
 
-/// Comprime un bloque y devuelve su nuevo `scale` (el mayor |componente|).
+/// Compresses a block and returns its new `scale` (the largest |component|).
 #[inline]
 fn encode(re: &mut [f32], im: &mut [f32], dst_re: &mut [f16], dst_im: &mut [f16]) -> f32 {
     let scale = re.iter().chain(im.iter()).fold(0f32, |m, v| m.max(v.abs()));
@@ -81,7 +83,7 @@ fn encode(re: &mut [f32], im: &mut [f32], dst_re: &mut [f16], dst_im: &mut [f16]
     scale
 }
 
-/// Qubits de la op (controles incluidos) con índice ≥ `BLOCK_BITS`.
+/// Qubits of the op (controls included) with index ≥ `BLOCK_BITS`.
 fn high_qubits(op: &OpKind, out: &mut Vec<usize>) {
     let mut push = |q: u32| {
         if q as usize >= BLOCK_BITS && !out.contains(&(q as usize)) {
@@ -97,7 +99,7 @@ fn high_qubits(op: &OpKind, out: &mut Vec<usize>) {
     }
 }
 
-/// Reescribe los índices de qubit de la op con `f` (para el buffer local del grupo).
+/// Rewrites the op's qubit indices with `f` (for the group's local buffer).
 fn remap(op: &OpKind, f: &dyn Fn(u32) -> u32) -> OpKind {
     match op {
         OpKind::Gate { name, m, target, controls } => {
@@ -113,7 +115,7 @@ fn remap(op: &OpKind, f: &dyn Fn(u32) -> u32) -> OpKind {
 impl BlockFp16Backend {
     pub fn new(n: usize) -> Result<Self, EngineError> {
         if n == 0 || n > 35 {
-            return Err(EngineError(format!("BlockFp16 soporta de 1 a 35 qubits (pedido: {n})")));
+            return Err(EngineError(format!("BlockFp16 supports 1 to 35 qubits (requested: {n})")));
         }
         let len = 1usize << n;
         let block = len.min(1 << BLOCK_BITS);
@@ -122,15 +124,15 @@ impl BlockFp16Backend {
         Ok(s)
     }
 
-    /// Aplica una racha de unitarias cuyos qubits altos (ordenados) son `high`.
+    /// Applies a run of unitaries whose high qubits (sorted) are `high`.
     fn apply_run(&mut self, run: &[&OpKind], high: &[usize]) {
         let (block, h) = (self.block, high.len());
         let bb = block.trailing_zeros() as usize;
-        // Qubit global → posición en el buffer local: los bajos quedan igual,
-        // el r-ésimo qubit alto pasa a la posición `bb + r`.
+        // Global qubit → position in the local buffer: the low ones stay as they
+        // are, the r-th high qubit moves to position `bb + r`.
         let local: Vec<OpKind> =
             run.iter().map(|op| remap(op, &|q| high.iter().position(|&x| x == q as usize).map_or(q, |r| (bb + r) as u32))).collect();
-        // Posiciones de los qubits altos dentro del índice de BLOQUE.
+        // Positions of the high qubits within the BLOCK index.
         let hb: Vec<usize> = high.iter().map(|q| q - bb).collect();
         let members = 1usize << h;
         let (pre, pim, psc) = (DisjointPtr::new(&mut self.re), DisjointPtr::new(&mut self.im), DisjointPtr::new(&mut self.scale));
@@ -140,10 +142,10 @@ impl BlockFp16Backend {
             |(lr, li), g| {
                 let base = insert_zero_bits(g, &hb);
                 let block_of = |j: usize| base | hb.iter().enumerate().fold(0usize, |a, (r, &p)| a | ((j >> r) & 1) << p);
-                // SAFETY: `base` tiene ceros en los bits `hb` y `block_of` sólo
-                // enciende esos bits ⇒ grupos distintos tocan bloques distintos.
-                // Cada bloque es el rango [b·block, (b+1)·block) de re/im y el
-                // elemento `b` de scale, todos en rango.
+                // SAFETY: `base` has zeros in the bits `hb` and `block_of` only sets
+                // those bits ⇒ distinct groups touch distinct blocks. Each block is the
+                // range [b·block, (b+1)·block) of re/im and element `b` of scale, all
+                // in range.
                 unsafe {
                     for j in 0..members {
                         let b = block_of(j);
@@ -165,8 +167,8 @@ impl BlockFp16Backend {
         );
     }
 
-    /// Recorre el estado descomprimido de a grupos (sólo lectura) y reduce.
-    /// `high` son los qubits altos que deben quedar dentro del buffer local.
+    /// Walks the decompressed state group by group (read-only) and reduces.
+    /// `high` are the high qubits that must end up inside the local buffer.
     fn fold_groups<R: Send, F: Fn(usize, &[f32], &[f32]) -> R + Sync>(&self, high: &[usize], f: F, reduce: impl Fn(R, R) -> R + Sync + Send, zero: impl Fn() -> R + Sync + Send) -> R {
         let block = self.block;
         let bb = block.trailing_zeros() as usize;
@@ -222,7 +224,7 @@ impl StateBackend for BlockFp16Backend {
         if let Some(bad) = ops.iter().find(|op| !is_slice_unitary(op)) {
             return Err(reject_non_gate(bad));
         }
-        // Rachas voraces: se agregan ops mientras sus qubits altos entren en MAX_HIGH.
+        // Greedy runs: ops are added as long as their high qubits fit in MAX_HIGH.
         let mut start = 0;
         let mut high: Vec<usize> = Vec::new();
         for (i, op) in ops.iter().enumerate() {
@@ -253,7 +255,7 @@ impl StateBackend for BlockFp16Backend {
         let block = self.block;
         let bb = block.trailing_zeros() as usize;
         if q >= bb {
-            // El qubit es un bit del índice de bloque: basta tocar los `scale`.
+            // The qubit is a bit of the block index: touching the `scale`s is enough.
             let s = if p > 0.0 { (1.0 / p.sqrt()) as f32 } else { 0.0 };
             self.scale.par_iter_mut().enumerate().for_each(|(b, sc)| {
                 *sc = if (b >> (q - bb)) & 1 == outcome as usize { *sc * s } else { 0.0 };
@@ -299,7 +301,7 @@ impl StateBackend for BlockFp16Backend {
             merge,
             Vec::new,
         );
-        // La "fidelidad" de un backend con pérdida se estima por la norma retenida.
+        // The "fidelity" of a lossy backend is estimated from the retained norm.
         Snapshot { qubits, top, fidelity: (norm as f32).min(1.0), norm_sqr: norm as f32, ..Default::default() }
     }
     fn norm_sqr(&mut self) -> f64 {

@@ -1,6 +1,6 @@
 //! title: 20 · Post-quantum: lattices and the LWE problem
 //! backend: exact
-//! card: Why Shor cannot touch the new cryptography. The circuit shows what the QFT "hears": with `ruido = 0` a periodic signal gives clean peaks; with `ruido = 1` nothing is left. The panel lets you play with the problem ML-KEM rests on: linear equations with a little bit of error.
+//! card: Why Shor cannot touch the new cryptography. The circuit shows what the QFT "hears": with `noise = 0` a periodic signal gives clean peaks; with `noise = 1` nothing is left. The panel lets you play with the problem ML-KEM rests on: linear equations with a little bit of error.
 //! next: LWE is the problem; ML-KEM is the standard built on top of it. The next lesson assembles it in miniature, step by step.
 // ═══════════════════════════════════════════════════════════════════════
 //  LESSON 20 — Lattices and "Learning With Errors" (Regev, 2005)
@@ -13,9 +13,9 @@
 //
 // THIS CIRCUIT makes that visible with 5 qubits:
 //
-//   ruido = 0   the register holds only the numbers 3, 7, 11, 15, ...
+//   noise = 0   the register holds only the numbers 3, 7, 11, 15, ...
 //               (period 4). After the QFT, 4 even peaks remain.
-//   ruido = 1   the same register, "scrambled" with patternless
+//   noise = 1   the same register, "scrambled" with patternless
 //               rotations. After the QFT the probability is smeared
 //               out: there are no peaks.
 //
@@ -38,8 +38,8 @@
 // dimensions you can see it by eye; in five hundred, you cannot. All of
 // that is in the panel.
 
-param ruido = 0;         // 0 = clean periodic signal · 1 = scrambled
-let giro = [0.9, 2.3, 1.1, 2.9, 0.4];   // patternless angles, to scramble
+param noise = 0;         // 0 = clean periodic signal · 1 = scrambled
+let angles = [0.9, 2.3, 1.1, 2.9, 0.4];  // patternless angles, to scramble
 
 qreg x[5];
 creg c[5];
@@ -51,13 +51,13 @@ x x[1];
 h x[2..5];
 breakpoint "Periodic signal: 8 values spaced 4 apart. Switch to the Lab view and look at the spectrum (Spectrum tab).";
 
-if (ruido == 1) {
+if (noise == 1) {
   // Rotations with no pattern at all, repeated in three layers: they
   // destroy the exact repetition.
-  for capa in 0..3 {
+  for layer in 0..3 {
     for i in 0..5 {
-      ry(giro[(i + capa) % 5]) x[i];
-      rz(giro[(i + 2 * capa + 1) % 5] * 1.7) x[i];
+      ry(angles[(i + layer) % 5]) x[i];
+      rz(angles[(i + 2 * layer + 1) % 5] * 1.7) x[i];
     }
     for i in 0..4 {
       cnot x[i], x[i + 1];
@@ -68,7 +68,7 @@ if (ruido == 1) {
 }
 
 qft x;
-breakpoint "After the QFT. With ruido = 0: four even peaks at 0, 8, 16 and 24 (32 / period). With ruido = 1: probability smeared out, with no structure.";
+breakpoint "After the QFT. With noise = 0: four even peaks at 0, 8, 16 and 24 (32 / period). With noise = 1: probability smeared out, with no structure.";
 
 measure x -> c;
 

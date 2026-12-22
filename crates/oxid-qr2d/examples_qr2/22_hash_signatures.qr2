@@ -39,7 +39,7 @@
 // (8 to 50 KB), but the security does not depend on any new mathematical
 // problem.
 
-param objetivo = 11;     // the hash value we are looking for (0..15)
+param target = 11;       // the hash value we are looking for (0..15)
 
 qreg x[4];
 creg c[4];
@@ -47,13 +47,13 @@ creg c[4];
 h x;
 breakpoint "All the possible inputs (16) at once.";
 
-for vuelta in 0..3 {
+for iteration in 0..3 {
   // ORACLE: phase −1 on the input whose hash is the target. The toy hash
   // is h(x) = x XOR 0101: marking "h(x) = target" means marking a single
   // input, and that is all Grover needs to know.
   compute {
     for i in 0..4 {
-      if (((objetivo ^ 5) >> i) % 2 == 0) { x x[i]; }
+      if (((target ^ 5) >> i) % 2 == 0) { x x[i]; }
     }
   }
   action { ctrl(x[0..3]) z x[3]; }
@@ -66,6 +66,6 @@ for vuelta in 0..3 {
 }
 
 measure x -> c;
-breakpoint "Measured: c is the input whose hash gives the target (c XOR 5 = objetivo), with ~96 % probability after 3 iterations.";
+breakpoint "Measured: c is the input whose hash gives the target (c XOR 5 = target), with ~96 % probability after 3 iterations.";
 
-ui firmas = html "22_hash_signatures.html";
+ui signatures = html "22_hash_signatures.html";

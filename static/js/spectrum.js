@@ -1,12 +1,12 @@
-// Espectro de amplitudes e histograma de mediciones.
+// Amplitude spectrum and measurement histogram.
 import { $, app } from './state.js';
 import { esc } from './editor.js';
 import { fitCanvas, phaseColor } from './qubits.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Espectro de amplitudes / valores singulares / histograma de mediciones
+// Amplitude spectrum / singular values / measurement histogram
 // ─────────────────────────────────────────────────────────────────────────
-/** Etiqueta un índice de base por registros: `cnt=64 work=7`. */
+/** Labels a basis index by register: `cnt=64 work=7`. */
 function basisLabel(index) {
   const regs = (app.compiled?.qregs || []).filter((r) => !r.ancilla);
   const val = (r) => (index >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
@@ -32,7 +32,7 @@ export function drawSpectrum() {
   const hasSv = f.spectrum.length > 0;
   const wTop = hasSv ? w * 0.66 : w;
   const pad = { l: 34, r: 8, t: 16, b: 30 };
-  // --- top-K de estados base: altura = probabilidad, color = fase ---
+  // --- top-K basis states: height = probability, colour = phase ---
   const top = f.top;
   const maxP = Math.max(1e-9, ...top.map((t) => t.prob));
   const scale = maxP > 0.5 ? 1 : maxP > 0.1 ? 0.5 : maxP > 0.02 ? 0.1 : Math.max(maxP * 1.2, 1e-6);
@@ -59,7 +59,7 @@ export function drawSpectrum() {
   ctx.fillStyle = '#56657a'; ctx.textAlign = 'left'; ctx.font = `10px ${mono}`;
   ctx.fillText(`top ${top.length} basis states · colour = phase`, pad.l, h - 4);
 
-  // --- espectro de Schmidt (sólo MPS) ---
+  // --- Schmidt spectrum (MPS only) ---
   if (hasSv) {
     const x0 = wTop + 26, pw = w - x0 - 8;
     ctx.strokeStyle = '#1f2937'; ctx.beginPath(); ctx.moveTo(wTop + 8, pad.t - 8); ctx.lineTo(wTop + 8, h - 6); ctx.stroke();
@@ -76,12 +76,12 @@ export function drawSpectrum() {
   }
 }
 
-/** Histograma de los valores de un creg a lo largo de las corridas. */
+/** Histogram of the values of one creg over the runs. */
 function drawShots(ctx, w, h, mono) {
   const pad = { l: 30, r: 10, t: 16, b: 28 };
   const plotW = w - pad.l - pad.r, plotH = h - pad.t - pad.b;
   ctx.font = `10px ${mono}`;
-  // Se grafica el registro clásico más ancho del programa.
+  // The widest classical register of the program is the one plotted.
   const reg = [...(app.compiled?.cregs || [])].sort((a, b) => b.size - a.size)[0];
   if (!reg || !app.shots.length) {
     ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center';
@@ -124,7 +124,7 @@ export function renderCregs(f = app.frame) {
       return `${esc(r.name)} = <b>${v}</b>${bits}`;
     }).join(' · '));
   }
-  // Variables `int` de ejecución (los arreglos largos se recortan).
+  // Run-time `int` variables (long arrays are cut short).
   if (app.vars.length) {
     parts.push('int: ' + app.vars.map((v) => `${esc(v.name)} = <b>${v.values ? `[${v.values.slice(0, 12).join(', ')}${v.values.length > 12 ? ', …' : ''}]` : v.value}</b>`).join(' · '));
   }

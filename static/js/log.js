@@ -1,8 +1,9 @@
-// Bitácora, cartel de mensajes y pestañas de salida.
+// Log, message banner and output tabs.
 import { $, app } from './state.js';
+import { saveSetting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Bitácora
+// Log
 // ─────────────────────────────────────────────────────────────────────────
 export function log(cls, tag, text) {
   const box = $('log');
@@ -11,13 +12,13 @@ export function log(cls, tag, text) {
   const t = document.createElement('span'); t.className = 'tag'; t.textContent = tag;
   e.append(t, document.createTextNode(text));
   box.append(e);
-  // En la vista Learn la bitácora no está a la vista: los errores van también al cartel.
+  // In the Learn view the log is not visible: errors also go to the banner.
   if (cls.startsWith('err')) say(`Error · ${tag}`, text);
   while (box.children.length > 400) box.firstElementChild.remove();
   e.scrollIntoView({ block: 'nearest' });
   return e;
 }
-/** Las corridas consecutivas (un panel puede lanzar cientos) se resumen en una sola entrada. */
+/** Consecutive runs (a panel can launch hundreds) are summed up in a single entry. */
 export function logRun(text) {
   const last = $('log').lastElementChild;
   if (last?.dataset.runs) {
@@ -28,7 +29,7 @@ export function logRun(text) {
   }
   log('ok', 'run finished', text).dataset.runs = 1;
 }
-/** El mensaje que acompaña al programa: la tarjeta de la lección o el último breakpoint. */
+/** The message that goes with the program: the lesson card or the last breakpoint. */
 export function say(title, text) {
   const el = $('say');
   el.hidden = !title && !text;
@@ -36,7 +37,7 @@ export function say(title, text) {
   const b = document.createElement('b'); b.textContent = title;
   el.append(b, document.createTextNode(text ? ` ${text}` : ''));
 }
-/** Elige la pestaña del panel Output; con `reveal` lo trae a la vista (pasa a Lab si hace falta). */
+/** Selects the tab of the Output panel; with `reveal` it brings it into view (switching to Lab if needed). */
 export function showOutput(tab, reveal = false) {
   app.out = tab;
   document.querySelectorAll('[data-out]').forEach((b) => b.classList.toggle('active', b.dataset.out === tab));
@@ -51,7 +52,7 @@ export function setMode(mode) {
   document.body.dataset.mode = app.mode;
   document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === app.mode));
   Dock.setHidden('output', app.mode === 'learn');
-  try { localStorage.setItem('oxid-qr2.mode', app.mode); } catch { /* sin almacenamiento */ }
+  saveSetting('mode', app.mode);
 }
 export function toggleDrawer(open = $('drawer').hidden, focus = null) {
   $('drawer').hidden = !open;

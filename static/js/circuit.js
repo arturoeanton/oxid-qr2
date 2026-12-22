@@ -1,34 +1,34 @@
-// El diagrama de circuito.
+// The circuit diagram.
 import { $, app } from './state.js';
 import { showDoc } from './editor.js';
 import { drawQubits, fitCanvas } from './qubits.js';
 import { drawSpectrum } from './spectrum.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Diagrama de circuito
+// Circuit diagram
 // ─────────────────────────────────────────────────────────────────────────
 //
-// El servidor manda el programa tal como se escribió (un `qft` es una caja).
-// Acá sólo se acomoda en columnas y se pinta: lo ya ejecutado, la sentencia
-// actual y lo que falta. El enlace con la ejecución es el `group` (sentencia)
-// de cada operación del bytecode, que llega comprimido por rachas.
+// The server sends the program as it was written (a `qft` is one box). Here
+// it is only arranged in columns and painted: what has run, the current
+// statement and what is left. The link with the execution is the `group`
+// (statement) of every bytecode operation, which arrives run-length encoded.
 const CIRC = { colW: 46, rowH: 30, gutter: 78, top: 10 };
 
 export function layoutCircuit(ev) {
   const src = ev.circuit;
   const n = ev.qubits.length;
-  const next = new Array(n + 1).fill(0);   // próxima columna libre por cable (el último es el riel clásico)
+  const next = new Array(n + 1).fill(0);   // next free column per wire (the last one is the classical rail)
   const items = src.items.map((it) => {
     const wires = [...it.c, ...it.t];
     let lo = 0, hi = n;
-    const full = it.k === 'breakpoint' || it.k === 'flow' || it.k === 'assign';   // cruzan todos los cables
+    const full = it.k === 'breakpoint' || it.k === 'flow' || it.k === 'assign';   // these cross every wire
     if (!full) { lo = Math.min(...wires); hi = it.k === 'measure' ? n : Math.max(...wires); }
     let col = 0;
     for (let w = lo; w <= hi; w++) col = Math.max(col, next[w]);
     for (let w = lo; w <= hi; w++) next[w] = col + 1;
     return { ...it, col, lo, hi };
   });
-  // Rachas [grupo, cuántas] → comienzos acumulados, para buscar el grupo de un pc.
+  // Runs [group, how many] → cumulative starts, to look up the group of a pc.
   const starts = [], groups = [];
   for (let i = 0, pc = 0; i < src.groups.length; i += 2) { starts.push(pc); groups.push(src.groups[i]); pc += src.groups[i + 1]; }
   app.circ = { items, n, cols: Math.max(1, ...next), starts, groups, total: src.total, shown: -2 };
@@ -37,7 +37,7 @@ export function layoutCircuit(ev) {
   $('circ-scroll').scrollLeft = 0;
   $('circ-info').textContent = src.total > items.length ? `first ${items.length} of ${src.total} operations` : `${items.length} operations · ${app.circ.cols} columns`;
 }
-/** Sentencia que está por ejecutarse (Infinity si el programa terminó). */
+/** Statement about to be executed (Infinity if the program has finished). */
 function currentGroup() {
   const c = app.circ, f = app.frame;
   if (!c || !f) return -1;
@@ -60,7 +60,7 @@ function drawCircuit() {
   }
   const sc = $('circ-scroll'), { colW, rowH, gutter, top } = CIRC;
   const cur = currentGroup();
-  // Seguir la ejecución: traer a la vista la primera caja de la sentencia actual.
+  // Follow the execution: bring the first box of the current statement into view.
   if (cur !== c.shown) {
     c.shown = cur;
     const it = c.items.find((i) => i.g === cur);
@@ -73,7 +73,7 @@ function drawCircuit() {
   const X = (col) => gutter + col * colW + colW / 2 - sx, Y = (wire) => top + wire * rowH + rowH / 2 - sy;
   const labels = app.compiled.qubits;
 
-  // Cables: uno por qubit y, abajo, el riel clásico (doble línea).
+  // Wires: one per qubit and, at the bottom, the classical rail (double line).
   ctx.lineWidth = 1;
   for (let q = 0; q <= c.n; q++) {
     const y = Math.round(Y(q)) + 0.5;
@@ -102,8 +102,8 @@ function drawCircuit() {
       continue;
     }
     if (it.k === 'flow' || it.k === 'assign') {
-      // Control de flujo: una línea de lado a lado con su texto en vertical.
-      // Asignación: lo mismo, apoyada sobre el riel clásico.
+      // Control flow: a line from side to side with its text set vertically.
+      // Assignment: the same, resting on the classical rail.
       const flow = it.k === 'flow', tone = flow ? (now ? '#b48cff' : done ? '#8f74c9' : '#4b3f6b') : (now ? '#d7dee8' : done ? '#8a97a8' : '#4a5361');
       ctx.strokeStyle = tone; ctx.fillStyle = tone; ctx.lineWidth = flow ? 2 : 1;
       const y0 = Y(0) - rowH / 2 + 2, y1 = Y(c.n) + 6;
@@ -114,7 +114,7 @@ function drawCircuit() {
       ctx.fillText(it.l, 0, 0, y1 - y0 - 4); ctx.restore();
       continue;
     }
-    // Línea vertical que une controles y targets (o el qubit medido con el riel clásico).
+    // Vertical line joining controls and targets (or the measured qubit and the classical rail).
     if (it.hi > it.lo) {
       ctx.beginPath(); ctx.moveTo(x, Y(it.lo)); ctx.lineTo(x, Y(it.hi)); ctx.stroke();
       if (it.k === 'measure') { ctx.beginPath(); ctx.moveTo(x + 3, Y(it.lo)); ctx.lineTo(x + 3, Y(it.hi)); ctx.stroke(); }
@@ -137,7 +137,7 @@ function drawCircuit() {
       const y0 = Y(Math.min(...it.t)) - 11, y1 = Y(Math.max(...it.t)) + 11;
       box(y0, y1, it.l, y1 - y0 > 60 && it.l.length > 4);
     } else if (it.l === 'x' && it.c.length) {
-      const y = Y(it.t[0]);                 // CNOT / Toffoli: el clásico ⊕
+      const y = Y(it.t[0]);                 // CNOT / Toffoli: the usual ⊕
       ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fill(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8); ctx.stroke();
     } else {
@@ -147,7 +147,7 @@ function drawCircuit() {
   }
   ctx.restore();
 
-  // Margen con los nombres de los qubits: fijo aunque se desplace el diagrama.
+  // Margin with the qubit names: it stays put while the diagram scrolls.
   ctx.fillStyle = '#0e131b'; ctx.fillRect(0, 0, gutter - 2, h);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.font = `10px ${mono}`;
   for (let q = 0; q <= c.n; q++) {
@@ -157,7 +157,7 @@ function drawCircuit() {
     ctx.fillText(q === c.n ? 'classical' : labels[q] || `q${q}`, gutter - 8, y, gutter - 12);
   }
 }
-/** Elemento del diagrama bajo el mouse (coordenadas relativas al panel). */
+/** Diagram item under the mouse (coordinates relative to the panel). */
 export function circuitItemAt(x, y) {
   const c = app.circ;
   if (!c || !app.compiled || x < CIRC.gutter) return null;
@@ -166,7 +166,7 @@ export function circuitItemAt(x, y) {
   const wire = Math.floor((y - CIRC.top + sc.scrollTop) / CIRC.rowH);
   return c.items.find((it) => it.col === col && wire >= it.lo && wire <= it.hi) || null;
 }
-/** Lleva el editor a una línea del programa y la resalta un momento. */
+/** Takes the editor to a line of the program and highlights it for a moment. */
 export function revealLine(line) {
   if (app.doc !== 0) showDoc(0);
   const el = app.lineEls[line - 1];

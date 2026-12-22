@@ -1,36 +1,38 @@
-//! Interoperabilidad con **OpenQASM** (2.0 y 3.x): el idioma común del
-//! ecosistema cuántico (Qiskit, Cirq, Braket, PennyLane…).
+//! Interoperability with **OpenQASM** (2.0 and 3.x): the common language of the
+//! quantum ecosystem (Qiskit, Cirq, Braket, PennyLane…).
 //!
-//! * **Importar** ([`parse`]): un programa OpenQASM se traduce al *mismo AST*
-//!   que produce el parser de `.qr2`. De ahí en más sigue el pipeline normal
-//!   (elaboración → lowering → fusión), así que corre en todos los backends y
-//!   con la misma velocidad que un `.qr2` nativo. Los errores conservan la
-//!   línea y columna del archivo OpenQASM.
-//! * **Exportar** ([`export`]): el bytecode ya compilado (sin fusionar y con
-//!   todo bajado a compuertas) se escribe como OpenQASM 3 estándar, listo para
-//!   abrir en otra herramienta o mandar a hardware real.
+//! * **Import** ([`parse`]): an OpenQASM program is translated to the *same AST*
+//!   that the `.qr2` parser produces. From there on the normal pipeline follows
+//!   (elaboration → lowering → fusion), so it runs on every backend and
+//!   at the same speed as a native `.qr2`. Errors keep the
+//!   line and column of the OpenQASM file.
+//! * **Export** ([`export`]): the already compiled bytecode (unfused and with
+//!   everything lowered to gates) is written as standard OpenQASM 3, ready to
+//!   open in another tool or send to real hardware.
 //!
-//! ## Subconjunto soportado al importar
+//! ## Subset supported on import
 //!
-//! | Construcción | Notas |
+//! | Construct | Notes |
 //! |---|---|
-//! | `OPENQASM 2.0;` / `OPENQASM 3.0;`, `include "…";` | los `include` se aceptan: las compuertas estándar ya vienen incorporadas |
+//! | `OPENQASM 2.0;` / `OPENQASM 3.0;`, `include "…";` | `include`s are accepted: the standard gates are already built in |
 //! | `qreg`/`creg`, `qubit[n] q;`, `bit[n] c;` | |
-//! | `const`/`int`/`uint`/`float`/`angle`/`bool` con valor inicial | constantes de compilación |
-//! | `input float theta;` | equivale a `param` (lo puede inyectar un formulario) |
-//! | `gate nombre(params) qubits { … }` | se expanden en el lugar de uso |
-//! | `ctrl @`, `ctrl(n) @`, `negctrl @`, `inv @`, `pow(k) @` | `k` entero |
-//! | compuertas de `stdgates.inc` y `qelib1.inc` | `U`, `u1/u2/u3`, `p`, `sx`, `cx`, `ccx`, `crz`, `cswap`, `rzz`… |
+//! | `const`/`int`/`uint`/`float`/`angle`/`bool` with an initial value | compile-time constants |
+//! | `input float theta;` | equivalent to `param` (a form can inject it) |
+//! | `gate name(params) qubits { … }` | expanded at the point of use |
+//! | `ctrl @`, `ctrl(n) @`, `negctrl @`, `inv @`, `pow(k) @` | integer `k` |
+//! | gates from `stdgates.inc` and `qelib1.inc` | `U`, `u1/u2/u3`, `p`, `sx`, `cx`, `ccx`, `crz`, `cswap`, `rzz`… |
 //! | `c = measure q;`, `measure q -> c;`, `reset q;`, `barrier` | |
-//! | `if (c == v) … else …`, `if (c[0] == 1 && c[1] == 0)` | condición sobre bits medidos, o estática |
-//! | `for i in [a:b]`, `[a:paso:b]`, `{1, 2, 3}` | rangos resueltos al compilar |
-//! | `// @qr2 breakpoint "…"`, `// @qr2 ui nombre "x.html"`, `// @qr2 default theta 1.5` | extensiones del IDE escritas como comentario: cualquier otra herramienta las saltea. También se aceptan como `pragma qr2 …` |
+//! | `if (c == v) … else …`, `if (c[0] == 1 && c[1] == 0)` | condition on measured bits, or static |
+//! | `for i in [a:b]`, `[a:step:b]`, `{1, 2, 3}` | ranges resolved at compile time |
+//! | `// @qr2 breakpoint "…"`, `// @qr2 ui name "x.html"`, `// @qr2 default theta 1.5` | IDE extensions written as comments: any other tool skips them. Also accepted as `pragma qr2 …` |
 //!
-//! **Fuera del subconjunto** (dan un error claro): `while`, `def`, `defcal`,
-//! `cal`, pulsos y tiempos (`delay`, `duration`, `stretch`, `box`), `extern`,
-//! `switch`, arreglos, alias (`let`), qubits físicos (`$0`) y asignaciones
-//! clásicas en ejecución. Todo eso necesita un intérprete dinámico; acá el
-//! circuito se resuelve entero al compilar.
+//! Also accepted: `while`, `switch`, `def` without a return value, `box`,
+//! `delay` / `duration`, and `int` variables and one-dimensional `int` arrays
+//! that change at run time. `defcal` and `cal` blocks are skipped.
+//!
+//! **Outside the subset** (they give a clear error): `break` / `continue`, `def`
+//! with a return value, `extern`, aliases (`let`), physical qubits (`$0`),
+//! arrays of more than one dimension and run-time variables that are not integers.
 
 use crate::ir::{Cond, Op, OpKind, Program};
 use crate::lexer::Pos;
@@ -40,7 +42,7 @@ use crate::Diag;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-/// ¿El fuente es OpenQASM? (Su primera sentencia, salteando comentarios, es `OPENQASM …;`.)
+/// Is the source OpenQASM? (Its first statement, skipping comments, is `OPENQASM …;`.)
 pub fn is_qasm(src: &str) -> bool {
     let mut s = src.trim_start();
     loop {
@@ -64,7 +66,7 @@ enum T {
     Num(f64),
     Str(String),
     Sym(&'static str),
-    /// `pragma …` / `#pragma …`: el resto de la línea, sin interpretar.
+    /// `pragma …` / `#pragma …`: the rest of the line, uninterpreted.
     Pragma(String),
     Eof,
 }
@@ -99,9 +101,9 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
             while i < c.len() && c[i] != '\n' {
                 adv!();
             }
-            // Comentario-directiva `// @qr2 …`: extensión del IDE que cualquier otra
-            // herramienta saltea por ser un comentario (a diferencia de `pragma`,
-            // que algunos importadores rechazan).
+            // Directive comment `// @qr2 …`: an IDE extension that any other
+            // tool skips because it is a comment (unlike `pragma`,
+            // which some importers reject).
             let text: String = c[from..i].iter().collect();
             if let Some(directive) = text.trim().strip_prefix("@qr2").filter(|r| r.starts_with(char::is_whitespace)) {
                 out.push((T::Pragma(format!("qr2 {}", directive.trim())), pos));
@@ -111,12 +113,12 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                 adv!();
             }
             if i >= c.len() {
-                return Err(Diag::new(pos, "comentario `/*` sin cerrar"));
+                return Err(Diag::new(pos, "unclosed `/*` comment"));
             }
             adv!();
             adv!();
         } else if ch == '@' && matches!(out.last(), None | Some((T::Sym(";" | "{" | "}") | T::Pragma(_), _))) {
-            // Anotación (`@algo …` al inicio de una sentencia): se ignora hasta fin de línea.
+            // Annotation (`@something …` at the start of a statement): ignored up to the end of the line.
             while i < c.len() && c[i] != '\n' {
                 adv!();
             }
@@ -149,23 +151,23 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                     }
                 }
                 if i < c.len() && (c[i].is_alphabetic() || c[i] == '_') {
-                    // Sufijo de unidad: un tiempo (`10ns`, `2.5us`, `40dt`). Se acepta
-                    // como número; sólo aparece en `delay` / `duration`, que no
-                    // cambian el estado en una simulación sin ruido.
+                    // Unit suffix: a time (`10ns`, `2.5us`, `40dt`). Accepted
+                    // as a number; it only appears in `delay` / `duration`, which do not
+                    // change the state in a noiseless simulation.
                     let unit_at = i;
                     while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
                         adv!();
                     }
                     let unit: String = c[unit_at..i].iter().collect();
                     if !matches!(unit.as_str(), "ns" | "us" | "µs" | "μs" | "ms" | "s" | "dt") {
-                        return Err(Diag::new(pos, format!("literal no soportado: `{unit}` no es una unidad de tiempo (los imaginarios como `2im` están fuera del subconjunto)")));
+                        return Err(Diag::new(pos, format!("unsupported literal: `{unit}` is not a time unit (imaginary numbers such as `2im` are outside the subset)")));
                     }
                     c[start..unit_at].iter().filter(|d| **d != '_').collect::<String>().parse::<f64>().ok()
                 } else {
                 c[start..i].iter().filter(|d| **d != '_').collect::<String>().parse::<f64>().ok()
                 }
             };
-            let Some(value) = value else { return Err(Diag::new(pos, "número mal formado")) };
+            let Some(value) = value else { return Err(Diag::new(pos, "malformed number")) };
             out.push((T::Num(value), pos));
         } else if ch.is_alphabetic() || ch == '_' || ch == '#' {
             let start = i;
@@ -181,7 +183,7 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                 }
                 out.push((T::Pragma(c[from..i].iter().collect::<String>().trim().to_string()), pos));
             } else if word.starts_with('#') {
-                return Err(Diag::new(pos, format!("directiva `{word}` desconocida")));
+                return Err(Diag::new(pos, format!("unknown directive `{word}`")));
             } else {
                 out.push((T::Id(word), pos));
             }
@@ -190,18 +192,18 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
             let start = i;
             while i < c.len() && c[i] != ch {
                 if c[i] == '\n' {
-                    return Err(Diag::new(pos, "cadena sin cerrar"));
+                    return Err(Diag::new(pos, "unclosed string"));
                 }
                 adv!();
             }
             if i >= c.len() {
-                return Err(Diag::new(pos, "cadena sin cerrar"));
+                return Err(Diag::new(pos, "unclosed string"));
             }
             out.push((T::Str(c[start..i].iter().collect()), pos));
             adv!();
         } else {
             let Some(sym) = SYMS.iter().find(|s| c[i..].iter().take(s.len()).copied().eq(s.chars())) else {
-                return Err(Diag::new(pos, format!("carácter inesperado `{ch}`")));
+                return Err(Diag::new(pos, format!("unexpected character `{ch}`")));
             };
             for _ in 0..sym.chars().count() {
                 adv!();
@@ -214,13 +216,13 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// Importador: OpenQASM → AST de .qr2
+// Importer: OpenQASM → .qr2 AST
 // ═════════════════════════════════════════════════════════════════════════
 
 type PResult<T> = Result<T, Diag>;
 
-/// Definición `gate`: su cuerpo ya está traducido al AST, en términos de los
-/// nombres formales. Usarla es sustituir formales por argumentos reales.
+/// `gate` definition: its body is already translated to the AST, in terms of the
+/// formal names. Using it means substituting actual arguments for the formals.
 #[derive(Clone)]
 struct GateDef {
     params: Vec<String>,
@@ -237,29 +239,29 @@ enum Modifier {
 struct Importer {
     toks: Vec<(T, Pos)>,
     i: usize,
-    /// Registros declarados → tamaño (`None` = un solo qubit/bit, sin corchetes).
+    /// Declared registers → size (`None` = a single qubit/bit, without brackets).
     qregs: HashMap<String, Option<Expr>>,
     cregs: HashMap<String, Option<Expr>>,
     gates: HashMap<String, GateDef>,
-    /// Valores por defecto de los `input` (`pragma qr2 default nombre valor`).
+    /// Default values of the `input`s (`pragma qr2 default name value`).
     defaults: HashMap<String, f64>,
-    /// Qubits formales mientras se traduce el cuerpo de un `gate`.
+    /// Formal qubits while the body of a `gate` is being translated.
     formals: Option<Vec<String>>,
     uniq: usize,
-    /// `reset q;` se traduce a medir-y-reciclar sobre un bit descartable.
+    /// `reset q;` is translated to measure-and-recycle on a throwaway bit.
     needs_reset_bit: bool,
-    /// Variables clásicas a las que el programa les asigna después de
-    /// declararlas: ésas viven en ejecución (`int`), el resto son constantes.
+    /// Classical variables the program assigns to after declaring
+    /// them: those live at run time (`int`), the rest are constants.
     mutable: std::collections::HashSet<String>,
-    /// Subrutinas `def`: por cada argumento, si es un qubit.
+    /// `def` subroutines: for each argument, whether it is a qubit.
     defs: HashMap<String, Vec<bool>>,
 }
 
-/// Bit clásico descartable que absorbe las mediciones de `reset`.
+/// Throwaway classical bit that absorbs the measurements of `reset`.
 const RESET_BIT: &str = "_reset";
 
-/// Compuertas de `qelib1.inc` que no son una estándar con controles: los
-/// Toffoli "de fase relativa". Se definen en OpenQASM, tal como en el original.
+/// Gates from `qelib1.inc` that are not a standard one with controls: the
+/// "relative-phase" Toffolis. They are defined in OpenQASM, just as in the original.
 const PRELUDE: &str = "
 gate rccx a, b, c { u2(0, pi) c; u1(pi/4) c; cx b, c; u1(-pi/4) c; cx a, c; u1(pi/4) c; cx b, c; u1(-pi/4) c; u2(0, pi) c; }
 gate rc3x a, b, c, d {
@@ -274,7 +276,7 @@ impl Importer {
     }
 }
 
-/// Traduce un programa OpenQASM al AST de `.qr2`.
+/// Translates an OpenQASM program to the `.qr2` AST.
 pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     let mut prelude = Importer::new(lex(PRELUDE)?);
     while *prelude.peek() != T::Eof {
@@ -282,7 +284,7 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     }
     let mut p = Importer::new(lex(src)?);
     p.gates = prelude.gates;
-    // Pasada previa: ¿a qué nombres se les asigna al comienzo de una sentencia?
+    // Preliminary pass: which names are assigned to at the start of a statement?
     for w in p.toks.windows(3) {
         if let (T::Sym(";" | "{" | "}") | T::Pragma(_), T::Id(name), T::Sym("=" | "+=" | "-=" | "*=" | "/=" | "++" | "[")) = (&w[0].0, &w[1].0, &w[2].0) {
             p.mutable.insert(name.clone());
@@ -292,7 +294,7 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     p.expect_id("OPENQASM")?;
     match p.bump() {
         T::Num(v) if (2.0..4.0).contains(&v) => {}
-        _ => return Err(Diag::new(start, "se esperaba la versión: `OPENQASM 2.0;` u `OPENQASM 3.0;`")),
+        _ => return Err(Diag::new(start, "expected the version: `OPENQASM 2.0;` or `OPENQASM 3.0;`")),
     }
     p.expect(";")?;
     let mut out = Vec::new();
@@ -313,7 +315,7 @@ fn bin(a: Expr, op: &'static str, b: Expr, pos: Pos) -> Expr {
 }
 
 impl Importer {
-    // ------------------------------------------------------------ utilidades
+    // ------------------------------------------------------------ utilities
     fn peek(&self) -> &T {
         &self.toks[self.i].0
     }
@@ -347,17 +349,17 @@ impl Importer {
         match self.peek() {
             T::Id(s) => format!("`{s}`"),
             T::Num(n) => format!("`{n}`"),
-            T::Str(_) => "una cadena".into(),
+            T::Str(_) => "a string".into(),
             T::Sym(s) => format!("`{s}`"),
-            T::Pragma(_) => "un `pragma`".into(),
-            T::Eof => "fin de archivo".into(),
+            T::Pragma(_) => "a `pragma`".into(),
+            T::Eof => "end of file".into(),
         }
     }
     fn expect(&mut self, s: &str) -> PResult<()> {
         if self.eat(s) {
             Ok(())
         } else {
-            Err(Diag::new(self.pos(), format!("se esperaba `{s}` pero se encontró {}", self.describe())))
+            Err(Diag::new(self.pos(), format!("expected `{s}` but found {}", self.describe())))
         }
     }
     fn expect_id(&mut self, s: &str) -> PResult<()> {
@@ -365,7 +367,7 @@ impl Importer {
             self.bump();
             Ok(())
         } else {
-            Err(Diag::new(self.pos(), format!("se esperaba `{s}` pero se encontró {}", self.describe())))
+            Err(Diag::new(self.pos(), format!("expected `{s}` but found {}", self.describe())))
         }
     }
     fn ident(&mut self, what: &str) -> PResult<String> {
@@ -374,7 +376,7 @@ impl Importer {
                 self.bump();
                 Ok(s)
             }
-            _ => Err(Diag::new(self.pos(), format!("se esperaba {what} pero se encontró {}", self.describe()))),
+            _ => Err(Diag::new(self.pos(), format!("expected {what} but found {}", self.describe()))),
         }
     }
     fn fresh(&mut self, prefix: &str) -> String {
@@ -382,15 +384,15 @@ impl Importer {
         format!("__{prefix}{}", self.uniq)
     }
     fn unsupported<R>(&self, pos: Pos, what: &str) -> PResult<R> {
-        Err(Diag::new(pos, format!("{what} está fuera del subconjunto de OpenQASM soportado")))
+        Err(Diag::new(pos, format!("{what} is outside the supported OpenQASM subset")))
     }
 
-    // ------------------------------------------------------------ expresiones
+    // ------------------------------------------------------------ expressions
     fn expr(&mut self) -> PResult<Expr> {
         self.binary(0)
     }
 
-    /// Precedencia creciente: || < && < comparación < bits < desplazamiento < suma < producto.
+    /// Increasing precedence: || < && < comparison < bits < shift < sum < product.
     fn binary(&mut self, level: usize) -> PResult<Expr> {
         const LEVELS: &[&[&str]] = &[&["||"], &["&&"], &["==", "!="], &["<", ">", "<=", ">="], &["|", "^"], &["&"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
         if level == LEVELS.len() {
@@ -422,7 +424,7 @@ impl Importer {
         if self.is("**") {
             let pos = self.pos();
             self.bump();
-            // `**` asocia a derecha y liga más fuerte que el menos unario de su exponente.
+            // `**` is right-associative and binds tighter than the unary minus of its exponent.
             return Ok(bin(base, "**", self.unary()?, pos));
         }
         Ok(base)
@@ -449,7 +451,7 @@ impl Importer {
                 if let Some(e) = constant {
                     return Ok(e);
                 }
-                // Conversiones de tipo (`int(x)`, `float[64](x)`): el valor pasa tal cual.
+                // Type conversions (`int(x)`, `float[64](x)`): the value passes through as is.
                 if matches!(name.as_str(), "int" | "uint" | "float" | "angle" | "bool") {
                     if self.eat("[") {
                         self.expr()?;
@@ -475,7 +477,7 @@ impl Importer {
                         "arctan" => "atan",
                         "ceiling" => "ceil",
                         "mod" => {
-                            let [a, b] = <[Expr; 2]>::try_from(args).map_err(|_| Diag::new(pos, "`mod` espera 2 argumentos"))?;
+                            let [a, b] = <[Expr; 2]>::try_from(args).map_err(|_| Diag::new(pos, "`mod` expects 2 arguments"))?;
                             return Ok(bin(a, "%", b, pos));
                         }
                         other => other,
@@ -489,19 +491,19 @@ impl Importer {
                 }
                 Ok(Expr::Ident(name, pos))
             }
-            T::Sym("$") => self.unsupported(pos, "un qubit físico (`$n`)"),
-            _ => Err(Diag::new(pos, "se esperaba una expresión")),
+            T::Sym("$") => self.unsupported(pos, "a physical qubit (`$n`)"),
+            _ => Err(Diag::new(pos, "expected an expression")),
         }
     }
 
-    // ------------------------------------------------------------ operandos
-    /// `q`, `q[i]` o `q[a:b]` (rango **inclusivo**, como en OpenQASM).
+    // ------------------------------------------------------------ operands
+    /// `q`, `q[i]` or `q[a:b]` (**inclusive** range, as in OpenQASM).
     fn qarg(&mut self) -> PResult<QArg> {
         let pos = self.pos();
         if self.is("$") {
-            return self.unsupported(pos, "un qubit físico (`$n`)");
+            return self.unsupported(pos, "a physical qubit (`$n`)");
         }
-        let name = self.ident("un qubit o registro")?;
+        let name = self.ident("a qubit or register")?;
         let sel = if self.eat("[") {
             let lo = self.expr()?;
             let sel = if self.eat(":") {
@@ -517,7 +519,7 @@ impl Importer {
         };
         if let Some(formals) = &self.formals {
             if !formals.contains(&name) {
-                return Err(Diag::new(pos, format!("dentro de un `gate` sólo se pueden usar sus propios qubits; `{name}` no es uno de ellos")));
+                return Err(Diag::new(pos, format!("inside a `gate` only its own qubits can be used; `{name}` is not one of them")));
             }
         }
         Ok(QArg { name, sel, pos })
@@ -534,7 +536,7 @@ impl Importer {
         Ok(v)
     }
 
-    /// Si `q` es un registro entero declarado con tamaño, devuelve ese tamaño.
+    /// If `q` is a whole register declared with a size, returns that size.
     fn whole_register(&self, q: &QArg) -> Option<Expr> {
         match (&self.formals, &q.sel) {
             (None, Sel::All) => self.qregs.get(&q.name).cloned().flatten(),
@@ -542,13 +544,13 @@ impl Importer {
         }
     }
 
-    // ------------------------------------------------------------ sentencias
+    // ------------------------------------------------------------ statements
     fn body(&mut self) -> PResult<Vec<Stmt>> {
         let mut out = Vec::new();
         if self.eat("{") {
             while !self.is("}") {
                 if *self.peek() == T::Eof {
-                    return Err(Diag::new(self.pos(), "falta `}` para cerrar el bloque"));
+                    return Err(Diag::new(self.pos(), "missing `}` to close the block"));
                 }
                 self.stmt(&mut out)?;
             }
@@ -572,19 +574,19 @@ impl Importer {
                 return Ok(());
             }
             T::Id(w) => w,
-            _ => return Err(Diag::new(pos, format!("se esperaba una sentencia pero se encontró {}", self.describe()))),
+            _ => return Err(Diag::new(pos, format!("expected a statement but found {}", self.describe()))),
         };
         match word.as_str() {
             "include" => {
                 self.bump();
                 if !matches!(self.bump(), T::Str(_)) {
-                    return Err(Diag::new(pos, "`include` espera el nombre del archivo entre comillas"));
+                    return Err(Diag::new(pos, "`include` expects the file name in quotes"));
                 }
                 self.expect(";")?;
             }
             "qreg" | "creg" => {
                 self.bump();
-                let name = self.ident("el nombre del registro")?;
+                let name = self.ident("the register name")?;
                 self.expect("[")?;
                 let size = self.expr()?;
                 self.expect("]")?;
@@ -596,7 +598,7 @@ impl Importer {
                 let quantum = if word == "output" {
                     let kind = self.ident("`bit`")?;
                     if kind != "bit" {
-                        return self.unsupported(pos, "una salida que no es de tipo `bit`");
+                        return self.unsupported(pos, "an output that is not of type `bit`");
                     }
                     false
                 } else {
@@ -609,7 +611,7 @@ impl Importer {
                 } else {
                     None
                 };
-                let name = self.ident("el nombre de la variable")?;
+                let name = self.ident("the variable name")?;
                 self.declare(out, pos, quantum, name.clone(), size);
                 if !quantum && self.eat("=") {
                     if self.is_id("measure") {
@@ -617,7 +619,7 @@ impl Importer {
                         let q = self.qarg()?;
                         push(out, StmtKind::Measure { q, c: QArg { name, sel: Sel::All, pos }, reset: false });
                     } else {
-                        // Valor inicial: sólo tiene sentido el cero (los bits arrancan en 0).
+                        // Initial value: only zero makes sense (bits start at 0).
                         let zero = match self.bump() {
                             T::Str(s) => s.chars().all(|c| c == '0'),
                             T::Num(v) => v == 0.0,
@@ -625,7 +627,7 @@ impl Importer {
                             _ => false,
                         };
                         if !zero {
-                            return self.unsupported(pos, "inicializar bits clásicos con un valor distinto de cero");
+                            return self.unsupported(pos, "initializing classical bits to a non-zero value");
                         }
                     }
                 }
@@ -634,31 +636,31 @@ impl Importer {
             "const" | "int" | "uint" | "float" | "angle" | "bool" => {
                 self.bump();
                 if word == "const" {
-                    self.ident("el tipo de la constante")?;
+                    self.ident("the constant's type")?;
                 }
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
                 }
-                let name = self.ident("el nombre de la variable")?;
+                let name = self.ident("the variable name")?;
                 let init = if self.eat("=") { Some(self.expr()?) } else { None };
                 self.expect(";")?;
-                // ¿Se le asigna más adelante? Entonces vive en ejecución.
+                // Is it assigned to later on? Then it lives at run time.
                 let runtime = word != "const" && (init.is_none() || self.mutable.contains(&name));
                 match (runtime, init) {
                     (false, Some(value)) => push(out, StmtKind::Let { name, value }),
                     (_, init) if matches!(word.as_str(), "float" | "angle") => {
                         let _ = init;
-                        return self.unsupported(pos, &format!("una variable `{word}` que cambia en ejecución (en ejecución sólo hay enteros)"));
+                        return self.unsupported(pos, &format!("a `{word}` variable that changes at run time (there are only integers at run time)"));
                     }
                     (_, init) => push(out, StmtKind::Int { name, size: None, init }),
                 }
             }
             "array" => {
-                // `array[int[32], n] nombre;` o `… = {1, 2, 3};`
+                // `array[int[32], n] name;` or `… = {1, 2, 3};`
                 self.bump();
                 self.expect("[")?;
-                self.ident("el tipo de los elementos")?;
+                self.ident("the element type")?;
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
@@ -666,10 +668,10 @@ impl Importer {
                 self.expect(",")?;
                 let size = self.expr()?;
                 if self.is(",") {
-                    return self.unsupported(pos, "un arreglo de más de una dimensión");
+                    return self.unsupported(pos, "an array with more than one dimension");
                 }
                 self.expect("]")?;
-                let name = self.ident("el nombre del arreglo")?;
+                let name = self.ident("the array name")?;
                 push(out, StmtKind::Int { name: name.clone(), size: Some(size), init: None });
                 if self.eat("=") {
                     self.expect("{")?;
@@ -688,12 +690,12 @@ impl Importer {
             }
             "input" => {
                 self.bump();
-                self.ident("el tipo del parámetro")?;
+                self.ident("the parameter type")?;
                 if self.eat("[") {
                     self.expr()?;
                     self.expect("]")?;
                 }
-                let name = self.ident("el nombre del parámetro")?;
+                let name = self.ident("the parameter name")?;
                 self.expect(";")?;
                 let default = self.defaults.get(&name).copied().unwrap_or(0.0);
                 push(out, StmtKind::Param { name, value: num(default) });
@@ -703,7 +705,7 @@ impl Importer {
                 self.bump();
                 let q = self.qarg()?;
                 if !self.eat("->") {
-                    return Err(Diag::new(pos, "medición sin destino: escribí `c = measure q;` (o `measure q -> c;`)"));
+                    return Err(Diag::new(pos, "measurement without a destination: write `c = measure q;` (or `measure q -> c;`)"));
                 }
                 let c = self.carg()?;
                 self.expect(";")?;
@@ -713,8 +715,8 @@ impl Importer {
                 self.bump();
                 let q = self.qarg()?;
                 self.expect(";")?;
-                // `c = measure q; reset q;` es exactamente el `measure_reset` nativo:
-                // se funde en una sola operación (una medición, no dos).
+                // `c = measure q; reset q;` is exactly the native `measure_reset`:
+                // it is merged into a single operation (one measurement, not two).
                 if let Some(Stmt { kind: StmtKind::Measure { q: measured, reset: reset @ false, .. }, .. }) = out.last_mut() {
                     let fixed = |a: &QArg| match &a.sel {
                         Sel::Index(Expr::Num(i)) => Some((a.name.clone(), *i)),
@@ -761,7 +763,7 @@ impl Importer {
                 let (mut cases, mut default) = (Vec::new(), None);
                 while !self.eat("}") {
                     let at = self.pos();
-                    match self.ident("`case` o `default`")?.as_str() {
+                    match self.ident("`case` or `default`")?.as_str() {
                         "case" => {
                             let mut values = vec![self.expr()?];
                             while self.eat(",") {
@@ -770,15 +772,15 @@ impl Importer {
                             cases.push((values, self.body()?));
                         }
                         "default" if default.is_none() => default = Some(self.body()?),
-                        other => return Err(Diag::new(at, format!("dentro de `switch` se esperaba `case` o un único `default`, no `{other}`"))),
+                        other => return Err(Diag::new(at, format!("inside `switch` expected `case` or a single `default`, not `{other}`"))),
                     }
                 }
                 push(out, StmtKind::Switch { value, cases, default });
             }
             "def" => self.def_definition(out)?,
-            // Tiempos y calibraciones: describen CÓMO se ejecuta en un chip, no
-            // QUÉ hace el circuito. En una simulación sin ruido no cambian el
-            // estado, así que se aceptan y se saltean.
+            // Timing and calibrations: they describe HOW it runs on a chip, not
+            // WHAT the circuit does. In a noiseless simulation they do not change the
+            // state, so they are accepted and skipped.
             "delay" | "duration" | "stretch" | "defcalgrammar" => {
                 while !self.is(";") && *self.peek() != T::Eof {
                     self.bump();
@@ -795,13 +797,13 @@ impl Importer {
                     match self.bump() {
                         T::Sym("{") => depth += 1,
                         T::Sym("}") => depth -= 1,
-                        T::Eof => return Err(Diag::new(pos, format!("falta `}}` para cerrar el bloque `{word}`"))),
+                        T::Eof => return Err(Diag::new(pos, format!("missing `}}` to close the `{word}` block"))),
                         _ => {}
                     }
                 }
             }
             "box" => {
-                // Una caja sólo agrupa para el planificador de tiempos: vale su contenido.
+                // A box only groups things for the timing scheduler: its contents are what count.
                 self.bump();
                 if self.eat("[") {
                     self.expr()?;
@@ -810,10 +812,10 @@ impl Importer {
                 let body = self.body()?;
                 out.extend(body);
             }
-            "extern" | "return" => return self.unsupported(pos, &format!("`{word}` (las subrutinas no devuelven valores)")),
+            "extern" | "return" => return self.unsupported(pos, &format!("`{word}` (subroutines do not return values)")),
             "break" | "continue" | "end" | "let" | "opaque" | "complex" => return self.unsupported(pos, &format!("`{word}`")),
             _ if self.defs.contains_key(&word) => {
-                // Llamada a una subrutina: `nombre(arg, arg, …);`, clásicos y qubits mezclados.
+                // Subroutine call: `name(arg, arg, …);`, classical arguments and qubits mixed.
                 self.bump();
                 let signature = self.defs[&word].clone();
                 self.expect("(")?;
@@ -833,15 +835,15 @@ impl Importer {
                 push(out, StmtKind::Gate { name: word, params, args });
             }
             _ if self.cregs.contains_key(&word) && self.formals.is_none() => {
-                // `c = measure q;` o `c[i] = measure q[j];`
+                // `c = measure q;` or `c[i] = measure q[j];`
                 let c = self.carg()?;
                 self.expect("=")?;
                 if !self.is_id("measure") {
-                    // `c = 5;` / `c[0] = 1;`: asignación clásica en ejecución.
+                    // `c = 5;` / `c[0] = 1;`: run-time classical assignment.
                     let index = match &c.sel {
                         Sel::All => None,
                         Sel::Index(i) => Some(i.clone()),
-                        Sel::Range(..) => return self.unsupported(pos, "asignar a un rango de bits"),
+                        Sel::Range(..) => return self.unsupported(pos, "assigning to a range of bits"),
                     };
                     let value = self.expr()?;
                     self.expect(";")?;
@@ -874,7 +876,7 @@ impl Importer {
                         let rhs = self.expr()?;
                         bin(current, &op[..1], rhs, pos)
                     }
-                    _ => return Err(Diag::new(pos, format!("después de `{word}` se esperaba una asignación"))),
+                    _ => return Err(Diag::new(pos, format!("expected an assignment after `{word}`"))),
                 };
                 self.expect(";")?;
                 push(out, StmtKind::Assign { name: word, index, value });
@@ -896,7 +898,7 @@ impl Importer {
         out.push(Stmt { kind, pos });
     }
 
-    /// Referencia a un bit o registro clásico (misma forma que un operando cuántico).
+    /// Reference to a classical bit or register (same form as a quantum operand).
     fn carg(&mut self) -> PResult<QArg> {
         let formals = self.formals.take();
         let c = self.qarg();
@@ -904,27 +906,27 @@ impl Importer {
         c
     }
 
-    /// Extensiones del IDE. Los pragmas ajenos se ignoran, como manda el estándar.
+    /// IDE extensions. Foreign pragmas are ignored, as the standard requires.
     fn pragma(&mut self, text: &str, pos: Pos, out: &mut Vec<Stmt>) -> PResult<()> {
         let Some(rest) = text.strip_prefix("qr2").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) else { return Ok(()) };
         let rest = rest.trim();
         let (command, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(c, a)| (c, a.trim()));
         let quoted = |s: &str| -> PResult<String> {
-            let inner = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).ok_or_else(|| Diag::new(pos, "se esperaba un texto entre comillas"))?;
+            let inner = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).ok_or_else(|| Diag::new(pos, "expected a quoted string"))?;
             Ok(inner.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\"))
         };
         match command {
             "breakpoint" => out.push(Stmt { kind: StmtKind::Breakpoint(quoted(arg)?), pos }),
             "ui" => {
-                let (name, file) = arg.split_once(char::is_whitespace).ok_or_else(|| Diag::new(pos, "uso: `// @qr2 ui nombre \"archivo.html\"`"))?;
+                let (name, file) = arg.split_once(char::is_whitespace).ok_or_else(|| Diag::new(pos, "usage: `// @qr2 ui name \"file.html\"`"))?;
                 out.push(Stmt { kind: StmtKind::Ui { name: name.to_string(), source: UiSource::File(quoted(file.trim())?), source_pos: pos }, pos });
             }
             "default" => {
                 let parsed = arg.split_once(char::is_whitespace).and_then(|(name, v)| Some((name, v.trim().parse::<f64>().ok()?)));
-                let (name, value) = parsed.ok_or_else(|| Diag::new(pos, "uso: `// @qr2 default nombre 1.5` (antes del `input` correspondiente)"))?;
+                let (name, value) = parsed.ok_or_else(|| Diag::new(pos, "usage: `// @qr2 default name 1.5` (before the corresponding `input`)"))?;
                 self.defaults.insert(name.to_string(), value);
             }
-            other => return Err(Diag::new(pos, format!("directiva `@qr2 {other}` desconocida (disponibles: breakpoint, ui, default)"))),
+            other => return Err(Diag::new(pos, format!("unknown directive `@qr2 {other}` (available: breakpoint, ui, default)"))),
         }
         Ok(())
     }
@@ -943,20 +945,20 @@ impl Importer {
         } else {
             None
         };
-        // El elaborador decide: si la condición se conoce al compilar elige una
-        // rama; si depende de una medición, es un salto en ejecución.
+        // The elaborator decides: if the condition is known at compile time it picks a
+        // branch; if it depends on a measurement, it is a run-time jump.
         out.push(Stmt { kind: StmtKind::If { cond, body, otherwise }, pos });
         Ok(())
     }
 
-    /// Una condición: un bit suelto (`c[0]`) equivale a `c[0] == 1`.
+    /// A condition: a lone bit (`c[0]`) is equivalent to `c[0] == 1`.
     fn cond_term(&mut self) -> PResult<Expr> {
         let pos = self.pos();
         let e = self.expr()?;
         Ok(if self.classical_ref(&e) { bin(e, "==", num(1.0), pos) } else { e })
     }
 
-    /// ¿`e` nombra un bit o registro clásico?
+    /// Does `e` name a classical bit or register?
     fn classical_ref(&self, e: &Expr) -> bool {
         match e {
             Expr::Ident(name, _) | Expr::Index(name, _, _) => self.cregs.contains_key(name),
@@ -964,20 +966,20 @@ impl Importer {
         }
     }
 
-    /// `def nombre(qubit a, qubit[n] r, int k) { … }`
+    /// `def name(qubit a, qubit[n] r, int k) { … }`
     fn def_definition(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
         let pos = self.pos();
         self.bump();
-        let name = self.ident("el nombre de la subrutina")?;
+        let name = self.ident("the subroutine name")?;
         self.expect("(")?;
         let (mut params, mut qargs, mut signature) = (Vec::new(), Vec::new(), Vec::new());
         while !self.is(")") {
-            let kind = self.ident("el tipo del argumento")?;
+            let kind = self.ident("the argument type")?;
             if self.eat("[") {
                 self.expr()?;
                 self.expect("]")?;
             }
-            let arg = self.ident("el nombre del argumento")?;
+            let arg = self.ident("the argument name")?;
             match kind.as_str() {
                 "qubit" => {
                     qargs.push(arg);
@@ -987,7 +989,7 @@ impl Importer {
                     params.push(arg);
                     signature.push(false);
                 }
-                other => return self.unsupported(pos, &format!("un argumento de tipo `{other}` en un `def`")),
+                other => return self.unsupported(pos, &format!("an argument of type `{other}` in a `def`")),
             }
             if !self.eat(",") {
                 break;
@@ -995,10 +997,10 @@ impl Importer {
         }
         self.expect(")")?;
         if self.is("->") {
-            return self.unsupported(pos, "un `def` que devuelve un valor");
+            return self.unsupported(pos, "a `def` that returns a value");
         }
-        // Se registra antes de leer el cuerpo: así el error por recursión lo da
-        // el compilador, con un mensaje claro.
+        // Registered before reading the body: that way the recursion error comes from
+        // the compiler, with a clear message.
         self.defs.insert(name.clone(), signature);
         let body = self.body()?;
         out.push(Stmt { kind: StmtKind::Def { name, params, qargs, body }, pos });
@@ -1008,7 +1010,7 @@ impl Importer {
     fn for_stmt(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
         let pos = self.pos();
         self.bump();
-        // `for uint i in …` o `for uint[8] i in …`: el tipo es opcional para nosotros.
+        // `for uint i in …` or `for uint[8] i in …`: the type is optional for us.
         if matches!(self.peek_at(1), T::Id(_) | T::Sym("[")) && !matches!(self.peek_at(1), T::Id(w) if w == "in") {
             self.bump();
             if self.eat("[") {
@@ -1016,10 +1018,10 @@ impl Importer {
                 self.expect("]")?;
             }
         }
-        let var = self.ident("la variable del `for`")?;
+        let var = self.ident("the `for` variable")?;
         self.expect_id("in")?;
         if self.eat("{") {
-            // Conjunto discreto: una copia del cuerpo por valor.
+            // Discrete set: one copy of the body per value.
             let mut values = Vec::new();
             while !self.is("}") {
                 values.push(self.expr()?);
@@ -1044,9 +1046,9 @@ impl Importer {
         self.expect("]")?;
         let body = self.body()?;
         let kind = match third {
-            // [lo:hi] inclusivo → lo..hi+1
+            // [lo:hi] inclusive → lo..hi+1
             None => StmtKind::For { var, lo, hi: bin(second, "+", num(1.0), pos), body },
-            // [lo:paso:hi] → k en 0..cantidad, con i = lo + k·paso
+            // [lo:step:hi] → k in 0..count, with i = lo + k·step
             Some(hi) => {
                 let k = self.fresh("k");
                 let steps = bin(bin(hi, "-", lo.clone(), pos), "/", second.clone(), pos);
@@ -1061,15 +1063,15 @@ impl Importer {
         Ok(())
     }
 
-    // ------------------------------------------------------------ compuertas
+    // ------------------------------------------------------------ gates
     fn gate_definition(&mut self) -> PResult<()> {
         let pos = self.pos();
         self.bump();
-        let name = self.ident("el nombre de la compuerta")?;
+        let name = self.ident("the gate name")?;
         let mut params = Vec::new();
         if self.eat("(") {
             while !self.is(")") {
-                params.push(self.ident("un parámetro")?);
+                params.push(self.ident("a parameter")?);
                 if !self.eat(",") {
                     break;
                 }
@@ -1078,13 +1080,13 @@ impl Importer {
         }
         let mut qubits = Vec::new();
         while !self.is("{") {
-            qubits.push(self.ident("un qubit formal")?);
+            qubits.push(self.ident("a formal qubit")?);
             if !self.eat(",") {
                 break;
             }
         }
         if qubits.is_empty() {
-            return Err(Diag::new(pos, format!("la compuerta `{name}` no declara ningún qubit")));
+            return Err(Diag::new(pos, format!("gate `{name}` declares no qubits")));
         }
         self.formals = Some(qubits.clone());
         let body = self.body();
@@ -1117,20 +1119,20 @@ impl Importer {
                     let n = match arg {
                         None => 1,
                         Some(Expr::Num(v)) if v >= 1.0 && v.fract() == 0.0 => v as usize,
-                        Some(_) => return Err(Diag::new(pos, format!("`{word}(n)` espera un entero literal >= 1"))),
+                        Some(_) => return Err(Diag::new(pos, format!("`{word}(n)` expects a literal integer >= 1"))),
                     };
                     Modifier::Ctrl { n, negated: word == "negctrl" }
                 }
-                _ => return Err(Diag::new(pos, format!("uso incorrecto del modificador `{word}`"))),
+                _ => return Err(Diag::new(pos, format!("incorrect use of modifier `{word}`"))),
             });
         }
     }
 
-    /// `[modificadores @] nombre[(params)] operandos;`
+    /// `[modifiers @] name[(params)] operands;`
     fn gate_call(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
         let pos = self.pos();
         let mods = self.modifiers()?;
-        let name = self.ident("una compuerta")?;
+        let name = self.ident("a gate")?;
         let mut params = Vec::new();
         if self.eat("(") {
             while !self.is(")") {
@@ -1144,7 +1146,7 @@ impl Importer {
         let mut args = self.qargs()?;
         self.expect(";")?;
 
-        // Broadcast: `h q;` o `cx a, b;` con registros enteros = una aplicación por índice.
+        // Broadcast: `h q;` or `cx a, b;` with whole registers = one application per index.
         let mut broadcast: Option<(String, Expr)> = None;
         for i in 0..args.len() {
             if let Some(size) = self.whole_register(&args[i]) {
@@ -1160,24 +1162,24 @@ impl Importer {
             }
         }
 
-        // Cada `ctrl(n) @` se queda con los primeros n operandos que resten.
+        // Each `ctrl(n) @` takes the first n remaining operands.
         let wanted: usize = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { *n } else { 0 }).sum();
         if wanted > args.len() {
-            return Err(Diag::new(pos, format!("los modificadores piden {wanted} qubit(s) de control y sólo hay {} operando(s)", args.len())));
+            return Err(Diag::new(pos, format!("the modifiers require {wanted} control qubit(s) and there are only {} operand(s)", args.len())));
         }
         let mut rest = args.split_off(wanted);
         if rest.is_empty() && name != "gphase" {
-            return Err(Diag::new(pos, format!("`{name}` se quedó sin qubits: revisá los operandos y los de control que piden los modificadores")));
+            return Err(Diag::new(pos, format!("`{name}` was left without qubits: check the operands and the control qubits the modifiers require")));
         }
         let mut controls = args.into_iter();
 
         let mut stmts = if name == "gphase" && self.formals.is_none() {
-            // Fase global: sin controles no se observa; controlada es una fase sobre el control.
+            // Global phase: unobservable without controls; controlled, it is a phase on the control.
             if params.len() != 1 || !rest.is_empty() {
-                return Err(Diag::new(pos, "`gphase(γ)` espera un parámetro y ningún qubit"));
+                return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits"));
             }
             if mods.iter().any(|m| !matches!(m, Modifier::Ctrl { negated: false, .. })) {
-                return self.unsupported(pos, "`gphase` con `inv`, `pow` o `negctrl`");
+                return self.unsupported(pos, "`gphase` with `inv`, `pow` or `negctrl`");
             }
             let mut all: Vec<QArg> = controls.by_ref().collect();
             let Some(target) = all.pop() else { return Ok(()) };
@@ -1187,8 +1189,8 @@ impl Importer {
             stmts
         } else {
             let base = self.apply(&name, params, std::mem::take(&mut rest), pos)?;
-            // Los modificadores se aplican de adentro hacia afuera (el de más a la derecha primero);
-            // los controles se reparten de izquierda a derecha.
+            // Modifiers are applied from the inside out (the rightmost one first);
+            // controls are handed out from left to right.
             let mut groups: Vec<Vec<QArg>> = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { controls.by_ref().take(*n).collect() } else { Vec::new() }).collect();
             let mut stmts = base;
             for m in mods.iter().rev() {
@@ -1196,7 +1198,7 @@ impl Importer {
                 stmts = match m {
                     Modifier::Inv => vec![Stmt { kind: StmtKind::Inv { body: stmts }, pos }],
                     Modifier::Pow(k) => {
-                        // k ≥ 0: repetir k veces; k < 0: repetir |k| veces la inversa.
+                        // k ≥ 0: repeat k times; k < 0: repeat the inverse |k| times.
                         let times = |e: Expr| Expr::Call("max".into(), vec![e, num(0.0)], pos);
                         let inverse = vec![Stmt { kind: StmtKind::Inv { body: stmts.clone() }, pos }];
                         vec![
@@ -1207,7 +1209,7 @@ impl Importer {
                     Modifier::Ctrl { negated, .. } => {
                         let controlled = Stmt { kind: StmtKind::Ctrl { controls: group.clone(), body: stmts }, pos };
                         if *negated {
-                            // Control por |0>: X antes y después de cada control.
+                            // Control on |0>: X before and after each control.
                             let flip = Stmt { kind: StmtKind::Gate { name: "x".into(), params: vec![], args: group }, pos };
                             vec![flip.clone(), controlled, flip]
                         } else {
@@ -1226,7 +1228,7 @@ impl Importer {
         Ok(())
     }
 
-    /// Una aplicación de compuerta sin modificadores → sentencias del AST.
+    /// One gate application without modifiers → AST statements.
     fn apply(&mut self, name: &str, params: Vec<Expr>, args: Vec<QArg>, pos: Pos) -> PResult<Vec<Stmt>> {
         let gate = |name: &str, params: Vec<Expr>, args: Vec<QArg>| Stmt { kind: StmtKind::Gate { name: name.to_string(), params, args }, pos };
         let ctrl = |controls: Vec<QArg>, body: Vec<Stmt>| Stmt { kind: StmtKind::Ctrl { controls, body }, pos };
@@ -1234,16 +1236,16 @@ impl Importer {
             if params.len() == np && args.len() == nq {
                 Ok(())
             } else {
-                Err(Diag::new(pos, format!("`{name}` espera {np} parámetro(s) y {nq} qubit(s); recibió {} y {}", params.len(), args.len())))
+                Err(Diag::new(pos, format!("`{name}` expects {np} parameter(s) and {nq} qubit(s); got {} and {}", params.len(), args.len())))
             }
         };
-        // Las definiciones del usuario tienen prioridad sobre las incorporadas
-        // (Qiskit suele redefinir en el archivo las que no son estándar).
+        // User definitions take priority over the built-in ones
+        // (Qiskit usually redefines the non-standard ones in the file).
         if let Some(def) = self.gates.get(name).cloned() {
             if def.params.len() != params.len() || def.qubits.len() != args.len() {
                 return Err(Diag::new(
                     pos,
-                    format!("`{name}` espera {} parámetro(s) y {} qubit(s); recibió {} y {}", def.params.len(), def.qubits.len(), params.len(), args.len()),
+                    format!("`{name}` expects {} parameter(s) and {} qubit(s); got {} and {}", def.params.len(), def.qubits.len(), params.len(), args.len()),
                 ));
             }
             let pmap: HashMap<&str, &Expr> = def.params.iter().map(String::as_str).zip(&params).collect();
@@ -1252,7 +1254,7 @@ impl Importer {
         }
         let q = |i: usize| args[i].clone();
         Ok(match name {
-            // Nativas del lenguaje: pasan tal cual (el elaborador valida su forma).
+            // Native to the language: passed through as is (the elaborator validates their form).
             "x" | "y" | "z" | "h" | "s" | "sdg" | "t" | "tdg" | "sx" | "sxdg" | "rx" | "ry" | "rz" | "p" | "phase" | "cx" | "cy" | "cz" | "cp" | "swap" | "ccx" => {
                 vec![gate(name, params, args)]
             }
@@ -1268,13 +1270,13 @@ impl Importer {
             }
             "id" | "i" | "u0" => {
                 if args.len() != 1 {
-                    return Err(Diag::new(pos, format!("`{name}` espera 1 qubit")));
+                    return Err(Diag::new(pos, format!("`{name}` expects 1 qubit")));
                 }
                 vec![]
             }
             "gphase" => {
-                // Dentro de un `gate`: fase global atada a su primer qubit, para que
-                // un `ctrl @` externo la convierta en fase relativa (como debe ser).
+                // Inside a `gate`: global phase tied to its first qubit, so that
+                // an outer `ctrl @` turns it into a relative phase (as it should be).
                 shape(1, 0)?;
                 let first = self.formals.as_ref().and_then(|f| f.first()).cloned().unwrap_or_default();
                 vec![gate("gphase", params, vec![QArg { name: first, sel: Sel::All, pos }])]
@@ -1285,7 +1287,7 @@ impl Importer {
                 vec![ctrl(vec![q(0)], vec![gate(inner, params, vec![q(1)])])]
             }
             "cu" => {
-                // cu(θ, φ, λ, γ): U controlada más una fase γ sobre el control.
+                // cu(θ, φ, λ, γ): controlled U plus a phase γ on the control.
                 shape(4, 2)?;
                 vec![gate("p", vec![params[3].clone()], vec![q(0)]), ctrl(vec![q(0)], vec![gate("u", params[..3].to_vec(), vec![q(1)])])]
             }
@@ -1309,12 +1311,12 @@ impl Importer {
                     core
                 }
             }
-            _ => return Err(Diag::new(pos, format!("compuerta `{name}` no definida: no es estándar ni hay un `gate {name} …` antes de usarla"))),
+            _ => return Err(Diag::new(pos, format!("undefined gate `{name}`: it is not standard and there is no `gate {name} …` before its use"))),
         })
     }
 }
 
-/// Copia `s` reemplazando parámetros y qubits formales por los reales.
+/// Copies `s` replacing formal parameters and qubits with the actual ones.
 fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>, pos: Pos) -> Stmt {
     let e = |x: &Expr| subst_expr(x, pmap);
     let q = |a: &QArg| match (qmap.get(a.name.as_str()), &a.sel) {
@@ -1331,7 +1333,7 @@ fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>
         StmtKind::Let { name, value } => StmtKind::Let { name: name.clone(), value: e(value) },
         other => other.clone(),
     };
-    // La posición es la del *uso*: los errores y el resaltado apuntan a la llamada.
+    // The position is that of the *use*: errors and highlighting point to the call.
     Stmt { kind, pos }
 }
 
@@ -1349,18 +1351,18 @@ fn subst_expr(x: &Expr, pmap: &HashMap<&str, &Expr>) -> Expr {
 }
 
 // ═════════════════════════════════════════════════════════════════════════
-// Exportador: Program → OpenQASM 3
+// Exporter: Program → OpenQASM 3
 // ═════════════════════════════════════════════════════════════════════════
 
 const RESERVED: &[&str] = &[
     "input", "output", "bit", "qubit", "gate", "measure", "reset", "if", "else", "for", "while", "in", "int", "uint", "float", "angle", "bool", "const", "let",
     "def", "pi", "tau", "euler", "ctrl", "negctrl", "inv", "pow", "barrier", "delay", "box", "end", "U", "gphase", "include", "pragma", "true", "false",
-    // Compuertas de stdgates.inc: comparten espacio de nombres con las variables.
+    // Gates from stdgates.inc: they share a namespace with variables.
     "p", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "rx", "ry", "rz", "cx", "cy", "cz", "cp", "crx", "cry", "crz", "ch", "swap", "ccx", "cswap", "cu",
     "CX", "phase", "cphase", "id", "u1", "u2", "u3",
 ];
 
-/// Ángulo legible: múltiplos racionales de π cuando lo son, decimal exacto si no.
+/// Readable angle: rational multiples of π when it is one, exact decimal otherwise.
 fn angle(x: f64) -> String {
     if x.abs() < 1e-15 {
         return "0".into();
@@ -1385,9 +1387,9 @@ fn close(a: &Mat2, b: &Mat2) -> bool {
     (0..2).all(|i| (0..2).all(|j| (a[i][j] - b[i][j]).abs() < 1e-12))
 }
 
-/// Escribe una matriz 2×2 como compuerta estándar. Devuelve el texto (`None`
-/// si es la identidad salvo fase) y la fase global `γ` que quedó afuera, que
-/// sólo importa si la compuerta está controlada.
+/// Writes a 2×2 matrix as a standard gate. Returns the text (`None`
+/// if it is the identity up to phase) and the global phase `γ` left out, which
+/// only matters if the gate is controlled.
 fn gate_text(m: &Mat2) -> (Option<String>, f64) {
     let named: [(&str, Mat2); 11] = [
         ("id", mat2_identity()),
@@ -1400,7 +1402,7 @@ fn gate_text(m: &Mat2) -> (Option<String>, f64) {
         ("t", gate_phase(PI / 4.0)),
         ("tdg", gate_phase(-PI / 4.0)),
         ("sx", gate_sx()),
-        // `sxdg` no está en stdgates.inc: se escribe con el modificador estándar.
+        // `sxdg` is not in stdgates.inc: it is written with the standard modifier.
         ("inv @ sx", mat2_dagger(&gate_sx())),
     ];
     if let Some((name, _)) = named.iter().find(|(_, g)| close(m, g)) {
@@ -1415,7 +1417,7 @@ fn gate_text(m: &Mat2) -> (Option<String>, f64) {
     if let Some((name, theta, _)) = rotations.iter().find(|(_, _, g)| close(m, g)) {
         return (Some(format!("{name}({})", angle(*theta))), 0.0);
     }
-    // Caso general: m = e^{iγ} · U(θ, φ, λ).
+    // General case: m = e^{iγ} · U(θ, φ, λ).
     let (c, s) = (m[0][0].abs(), m[1][0].abs());
     let theta = 2.0 * s.atan2(c);
     let (gamma, phi, lambda) = if c < 1e-12 {
@@ -1433,20 +1435,20 @@ fn gate_text(m: &Mat2) -> (Option<String>, f64) {
     ((!identity).then(|| format!("U({}, {}, {})", angle(theta), angle(phi), angle(lambda))), gamma)
 }
 
-/// Escribe `program` como OpenQASM 3. El programa debe estar compilado **sin
-/// fusión y con todo bajado a compuertas** (ver [`crate::export_qasm`]).
+/// Writes `program` as OpenQASM 3. The program must be compiled **without
+/// fusion and with everything lowered to gates** (see [`crate::export_qasm`]).
 pub fn export(program: &Program) -> Result<String, String> {
     let rename = |name: &str| if RESERVED.contains(&name) { format!("{name}_") } else { name.to_string() };
     let label = |regs: &[crate::ir::Reg], i: u32| -> String {
-        let r = regs.iter().find(|r| (r.start..r.start + r.size).contains(&i)).expect("índice dentro de algún registro");
+        let r = regs.iter().find(|r| (r.start..r.start + r.size).contains(&i)).expect("index inside some register");
         format!("{}[{}]", rename(&r.name), i - r.start)
     };
     let q = |i: u32| label(&program.qregs, i);
     let list = |qs: &[u32]| qs.iter().map(|&i| q(i)).collect::<Vec<_>>().join(", ");
 
-    let mut out = String::from("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n\n// Exportado desde oxid-qr2: circuito bajado a compuertas elementales.\n");
+    let mut out = String::from("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n\n// Exported from oxid-qr2: circuit lowered to elementary gates.\n");
     for p in &program.params {
-        out += &format!("// param {} = {} (valor usado al exportar)\n", p.name, p.value);
+        out += &format!("// param {} = {} (value used at export)\n", p.name, p.value);
     }
     for u in &program.ui {
         if let Some(file) = &u.file {
@@ -1455,7 +1457,7 @@ pub fn export(program: &Program) -> Result<String, String> {
     }
     out.push('\n');
     for r in &program.qregs {
-        out += &format!("qubit[{}] {};{}\n", r.size, rename(&r.name), if r.ancilla { "  // ancillas del compilador" } else { "" });
+        out += &format!("qubit[{}] {};{}\n", r.size, rename(&r.name), if r.ancilla { "  // compiler ancillas" } else { "" });
     }
     for r in &program.cregs {
         out += &format!("bit[{}] {};\n", r.size, rename(&r.name));
@@ -1464,18 +1466,18 @@ pub fn export(program: &Program) -> Result<String, String> {
         out += &if v.array { format!("array[int[64], {}] {};\n", v.len, rename(&v.name)) } else { format!("int[64] {};\n", rename(&v.name)) };
     }
     out.push('\n');
-    // Las expresiones de ejecución se escriben con los nombres ya saneados.
+    // Run-time expressions are written with the already sanitized names.
     let vars: Vec<crate::ir::Var> = program.vars.iter().map(|v| crate::ir::Var { name: rename(&v.name), ..v.clone() }).collect();
     let cregs: Vec<crate::ir::Reg> = program.cregs.iter().map(|r| crate::ir::Reg { name: rename(&r.name), ..r.clone() }).collect();
-    // Sangría de los bloques `while` / `if` abiertos.
+    // Indentation of the open `while` / `if` blocks.
     let mut nest = 0usize;
 
-    // Condición clásica → una o más comparaciones (`if` anidados).
+    // Classical condition → one or more comparisons (nested `if`s).
     let conditions = |c: &Cond| -> Vec<String> {
         let whole = program.cregs.iter().find(|r| c.bits.iter().copied().eq(r.start..r.start + r.size));
         match whole {
             Some(r) if r.size > 1 => vec![format!("{} == {}", rename(&r.name), c.value)],
-            // Un bit se compara con un booleano (así lo exige la especificación).
+            // A bit is compared with a boolean (as the specification requires).
             _ => c.bits.iter().enumerate().map(|(k, &b)| format!("{} == {}", label(&program.cregs, b), (c.value >> k) & 1 == 1)).collect(),
         }
     };
@@ -1497,7 +1499,7 @@ pub fn export(program: &Program) -> Result<String, String> {
             open = cond.as_ref();
         }
         let pad = "  ".repeat(nest + depth);
-        // `ctrl @` / `ctrl(k) @` según la cantidad de controles.
+        // `ctrl @` / `ctrl(k) @` depending on the number of controls.
         let ctrl = |k: usize| match k {
             0 => String::new(),
             1 => "ctrl @ ".into(),
@@ -1526,7 +1528,7 @@ pub fn export(program: &Program) -> Result<String, String> {
                         None => format!("{pad}{}{text} {};\n", ctrl(controls.len()), list(&all)),
                     };
                 }
-                // Fase global de una compuerta controlada = fase relativa sobre sus controles.
+                // Global phase of a controlled gate = relative phase on its controls.
                 if gamma.abs() > 1e-12 && !controls.is_empty() {
                     out += &format!("{pad}{}p({}) {};\n", ctrl(controls.len() - 1), angle(gamma), list(controls));
                 }
@@ -1564,7 +1566,7 @@ pub fn export(program: &Program) -> Result<String, String> {
                 out += &format!("{pad}{} = {};\n", crate::ir::dest_text(dest, &vars, &cregs), value.text(&vars, &cregs));
             }
             OpKind::Gate2 { .. } | OpKind::GateK { .. } | OpKind::Qft { .. } | OpKind::ModMul { .. } => {
-                return Err("el programa a exportar debe estar sin fusionar y bajado a compuertas elementales".into());
+                return Err("the program to export must be unfused and lowered to elementary gates".into());
             }
         }
     }

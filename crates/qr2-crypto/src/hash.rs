@@ -1,19 +1,19 @@
-//! SHA-256 y las firmas que sólo necesitan un hash.
+//! SHA-256 and the signatures that need only a hash.
 //!
-//! ## Por qué importan
-//! Shor rompe las firmas de hoy (RSA, ECDSA) porque se apoyan en problemas
-//! con estructura periódica. Un hash no tiene esa estructura: lo mejor que
-//! puede hacer una computadora cuántica es Grover, que sólo saca la raíz
-//! cuadrada del esfuerzo. De ahí sale la familia de firmas post-cuánticas
-//! más conservadora, SLH-DSA (SPHINCS+, FIPS 205): su seguridad depende
-//! únicamente de que el hash sea bueno.
+//! ## Why they matter
+//! Shor breaks today's signatures (RSA, ECDSA) because they rest on problems
+//! with periodic structure. A hash has no such structure: the best a quantum
+//! computer can do is Grover, which only takes the square root of the effort.
+//! From this comes the most conservative family of post-quantum signatures,
+//! SLH-DSA (SPHINCS+, FIPS 205): its security depends solely on the hash being
+//! good.
 //!
-//! * **Lamport (1979)**: por cada bit del mensaje, dos secretos; se publica
-//!   el hash de cada uno y firmar es revelar uno de los dos. Sirve UNA vez.
-//! * **Árbol de Merkle (1979)**: muchas claves de un solo uso bajo una única
-//!   raíz pública. SPHINCS+ es, a grandes rasgos, un árbol de árboles de esto.
+//! * **Lamport (1979)**: for each bit of the message, two secrets; the hash of
+//!   each is published, and signing means revealing one of the two. Works ONCE.
+//! * **Merkle tree (1979)**: many one-time keys under a single public root.
+//!   SPHINCS+ is, roughly speaking, a tree of trees of these.
 
-/// Los primeros 64 primos: de ellos salen las constantes de SHA-256.
+/// The first 64 primes: the SHA-256 constants come from them.
 fn first_primes() -> [u32; 64] {
     let mut out = [0u32; 64];
     let (mut count, mut n) = (0, 2u32);
@@ -27,21 +27,21 @@ fn first_primes() -> [u32; 64] {
     out
 }
 
-/// Primeros 32 bits de la parte fraccionaria de `x`.
+/// First 32 bits of the fractional part of `x`.
 fn frac32(x: f64) -> u32 {
     (x.fract() * 4294967296.0) as u32
 }
 
-/// SHA-256 (FIPS 180-4). Las constantes no se copian de una tabla: son las
-/// partes fraccionarias de raíces cuadradas y cúbicas de primos, tal como
-/// las define el estándar ("nothing up my sleeve"), y los tests las validan
-/// contra los vectores oficiales.
+/// SHA-256 (FIPS 180-4). The constants are not copied from a table: they are
+/// the fractional parts of square and cube roots of primes, exactly as the
+/// standard defines them ("nothing up my sleeve"), and the tests validate them
+/// against the official vectors.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let primes = first_primes();
     let k: Vec<u32> = primes.iter().map(|&p| frac32((p as f64).cbrt())).collect();
     let mut h: Vec<u32> = primes[..8].iter().map(|&p| frac32((p as f64).sqrt())).collect();
 
-    // Relleno: un bit 1, ceros, y el largo en bits en 64 bits big-endian.
+    // Padding: a 1 bit, zeros, and the length in bits as 64-bit big-endian.
     let mut msg = data.to_vec();
     msg.push(0x80);
     while msg.len() % 64 != 56 {
@@ -92,7 +92,7 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
     (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()).collect()
 }
 
-/// Los primeros `bits` bits del hash del mensaje: lo que realmente se firma.
+/// The first `bits` bits of the message hash: what is actually signed.
 pub fn digest_bits(message: &str, bits: usize) -> Vec<u8> {
     let digest = sha256(message.as_bytes());
     (0..bits).map(|i| (digest[i / 8] >> (7 - i % 8)) & 1).collect()
@@ -100,7 +100,7 @@ pub fn digest_bits(message: &str, bits: usize) -> Vec<u8> {
 
 // ─────────────────────────────── Lamport ───────────────────────────────
 
-/// Clave de un solo uso: `secret[bit][i]` y su hash `public[bit][i]`.
+/// One-time key: `secret[bit][i]` and its hash `public[bit][i]`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LamportKey {
     pub secret: [Vec<[u8; 16]>; 2],
@@ -124,14 +124,14 @@ pub fn lamport_keygen(bits: usize, rand: &mut dyn FnMut() -> u64) -> LamportKey 
     LamportKey { secret, public }
 }
 
-/// Firmar es revelar, para cada bit del resumen, el secreto de esa fila.
+/// Signing means revealing, for each bit of the digest, the secret of that row.
 pub fn lamport_sign(secret: &[Vec<[u8; 16]>; 2], message: &str) -> Vec<[u8; 16]> {
     let bits = digest_bits(message, secret[0].len());
     bits.iter().enumerate().map(|(i, &b)| secret[b as usize][i]).collect()
 }
 
-/// Verificar es hashear lo revelado y compararlo con la clave pública.
-/// Devuelve el resultado posición por posición.
+/// Verifying means hashing what was revealed and comparing it with the public
+/// key. Returns the result position by position.
 pub fn lamport_verify(public: &[Vec<[u8; 32]>; 2], message: &str, signature: &[[u8; 16]]) -> Vec<bool> {
     let bits = digest_bits(message, public[0].len());
     bits.iter().enumerate().map(|(i, &b)| signature.get(i).is_some_and(|s| sha256(s) == public[b as usize][i])).collect()
@@ -146,8 +146,8 @@ fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     sha256(&both)
 }
 
-/// Todos los niveles del árbol, de las hojas (ya hasheadas) a la raíz.
-/// La cantidad de hojas debe ser potencia de dos.
+/// All the levels of the tree, from the leaves (already hashed) to the root.
+/// The number of leaves must be a power of two.
 pub fn merkle_levels(leaves: &[[u8; 32]]) -> Vec<Vec<[u8; 32]>> {
     let mut levels = vec![leaves.to_vec()];
     while levels.last().is_some_and(|l| l.len() > 1) {
@@ -157,7 +157,7 @@ pub fn merkle_levels(leaves: &[[u8; 32]]) -> Vec<Vec<[u8; 32]>> {
     levels
 }
 
-/// Camino de autenticación de la hoja `index`: el hermano en cada nivel.
+/// Authentication path of leaf `index`: the sibling at each level.
 pub fn merkle_path(levels: &[Vec<[u8; 32]>], index: usize) -> Vec<[u8; 32]> {
     let mut i = index;
     levels[..levels.len().saturating_sub(1)]
@@ -170,7 +170,7 @@ pub fn merkle_path(levels: &[Vec<[u8; 32]>], index: usize) -> Vec<[u8; 32]> {
         .collect()
 }
 
-/// Recalcula la raíz desde una hoja y su camino.
+/// Recomputes the root from a leaf and its path.
 pub fn merkle_root_from_path(leaf: [u8; 32], index: usize, path: &[[u8; 32]]) -> [u8; 32] {
     let mut i = index;
     path.iter().fold(leaf, |acc, sibling| {
@@ -185,10 +185,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sha256_coincide_con_los_vectores_oficiales() {
+    fn sha256_matches_the_official_vectors() {
         assert_eq!(to_hex(&sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
         assert_eq!(to_hex(&sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        // Dos bloques (mensaje de 56 bytes): ejercita el relleno.
+        // Two blocks (56-byte message): exercises the padding.
         assert_eq!(
             to_hex(&sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
@@ -196,20 +196,20 @@ mod tests {
     }
 
     #[test]
-    fn lamport_firma_verifica_y_no_sirve_para_otro_mensaje() {
+    fn lamport_signature_verifies_and_does_not_work_for_another_message() {
         let mut seed = 42u64;
         let mut rand = move || {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             seed
         };
         let key = lamport_keygen(32, &mut rand);
-        let signature = lamport_sign(&key.secret, "pagar 10");
-        assert!(lamport_verify(&key.public, "pagar 10", &signature).iter().all(|ok| *ok));
-        assert!(lamport_verify(&key.public, "pagar 99", &signature).iter().any(|ok| !*ok));
+        let signature = lamport_sign(&key.secret, "pay 10");
+        assert!(lamport_verify(&key.public, "pay 10", &signature).iter().all(|ok| *ok));
+        assert!(lamport_verify(&key.public, "pay 99", &signature).iter().any(|ok| !*ok));
     }
 
     #[test]
-    fn merkle_el_camino_reconstruye_la_raiz() {
+    fn merkle_path_rebuilds_the_root() {
         let leaves: Vec<[u8; 32]> = (0..8u8).map(|i| sha256(&[i])).collect();
         let levels = merkle_levels(&leaves);
         let root = levels.last().unwrap()[0];

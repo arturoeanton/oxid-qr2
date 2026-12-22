@@ -23,7 +23,7 @@
 //
 // THE EXPERIMENT. We store a 1 in two ways for several rounds:
 //
-//   solo      one qubit in |1>, with no protection
+//   lone      one qubit in |1>, with no protection
 //   d[0..3]   the same 1 spread over three qubits: |111>  (repetition code)
 //
 // The `id` gate (identity) is "waiting": it does nothing, but with noise
@@ -42,30 +42,30 @@
 // error has probability p, two together have ~p². That is the idea behind
 // the million physical qubits of lesson 10.
 
-param rondas = 4;        // how many rounds of waiting + correction
+param rounds = 4;        // how many rounds of waiting + correction
 
 qreg d[3];               // the protected data
 qreg s[2];               // auxiliaries for the syndrome
-qreg solo[1];            // the unprotected data
+qreg lone[1];            // the unprotected data
 creg syn[2];             // syndrome of the round
 creg out[3];             // final readout of the three qubits
-creg plano[1];           // final readout of the lone qubit
-creg logico[1];          // the protected data, decided by majority
-int unos = 0;
-int corregidos = 0;      // how many times a correction was needed
+creg plain[1];           // final readout of the lone qubit
+creg logical[1];         // the protected data, decided by majority
+int ones = 0;
+int corrected = 0;       // how many times a correction was needed
 
 // Encode: |1> → |111>. (With 2q noise = 0 these gates are perfect: that
 // way the effect of the waiting shows up cleanly.)
 x d[0];
 cnot d[0], d[1];
 cnot d[0], d[2];
-x solo[0];
-breakpoint "Encoded: d = |111> and solo = |1>. Now come the rounds of waiting with noise.";
+x lone[0];
+breakpoint "Encoded: d = |111> and lone = |1>. Now come the rounds of waiting with noise.";
 
-for r in 0..rondas {
+for r in 0..rounds {
   // Wait: this is where the noise hits.
   id d;
-  id solo;
+  id lone;
 
   // Syndrome: parity of (d0, d1) in s[0] and of (d1, d2) in s[1].
   cnot d[0], s[0];
@@ -76,25 +76,25 @@ for r in 0..rondas {
 
   // Correct according to the syndrome.
   switch (syn) {
-    case 1 { x d[0]; corregidos = corregidos + 1; }
-    case 3 { x d[1]; corregidos = corregidos + 1; }
-    case 2 { x d[2]; corregidos = corregidos + 1; }
+    case 1 { x d[0]; corrected = corrected + 1; }
+    case 3 { x d[1]; corrected = corrected + 1; }
+    case 2 { x d[2]; corrected = corrected + 1; }
   }
 }
-breakpoint "End of the rounds. `corregidos` (below, under `int:`) counts the errors the code detected and fixed.";
+breakpoint "End of the rounds. `corrected` (below, under `int:`) counts the errors the code detected and fixed.";
 
 measure d -> out;
-measure solo -> plano;
+measure lone -> plain;
 
 // Majority decision: the logical data is whatever 2 out of 3 say.
-unos = (out & 1) + ((out >> 1) & 1) + ((out >> 2) & 1);
-if (unos >= 2) { logico[0] = 1; } else { logico[0] = 0; }
+ones = (out & 1) + ((out >> 1) & 1) + ((out >> 2) & 1);
+if (ones >= 2) { logical[0] = 1; } else { logical[0] = 0; }
 breakpoint "Final readout. The right answer was 1 in both cases: compare them by running many times from the panel.";
 
-ui comparar = html """
+ui compare = html """
 <h3 style="margin:0 0 6px">Does it protect or not?</h3>
 <div class="row">
-  <label>Rounds <input id="rondas" type="number" value="4" min="1" max="30"></label>
+  <label>Rounds <input id="rounds" type="number" value="4" min="1" max="30"></label>
   <label>Runs <input id="n" type="number" value="20000" min="100" max="1000000"></label>
   <button id="go" class="primary">Compare</button>
 </div>
@@ -103,32 +103,32 @@ ui comparar = html """
   <tr><td>lone qubit</td><td id="e1">–</td><td class="tot">–</td><td id="r1">–</td></tr>
   <tr><td>3 qubits + correction</td><td id="e3">–</td><td class="tot">–</td><td id="r3">–</td></tr>
 </table>
-<p id="nota" style="color:var(--dim)">Change the noise with the ⚙ button → "Noise model". Try 1 %, 4 % and 20 %: the protection only helps if the physical error is small.</p>
+<p id="note" style="color:var(--dim)">Change the noise with the ⚙ button → "Noise model". Try 1 %, 4 % and 20 %: the protection only helps if the physical error is small.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    qr2.setParams({ rondas: +$('rondas').value });
+    qr2.setParams({ rounds: +$('rounds').value });
     await qr2.compile();
     const n = +$('n').value;
     // `qr2.shots(n)` runs the n trajectories in one go, spread over the
     // cores, and returns how many times each combination of registers came up.
-    const lote = await qr2.shots(n);
-    let malSolo = 0, malCodigo = 0;
-    for (const r of lote.results) {
-      if (r.cregs.plano !== 1) malSolo += r.count;
-      if (r.cregs.logico !== 1) malCodigo += r.count;
+    const batch = await qr2.shots(n);
+    let badLone = 0, badCoded = 0;
+    for (const r of batch.results) {
+      if (r.cregs.plain !== 1) badLone += r.count;
+      if (r.cregs.logical !== 1) badCoded += r.count;
     }
-    $('e1').textContent = malSolo; $('e3').textContent = malCodigo;
+    $('e1').textContent = badLone; $('e3').textContent = badCoded;
     document.querySelectorAll('.tot').forEach((td) => (td.textContent = n));
-    $('r1').textContent = (100 * malSolo / n).toFixed(1) + ' %';
-    $('r3').textContent = (100 * malCodigo / n).toFixed(1) + ' %';
-    $('nota').textContent = malCodigo < malSolo
+    $('r1').textContent = (100 * badLone / n).toFixed(1) + ' %';
+    $('r3').textContent = (100 * badCoded / n).toFixed(1) + ' %';
+    $('note').textContent = badCoded < badLone
       ? 'The code won: going wrong twice in the same round is much less likely than once.'
       : 'The code did NOT win: with this much noise (or with none) adding qubits does not help. There is a threshold.';
   } catch (e) {
-    $('nota').textContent = 'Error: ' + e.message;
+    $('note').textContent = 'Error: ' + e.message;
   }
   $('go').disabled = false;
 };

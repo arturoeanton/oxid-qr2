@@ -1,40 +1,39 @@
-//! Currículum precargado: cada `.qr2` de `examples_qr2/` es una lección.
+//! Built-in curriculum: every `.qr2` in `examples_qr2/` is a lesson.
 //!
-//! El IDE no sabe de qué trata ninguna: los metadatos viajan en el propio
-//! archivo, en un encabezado de comentarios
+//! The IDE does not know what any of them is about: the metadata travels in
+//! the file itself, in a header of comments
 //!
 //! ```text
 //! //! title: 2 · Bell pairs and spooky collapse
 //! //! backend: exact
-//! //! noise: 0.04 0 0          (opcional: 1 qubit, 2 qubits, lectura)
+//! //! noise: 0.04 0 0          (optional: 1 qubit, 2 qubits, readout)
 //! //! card: Text shown in the log when the lesson opens.
 //! //! next: Why the next lesson follows this one.
 //! ```
 //!
-//! y la interfaz propia de una lección (si la tiene) se declara con `ui` en el
-//! mismo programa. `build.rs` embebe la carpeta completa en el binario. Los
-//! textos de las lecciones van en inglés.
+//! and a lesson's own interface (if it has one) is declared with `ui` in the
+//! same program. `build.rs` embeds the whole folder in the binary.
 
 include!(concat!(env!("OUT_DIR"), "/lessons.rs"));
 
 pub struct Example {
-    /// Nombre del archivo sin extensión.
+    /// File name without its extension.
     pub id: String,
-    /// Nombre del archivo tal cual (`.qr2` o `.qasm`).
+    /// File name as it is (`.qr2` or `.qasm`).
     pub file: String,
     pub title: String,
-    /// Backend recomendado (uno de los nombres que acepta `parse_backend`).
+    /// Recommended backend (one of the names `parse_backend` accepts).
     pub backend: String,
-    /// Ruido sugerido por la lección (`//! noise: p1 p2 lectura`), si lo pide.
+    /// Noise the lesson suggests (`//! noise: p1 p2 readout`), if it asks for any.
     pub noise: Option<[f64; 3]>,
-    /// Tarjeta explicativa que se muestra en la bitácora.
+    /// Explanatory card shown in the log.
     pub card: String,
-    /// El hilo del recorrido: qué se aprendió y por qué sigue la próxima lección.
+    /// The thread of the path: what was learnt and why the next lesson follows.
     pub next: String,
     pub source: String,
 }
 
-/// Lee `//! clave: valor` del encabezado de una lección.
+/// Reads `//! key: value` from a lesson's header.
 fn header(source: &str, key: &str) -> Option<String> {
     source
         .lines()
@@ -64,11 +63,11 @@ pub fn all() -> Vec<Example> {
         .collect()
 }
 
-/// Resuelve la ruta de un `ui x = html "ruta.html";`.
+/// Resolves the path of a `ui x = html "path.html";`.
 ///
-/// Primero los paneles embebidos; después, archivos del directorio de trabajo
-/// (o de `OXID_UI_DIR`), para programas propios. El compilador ya rechazó
-/// rutas absolutas o con `..`, así que no se puede salir de esa carpeta.
+/// Embedded panels first; then files of the working directory (or of
+/// `OXID_UI_DIR`), for the user's own programs. The compiler has already
+/// rejected absolute paths and `..`, so nothing outside that folder is reachable.
 pub fn panel_asset(path: &str) -> Option<String> {
     if let Some((_, html)) = FILES.iter().find(|(name, _)| *name == path) {
         return Some(html.to_string());
@@ -79,27 +78,27 @@ pub fn panel_asset(path: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// El recorrido no tiene huecos: cada lección tiene título, tarjeta y
-    /// la frase que la une con la siguiente.
+    /// The path has no gaps: every lesson has a title, a card and the
+    /// sentence that links it to the next one.
     #[test]
-    fn cada_leccion_dice_que_sigue() {
+    fn every_lesson_says_what_comes_next() {
         let all = super::all();
         assert!(all.len() >= 24);
         for e in &all {
-            assert!(e.title != e.id, "{}: falta `//! title:`", e.file);
-            assert!(e.card.len() > 40, "{}: falta `//! card:`", e.file);
-            assert!(e.next.len() > 40 && e.next.ends_with('.'), "{}: falta `//! next:`", e.file);
+            assert!(e.title != e.id, "{}: missing `//! title:`", e.file);
+            assert!(e.card.len() > 40, "{}: missing `//! card:`", e.file);
+            assert!(e.next.len() > 40 && e.next.ends_with('.'), "{}: missing `//! next:`", e.file);
         }
     }
 
-    /// Las lecciones y sus paneles están en inglés (los nombres del código
-    /// pueden seguir en español).
+    /// The lessons and their panels are written in English: these common
+    /// Spanish words must not appear.
     #[test]
-    fn las_lecciones_estan_en_ingles() {
+    fn lessons_are_in_english() {
         for (name, text) in super::FILES {
             let padded = format!(" {} ", text.to_lowercase().replace(['\n', ',', '.', ':', '(', ')'], " "));
             let left: Vec<&str> = [" que ", " los ", " las ", " una ", " para ", " del ", " qué ", " más ", " está ", " cada "].into_iter().filter(|w| padded.contains(w)).collect();
-            assert!(left.is_empty(), "{name} tiene texto en español (palabras: {left:?})");
+            assert!(left.is_empty(), "{name} has text in Spanish (words: {left:?})");
         }
     }
 }

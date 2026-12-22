@@ -1,10 +1,11 @@
-// El editor: resaltado, pestañas y parámetros.
+// The editor: highlighting, tabs and parameters.
 import { $, app } from './state.js';
+import { saveSetting } from './store.js';
 import { recompile } from './engine.js';
 import { addForm, removeForm } from './projects.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Editor: textarea transparente sobre líneas coloreadas (un <div> por línea)
+// Editor: a transparent textarea over coloured lines (one <div> per line)
 // ─────────────────────────────────────────────────────────────────────────
 const KW = new Set(['qreg', 'creg', 'let', 'param', 'ui', 'html', 'for', 'in', 'if', 'while', 'switch', 'case', 'default', 'def', 'array', 'delay', 'box', 'duration', 'ctrl', 'inv', 'compute', 'action', 'uncompute',
   // OpenQASM
@@ -15,8 +16,8 @@ const FNS = new Set(['pow_mod', 'mod_inv', 'gcd', 'sqrt', 'sin', 'cos', 'asin', 
 const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("""[\s\S]*?(?:"""|$)|"(?:[^"\\\n]|\\[\s\S])*"?)|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_]\w*)/g;
 export const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
-/** Devuelve el HTML coloreado de cada línea. Un token multilínea (comentario
- *  de bloque, HTML entre comillas triples) se parte en un <span> por línea. */
+/** Returns the coloured HTML of every line. A multi-line token (block
+ *  comment, triple-quoted HTML) is split into one <span> per line. */
 function highlightLines(src) {
   const lines = [''];
   const emit = (text, cls) => {
@@ -37,7 +38,7 @@ function highlightLines(src) {
   return lines;
 }
 
-// Resaltado mínimo para los HTML de panel: comentarios, etiquetas, atributos y cadenas.
+// Minimal highlighting for panel HTML: comments, tags, attributes and strings.
 const HTML_TOKEN = /(<!--[\s\S]*?(?:-->|$))|(<\/?[A-Za-z][\w-]*|\/?>)|("[^"\n]*"|'[^'\n]*')|(\b[a-z][\w-]*(?==))/g;
 function highlightHtml(src) {
   const lines = [''];
@@ -57,7 +58,7 @@ function highlightHtml(src) {
   return lines;
 }
 
-// ── Pestañas: el .qr2 y, al lado, el HTML de cada panel que viene de un archivo ──
+// ── Tabs: the .qr2 and, next to it, the HTML of every panel that comes from a file ──
 export const curDoc = () => app.docs[app.doc];
 export function renderTabs() {
   const box = $('doc-tabs');
@@ -111,20 +112,20 @@ export function showDoc(index) {
   renderTabs();
   refreshEditor();
 }
-/** Tras compilar: una pestaña por cada panel declarado con `html "archivo.html"`. */
+/** After compiling: one tab per panel declared with `html "file.html"`. */
 export function syncDocs(ui) {
   const current = curDoc().name;
   const docs = [app.docs[0]];
   for (const u of ui) {
     if (!u.file || docs.some((d) => d.name === u.file)) continue;
     const old = app.docs.find((d) => d.kind === 'html' && d.name === u.file);
-    // Los archivos del proyecto mandan; si está editado se conserva el original
-    // conocido; si no, lo que compiló ES el original.
+    // Project files take precedence; an edited one keeps the original we already
+    // knew; otherwise, what was compiled IS the original.
     docs.push(old && (old.local || old.text !== old.original) ? Object.assign(old, { panel: u.name }) : { kind: 'html', name: u.file, panel: u.name, text: u.html, original: u.html });
   }
-  // Formularios del proyecto que el programa (todavía) no declara: siguen abiertos.
+  // Project forms the program does not declare (yet): they stay open.
   docs.push(...app.docs.filter((d) => d.kind === 'html' && d.local && !docs.includes(d)));
-  // La traducción exportada (si hay) sigue abierta hasta que se cargue otro programa.
+  // The exported translation (if any) stays open until another program is loaded.
   docs.push(...app.docs.filter((d) => d.kind === 'export'));
   app.docs = docs;
   const at = docs.findIndex((d) => d.name === current);
@@ -137,14 +138,14 @@ export function refreshEditor() {
   const lines = curDoc().kind === 'html' ? highlightHtml($('src').value) : highlightLines($('src').value);
   hl.innerHTML = lines.map((html) => `<div class="ln">${html}</div>`).join('');
   app.lineEls = hl.children;
-  // Ancho de la columna de números según la cantidad de líneas.
+  // Width of the number column according to the number of lines.
   $('editor').style.setProperty('--gutter', `${Math.max(3, String(app.lineEls.length).length + 1)}ch`);
   markLines(false);
 }
-/** Marca la línea activa / con error / con `param` y, si se pide, la trae a la vista. */
+/** Marks the active / error / `param` line and, if asked, brings it into view. */
 export function markLines(follow) {
   $('hl').querySelectorAll('.active, .error, .param').forEach((e) => e.classList.remove('active', 'error', 'param'));
-  if (app.doc !== 0) return; // las marcas de línea son del .qr2
+  if (app.doc !== 0) return; // line marks belong to the .qr2
   for (const p of app.compiled?.params || []) app.lineEls[p.line - 1]?.classList.add('param');
   const active = app.lineEls[app.activeLine - 1], error = app.lineEls[app.errorLine - 1];
   if (active) active.classList.add('active');
@@ -164,10 +165,10 @@ export function setWrap(on) {
   $('editor').classList.toggle('wrap', on);
   $('src').wrap = on ? 'soft' : 'off';
   $('chk-wrap').checked = on;
-  try { localStorage.setItem('oxid-qr2.wrap', on ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  saveSetting('wrap', on);
 }
 
-/** Tira de parámetros: qué valores usa la compilación actual. */
+/** Parameter strip: the values the current compilation uses. */
 export function renderParams(params) {
   const strip = $('param-strip');
   strip.hidden = !params.length;

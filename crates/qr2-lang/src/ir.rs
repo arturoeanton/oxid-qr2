@@ -1,37 +1,37 @@
-//! Representación intermedia: operaciones (`Op`) y programa compilado (`Program`, el "bytecode QBC").
+//! Intermediate representation: operations (`Op`) and compiled program (`Program`, the "QBC bytecode").
 //!
-//! Una misma estructura `Op` recorre todo el pipeline:
+//! A single `Op` structure travels the whole pipeline:
 //!
 //! ```text
-//! fuente ──lexer/parser──▶ AST ──elaboración──▶ HIR (Vec<Op> con Qft / ModMul de alto nivel)
-//!        ──lowering──▶ compuertas elementales ──DAG + gate fusion──▶ Program (QBC lineal)
+//! source ──lexer/parser──▶ AST ──elaboration──▶ HIR (Vec<Op> with high-level Qft / ModMul)
+//!        ──lowering──▶ elementary gates ──DAG + gate fusion──▶ Program (linear QBC)
 //! ```
 //!
-//! El HIR conserva `qft` y `mod_mul` como primitivas: así el *mismo* programa
-//! puede compilarse a compuertas puras (backend exacto / MPS) o dejar
-//! `mod_mul` como oráculo reversible (backend híbrido).
+//! The HIR keeps `qft` and `mod_mul` as primitives: that way the *same* program
+//! can be compiled to pure gates (exact / MPS backend) or leave
+//! `mod_mul` as a reversible oracle (hybrid backend).
 
 use crate::math::{Mat2, Mat4, C64};
 
-/// Condición clásica `if (creg == valor)`: se evalúa en ejecución contra los bits medidos.
+/// Classical condition `if (creg == value)`: evaluated at run time against the measured bits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cond {
-    /// Índices globales de bits clásicos, LSB primero.
+    /// Global indices of classical bits, LSB first.
     pub bits: Vec<u32>,
     pub value: u64,
 }
 
-/// Expresión clásica que se evalúa **en ejecución** (enteros de 64 bits con
-/// signo). Es lo que distingue a un `while` de un `for`: el `for` se
-/// desenrolla al compilar; un `while` depende de lo que se midió.
+/// Classical expression evaluated **at run time** (signed 64-bit
+/// integers). It is what sets a `while` apart from a `for`: the `for` is
+/// unrolled at compile time; a `while` depends on what was measured.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CExpr {
     Const(i64),
-    /// Variable `int` (posición en la memoria clásica de la máquina).
+    /// `int` variable (position in the machine's classical memory).
     Var(u32),
-    /// Elemento de un arreglo `int a[n]`: posición `base + index`.
+    /// Element of an array `int a[n]`: position `base + index`.
     Elem { base: u32, len: u32, index: Box<CExpr> },
-    /// Bits clásicos medidos, leídos como entero sin signo (LSB primero).
+    /// Measured classical bits, read as an unsigned integer (LSB first).
     Bits { start: u32, size: u32 },
     Neg(Box<CExpr>),
     Not(Box<CExpr>),
@@ -39,7 +39,7 @@ pub enum CExpr {
 }
 
 impl CExpr {
-    /// Evalúa contra el estado clásico. Las comparaciones dan 0 ó 1.
+    /// Evaluates against the classical state. Comparisons give 0 or 1.
     pub fn eval(&self, clbits: u64, vars: &[i64]) -> Result<i64, String> {
         Ok(match self {
             CExpr::Const(v) => *v,
@@ -47,7 +47,7 @@ impl CExpr {
             CExpr::Elem { base, len, index } => {
                 let i = index.eval(clbits, vars)?;
                 if i < 0 || i >= *len as i64 {
-                    return Err(format!("índice {i} fuera de rango (el arreglo tiene {len} elementos)"));
+                    return Err(format!("index {i} out of range (the array has {len} elements)"));
                 }
                 vars[*base as usize + i as usize]
             }
@@ -59,7 +59,7 @@ impl CExpr {
             CExpr::Not(a) => (a.eval(clbits, vars)? == 0) as i64,
             CExpr::Bin(op, a, b) => {
                 let x = a.eval(clbits, vars)?;
-                // Cortocircuito: en `i < n && a[i] == 0` el segundo término no se evalúa.
+                // Short circuit: in `i < n && a[i] == 0` the second term is not evaluated.
                 match *op {
                     "&&" if x == 0 => return Ok(0),
                     "||" if x != 0 => return Ok(1),
@@ -70,7 +70,7 @@ impl CExpr {
                     "+" => x.wrapping_add(y),
                     "-" => x.wrapping_sub(y),
                     "*" => x.wrapping_mul(y),
-                    "/" | "%" if y == 0 => return Err("división por cero".into()),
+                    "/" | "%" if y == 0 => return Err("division by zero".into()),
                     "/" => x.wrapping_div(y),
                     "%" => x.rem_euclid(y),
                     "<<" => x.wrapping_shl(y.clamp(0, 63) as u32),
@@ -85,13 +85,13 @@ impl CExpr {
                     "<=" => (x <= y) as i64,
                     ">=" => (x >= y) as i64,
                     "&&" | "||" => (y != 0) as i64,
-                    other => return Err(format!("operador `{other}` no disponible en ejecución")),
+                    other => return Err(format!("operator `{other}` not available at run time")),
                 }
             }
         })
     }
 
-    /// Texto de la expresión, válido tanto en `.qr2` como en OpenQASM 3.
+    /// Text of the expression, valid both in `.qr2` and in OpenQASM 3.
     pub fn text(&self, vars: &[Var], cregs: &[Reg]) -> String {
         let var_at = |slot: u32| vars.iter().find(|v| slot >= v.slot && slot < v.slot + v.len).map_or("?", |v| v.name.as_str()).to_string();
         match self {
@@ -116,62 +116,62 @@ impl CExpr {
     }
 }
 
-/// Destino de una asignación clásica en ejecución.
+/// Destination of a run-time classical assignment.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dest {
     Var(u32),
     Elem { base: u32, len: u32, index: CExpr },
-    /// Bits de un `creg` (el valor se trunca a su ancho).
+    /// Bits of a `creg` (the value is truncated to its width).
     Bits { start: u32, size: u32 },
 }
 
-/// Marcas de control de flujo. El bytecode sigue siendo una lista plana: un
-/// `while` son dos marcas (cabeza y cola) que la máquina interpreta como
-/// saltos. Guardarlas como marcas *estructuradas*, y no como saltos sueltos,
-/// permite además dibujarlas y exportarlas de vuelta a `while { … }`.
+/// Control flow marks. The bytecode is still a flat list: a
+/// `while` is two marks (head and tail) that the machine interprets as
+/// jumps. Storing them as *structured* marks, rather than loose jumps,
+/// also makes it possible to draw them and export them back to `while { … }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
-    /// Si la condición es falsa salta después de su `EndWhile`.
+    /// If the condition is false, jumps past its `EndWhile`.
     While,
-    /// Vuelve a su `While`.
+    /// Goes back to its `While`.
     EndWhile,
-    /// Si la condición es falsa salta después de su `Else` (o de su `EndIf`).
+    /// If the condition is false, jumps past its `Else` (or its `EndIf`).
     If,
-    /// Fin de la rama verdadera: salta a su `EndIf`.
+    /// End of the true branch: jumps to its `EndIf`.
     Else,
     EndIf,
 }
 
-/// Variable clásica de ejecución declarada con `int`.
+/// Run-time classical variable declared with `int`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Var {
     pub name: String,
-    /// Primera posición en la memoria clásica de la máquina.
+    /// First position in the machine's classical memory.
     pub slot: u32,
-    /// 1 para un escalar; `n` para `int a[n]`.
+    /// 1 for a scalar; `n` for `int a[n]`.
     pub len: u32,
     pub array: bool,
 }
 
 #[derive(Clone, Debug)]
 pub enum OpKind {
-    /// Marca de control de flujo. `id` empareja las marcas de una misma
-    /// construcción; `target` es el índice de la marca a la que salta (lo
-    /// resuelve [`resolve_flow`] al final, cuando el bytecode ya no cambia).
+    /// Control flow mark. `id` pairs up the marks of one same
+    /// construct; `target` is the index of the mark it jumps to (resolved by
+    /// [`resolve_flow`] at the end, when the bytecode no longer changes).
     Flow { kind: Flow, id: u32, cond: Option<CExpr>, target: u32 },
-    /// Asignación clásica en ejecución: `i = i + 1;`, `c = 0;`.
+    /// Run-time classical assignment: `i = i + 1;`, `c = 0;`.
     Assign { dest: Dest, value: CExpr },
-    /// Compuerta de 1 qubit `m` sobre `target`, opcionalmente (multi)controlada.
+    /// 1-qubit gate `m` on `target`, optionally (multi-)controlled.
     Gate { name: &'static str, m: Mat2, target: u32, controls: Vec<u32> },
-    /// Compuerta densa de 2 qubits producto de la fusión. Índice de base = `bit_a + 2·bit_b`.
+    /// Dense 2-qubit gate produced by fusion. Basis index = `bit_a + 2·bit_b`.
     Gate2 { a: u32, b: u32, m: Box<Mat4> },
-    /// Unitaria densa de `k = qubits.len()` qubits (3 ó 4) producto de la fusión
-    /// multi-qubit: `2^k × 2^k` row-major, bit `j` del índice ↔ `qubits[j]`.
+    /// Dense unitary on `k = qubits.len()` qubits (3 or 4) produced by multi-qubit
+    /// fusion: `2^k × 2^k` row-major, bit `j` of the index ↔ `qubits[j]`.
     GateK { qubits: Vec<u32>, m: Vec<C64> },
     Swap { a: u32, b: u32, controls: Vec<u32> },
-    /// QFT de alto nivel (sólo existe en el HIR; el lowering siempre la expande).
+    /// High-level QFT (only exists in the HIR; the lowering always expands it).
     Qft { qubits: Vec<u32>, inverse: bool, cutoff: Option<u32>, controls: Vec<u32> },
-    /// `|x> → |a·x mod n>` sobre `targets` (LSB primero). Identidad para `x >= n`.
+    /// `|x> → |a·x mod n>` on `targets` (LSB first). Identity for `x >= n`.
     ModMul { a: u64, n: u64, targets: Vec<u32>, controls: Vec<u32> },
     Measure { q: u32, c: u32, reset: bool },
     Breakpoint { msg: String },
@@ -180,20 +180,20 @@ pub enum OpKind {
 #[derive(Clone, Debug)]
 pub struct Op {
     pub kind: OpKind,
-    /// Línea del fuente (1-based) que originó la operación.
+    /// Source line (1-based) that originated the operation.
     pub line: u32,
-    /// Identificador de *sentencia*: todas las compuertas que salen de una
-    /// misma sentencia fuente (p. ej. un `qft reg;` entero) comparten grupo.
-    /// El botón `Step` del IDE avanza de a un grupo.
+    /// *Statement* identifier: all the gates that come from one
+    /// source statement (e.g. a whole `qft reg;`) share a group.
+    /// The IDE's `Step` button advances one group at a time.
     pub group: u32,
     pub cond: Option<Cond>,
-    /// Marca interna: la op pertenece a un `compute`/`uncompute`. Un `ctrl`
-    /// externo NO necesita controlarla (ver `elab.rs`).
+    /// Internal mark: the op belongs to a `compute`/`uncompute`. An outer
+    /// `ctrl` does NOT need to control it (see `elab.rs`).
     pub conj: bool,
 }
 
 impl Op {
-    /// Todos los qubits que toca la operación (controles primero).
+    /// All the qubits the operation touches (controls first).
     pub fn qubits(&self) -> Vec<u32> {
         match &self.kind {
             OpKind::Gate { target, controls, .. } => {
@@ -228,7 +228,7 @@ impl Op {
         !matches!(self.kind, OpKind::Measure { .. } | OpKind::Breakpoint { .. } | OpKind::Flow { .. } | OpKind::Assign { .. })
     }
 
-    /// ¿Es parte de la máquina clásica (control de flujo o asignación)?
+    /// Is it part of the classical machine (control flow or assignment)?
     pub fn is_classical(&self) -> bool {
         matches!(self.kind, OpKind::Flow { .. } | OpKind::Assign { .. })
     }
@@ -239,54 +239,54 @@ pub struct Reg {
     pub name: String,
     pub start: u32,
     pub size: u32,
-    /// Registro auxiliar creado por el compilador (ancillas del lowering).
+    /// Auxiliary register created by the compiler (lowering ancillas).
     pub ancilla: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
-    /// Operaciones en el HIR (lo que escribió el usuario, loops desenrollados).
+    /// Operations in the HIR (what the user wrote, with loops unrolled).
     pub hir_ops: usize,
-    /// Operaciones tras el lowering a compuertas elementales.
+    /// Operations after lowering to elementary gates.
     pub lowered_ops: usize,
-    /// Operaciones finales del QBC (tras la fusión).
+    /// Final operations of the QBC (after fusion).
     pub final_ops: usize,
-    /// Fusiones cuyo resultado es una compuerta de 1 qubit.
+    /// Fusions whose result is a 1-qubit gate.
     pub fused_1q: usize,
-    /// Fusiones cuyo resultado es un bloque denso de 2 a 4 qubits.
+    /// Fusions whose result is a dense block of 2 to 4 qubits.
     pub fused_2q: usize,
-    /// Compuertas originales que terminaron dentro de un bloque fusionado.
+    /// Original gates that ended up inside a fused block.
     pub fused_inputs: usize,
-    /// Bloques fusionados resultantes.
+    /// Resulting fused blocks.
     pub fused_blocks: usize,
     pub cancelled: usize,
-    /// Profundidad del circuito (camino crítico del DAG).
+    /// Circuit depth (critical path of the DAG).
     pub depth: usize,
 }
 
-/// Parámetro de entrada declarado con `param`.
+/// Input parameter declared with `param`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub name: String,
-    /// Valor escrito en el código.
+    /// Value written in the code.
     pub default: f64,
-    /// Valor efectivo de esta compilación (el default o el inyectado).
+    /// Effective value in this compilation (the default or the injected one).
     pub value: f64,
     pub line: u32,
 }
 
-/// Panel de interfaz declarado con `ui`: HTML puro que el IDE aísla en un iframe.
+/// Interface panel declared with `ui`: plain HTML that the IDE isolates in an iframe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiPanel {
     pub name: String,
     pub html: String,
-    /// Archivo del que salió el HTML (`None` si está escrito en línea en el .qr2).
+    /// File the HTML came from (`None` if it is written inline in the .qr2).
     pub file: Option<String>,
     pub line: u32,
 }
 
-/// Completa el `target` de cada marca de control de flujo con el índice de su
-/// pareja. Se llama una sola vez, sobre el bytecode definitivo.
+/// Fills in the `target` of each control flow mark with the index of its
+/// partner. Called only once, on the final bytecode.
 pub fn resolve_flow(ops: &mut [Op]) {
     use std::collections::HashMap;
     let mut at: HashMap<(u32, u8), u32> = HashMap::new();
@@ -311,31 +311,31 @@ pub fn resolve_flow(ops: &mut [Op]) {
     }
 }
 
-/// Tope de elementos del diagrama: más allá de eso nadie lo lee, y sólo pesa.
+/// Cap on diagram items: beyond this nobody reads it, and it is just weight.
 pub const MAX_CIRCUIT_ITEMS: usize = 6000;
 
-/// Un elemento del **diagrama de circuito**: el programa tal como lo escribió
-/// el usuario (HIR), antes del lowering y de la fusión. Un `qft` o un
-/// `mod_mul` son una sola caja, no las cientos de compuertas en que se expanden.
+/// One item of the **circuit diagram**: the program as the user wrote it
+/// (HIR), before lowering and fusion. A `qft` or a
+/// `mod_mul` is a single box, not the hundreds of gates it expands to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CircuitItem {
     /// `gate`, `swap`, `block` (qft / mod_mul), `measure`, `breakpoint`,
-    /// `flow` (while / if / else / end) o `assign`.
+    /// `flow` (while / if / else / end) or `assign`.
     pub kind: &'static str,
     pub label: String,
     pub targets: Vec<u32>,
     pub controls: Vec<u32>,
-    /// Bit clásico de destino (sólo `measure`).
+    /// Destination classical bit (`measure` only).
     pub clbit: Option<u32>,
-    /// Condición clásica, ya legible: `c == 3`, `m[1] == 1`.
+    /// Classical condition, already readable: `c == 3`, `m[1] == 1`.
     pub cond: Option<String>,
     pub line: u32,
-    /// Sentencia a la que pertenece: es lo que une el diagrama con el
-    /// bytecode que realmente se ejecuta (ver `Op::group`).
+    /// Statement it belongs to: this is what links the diagram to the
+    /// bytecode that actually runs (see `Op::group`).
     pub group: u32,
 }
 
-/// Arma el diagrama a partir del HIR.
+/// Builds the diagram from the HIR.
 pub fn circuit_of(hir: &[Op], cregs: &[Reg], vars: &[Var]) -> Vec<CircuitItem> {
     let cond_text = |c: &Cond| -> String {
         let (lo, hi) = (c.bits.iter().copied().min().unwrap_or(0), c.bits.iter().copied().max().unwrap_or(0));
@@ -375,7 +375,7 @@ pub fn circuit_of(hir: &[Op], cregs: &[Reg], vars: &[Var]) -> Vec<CircuitItem> {
         .collect()
 }
 
-/// Texto del destino de una asignación (`i`, `a[i + 1]`, `c`, `c[0]`).
+/// Text of an assignment's destination (`i`, `a[i + 1]`, `c`, `c[0]`).
 pub fn dest_text(dest: &Dest, vars: &[Var], cregs: &[Reg]) -> String {
     match dest {
         Dest::Var(slot) => CExpr::Var(*slot).text(vars, cregs),
@@ -384,10 +384,10 @@ pub fn dest_text(dest: &Dest, vars: &[Var], cregs: &[Reg]) -> String {
     }
 }
 
-/// Programa compilado: lo que ejecutan los backends.
+/// Compiled program: what the backends run.
 #[derive(Clone, Debug)]
 pub struct Program {
-    /// Diagrama del circuito (HIR), truncado a [`MAX_CIRCUIT_ITEMS`].
+    /// Circuit diagram (HIR), truncated to [`MAX_CIRCUIT_ITEMS`].
     pub circuit: Vec<CircuitItem>,
     pub n_qubits: usize,
     pub n_clbits: usize,
@@ -397,13 +397,13 @@ pub struct Program {
     pub stats: Stats,
     pub params: Vec<Param>,
     pub ui: Vec<UiPanel>,
-    /// Variables clásicas de ejecución (`int`), y cuánta memoria ocupan.
+    /// Run-time classical variables (`int`), and how much memory they take.
     pub vars: Vec<Var>,
     pub n_slots: usize,
 }
 
 impl Program {
-    /// Etiqueta semántica de cada qubit: `work[3]`, `ctrl[0]`, …
+    /// Semantic label of each qubit: `work[3]`, `ctrl[0]`, …
     pub fn qubit_labels(&self) -> Vec<String> {
         let mut v = vec![String::new(); self.n_qubits];
         for r in &self.qregs {
@@ -414,7 +414,7 @@ impl Program {
         v
     }
 
-    /// Valor entero de un registro clásico dado el vector global de bits.
+    /// Integer value of a classical register given the global bit vector.
     pub fn creg_value(&self, name: &str, clbits: u64) -> Option<u64> {
         let r = self.cregs.iter().find(|r| r.name == name)?;
         let mask = if r.size >= 64 { u64::MAX } else { (1u64 << r.size) - 1 };

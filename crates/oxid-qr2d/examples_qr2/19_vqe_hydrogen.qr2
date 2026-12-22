@@ -42,11 +42,11 @@
 //
 // THE DETAIL. Z is measured directly. X·X and Y·Y are not: the qubits
 // have to be rotated before measuring (H for X; sdg and H for Y). That
-// is why each energy comes from THREE circuits, one per basis. `base`
+// is why each energy comes from THREE circuits, one per basis. `basis`
 // chooses which.
 
 param theta = 0.0;       // the knob
-param base = 0;          // 0 = measure Z · 1 = measure X · 2 = measure Y
+param basis = 0;         // 0 = measure Z · 1 = measure X · 2 = measure Y
 
 qreg q[2];
 creg c[2];
@@ -60,13 +60,13 @@ cnot q[0], q[1];
 x q[0];
 breakpoint "Candidate prepared. With θ = 0 it is |q0=1, q1=0> with no entanglement; with θ ≠ 0 the two qubits become entangled (orange ring).";
 
-if (base == 1) { h q; }
-if (base == 2) { sdg q; h q; }
+if (basis == 1) { h q; }
+if (basis == 2) { sdg q; h q; }
 
 measure q -> c;
 breakpoint "Measured in the chosen basis. A single measurement tells you nothing: the energy is an average over thousands.";
 
-ui energia = html """
+ui energy = html """
 <h3 style="margin:0 0 6px">Energy of H₂ as a function of θ</h3>
 <svg id="plot" viewBox="0 0 400 200" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px"></svg>
 <div style="font-size:11px;color:var(--dim)">
@@ -83,87 +83,87 @@ ui energia = html """
   <tr><td>Minimum found</td><td id="emin">–</td></tr>
   <tr><td>Exact minimum of this H</td><td id="eex">–</td></tr>
 </table>
-<p id="nota" style="color:var(--soft)">Each point is 3 circuits (bases Z, X, Y). Lower the measurements to 200 and watch the curve shake: that is the real cost of a variational algorithm. With ⚙ → “Noise model” it also shifts upwards.</p>
+<p id="note" style="color:var(--soft)">Each point is 3 circuits (bases Z, X, Y). Lower the measurements to 200 and watch the curve shake: that is the real cost of a variational algorithm. With ⚙ → “Noise model” it also shifts upwards.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const g = [0.2252, 0.3435, -0.4347, 0.5716, 0.0910, 0.0910];
 // For this candidate the energy has a closed formula: it is the reference.
-const exacta = (t) => g[0] - g[3] + (g[2] - g[1]) * Math.cos(2 * t) + (g[4] + g[5]) * Math.sin(2 * t);
+const exact = (t) => g[0] - g[3] + (g[2] - g[1]) * Math.cos(2 * t) + (g[4] + g[5]) * Math.sin(2 * t);
 const tMin = Math.atan2(g[4] + g[5], g[2] - g[1]) / 2 + Math.PI / 2;
 const eMin = g[0] - g[3] - Math.hypot(g[2] - g[1], g[4] + g[5]);
 const T0 = -Math.PI / 2, T1 = Math.PI / 2, E0 = -1.25, E1 = 0.55;
 const X = (t) => 36 + 354 * (t - T0) / (T1 - T0), Y = (e) => 12 + 170 * (E1 - e) / (E1 - E0);
-let puntos = [], camino = [];
+let points = [], path = [];
 
-async function promedio(theta, base, n) {
-  qr2.setParams({ theta, base });
+async function average(theta, basis, n) {
+  qr2.setParams({ theta, basis });
   await qr2.compile();
-  const lote = await qr2.shots(n);
+  const batch = await qr2.shots(n);
   let z0 = 0, z1 = 0, zz = 0;
-  for (const r of lote.results) {
+  for (const r of batch.results) {
     const a = r.cregs.c & 1 ? -1 : 1, b = r.cregs.c & 2 ? -1 : 1;
     z0 += a * r.count; z1 += b * r.count; zz += a * b * r.count;
   }
   return [z0 / n, z1 / n, zz / n];
 }
-async function energia(theta) {
+async function energy(theta) {
   const n = +$('n').value;
-  const [z0, z1, zz] = await promedio(theta, 0, n);
-  const [, , xx] = await promedio(theta, 1, n);
-  const [, , yy] = await promedio(theta, 2, n);
+  const [z0, z1, zz] = await average(theta, 0, n);
+  const [, , xx] = await average(theta, 1, n);
+  const [, , yy] = await average(theta, 2, n);
   return g[0] + g[1] * z0 + g[2] * z1 + g[3] * zz + g[4] * xx + g[5] * yy;
 }
-function dibujar() {
+function draw() {
   let out = '';
   for (let e = -1.1; e <= 0.5; e += 0.4) out += `<line x1="36" y1="${Y(e)}" x2="390" y2="${Y(e)}" stroke="#1a2230"/><text x="4" y="${Y(e) + 3}" fill="#7b8794" font-size="9">${e.toFixed(1)}</text>`;
   out += `<text x="36" y="196" fill="#7b8794" font-size="9">θ = −π/2</text><text x="205" y="196" fill="#7b8794" font-size="9">0</text><text x="352" y="196" fill="#7b8794" font-size="9">+π/2</text>`;
-  const curva = [];
-  for (let i = 0; i <= 120; i++) { const t = T0 + (T1 - T0) * i / 120; curva.push(X(t).toFixed(1) + ',' + Y(exacta(t)).toFixed(1)); }
-  out += `<polyline fill="none" stroke="#5b6777" stroke-width="1.2" points="${curva.join(' ')}"/>`;
-  out += puntos.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="2.4" fill="#37e0c8"/>`).join('');
-  if (camino.length) out += `<polyline fill="none" stroke="#b48cff" stroke-width="1" stroke-dasharray="3 2" points="${camino.map(([t, e]) => X(t).toFixed(1) + ',' + Y(e).toFixed(1)).join(' ')}"/>` +
-    camino.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="3" fill="#b48cff"/>`).join('');
+  const curve = [];
+  for (let i = 0; i <= 120; i++) { const t = T0 + (T1 - T0) * i / 120; curve.push(X(t).toFixed(1) + ',' + Y(exact(t)).toFixed(1)); }
+  out += `<polyline fill="none" stroke="#5b6777" stroke-width="1.2" points="${curve.join(' ')}"/>`;
+  out += points.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="2.4" fill="#37e0c8"/>`).join('');
+  if (path.length) out += `<polyline fill="none" stroke="#b48cff" stroke-width="1" stroke-dasharray="3 2" points="${path.map(([t, e]) => X(t).toFixed(1) + ',' + Y(e).toFixed(1)).join(' ')}"/>` +
+    path.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="3" fill="#b48cff"/>`).join('');
   $('plot').innerHTML = out;
 }
-const ocupado = (v) => ($('sweep').disabled = $('opt').disabled = v);
+const setBusy = (v) => ($('sweep').disabled = $('opt').disabled = v);
 $('sweep').onclick = async () => {
-  ocupado(true);
+  setBusy(true);
   try {
-    puntos = [];
+    points = [];
     for (let i = 0; i <= 24; i++) {
       const t = T0 + (T1 - T0) * i / 24;
-      puntos.push([t, await energia(t)]);
-      dibujar();
+      points.push([t, await energy(t)]);
+      draw();
     }
-    const hf = puntos[12][1], min = puntos.reduce((a, b) => (b[1] < a[1] ? b : a));
+    const hf = points[12][1], min = points.reduce((a, b) => (b[1] < a[1] ? b : a));
     $('ehf').textContent = hf.toFixed(4) + ' Ha';
     $('emin').textContent = `${min[1].toFixed(4)} Ha  at θ = ${min[0].toFixed(3)}`;
     $('eex').textContent = `${eMin.toFixed(4)} Ha  at θ = ${(tMin > Math.PI / 2 ? tMin - Math.PI : tMin).toFixed(3)}`;
-    $('nota').textContent = `The difference between θ = 0 and the minimum (${(1000 * (hf - min[1])).toFixed(0)} millihartree) is the correlation energy: what is lost by assuming that each electron goes its own way.`;
-  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
-  ocupado(false);
+    $('note').textContent = `The difference between θ = 0 and the minimum (${(1000 * (hf - min[1])).toFixed(0)} millihartree) is the correlation energy: what is lost by assuming that each electron goes its own way.`;
+  } catch (e) { $('note').textContent = 'Error: ' + e.message; }
+  setBusy(false);
 };
 $('opt').onclick = async () => {
-  ocupado(true);
+  setBusy(true);
   try {
     // Gradient descent. The slope comes from two more measurements
     // (the "parameter-shift rule"): exact, with no finite differences.
     let t = 0.9;
-    camino = [[t, await energia(t)]];
-    dibujar();
-    for (let paso = 0; paso < 14; paso++) {
-      const pendiente = (await energia(t + Math.PI / 4)) - (await energia(t - Math.PI / 4));
-      t -= 0.3 * pendiente;
-      camino.push([t, await energia(t)]);
-      dibujar();
+    path = [[t, await energy(t)]];
+    draw();
+    for (let step = 0; step < 14; step++) {
+      const slope = (await energy(t + Math.PI / 4)) - (await energy(t - Math.PI / 4));
+      t -= 0.3 * slope;
+      path.push([t, await energy(t)]);
+      draw();
     }
-    const [tf, ef] = camino[camino.length - 1];
+    const [tf, ef] = path[path.length - 1];
     $('emin').textContent = `${ef.toFixed(4)} Ha  at θ = ${tf.toFixed(3)}`;
     $('eex').textContent = `${eMin.toFixed(4)} Ha`;
-    $('nota').textContent = `The optimiser started at θ = 0.90 and went down in 14 steps (${camino.length + 28} energies measured, ${3 * (camino.length + 28)} circuits). Error against the exact minimum: ${(1000 * Math.abs(ef - eMin)).toFixed(1)} millihartree. "Chemical accuracy" is 1.6.`;
-  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
-  ocupado(false);
+    $('note').textContent = `The optimiser started at θ = 0.90 and went down in 14 steps (${path.length + 28} energies measured, ${3 * (path.length + 28)} circuits). Error against the exact minimum: ${(1000 * Math.abs(ef - eMin)).toFixed(1)} millihartree. "Chemical accuracy" is 1.6.`;
+  } catch (e) { $('note').textContent = 'Error: ' + e.message; }
+  setBusy(false);
 };
-dibujar();
+draw();
 </script>
 """;

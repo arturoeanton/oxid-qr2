@@ -37,7 +37,7 @@ async function openIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
-  // Todavía no se pidió la lista: es «cargando», no «no hay dispositivos».
+  // The list has not been requested yet: that is "loading", not "no devices".
   ibm.loading = !ibm.devices.length; ibm.loadError = '';
   renderIbm();
   try {
@@ -59,7 +59,7 @@ async function loadIbm() {
     renderIbm();
     data = await ibmCall('devices');
   } catch (e) {
-    // Sin lista de dispositivos no hay nada que elegir: se explica y se ofrece reintentar.
+    // Without a device list there is nothing to choose: explain it and offer to retry.
     ibm.loading = false; ibm.loadError = e.message;
     renderIbm();
     return;
@@ -79,7 +79,7 @@ async function loadIbm() {
 // ── Rendering ──────────────────────────────────────────────────────────
 function renderIbm() {
   const s = ibm.status || {};
-  // Hasta que el servidor conteste no se sabe si hay cuenta: ni formulario ni dispositivos.
+  // Until the server answers we do not know whether there is an account: neither form nor devices.
   ibmEl('ibm-checking').hidden = !!ibm.status;
   ibmEl('ibm-dot').dataset.on = s.connected ? '1' : '';
   document.getElementById('btn-ibm').dataset.on = s.connected ? '1' : '';

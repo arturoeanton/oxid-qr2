@@ -1,21 +1,21 @@
-// El visor de qubits (canvas 2D).
+// The qubit viewer (2D canvas).
 import { $, TAU, app } from './state.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Visor de qubits (canvas 2D HiDPI, 60 FPS con interpolación)
+// Qubit viewer (HiDPI 2D canvas, 60 FPS with interpolation)
 // ─────────────────────────────────────────────────────────────────────────
-/** Rueda de fase: rojo = +1, verde = +i, cian = −1, violeta = −i. */
+/** Phase wheel: red = +1, green = +i, cyan = −1, violet = −i. */
 function phaseHue(phi) {
   const d = ((phi * 180 / Math.PI) % 360 + 360) % 360;
   if (d < 90) return d * 120 / 90;
   if (d < 180) return 120 + (d - 90) * 60 / 90;
-  return d; // 180→cian, 270→violeta, 360→rojo
+  return d; // 180→cyan, 270→violet, 360→red
 }
 export const phaseColor = (phi, sat = 90, light = 60) => `hsl(${phaseHue(phi).toFixed(0)} ${sat}% ${light}%)`;
 
 export function fitCanvas(cv) {
   const r = cv.parentElement.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) return null; // panel colapsado
+  if (r.width < 2 || r.height < 2) return null; // collapsed panel
   const dpr = window.devicePixelRatio || 1;
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -24,7 +24,7 @@ export function fitCanvas(cv) {
   return { ctx, w: r.width, h: r.height };
 }
 
-/** Grilla que maximiza el tamaño de celda para n qubits en un área w×h. */
+/** Grid that maximizes the cell size for n qubits in a w×h area. */
 function gridLayout(n, w, h) {
   let best = { cols: 1, rows: n, size: 0 };
   for (let cols = 1; cols <= n; cols++) {
@@ -51,11 +51,11 @@ export function drawQubits(time) {
     return;
   }
   const n = f.n;
-  // Interpolación exponencial hacia el frame objetivo: movimiento suave a 60 FPS
-  // aunque la telemetría llegue a 30 Hz o de a saltos.
+  // Exponential interpolation towards the target frame: smooth motion at 60 FPS
+  // even if telemetry arrives at 30 Hz or in jumps.
   if (app.disp.length !== n * 5) app.disp = Array.from(f.qubits);
   for (let i = 0; i < n * 5; i++) {
-    if (i % 5 === 3) { // la fase interpola por el camino angular más corto
+    if (i % 5 === 3) { // the phase interpolates along the shorter way round
       let d = f.qubits[i] - app.disp[i];
       d = ((d + Math.PI) % TAU + TAU) % TAU - Math.PI;
       app.disp[i] += d * 0.25;
@@ -67,7 +67,7 @@ export function drawQubits(time) {
   const pulse = 0.5 + 0.5 * Math.sin(time / 420);
   const showText = R >= 16;
 
-  // Puentes de entropía (sólo MPS): grosor ∝ S_k del corte k | k+1.
+  // Entropy bridges (MPS only): thickness ∝ S_k of the cut k | k+1.
   for (let k = 0; k + 1 < n && k * 2 < f.bonds.length; k++) {
     const S = f.bonds[k * 2];
     if (S < 0.01) continue;
@@ -84,9 +84,9 @@ export function drawQubits(time) {
     const [cx, cy] = cellCenter(L, k);
     const p1 = app.disp[k * 5], x = app.disp[k * 5 + 1], y = app.disp[k * 5 + 2], phi = app.disp[k * 5 + 3], pur = app.disp[k * 5 + 4];
     const z = 1 - 2 * p1;
-    const ent = Math.max(0, Math.min(1, (1 - pur) * 2)); // 0 = puro, 1 = máximamente entrelazado
+    const ent = Math.max(0, Math.min(1, (1 - pur) * 2)); // 0 = pure, 1 = maximally entangled
 
-    // Halo pulsante de entrelazamiento.
+    // Pulsing entanglement halo.
     if (ent > 0.02) {
       const g = ctx.createRadialGradient(cx, cy, R * 0.55, cx, cy, R * (1.35 + 0.18 * pulse));
       g.addColorStop(0, 'rgba(180,140,255,0)');
@@ -94,20 +94,20 @@ export function drawQubits(time) {
       g.addColorStop(1, 'rgba(180,140,255,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.6, 0, TAU); ctx.fill();
     }
-    // Esfera.
+    // Sphere.
     const sg = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.1, cx, cy, R);
     sg.addColorStop(0, '#1a2433'); sg.addColorStop(1, '#0b1018');
     ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
     ctx.strokeStyle = k === app.hover ? '#37e0c8' : '#2b3848'; ctx.lineWidth = k === app.hover ? 1.6 : 1; ctx.stroke();
-    // Ecuador (elipse) y eje: le dan lectura 2.5D.
+    // Equator (ellipse) and axis: they give it a 2.5D look.
     ctx.strokeStyle = '#223041'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.ellipse(cx, cy, R, R * 0.3, 0, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
 
-    // Aguja: proyección oblicua del vector de Bloch (z arriba, y a la derecha, x hacia el observador).
+    // Needle: oblique projection of the Bloch vector (z up, y to the right, x towards the viewer).
     const sx = cx + R * (0.94 * y - 0.34 * x);
     const sy = cy + R * (-0.95 * z + 0.3 * x + 0.1 * y);
-    const eq = Math.min(1, Math.hypot(x, y));        // componente ecuatorial: cuánta "fase" hay para colorear
+    const eq = Math.min(1, Math.hypot(x, y));        // equatorial component: how much phase there is to colour
     const len = Math.min(1, Math.hypot(x, y, z));
     const color = `hsl(${phaseHue(phi).toFixed(0)} ${Math.round(92 * eq)}% ${Math.round(88 - 28 * eq)}%)`;
     if (len > 0.02) {
@@ -119,12 +119,12 @@ export function drawQubits(time) {
     }
     ctx.fillStyle = '#56657a'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.2, R * 0.05), 0, TAU); ctx.fill();
 
-    // Anillo de probabilidad: arco proporcional a P(|1>).
+    // Probability ring: an arc proportional to P(|1>).
     if (p1 > 0.003) {
       ctx.strokeStyle = '#ffb454'; ctx.lineWidth = Math.max(1.5, R * 0.07); ctx.lineCap = 'butt';
       ctx.beginPath(); ctx.arc(cx, cy, R + Math.max(2.5, R * 0.1), -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, p1)); ctx.stroke();
     }
-    // Etiquetas.
+    // Labels.
     if (showText) {
       ctx.textAlign = 'center'; ctx.font = `${Math.min(12, Math.max(9, R * 0.3))}px ui-monospace, Menlo, monospace`;
       ctx.fillStyle = labels[k]?.startsWith('anc[') ? '#8291a1' : '#9fb0c3';

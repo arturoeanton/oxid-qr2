@@ -55,10 +55,13 @@ def run_step_and_step_back(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.click("#btn-next")
     ide.wait("document.getElementById('st-state').dataset.state === 'paused'", what="the first breakpoint")
+    stop = ide.wait("window.qr2ide.app.frame.pc", what="the frame of the breakpoint")
     ide.click("#btn-step")
-    at = ide.wait("window.qr2ide.app.frame.pc > 0 && window.qr2ide.app.frame.pc", what="a step forward")
+    # Compare with the breakpoint: reading the position right after the click
+    # may still give the old frame, and then the step back never shows.
+    ide.wait(f"window.qr2ide.app.frame.pc > {stop}", what="a step forward")
     ide.click("#btn-back")
-    ide.wait(f"window.qr2ide.app.frame.pc < {at}", what="a step back")
+    ide.wait(f"window.qr2ide.app.frame.pc === {stop}", what="a step back")
     ide.click("#btn-run")
     ide.wait("document.getElementById('st-state').dataset.state === 'finished'", what="the end of the program")
     creg = ide.text("#creg-line")
@@ -107,7 +110,7 @@ def lesson_panel_runs_many_shots(ide):
     panel = ide.panel()
     panel.wait("!!document.querySelector('#go')", what="the panel's button")
     panel.js("document.querySelector('#go').click()")
-    note = panel.wait("(t => t.includes('5/16') && t)(document.getElementById('nota').textContent)", timeout=30, what="the phase estimate")
+    note = panel.wait("(t => t.includes('5/16') && t)(document.getElementById('note').textContent)", timeout=30, what="the phase estimate")
     panel.close()
     check("0.3125" in note, f"phase estimation of 5/16 should read 0.3125: {note}")
 
@@ -332,7 +335,84 @@ def lessons_lead_to_the_next_one(ide):
     ide.wait("!document.getElementById('next-lesson').hidden", what="the closing strip on the last lesson")
     check(ide.text("#btn-next-lesson") == "New project…", "the last lesson should offer to start a project")
     # A project of one's own is not part of the tour.
-    ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
+    ide.js("fetch('/api/store/settings/lessonsDone', { method: 'DELETE' }).then(r => r.json())")
+
+
+STORED = "fetch('/', { cache: 'no-store' }).then(r => r.text()).then(t => JSON.parse(new DOMParser().parseFromString(t, 'text/html').getElementById('store-data').textContent))"
+
+def names(ide):
+    return ide.js(f"{STORED}.then(d => Object.keys(d.projects).sort())")
+
+def reopen(ide, target):
+    """Loads the page again, as after closing the browser."""
+    ide.call("Page.navigate", url=f"{ide.base}/?t={time.time()}#{target}")
+    ide.wait("document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
+
+
+@test
+def projects_live_on_the_server(ide):
+    ide.open("01_superposition_and_phase")
+    ide.js("window.prompt = () => 'kept'; document.getElementById('btn-new').click()")
+    ide.wait("window.qr2ide.app.project === 'kept'", what="the new project")
+    # A `</script>` in a program must not break the page that carries it.
+    text = "qreg q[2];\n// </script><script>window.__broken = 1</script> \u27e8\u03c8|\nh q[0];\n"
+    set_source(ide, text)
+    ide.wait(f"{STORED}.then(d => (d.projects.kept.files[d.projects.kept.main] || '').includes('__broken'))", what="the edit to reach the server")
+    ide.js("localStorage.clear()")
+    reopen(ide, "p:kept")
+    check(ide.js("document.getElementById('src').value") == text, "the project should come back exactly as it was written")
+    check(not ide.js("window.__broken"), "text inside a project must never run as code of the page")
+
+
+@test
+def browser_projects_of_older_versions_move_to_the_server(ide):
+    ide.open("01_superposition_and_phase")
+    old = {"kept": {"main": "a.qr2", "backend": "exact", "archived": False, "files": {"a.qr2": "qreg q[1]; x q[0];"}},
+           "older": {"main": "b.qr2", "backend": "exact", "archived": False, "files": {"b.qr2": "qreg q[1]; h q[0];"}}}
+    ide.js(f"localStorage.setItem('oxid-qr2.projects.v1', JSON.stringify({json.dumps(old)})); localStorage.setItem('oxid-qr2.mode', 'lab'); localStorage.setItem('oxid-qr2.lessons-done', '[]')")
+    reopen(ide, "01_superposition_and_phase")
+    ide.wait("Object.keys(localStorage).filter(k => k.startsWith('oxid-qr2.')).length === 0", what="the browser copy to be removed")
+    check(names(ide) == ["kept", "kept_browser", "older"], f"nothing may be lost or overwritten: {names(ide)}")
+    check(ide.js(f"{STORED}.then(d => d.projects.kept_browser.files['a.qr2'])") == "qreg q[1]; x q[0];", "the old project should arrive whole")
+
+
+@test
+def resets_go_back_to_the_server_content(ide):
+    ide.open("01_superposition_and_phase")
+    original = ide.js("document.getElementById('src').value")
+    set_source(ide, "qreg q[1];\nx q[0];\n")
+    ide.click("#btn-reload")
+    ide.wait(f"document.getElementById('src').value === {json.dumps(original)}", what="the original lesson")
+    # Settings go; projects stay.
+    ide.click("[data-mode=lab]")
+    ide.wait(f"{STORED}.then(d => d.settings.mode === 'lab')", what="the view mode on the server")
+    before = names(ide)
+    check(before, "the earlier tests should have left projects")
+    ide.js("window.__old = 1; window.confirm = () => true")
+    ide.click("#btn-reset-settings")
+    ide.wait("!window.__old && document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
+    check(ide.js("document.body.dataset.mode") == "learn", "the view mode should be back to the default")
+    check(names(ide) == before, "resetting the settings must not touch the projects")
+    # Projects: refusing the question deletes nothing.
+    ide.js("window.confirm = () => false")
+    ide.click("#btn-delete-all")
+    time.sleep(0.3)
+    check(names(ide) == before, "cancelling must delete nothing")
+    ide.js("window.__old = 1; window.confirm = () => true")
+    ide.click("#btn-delete-all")
+    ide.wait("!window.__old && document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
+    check(names(ide) == [], "every project should be gone")
+
+
+@test
+def unsaved_changes_are_retried(ide):
+    ide.open("01_superposition_and_phase")
+    ide.js("window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).startsWith('/api/store') ? Promise.reject(new Error('down')) : window.__fetch(u, o))")
+    ide.js("window.prompt = () => 'retried'; document.getElementById('btn-new').click()")
+    ide.wait("document.getElementById('log').textContent.includes('not stored yet')", what="the warning in the log")
+    ide.js("window.fetch = window.__fetch")
+    ide.wait(f"{STORED}.then(d => !!d.projects.retried)", what="the retry")
+    ide.js("fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
 
 
 def main():

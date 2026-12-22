@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Benchmarks de oxid-qr2 contra Qiskit Aer sobre circuitos estándar.
+"""Benchmarks of oxid-qr2 against Qiskit Aer on standard circuits.
 
-Genera los mismos circuitos en OpenQASM 2 (QFT, circuito aleatorio, QAOA y
-GHZ), los corre en los dos simuladores y escribe una tabla en Markdown.
+Generates the same circuits in OpenQASM 2 (QFT, random circuit, QAOA and
+GHZ), runs them on both simulators and writes a Markdown table.
 
     cargo build --release
     python3 -m venv ~/.venvs/qiskit && ~/.venvs/qiskit/bin/pip install qiskit qiskit-aer
-    ~/.venvs/qiskit/bin/python tools/bench/bench.py            # tabla por pantalla
+    ~/.venvs/qiskit/bin/python tools/bench/bench.py            # table on screen
     ~/.venvs/qiskit/bin/python tools/bench/bench.py --out BENCHMARKS.md
 
-Qué se mide: sólo el tiempo de simulación (sin arrancar el proceso ni leer
-el archivo), el mejor de `--repeat` intentos. Los dos simuladores usan todos
-los núcleos y precisión simple (complex64), que es la de oxid-qr2.
+What is measured: only the simulation time (without starting the process or
+reading the file), the best of `--repeat` attempts. Both simulators use all
+the cores and single precision (complex64), which is what oxid-qr2 uses.
 """
 import argparse, json, math, os, platform, random, subprocess, sys, tempfile, time
 
@@ -21,7 +21,7 @@ HEAD = 'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
 
 
 def qft(n):
-    """QFT completa sobre un estado no trivial (para que no sea todo |0>)."""
+    """Full QFT on a non-trivial state (so that it is not all |0>)."""
     out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"x q[{i}];" for i in range(0, n, 3)]
     for i in reversed(range(n)):
         out.append(f"h q[{i}];")
@@ -32,7 +32,7 @@ def qft(n):
 
 
 def random_circuit(n, depth=20, seed=7):
-    """Capas de rotaciones al azar + CZ entre vecinos, alternando pares (estilo «supremacía»)."""
+    """Layers of random rotations + CZ between neighbors, alternating pairs ("supremacy" style)."""
     rng = random.Random(seed)
     out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"h q[{i}];" for i in range(n)]
     for layer in range(depth):
@@ -44,7 +44,7 @@ def random_circuit(n, depth=20, seed=7):
 
 
 def qaoa(n, layers=3, seed=11):
-    """QAOA para MaxCut sobre un anillo: e^{-iγ Z_i Z_j} por arista y e^{-iβ X} por nodo."""
+    """QAOA for MaxCut on a ring: e^{-iγ Z_i Z_j} per edge and e^{-iβ X} per node."""
     rng = random.Random(seed)
     out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"h q[{i}];" for i in range(n)]
     for _ in range(layers):
@@ -86,7 +86,7 @@ def run_aer(path, repeat, precision):
         wall = (time.perf_counter() - t0) * 1e3
         if not result.success:
             return None
-        # `time_taken` es el tiempo que Aer informa para el experimento; se toma el menor de los dos.
+        # `time_taken` is the time Aer reports for the experiment; the smaller of the two is used.
         ms = min(wall, result.results[0].time_taken * 1e3)
         best = ms if best is None else min(best, ms)
     return best
@@ -100,25 +100,25 @@ def fmt(ms):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--qubits", default="12,16,20,24,26,28", help="tamaños a medir, separados por comas")
+    ap.add_argument("--qubits", default="12,16,20,24,26,28", help="sizes to measure, separated by commas")
     ap.add_argument("--repeat", type=int, default=3)
-    ap.add_argument("--metal", action="store_true", help="medir también el backend Metal (GPU, sólo macOS)")
-    ap.add_argument("--out", help="archivo Markdown a escribir")
-    ap.add_argument("--busy", action="store_true", help="medir aunque la máquina esté ocupada (los números no sirven para publicar)")
+    ap.add_argument("--metal", action="store_true", help="also measure the Metal backend (GPU, macOS only)")
+    ap.add_argument("--out", help="Markdown file to write")
+    ap.add_argument("--busy", action="store_true", help="measure even if the machine is busy (the numbers are not fit to publish)")
     args = ap.parse_args()
     if not os.path.exists(BIN):
-        sys.exit("falta el binario: corré `cargo build --release` primero")
+        sys.exit("binary not found: run `cargo build --release` first")
     try:
         import qiskit, qiskit_aer
         aer = f"Qiskit Aer {qiskit_aer.__version__} (Qiskit {qiskit.__version__})"
     except ImportError:
         aer = None
-        print("aviso: no encuentro qiskit-aer; sólo se mide oxid-qr2", file=sys.stderr)
-    # Una corrida que se publica necesita la máquina en reposo: con otra cosa
-    # usando los núcleos los tiempos cambian 2× o más.
+        print("warning: qiskit-aer not found; only oxid-qr2 is measured", file=sys.stderr)
+    # A run to be published needs an idle machine: with something else
+    # using the cores the times change by 2× or more.
     load = os.getloadavg()[0]
     if load > 1.5 and not args.busy:
-        sys.exit(f"la máquina está ocupada (carga {load:.1f}): cerrá lo que esté corriendo, esperá un minuto y reintentá, o pasá --busy")
+        sys.exit(f"the machine is busy (load {load:.1f}): close whatever is running, wait a minute and try again, or pass --busy")
     cargo = open(os.path.join(ROOT, "Cargo.toml")).read()
     version = next((l.split('"')[1] for l in cargo.splitlines() if l.strip().startswith("version")), "?")
     commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip() or "?"

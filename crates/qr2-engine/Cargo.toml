@@ -10,7 +10,7 @@ rayon.workspace = true
 nalgebra.workspace = true
 half.workspace = true
 
-# GPU sólo en macOS: el resto de las plataformas compila sin este backend.
+# GPU on macOS only: every other platform compiles without this backend.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }

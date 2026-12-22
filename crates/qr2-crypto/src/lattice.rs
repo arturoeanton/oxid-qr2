@@ -1,39 +1,40 @@
-//! Retículos de juguete: LWE, el problema del vector más cercano y un
-//! ML-KEM (Kyber) en miniatura.
+//! Toy lattices: LWE, the closest vector problem and a miniature ML-KEM
+//! (Kyber).
 //!
-//! Todo acá es **didáctico**: los parámetros son tan chicos que se pueden
-//! mirar en una pantalla y romper por fuerza bruta. Lo que se conserva es la
-//! *forma* de las cuentas, que es la misma que en FIPS 203.
+//! Everything here is **for teaching**: the parameters are so small that they
+//! can be viewed on a screen and broken by brute force. What is preserved is
+//! the *shape* of the computations, which is the same as in FIPS 203.
 //!
-//! ## LWE en una línea
-//! Dados `A` (matriz pública al azar) y `b = A·s + e (mod q)`, hallar `s`.
-//! Sin el error `e` es álgebra lineal de secundaria (eliminación de Gauss).
-//! Con un `e` chico nadie conoce un método eficiente, ni clásico ni cuántico.
+//! ## LWE in one line
+//! Given `A` (a random public matrix) and `b = A·s + e (mod q)`, find `s`.
+//! Without the error `e` it is high-school linear algebra (Gaussian
+//! elimination). With a small `e` nobody knows an efficient method, classical
+//! or quantum.
 //!
-//! ## Qué le falta al mini ML-KEM para ser el de verdad
-//! `n = 256` (acá 8), multiplicación por NTT (acá la de la escuela),
-//! compresión de `u` y `v`, matriz `A` derivada de una semilla con SHAKE, y
-//! la transformada de Fujisaki-Okamoto que lo vuelve seguro contra textos
-//! cifrados elegidos. Sin eso último es sólo un cifrado, no un KEM seguro.
+//! ## What the mini ML-KEM lacks to be the real one
+//! `n = 256` (here 8), multiplication by NTT (here the schoolbook one),
+//! compression of `u` and `v`, matrix `A` derived from a seed with SHAKE, and
+//! the Fujisaki-Okamoto transform that makes it secure against chosen
+//! ciphertexts. Without the latter it is just encryption, not a secure KEM.
 
 use qr2_lang::math::mod_inv;
 
-/// Módulo de ML-KEM.
+/// ML-KEM modulus.
 pub const KYBER_Q: i64 = 3329;
 
-/// Azar chico a partir de la fuente del anfitrión.
+/// Small random values from the host's source.
 pub struct Dice<'a>(pub &'a mut dyn FnMut() -> u64);
 
 impl Dice<'_> {
     pub fn below(&mut self, n: u64) -> u64 {
         (self.0)() % n.max(1)
     }
-    /// Entero uniforme en `[-bound, bound]`.
+    /// Uniform integer in `[-bound, bound]`.
     pub fn centered(&mut self, bound: u64) -> i64 {
         self.below(2 * bound + 1) as i64 - bound as i64
     }
-    /// Binomial centrada de parámetro `eta` (la distribución de ML-KEM):
-    /// suma de `eta` bits menos suma de otros `eta` bits. Valores en `[-eta, eta]`.
+    /// Centered binomial with parameter `eta` (the ML-KEM distribution):
+    /// sum of `eta` bits minus the sum of another `eta` bits. Values in `[-eta, eta]`.
     pub fn cbd(&mut self, eta: u32) -> i64 {
         let word = (self.0)();
         let ones = |shift: u32| ((word >> shift) & ((1 << eta) - 1)).count_ones() as i64;
@@ -43,7 +44,7 @@ impl Dice<'_> {
 
 // ───────────────────────────── LWE (Regev) ─────────────────────────────
 
-/// Una instancia LWE: `b = A·s + e (mod q)`.
+/// An LWE instance: `b = A·s + e (mod q)`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lwe {
     pub q: u64,
@@ -65,8 +66,8 @@ fn dot(x: &[u64], y: &[u64], q: u64) -> u64 {
     x.iter().zip(y).fold(0, |acc, (a, b)| (acc + a * b) % q)
 }
 
-/// Cifra un bit: suma un subconjunto al azar de las ecuaciones públicas y
-/// esconde el bit en la mitad del anillo. Devuelve `(u, v, filas usadas)`.
+/// Encrypts one bit: adds up a random subset of the public equations and
+/// hides the bit at the halfway point of the ring. Returns `(u, v, rows used)`.
 pub fn lwe_encrypt(a: &[Vec<u64>], b: &[u64], q: u64, bit: u64, dice: &mut Dice) -> (Vec<u64>, u64, Vec<usize>) {
     let n = a.first().map_or(0, Vec::len);
     let mut rows: Vec<usize> = (0..a.len()).filter(|_| dice.below(2) == 1).collect();
@@ -84,8 +85,8 @@ pub fn lwe_encrypt(a: &[Vec<u64>], b: &[u64], q: u64, bit: u64, dice: &mut Dice)
     (u, v, rows)
 }
 
-/// Descifra: `d = v − u·s`. Sin ruido `d` sería exactamente 0 o `q/2`; con
-/// ruido queda cerca de uno de los dos. Devuelve `(bit, d)`.
+/// Decrypts: `d = v − u·s`. Without noise `d` would be exactly 0 or `q/2`; with
+/// noise it ends up close to one of the two. Returns `(bit, d)`.
 pub fn lwe_decrypt(s: &[u64], u: &[u64], v: u64, q: u64) -> (u64, u64) {
     let d = (v + q - dot(u, s, q)) % q;
     let near_half = d.abs_diff(q / 2);
@@ -93,9 +94,9 @@ pub fn lwe_decrypt(s: &[u64], u: &[u64], v: u64, q: u64) -> (u64, u64) {
     ((near_half < near_zero) as u64, d)
 }
 
-/// El ataque de álgebra lineal: eliminación de Gauss módulo `q` (primo)
-/// usando las primeras ecuaciones independientes. Devuelve el `s` candidato
-/// y cuántas de las `m` ecuaciones cumple exactamente.
+/// The linear algebra attack: Gaussian elimination modulo `q` (prime) using
+/// the first independent equations. Returns the candidate `s` and how many of
+/// the `m` equations it satisfies exactly.
 pub fn lwe_gauss_attack(a: &[Vec<u64>], b: &[u64], q: u64) -> Option<(Vec<u64>, usize)> {
     let n = a.first()?.len();
     let mut rows: Vec<Vec<u64>> = a.iter().zip(b).map(|(r, &y)| r.iter().copied().chain([y]).collect()).collect();
@@ -123,12 +124,12 @@ pub fn lwe_gauss_attack(a: &[Vec<u64>], b: &[u64], q: u64) -> Option<(Vec<u64>, 
     Some((s, fits))
 }
 
-// ─────────────────────── Vector más cercano en 2D ───────────────────────
+// ─────────────────────── Closest vector in 2D ───────────────────────
 
-/// Redondeo de Babai: escribe el punto en la base dada, redondea los
-/// coeficientes y vuelve. Con una base "buena" (corta y casi perpendicular)
-/// encuentra el punto del retículo más cercano; con una "mala" se equivoca.
-/// Devuelve `(coeficientes, punto del retículo)`.
+/// Babai rounding: writes the point in the given basis, rounds the
+/// coefficients and maps back. With a "good" basis (short and nearly
+/// orthogonal) it finds the closest lattice point; with a "bad" one it misses.
+/// Returns `(coefficients, lattice point)`.
 pub fn babai_round(basis: [[f64; 2]; 2], target: [f64; 2]) -> Option<([i64; 2], [f64; 2])> {
     let [[a, b], [c, d]] = basis;
     let det = a * d - b * c;
@@ -141,8 +142,8 @@ pub fn babai_round(basis: [[f64; 2]; 2], target: [f64; 2]) -> Option<([i64; 2], 
     Some(([k0 as i64, k1 as i64], [k0 * a + k1 * c, k0 * b + k1 * d]))
 }
 
-/// El más cercano de verdad, por fuerza bruta alrededor de la respuesta de
-/// Babai (alcanza para dibujar; en dimensión 500 esto es imposible).
+/// The true closest point, by brute force around Babai's answer (enough for
+/// drawing; in dimension 500 this is impossible).
 pub fn closest_point(basis: [[f64; 2]; 2], target: [f64; 2], window: i64) -> Option<[f64; 2]> {
     let ([k0, k1], _) = babai_round(basis, target)?;
     let [[a, b], [c, d]] = basis;
@@ -159,9 +160,9 @@ pub fn closest_point(basis: [[f64; 2]; 2], target: [f64; 2], window: i64) -> Opt
     best.map(|(p, _)| p)
 }
 
-// ───────────────────────── ML-KEM en miniatura ─────────────────────────
+// ───────────────────────── Miniature ML-KEM ─────────────────────────
 
-/// Polinomio de grado `< n` con coeficientes en `[0, q)`.
+/// Polynomial of degree `< n` with coefficients in `[0, q)`.
 pub type Poly = Vec<i64>;
 
 fn reduce(x: i64) -> i64 {
@@ -176,8 +177,8 @@ pub fn poly_sub(a: &[i64], b: &[i64]) -> Poly {
     a.iter().zip(b).map(|(x, y)| reduce(x - y)).collect()
 }
 
-/// Producto en `Z_q[x] / (xⁿ + 1)`: al pasar de `xⁿ` el término vuelve con
-/// el signo cambiado (`xⁿ = −1`). ML-KEM hace esto mismo con la NTT.
+/// Product in `Z_q[x] / (xⁿ + 1)`: past `xⁿ` the term wraps around with its
+/// sign flipped (`xⁿ = −1`). ML-KEM does this same thing with the NTT.
 pub fn poly_mul(a: &[i64], b: &[i64]) -> Poly {
     let n = a.len();
     let mut out = vec![0i64; n];
@@ -195,7 +196,7 @@ pub fn poly_mul(a: &[i64], b: &[i64]) -> Poly {
     out
 }
 
-/// Producto escalar de dos vectores de polinomios.
+/// Dot product of two vectors of polynomials.
 fn inner(a: &[Poly], b: &[Poly], n: usize) -> Poly {
     a.iter().zip(b).fold(vec![0; n], |acc, (x, y)| poly_add(&acc, &poly_mul(x, y)))
 }
@@ -203,12 +204,12 @@ fn inner(a: &[Poly], b: &[Poly], n: usize) -> Poly {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToyKemKey {
     pub n: usize,
-    /// Matriz pública `k × k` de polinomios uniformes.
+    /// Public `k × k` matrix of uniform polynomials.
     pub a: Vec<Vec<Poly>>,
-    /// Secreto y error, chicos.
+    /// Secret and error, both small.
     pub s: Vec<Poly>,
     pub e: Vec<Poly>,
-    /// `t = A·s + e`: la clave pública junto con `A`.
+    /// `t = A·s + e`: the public key, together with `A`.
     pub t: Vec<Poly>,
 }
 
@@ -236,7 +237,7 @@ pub struct ToyCiphertext {
     pub v: Poly,
 }
 
-/// Encapsula los bits `message` (uno por coeficiente):
+/// Encapsulates the bits `message` (one per coefficient):
 /// `u = Aᵀ·r + e1`,  `v = tᵀ·r + e2 + ⌈q/2⌉·m`.
 pub fn toy_encaps(a: &[Vec<Poly>], t: &[Poly], message: &[u8], dice: &mut Dice) -> ToyCiphertext {
     let n = message.len();
@@ -255,8 +256,8 @@ pub fn toy_encaps(a: &[Vec<Poly>], t: &[Poly], message: &[u8], dice: &mut Dice) 
     ToyCiphertext { r, e1, e2, u, v }
 }
 
-/// Desencapsula: `w = v − sᵀ·u = ⌈q/2⌉·m + ruido chico`. Devuelve los bits
-/// y, por coeficiente, cuánto se alejó `w` del valor ideal (el ruido).
+/// Decapsulates: `w = v − sᵀ·u = ⌈q/2⌉·m + small noise`. Returns the bits
+/// and, per coefficient, how far `w` strayed from the ideal value (the noise).
 pub fn toy_decaps(s: &[Poly], u: &[Poly], v: &[i64]) -> (Vec<u8>, Poly, Vec<i64>) {
     let n = v.len();
     let w = poly_sub(v, &inner(s, u, n));
@@ -289,26 +290,26 @@ mod tests {
     }
 
     #[test]
-    fn lwe_cifra_y_descifra_y_gauss_solo_gana_sin_ruido() {
+    fn lwe_encrypts_and_decrypts_and_gauss_only_wins_without_noise() {
         let mut f = dice_fn();
         let mut dice = Dice(&mut f);
-        // Con ruido chico (m·β < q/4) descifrar no falla nunca.
+        // With small noise (m·β < q/4) decryption never fails.
         let key = lwe_keygen(4, 12, 257, 2, &mut dice);
         for bit in [0, 1, 1, 0, 1] {
             let (u, v, _) = lwe_encrypt(&key.a, &key.b, key.q, bit, &mut dice);
             assert_eq!(lwe_decrypt(&key.s, &u, v, key.q).0, bit);
         }
-        // El ataque lineal no recupera el secreto: no explica todas las ecuaciones.
+        // The linear attack does not recover the secret: it does not explain all the equations.
         let (guess, fits) = lwe_gauss_attack(&key.a, &key.b, key.q).unwrap();
-        assert!(guess != key.s && fits < 12, "con ruido Gauss no debería acertar (cumple {fits})");
-        // Sin ruido, sí: es un sistema lineal común.
+        assert!(guess != key.s && fits < 12, "with noise Gauss should not succeed (satisfies {fits})");
+        // Without noise it does: it is an ordinary linear system.
         let clean = lwe_keygen(4, 12, 257, 0, &mut dice);
         assert_eq!(lwe_gauss_attack(&clean.a, &clean.b, clean.q).unwrap(), (clean.s.clone(), 12));
     }
 
     #[test]
-    fn babai_acierta_con_base_buena_y_falla_con_la_mala() {
-        // El mismo retículo con dos bases: la mala es la buena por una matriz de determinante 1.
+    fn babai_succeeds_with_a_good_basis_and_fails_with_a_bad_one() {
+        // The same lattice with two bases: the bad one is the good one times a matrix of determinant 1.
         let good = [[4.0, 1.0], [-1.0, 4.0]];
         let bad = [[4.0 * 7.0 - 1.0 * 5.0, 1.0 * 7.0 + 4.0 * 5.0], [4.0 * 4.0 - 1.0 * 3.0, 1.0 * 4.0 + 4.0 * 3.0]];
         let target = [5.4, 6.3];
@@ -318,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn el_anillo_y_el_mini_kem_funcionan() {
+    fn the_ring_and_the_mini_kem_work() {
         // x^(n-1) · x = x^n = −1.
         let mut x_last = vec![0; 8];
         x_last[7] = 1;
@@ -336,7 +337,7 @@ mod tests {
             let ct = toy_encaps(&key.a, &key.t, &message, &mut dice);
             let (bits, _, noise) = toy_decaps(&key.s, &ct.u, &ct.v);
             assert_eq!(bits, message);
-            assert!(noise.iter().all(|x| x.abs() < KYBER_Q / 8), "el ruido debe quedar lejos del umbral q/4");
+            assert!(noise.iter().all(|x| x.abs() < KYBER_Q / 8), "the noise must stay far from the q/4 threshold");
         }
     }
 }

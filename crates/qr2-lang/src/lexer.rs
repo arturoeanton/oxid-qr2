@@ -1,8 +1,8 @@
-//! Lexer escrito a mano para `.qr2`.
+//! Hand-written lexer for `.qr2`.
 //!
-//! Detalle sutil: `0..n` debe tokenizarse como `0`, `..`, `n` y no como el
-//! flotante `0.` seguido de `.n`. Por eso un punto sólo se consume como parte
-//! de un número si lo sigue un dígito.
+//! Subtle detail: `0..n` must be tokenized as `0`, `..`, `n` and not as the
+//! float `0.` followed by `.n`. That is why a dot is only consumed as part
+//! of a number if a digit follows it.
 
 use crate::Diag;
 
@@ -17,9 +17,9 @@ pub enum Tok {
     Ident(String),
     Num(f64),
     Str(String),
-    /// Cadena cruda multilínea `""" ... """` (sin escapes): HTML embebido.
+    /// Raw multi-line string `""" ... """` (no escapes): embedded HTML.
     RawStr(String),
-    /// Símbolos y operadores: `; , ( ) [ ] { } = == != < > <= >= + - * / % ** << >> & .. ->`
+    /// Symbols and operators: `; , ( ) [ ] { } = == != < > <= >= + - * / % ** << >> & .. ->`
     Sym(&'static str),
     Eof,
 }
@@ -31,7 +31,7 @@ pub struct Token {
 }
 
 const SYMBOLS: &[&str] = &[
-    // Los de 2 caracteres primero: el match es "el más largo gana".
+    // The 2-character ones first: matching is "longest wins".
     "==", "!=", "<=", ">=", "**", "<<", ">>", "..", "->", "&&", "||", ";", ",", "(", ")", "[", "]", "{", "}", "=", "<", ">", "+",
     "-", "*", "/", "%", "&", "|", "^", "!",
 ];
@@ -59,7 +59,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             adv!();
             continue;
         }
-        // Comentarios `// ...` y `/* ... */`
+        // Comments `// ...` and `/* ... */`
         if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
             while i < chars.len() && chars[i] != '\n' {
                 adv!();
@@ -72,7 +72,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             adv!();
             loop {
                 if i + 1 >= chars.len() {
-                    return Err(Diag::new(start, "comentario `/*` sin cerrar"));
+                    return Err(Diag::new(start, "unclosed `/*` comment"));
                 }
                 if chars[i] == '*' && chars[i + 1] == '/' {
                     adv!();
@@ -107,7 +107,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                     adv!();
                 }
             }
-            // Exponente científico: 1e-3
+            // Scientific exponent: 1e-3
             if i < chars.len() && (chars[i] == 'e' || chars[i] == 'E') {
                 let mut j = i + 1;
                 if j < chars.len() && (chars[j] == '+' || chars[j] == '-') {
@@ -124,7 +124,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                     }
                 }
             }
-            let v: f64 = s.parse().map_err(|_| Diag::new(pos, format!("número inválido `{s}`")))?;
+            let v: f64 = s.parse().map_err(|_| Diag::new(pos, format!("invalid number `{s}`")))?;
             out.push(Token { tok: Tok::Num(v), pos });
             continue;
         }
@@ -135,7 +135,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
                 adv!();
             }
             if i >= chars.len() {
-                return Err(Diag::new(pos, "cadena multilínea sin cerrar (falta `\"\"\"`)"));
+                return Err(Diag::new(pos, "unclosed multi-line string (missing `\"\"\"`)"));
             }
             let s: String = chars[start..i].iter().collect();
             (0..3).for_each(|_| adv!());
@@ -147,7 +147,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             let mut s = String::new();
             loop {
                 if i >= chars.len() {
-                    return Err(Diag::new(pos, "cadena sin cerrar (falta `\"`)"));
+                    return Err(Diag::new(pos, "unclosed string (missing `\"`)"));
                 }
                 match chars[i] {
                     '"' => {
@@ -185,7 +185,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
             }
         }
         if !matched {
-            return Err(Diag::new(pos, format!("carácter inesperado `{c}`")));
+            return Err(Diag::new(pos, format!("unexpected character `{c}`")));
         }
     }
     out.push(Token { tok: Tok::Eof, pos: Pos { line, col } });

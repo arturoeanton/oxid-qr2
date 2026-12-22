@@ -1,12 +1,12 @@
-// Panel de motor: RAM Guard, telemetría física y ajustes.
+// Engine panel: RAM Guard, physical telemetry and settings.
 import { $, app, fmtBytes, fmtRate } from './state.js';
 import { compileCmd, send } from './session.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Panel de motor: RAM Guard y telemetría física
+// Engine panel: RAM Guard and physical telemetry
 // ─────────────────────────────────────────────────────────────────────────
 export function renderRam(ram) {
-  if (!ram) { // el programa no llegó a la etapa de reserva (error de compilación)
+  if (!ram) { // the program did not reach the allocation stage (compile error)
     $('eng-meter').dataset.level = 'idle';
     $('eng-meter').firstElementChild.style.width = '0';
     $('eng-ram-info').dataset.level = 'idle';
@@ -35,7 +35,7 @@ export function renderTelemetry() {
 export function syncBackendUi() {
   const b = $('sel-backend').value;
   $('eng-mps').hidden = b !== 'mps';
-  // Fusión y tiles sólo aplican a los backends de amplitudes.
+  // Fusion and tiles only apply to the amplitude backends.
   const noFusion = b === 'clifford' || (b === 'mps' && $('eng-camps').checked);
   $('eng-fusion').disabled = $('eng-global').disabled = noFusion;
   $('eng-tile').disabled = b === 'mps' || b === 'clifford' || b === 'metal';

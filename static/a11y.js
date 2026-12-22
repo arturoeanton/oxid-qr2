@@ -1,17 +1,17 @@
-// Accesibilidad: lo que hace falta para usar el IDE sin ratón o sin ver los dibujos.
+// Accessibility: what it takes to use the IDE without a mouse or without seeing the drawings.
 //
-//  * Diálogos (ayuda, IBM, paleta): el foco entra al abrir, no se escapa con
-//    Tab y vuelve a donde estaba al cerrar.
-//  * Los dibujos (qubits, circuito, espectro) llevan una descripción en texto
-//    que se mantiene al día.
-//  * Los errores de compilación y los cambios de estado se anuncian en una
-//    región que los lectores de pantalla leen sola.
+//  * Dialogs (help, IBM, palette): focus moves in on opening, does not escape
+//    with Tab, and returns to where it was on closing.
+//  * The drawings (qubits, circuit, spectrum) carry a text description that
+//    is kept up to date.
+//  * Compile errors and state changes are announced in a region that screen
+//    readers read on their own.
 
 const $ = (id) => document.getElementById(id);
 const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 const visible = (e) => !e.disabled && e.getClientRects().length > 0;
 
-// ───────────────────────────── Diálogos ─────────────────────────────
+// ───────────────────────────── Dialogs ──────────────────────────────
 
 let lastOutside = null;
 document.addEventListener('focusin', (ev) => {
@@ -26,7 +26,7 @@ function watchDialog(overlay) {
   const sync = () => {
     if (!overlay.hidden) {
       opener = lastOutside;
-      // Quien abre puede haber puesto ya el foco (la paleta, en su campo).
+      // Whoever opened it may have placed the focus already (the palette, in its field).
       requestAnimationFrame(() => {
         if (overlay.hidden || overlay.contains(document.activeElement)) return;
         ([...box.querySelectorAll(FOCUSABLE)].find(visible) || box).focus();
@@ -46,10 +46,10 @@ function watchDialog(overlay) {
   });
 }
 
-// ───────────────────────────── Anuncios ─────────────────────────────
+// ───────────────────────────── Announcements ────────────────────────
 
 let pending = 0, lastSaid = '';
-/** Dice `text` en la región que los lectores de pantalla leen sola. */
+/** Says `text` in the region that screen readers read on their own. */
 function announce(text, wait = 0) {
   clearTimeout(pending);
   pending = setTimeout(() => {
@@ -64,7 +64,7 @@ function watchCompile() {
   let hadError = false;
   new MutationObserver(() => {
     const error = info.classList.contains('err');
-    // Se compila en cada tecla: se espera a que la persona deje de escribir.
+    // It compiles on every keystroke: wait until the person stops typing.
     if (error) announce(`Compile error. ${info.textContent}`, 1200);
     else if (hadError) announce('The program compiles again.', 1200);
     hadError = error;
@@ -79,11 +79,11 @@ function watchState() {
   }).observe(state, { attributes: true, attributeFilter: ['data-state'] });
 }
 
-// ───────────────────── Descripción de los dibujos ─────────────────────
+// ───────────────────── Description of the drawings ───────────────────
 
 const pct = (x) => `${Math.round(100 * x)}%`;
 
-/** Los qubits en palabras: probabilidad de 1 y si está entrelazado. */
+/** The qubits in words: probability of 1 and whether each is entangled. */
 export function describeQubits(frame, names) {
   if (!frame || !frame.n) return 'No qubits yet: compile a program to see them.';
   const q = frame.qubits, n = frame.n, shown = Math.min(n, 16);
@@ -106,7 +106,7 @@ function describeDrawings() {
   set('cv-spec', 'Chart of the most likely results. The same numbers are listed in the Log when the program finishes.');
 }
 
-// ───────────────────────────── Arranque ─────────────────────────────
+// ───────────────────────────── Start ────────────────────────────────
 
 $('skip-editor').onclick = () => $('src').focus();
 for (const id of ['help', 'ibm', 'palette']) watchDialog($(id));

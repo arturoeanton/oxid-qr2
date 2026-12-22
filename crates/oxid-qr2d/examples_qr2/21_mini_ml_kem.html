@@ -9,58 +9,58 @@
 
 <div class="row"><button id="b3" disabled>3 · Bob decapsulates</button></div>
 <div id="s3"></div>
-<svg id="barras" viewBox="0 0 320 96" style="width:100%"></svg>
-<p id="nota" style="color:var(--soft)">Start with step 1.</p>
+<svg id="bars" viewBox="0 0 320 96" style="width:100%"></svg>
+<p id="note" style="color:var(--soft)">Start with step 1.</p>
 <script>
 const $ = (id) => document.getElementById(id);
 const Q = 3329;
-let llave = null, cifrado = null, mensaje = null;
-const centrado = (x) => (x > Q / 2 ? x - Q : x);
-const poli = (p, chico) => chico
-  ? `<span style="color:var(--warn)">[${p.map(centrado).join(', ')}]</span>`
+let keys = null, ciphertext = null, message = null;
+const centred = (x) => (x > Q / 2 ? x - Q : x);
+const poly = (p, small) => small
+  ? `<span style="color:var(--warn)">[${p.map(centred).join(', ')}]</span>`
   : `<span style="color:var(--soft)">[${p.join(', ')}]</span>`;
-const fila = (nombre, quien, valor) => `<tr><td style="white-space:nowrap"><b>${nombre}</b></td><td style="color:var(--dim);white-space:nowrap">${quien}</td><td style="word-break:break-all">${valor}</td></tr>`;
-const vector = (v, chico) => v.map((p) => poli(p, chico)).join('<br>');
-const error = (e) => ($('nota').textContent = 'Error: ' + e.message);
+const row = (name, who, value) => `<tr><td style="white-space:nowrap"><b>${name}</b></td><td style="color:var(--dim);white-space:nowrap">${who}</td><td style="word-break:break-all">${value}</td></tr>`;
+const vector = (v, small) => v.map((p) => poly(p, small)).join('<br>');
+const error = (e) => ($('note').textContent = 'Error: ' + e.message);
 
 $('b1').onclick = async () => {
   try {
-    llave = await qr2.call('mlkem_toy_keygen', 8);
-    cifrado = mensaje = null;
+    keys = await qr2.call('mlkem_toy_keygen', 8);
+    ciphertext = message = null;
     $('s1').innerHTML = '<table>' +
-      fila('A', 'public', llave.A.map((r) => vector(r, false)).join('<br>')) +
-      fila('s', 'private', vector(llave.s, true)) +
-      fila('e', 'discarded', vector(llave.e, true)) +
-      fila('t = A·s + e', 'public', vector(llave.t, false)) + '</table>';
-    $('s2').innerHTML = $('s3').innerHTML = $('barras').innerHTML = '';
+      row('A', 'public', keys.A.map((r) => vector(r, false)).join('<br>')) +
+      row('s', 'private', vector(keys.s, true)) +
+      row('e', 'discarded', vector(keys.e, true)) +
+      row('t = A·s + e', 'public', vector(keys.t, false)) + '</table>';
+    $('s2').innerHTML = $('s3').innerHTML = $('bars').innerHTML = '';
     $('b2').disabled = false; $('b3').disabled = true;
-    $('nota').textContent = 'Bob publishes A and t. Looking at t you cannot tell that it is A·s + e: it looks random. Recovering s from it is the problem of lesson 20, now with polynomials (Module-LWE).';
+    $('note').textContent = 'Bob publishes A and t. Looking at t you cannot tell that it is A·s + e: it looks random. Recovering s from it is the problem of lesson 20, now with polynomials (Module-LWE).';
   } catch (e) { error(e); }
 };
 $('b2').onclick = async () => {
   try {
     await qr2.compile();
-    const lote = await qr2.shots(1);                 // one toss of the 8 quantum coins
-    const valor = lote.results[0].cregs.m;
-    mensaje = Array.from({ length: 8 }, (_, i) => (valor >> i) & 1);
-    cifrado = await qr2.call('mlkem_toy_encaps', llave.A, llave.t, mensaje);
+    const batch = await qr2.shots(1);                 // one toss of the 8 quantum coins
+    const value = batch.results[0].cregs.m;
+    message = Array.from({ length: 8 }, (_, i) => (value >> i) & 1);
+    ciphertext = await qr2.call('mlkem_toy_encaps', keys.A, keys.t, message);
     $('s2').innerHTML = '<table>' +
-      fila('m', 'Alice’s secret', `<b style="color:var(--accent)">${mensaje.join(' ')}</b> &nbsp;(the 8 coins)`) +
-      fila('r, e1, e2', 'discarded', vector(cifrado.r, true) + '<br>' + vector(cifrado.e1, true) + '<br>' + poli(cifrado.e2, true)) +
-      fila('u = Aᵀ·r + e1', 'sent', vector(cifrado.u, false)) +
-      fila('v = tᵀ·r + e2 + (q/2)·m', 'sent', poli(cifrado.v, false)) + '</table>';
-    $('s3').innerHTML = $('barras').innerHTML = '';
+      row('m', 'Alice’s secret', `<b style="color:var(--accent)">${message.join(' ')}</b> &nbsp;(the 8 coins)`) +
+      row('r, e1, e2', 'discarded', vector(ciphertext.r, true) + '<br>' + vector(ciphertext.e1, true) + '<br>' + poly(ciphertext.e2, true)) +
+      row('u = Aᵀ·r + e1', 'sent', vector(ciphertext.u, false)) +
+      row('v = tᵀ·r + e2 + (q/2)·m', 'sent', poly(ciphertext.v, false)) + '</table>';
+    $('s3').innerHTML = $('bars').innerHTML = '';
     $('b3').disabled = false;
-    $('nota').textContent = 'What travels over the channel is u and v: 24 numbers that look random. The message is in v, hidden under tᵀ·r, which can only be removed by knowing s.';
+    $('note').textContent = 'What travels over the channel is u and v: 24 numbers that look random. The message is in v, hidden under tᵀ·r, which can only be removed by knowing s.';
   } catch (e) { error(e); }
 };
 $('b3').onclick = async () => {
   try {
-    const r = await qr2.call('mlkem_toy_decaps', llave.s, cifrado.u, cifrado.v);
-    const igual = r.bits.join() === mensaje.join();
+    const r = await qr2.call('mlkem_toy_decaps', keys.s, ciphertext.u, ciphertext.v);
+    const same = r.bits.join() === message.join();
     $('s3').innerHTML = '<table>' +
-      fila('w = v − sᵀ·u', 'Bob', poli(r.w, false)) +
-      fila('rounded', 'Bob', `<b style="color:var(--accent)">${r.bits.join(' ')}</b> ${igual ? '✔ same as Alice’s' : '<b style="color:var(--err)">✘ different</b>'}`) + '</table>';
+      row('w = v − sᵀ·u', 'Bob', poly(r.w, false)) +
+      row('rounded', 'Bob', `<b style="color:var(--accent)">${r.bits.join(' ')}</b> ${same ? '✔ same as Alice’s' : '<b style="color:var(--err)">✘ different</b>'}`) + '</table>';
     // Each bar: how far the coefficient strayed from its ideal value, against the threshold q/4.
     const U = r.threshold;
     let out = `<line x1="10" y1="48" x2="310" y2="48" stroke="#3a4656"/>` +
@@ -71,9 +71,9 @@ $('b3').onclick = async () => {
       out += `<rect x="${24 + i * 36}" y="${h >= 0 ? 48 - h : 48}" width="20" height="${Math.max(1.5, Math.abs(h))}" fill="#ffb454"/>` +
         `<text x="${34 + i * 36}" y="${h >= 0 ? 44 - h : 62 - h}" text-anchor="middle" fill="#ffb454" font-size="9">${x > 0 ? '+' : ''}${x}</text>`;
     });
-    $('barras').innerHTML = out;
-    const peor = Math.max(...r.noise.map(Math.abs));
-    $('nota').innerHTML = `Both have <b>${r.bits.join('')}</b> without ever having sent it. The bars are the noise left in each coefficient (the worst: ${peor}) drawn to scale against the limit ${U}: there is margin to spare, which is why ML-KEM almost never fails (about 1 time in 2¹³⁹ for ML-KEM-512, according to table 1 of FIPS 203, with the real parameters).`;
+    $('bars').innerHTML = out;
+    const worst = Math.max(...r.noise.map(Math.abs));
+    $('note').innerHTML = `Both have <b>${r.bits.join('')}</b> without ever having sent it. The bars are the noise left in each coefficient (the worst: ${worst}) drawn to scale against the limit ${U}: there is margin to spare, which is why ML-KEM almost never fails (about 1 time in 2¹³⁹ for ML-KEM-512, according to table 1 of FIPS 203, with the real parameters).`;
   } catch (e) { error(e); }
 };
 </script>
