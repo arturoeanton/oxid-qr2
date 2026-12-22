@@ -296,6 +296,12 @@ tools/check.sh
 
 All three run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.
 
+The compiler is also tested against damaged programs: every lesson and exercise, cut and shuffled at random, plus nesting taken to absurd lengths. Each one must end in a program or in an error message, quickly. A longer hunt than the usual one:
+
+```bash
+FUZZ_ROUNDS=300000 cargo test --release -p qr2-lang --test fuzz
+```
+
 The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device. The assistant is tested against a stand-in for each kind of provider (`tools/ui/fake_model.py`), so no test needs an account or a network.
 
 ## Roadmap

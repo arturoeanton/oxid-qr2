@@ -27,6 +27,8 @@ use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
 use crate::{CompileEnv, Diag};
 
 const MAX_OPS: usize = 4_000_000;
+/// Blocks one inside another, counting the ones of the subroutines called.
+const MAX_NESTING: u32 = 128;
 
 /// Gates and statements the language understands (for suggestions on a typo).
 pub(crate) const KNOWN_GATES: &[&str] = &[
@@ -453,13 +455,19 @@ impl<'a> Elab<'a> {
         Ok(())
     }
 
-    fn push(&mut self, out: &mut Vec<Op>, kind: OpKind, pos: Pos) -> EResult<()> {
-        let op = Op { kind, line: pos.line, group: self.group, cond: None, conj: false };
-        self.check_alias(&op, pos)?;
+    /// One more operation, or one more turn of a loop.
+    fn count_step(&mut self, pos: Pos) -> EResult<()> {
         self.emitted += 1;
         if self.emitted > MAX_OPS {
             return Err(Diag::new(pos, format!("the unrolled program exceeds {MAX_OPS} operations")));
         }
+        Ok(())
+    }
+
+    fn push(&mut self, out: &mut Vec<Op>, kind: OpKind, pos: Pos) -> EResult<()> {
+        let op = Op { kind, line: pos.line, group: self.group, cond: None, conj: false };
+        self.check_alias(&op, pos)?;
+        self.count_step(pos)?;
         out.push(op);
         Ok(())
     }
@@ -467,6 +475,11 @@ impl<'a> Elab<'a> {
     // ------------------------------------------------------------ statements
 
     fn block(&mut self, stmts: &[Stmt]) -> EResult<Vec<Op>> {
+        // Subroutines and gates nest as well, each one inside the previous one.
+        if self.nesting >= MAX_NESTING {
+            let pos = stmts.first().map_or(Pos { line: 1, col: 1 }, |s| s.pos);
+            return Err(Diag::new(pos, format!("too many blocks and subroutines one inside another (the limit is {MAX_NESTING})")));
+        }
         let scope = self.consts.len();
         self.nesting += 1;
         let mut out = Vec::new();
@@ -566,6 +579,7 @@ impl<'a> Elab<'a> {
                 let hi = self.to_int(self.eval(hi)?, pos, "the end of the `for`")?;
                 // Static loop: fully unrolled at compile time.
                 for i in lo..hi {
+                    self.count_step(pos)?; // an empty loop also takes time
                     self.consts.push((var.clone(), i as f64));
                     let r = self.block(body);
                     self.consts.pop();
@@ -925,6 +939,7 @@ impl<'a> Elab<'a> {
         if self.calls.iter().any(|c| c == name) {
             return Err(Diag::new(pos, format!("`{name}` calls itself: recursion is not supported (subroutines are expanded at compile time)")));
         }
+        self.count_step(pos)?;
         let values = params.iter().map(|e| self.eval(e)).collect::<EResult<Vec<f64>>>()?;
         let mut aliases = Vec::new();
         for (formal, actual) in def.qargs.iter().zip(args) {
@@ -951,6 +966,9 @@ impl<'a> Elab<'a> {
             return self.call(name, def, params, args, pos, out);
         }
         let p: Vec<f64> = params.iter().map(|e| self.eval(e)).collect::<EResult<_>>()?;
+        if let Some(bad) = p.iter().find(|v| !v.is_finite()) {
+            return Err(Diag::new(pos, format!("the angle of `{name}` is {}, not a number", if bad.is_nan() { "undefined (for example, the square root of a negative number)" } else { "infinite (too large to compute)" })));
+        }
         let want_params = |n: usize| -> EResult<()> {
             if p.len() != n {
                 Err(Diag::new(pos, format!("`{name}` expects {n} parameter(s) in parentheses but got {}", p.len())))

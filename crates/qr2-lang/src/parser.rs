@@ -99,16 +99,67 @@ pub enum UiSource {
     Inline(String),
 }
 
+/// How deep a program may nest. Parsing and elaborating are recursive, so
+/// without a limit a hostile file could exhaust the stack, and that ends the
+/// whole server, not just the compilation. No real program comes close.
+#[derive(Default)]
+pub(crate) struct Nesting {
+    blocks: usize,
+    /// Expressions being parsed, one inside another.
+    exprs: usize,
+    /// Operators and parentheses of the outermost one: a bound of its depth.
+    size: usize,
+}
+
+impl Nesting {
+    const BLOCKS: usize = 64;
+    const SIZE: usize = 1000;
+    /// Levels of precedence are crossed again inside each parenthesis.
+    const PARENTHESIS: usize = 10;
+
+    pub(crate) fn open_block(&mut self, pos: Pos) -> Result<(), Diag> {
+        self.blocks += 1;
+        if self.blocks > Self::BLOCKS {
+            return Err(Diag::new(pos, format!("too many blocks one inside another (the limit is {})", Self::BLOCKS)));
+        }
+        Ok(())
+    }
+    pub(crate) fn close_block(&mut self) {
+        self.blocks -= 1;
+    }
+    pub(crate) fn open_expr(&mut self, pos: Pos) -> Result<(), Diag> {
+        if self.exprs == 0 {
+            self.size = 0;
+        }
+        self.exprs += 1;
+        self.grow(Self::PARENTHESIS, pos)
+    }
+    pub(crate) fn close_expr(&mut self) {
+        self.exprs -= 1;
+    }
+    pub(crate) fn operator(&mut self, pos: Pos) -> Result<(), Diag> {
+        self.grow(1, pos)
+    }
+    fn grow(&mut self, by: usize, pos: Pos) -> Result<(), Diag> {
+        self.size += by;
+        if self.size > Self::SIZE {
+            return Err(Diag::new(pos, "this expression is too long or too nested: split it with `let`"));
+        }
+        Ok(())
+    }
+}
+
 pub struct Parser {
     toks: Vec<Token>,
     i: usize,
+    nesting: Nesting,
 }
 
 type PResult<T> = Result<T, Diag>;
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, i: 0 }
+        Parser { toks, i: 0, nesting: Nesting::default() }
     }
 
     fn peek(&self) -> &Tok {
@@ -203,6 +254,12 @@ impl Parser {
     }
 
     fn stmt(&mut self) -> PResult<Stmt> {
+        self.nesting.open_block(self.pos())?;
+        let stmt = self.stmt_inside()?;
+        self.nesting.close_block();
+        Ok(stmt)
+    }
+    fn stmt_inside(&mut self) -> PResult<Stmt> {
         let pos = self.pos();
         let name = self.ident("a statement")?;
         let kind = match name.as_str() {
@@ -463,7 +520,10 @@ impl Parser {
     // Precedence, lowest to highest: ||, &&, comparison, | ^, &, << >>, + -, * / %, unary - !, **
 
     pub fn expr(&mut self) -> PResult<Expr> {
-        self.binary_level(&["||"], Self::logic_and)
+        self.nesting.open_expr(self.pos())?;
+        let e = self.binary_level(&["||"], Self::logic_and)?;
+        self.nesting.close_expr();
+        Ok(e)
     }
     fn logic_and(&mut self) -> PResult<Expr> {
         self.binary_level(&["&&"], Self::comparison)
@@ -488,6 +548,7 @@ impl Parser {
                 if self.is_sym(op) {
                     let pos = self.pos();
                     self.bump();
+                    self.nesting.operator(pos)?;
                     let rhs = next(self)?;
                     lhs = Expr::Bin(Box::new(lhs), op, Box::new(rhs), pos);
                     continue 'outer;
@@ -512,6 +573,7 @@ impl Parser {
         self.binary_level(&["*", "/", "%"], Self::unary)
     }
     fn unary(&mut self) -> PResult<Expr> {
+        self.nesting.operator(self.pos())?;
         if self.eat_sym("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }

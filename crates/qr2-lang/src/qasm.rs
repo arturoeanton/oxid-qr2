@@ -237,6 +237,9 @@ enum Modifier {
 }
 
 struct Importer {
+    nesting: crate::parser::Nesting,
+    /// Statements that the calls to user gates have expanded to.
+    expanded: usize,
     toks: Vec<(T, Pos)>,
     i: usize,
     /// Declared registers → size (`None` = a single qubit/bit, without brackets).
@@ -272,7 +275,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), defs: HashMap::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), defs: HashMap::new() }
     }
 }
 
@@ -389,7 +392,10 @@ impl Importer {
 
     // ------------------------------------------------------------ expressions
     fn expr(&mut self) -> PResult<Expr> {
-        self.binary(0)
+        self.nesting.open_expr(self.pos())?;
+        let e = self.binary(0)?;
+        self.nesting.close_expr();
+        Ok(e)
     }
 
     /// Increasing precedence: || < && < comparison < bits < shift < sum < product.
@@ -403,6 +409,7 @@ impl Importer {
             let pos = self.pos();
             let Some(op) = LEVELS[level].iter().find(|op| self.is(op)).copied() else { break };
             self.bump();
+            self.nesting.operator(pos)?;
             lhs = bin(lhs, op, self.binary(level + 1)?, pos);
         }
         Ok(lhs)
@@ -410,6 +417,7 @@ impl Importer {
 
     fn unary(&mut self) -> PResult<Expr> {
         let pos = self.pos();
+        self.nesting.operator(pos)?;
         if self.eat("-") {
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }
@@ -562,6 +570,12 @@ impl Importer {
     }
 
     fn stmt(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
+        self.nesting.open_block(self.pos())?;
+        self.stmt_inside(out)?;
+        self.nesting.close_block();
+        Ok(())
+    }
+    fn stmt_inside(&mut self, out: &mut Vec<Stmt>) -> PResult<()> {
         let pos = self.pos();
         let push = |out: &mut Vec<Stmt>, kind: StmtKind| out.push(Stmt { kind, pos });
         let word = match self.peek().clone() {
@@ -1031,6 +1045,7 @@ impl Importer {
             }
             self.expect("}")?;
             let body = self.body()?;
+            self.grow(Size::of(&body).nodes.saturating_mul(values.len()), pos)?;
             for value in values {
                 let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var.clone(), value }, pos }];
                 scoped.extend(body.iter().cloned());
@@ -1060,6 +1075,15 @@ impl Importer {
             }
         };
         out.push(Stmt { kind, pos });
+        Ok(())
+    }
+
+    /// Counts what expanding gates and sets adds to the program.
+    fn grow(&mut self, nodes: usize, pos: Pos) -> PResult<()> {
+        self.expanded = self.expanded.saturating_add(nodes);
+        if self.expanded > MAX_EXPANDED {
+            return Err(Diag::new(pos, "the program is too large once its gates are expanded"));
+        }
         Ok(())
     }
 
@@ -1163,7 +1187,7 @@ impl Importer {
         }
 
         // Each `ctrl(n) @` takes the first n remaining operands.
-        let wanted: usize = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { *n } else { 0 }).sum();
+        let wanted: usize = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { *n } else { 0 }).fold(0, usize::saturating_add);
         if wanted > args.len() {
             return Err(Diag::new(pos, format!("the modifiers require {wanted} control qubit(s) and there are only {} operand(s)", args.len())));
         }
@@ -1195,6 +1219,9 @@ impl Importer {
             let mut stmts = base;
             for m in mods.iter().rev() {
                 let group = groups.pop().unwrap_or_default();
+                let size = Size::of(&stmts);
+                size.check(pos)?;
+                self.grow(size.nodes, pos)?;
                 stmts = match m {
                     Modifier::Inv => vec![Stmt { kind: StmtKind::Inv { body: stmts }, pos }],
                     Modifier::Pow(k) => {
@@ -1248,9 +1275,15 @@ impl Importer {
                     format!("`{name}` expects {} parameter(s) and {} qubit(s); got {} and {}", def.params.len(), def.qubits.len(), params.len(), args.len()),
                 ));
             }
+            // Checked before copying: gates that call each other twice would
+            // otherwise double the program at every level.
+            let largest = params.iter().map(|p| Size::of_expr(p).nodes).max().unwrap_or(1);
+            self.grow(Size::of(&def.body).nodes.saturating_mul(largest), pos)?;
             let pmap: HashMap<&str, &Expr> = def.params.iter().map(String::as_str).zip(&params).collect();
             let qmap: HashMap<&str, &QArg> = def.qubits.iter().map(String::as_str).zip(&args).collect();
-            return Ok(def.body.iter().map(|s| substitute(s, &pmap, &qmap, pos)).collect());
+            let body: Vec<Stmt> = def.body.iter().map(|s| substitute(s, &pmap, &qmap, pos)).collect();
+            Size::of(&body).check(pos)?;
+            return Ok(body);
         }
         let q = |i: usize| args[i].clone();
         Ok(match name {
@@ -1313,6 +1346,53 @@ impl Importer {
             }
             _ => return Err(Diag::new(pos, format!("undefined gate `{name}`: it is not standard and there is no `gate {name} …` before its use"))),
         })
+    }
+}
+
+/// Nodes of the syntax tree that the expansion of gates may create.
+const MAX_EXPANDED: usize = 4_000_000;
+
+/// How big a piece of program is, and how deep.
+#[derive(Clone, Copy, Default)]
+struct Size {
+    nodes: usize,
+    blocks: usize,
+    exprs: usize,
+}
+
+impl Size {
+    fn beside(self, o: Size) -> Size {
+        Size { nodes: self.nodes + o.nodes, blocks: self.blocks.max(o.blocks), exprs: self.exprs.max(o.exprs) }
+    }
+    fn of_expr(e: &Expr) -> Size {
+        let inside = match e {
+            Expr::Num(_) | Expr::Ident(..) => Size::default(),
+            Expr::Index(_, a, _) | Expr::Neg(a) | Expr::Not(a) => Size::of_expr(a),
+            Expr::Bin(a, _, b, _) => Size::of_expr(a).beside(Size::of_expr(b)),
+            Expr::Call(_, args, _) => args.iter().map(Size::of_expr).fold(Size::default(), Size::beside),
+        };
+        Size { nodes: inside.nodes + 1, exprs: inside.exprs + 1, ..inside }
+    }
+    fn of(stmts: &[Stmt]) -> Size {
+        let inside = stmts.iter().map(|s| match &s.kind {
+            StmtKind::Gate { params, args, .. } => {
+                let own = params.iter().map(Size::of_expr).fold(Size::default(), Size::beside);
+                Size { nodes: own.nodes + args.len(), ..own }
+            }
+            StmtKind::Ctrl { body, .. } | StmtKind::Inv { body } => Size::of(body),
+            StmtKind::For { lo, hi, body, .. } => Size::of(body).beside(Size::of_expr(lo)).beside(Size::of_expr(hi)),
+            StmtKind::If { cond, body, otherwise } => Size::of(body).beside(Size::of_expr(cond)).beside(Size::of(otherwise.as_deref().unwrap_or_default())),
+            StmtKind::Let { value, .. } => Size::of_expr(value),
+            _ => Size::default(),
+        });
+        let all = inside.fold(Size::default(), Size::beside);
+        Size { nodes: all.nodes + stmts.len(), blocks: all.blocks + 1, ..all }
+    }
+    fn check(self, pos: Pos) -> PResult<()> {
+        if self.blocks > 128 || self.exprs > 1000 {
+            return Err(Diag::new(pos, "too many gates defined one in terms of another"));
+        }
+        Ok(())
     }
 }
 
