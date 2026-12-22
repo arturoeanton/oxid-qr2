@@ -360,6 +360,36 @@ fn measurements_in_a_row_match_the_reference() {
     }
 }
 
+/// The GPU applies many gates per dispatch, on pieces of 2^12 amplitudes: states
+/// below, equal to and above that size, with blocks of up to 4 qubits.
+#[test]
+fn metal_sweeps_match_the_cpu() {
+    if !qr2_engine::metal_available() {
+        return;
+    }
+    for n in [5u32, 11, 12, 13, 17] {
+        let mut ops = random_ops(n, 150, 50 + n as u64);
+        let mut rng = Rng64::new(n as u64);
+        for k in [3u32, 4] {
+            // A dense block: the product of gates on every qubit and between neighbours.
+            let src = format!("qreg q[{n}]; for r in 0..3 {{ for i in 0..{k} {{ ry(0.3 + i + r) q[(i * 3 + 1) % {n}]; }} for i in 0..{} {{ cnot q[(i * 3 + 1) % {n}], q[(i * 3 + 4) % {n}]; }} }}", k - 1);
+            let fused = compile(&src, &CompileOptions { fusion: Fusion::Global, fuse_max_qubits: k as usize, ..CompileOptions::exact() }).unwrap();
+            for op in fused.ops {
+                ops.insert(n as usize + (rng.next_u64() % 100) as usize, op.kind);
+            }
+        }
+        assert!(ops.iter().any(|op| matches!(op, OpKind::GateK { .. })));
+        let mut cpu = CpuSoaBackend::new(n as usize, 0).unwrap();
+        let mut gpu = create_backend(BackendKind::Metal, n as usize, &EngineConfig::default()).unwrap();
+        ops.iter().for_each(|op| cpu.apply(op).unwrap());
+        for chunk in ops.iter().collect::<Vec<_>>().chunks(90) {
+            gpu.apply_batch(chunk).unwrap();
+        }
+        let worst = (0..1u64 << n).map(|i| (cpu.amplitude(i) - gpu.amplitude(i)).abs()).fold(0f64, f64::max);
+        assert!(worst < 2e-5, "n={n}: maximum difference {worst}");
+    }
+}
+
 /// Bloch vectors of every qubit against the definition, for states of one piece
 /// and of many (each qubit takes a different path).
 #[test]

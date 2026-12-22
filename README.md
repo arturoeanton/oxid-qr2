@@ -83,7 +83,7 @@ while (c[0] == 0) {
 | Backend | What it is | Good for |
 |---|---|---|
 | CPU SoA (`exact`) | Full state vector, multithreaded | The default; exact up to about 30 qubits |
-| Metal (`metal`) | State vector on the GPU, zero-copy | Experimental. On the machine we measured it is slower than CPU SoA at every size from 12 to 28 qubits (see [BENCHMARKS.md](BENCHMARKS.md)); it is kept to compare and to keep improving |
+| Metal (`metal`) | State vector on the GPU, zero-copy | Large circuits with many gates. On the machine we measured it starts to beat CPU SoA at about 28 qubits, and is slower below (see [BENCHMARKS.md](BENCHMARKS.md)) |
 | Block-FP16 (`fp16`) | Compressed state vector | Trading a little fidelity for memory |
 | Hybrid Oracle (`hybrid`) | Modular multiplication as one operation | Shor's algorithm without ancilla qubits |
 | MPS (`mps`) | Matrix product state | Many qubits with limited entanglement |
