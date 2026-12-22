@@ -190,6 +190,10 @@ pub struct Op {
     /// Internal mark: the op belongs to a `compute`/`uncompute`. An outer
     /// `ctrl` does NOT need to control it (see `elab.rs`).
     pub conj: bool,
+    /// Where noise acts after this op, if it is not on its own qubits: a gate
+    /// split into pieces is still ONE gate, so its errors come after the last
+    /// piece, on all the qubits of the original.
+    pub noise_on: Option<Vec<u32>>,
 }
 
 impl Op {
@@ -226,6 +230,11 @@ impl Op {
 
     pub fn is_unitary(&self) -> bool {
         !matches!(self.kind, OpKind::Measure { .. } | OpKind::Breakpoint { .. } | OpKind::Flow { .. } | OpKind::Assign { .. })
+    }
+
+    /// The qubits where an error may happen after this op.
+    pub fn noise_qubits(&self) -> Vec<u32> {
+        self.noise_on.clone().unwrap_or_else(|| self.qubits())
     }
 
     /// Does it change any of these classical bits?

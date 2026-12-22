@@ -146,7 +146,7 @@ fn plan(program: &Program, noise: Option<NoiseModel>, seed: u64) -> Option<Vec<S
                 if cond.as_ref().is_none_or(|&(_, _, ran)| ran) {
                     gates.iter().for_each(|&g| t.apply_clifford(g));
                 }
-                let qubits = op.qubits();
+                let qubits = op.noise_qubits();
                 let p = noise.map_or(0.0, |m| if qubits.len() == 1 { m.p1 } else { m.p2 });
                 steps.push(Step::Gate { gates, qubits, p, cond });
             }
@@ -182,7 +182,7 @@ fn for_each_hit(p: f64, len: usize, rng: &mut Rng64, mut f: impl FnMut(usize, &m
         (0..len).for_each(|i| f(i, rng));
         return;
     }
-    let log_q = (1.0 - p).ln();
+    let log_q = (-p).ln_1p();   // not `(1.0 - p).ln()`: that is 0 for a tiny `p`
     let mut i = 0usize;
     loop {
         let skip = ((1.0 - rng.next_f64()).ln() / log_q).floor();

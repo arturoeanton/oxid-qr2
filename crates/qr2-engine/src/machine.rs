@@ -530,7 +530,7 @@ impl Machine {
             }
             unitary => {
                 self.backend.apply(unitary)?;
-                self.inject(&op.qubits())?;
+                self.inject(&op.noise_qubits())?;
                 Ok(Event::Advanced)
             }
         }
@@ -577,10 +577,10 @@ impl Machine {
                 continue;
             }
             if noisy {
-                errors = self.draw_errors(&op.qubits());
+                errors = self.draw_errors(&op.noise_qubits());
             }
             if damped {
-                touched = op.qubits();
+                touched = op.noise_qubits();
                 order.push(Ok(end - 1));
                 break;
             }

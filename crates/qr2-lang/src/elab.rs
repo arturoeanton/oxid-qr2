@@ -462,7 +462,10 @@ impl<'a> Elab<'a> {
 
     /// One more operation, or one more turn of a loop.
     fn count_step(&mut self, pos: Pos) -> EResult<()> {
-        self.emitted += 1;
+        self.count_steps(1, pos)
+    }
+    fn count_steps(&mut self, n: usize, pos: Pos) -> EResult<()> {
+        self.emitted += n;
         if self.emitted > MAX_OPS {
             return Err(Diag::new(pos, format!("the unrolled program exceeds {MAX_OPS} operations")));
         }
@@ -470,7 +473,7 @@ impl<'a> Elab<'a> {
     }
 
     fn push(&mut self, out: &mut Vec<Op>, kind: OpKind, pos: Pos) -> EResult<()> {
-        let op = Op { kind, line: pos.line, group: self.group, cond: None, conj: false };
+        let op = Op { kind, line: pos.line, group: self.group, cond: None, conj: false, noise_on: None };
         self.check_alias(&op, pos)?;
         self.count_step(pos)?;
         out.push(op);
@@ -852,6 +855,7 @@ impl<'a> Elab<'a> {
                 // ancillas to |0> and undoes the temporary entanglement.
                 self.group += 1;
                 let g = self.group;
+                self.count_steps(c.len(), pos)?;
                 let mut u = self.invert(c.iter().filter(|o| o.is_unitary()).cloned().collect(), pos)?;
                 for op in &mut u {
                     op.group = g;

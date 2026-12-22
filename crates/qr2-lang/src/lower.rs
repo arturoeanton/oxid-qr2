@@ -45,7 +45,7 @@ impl Emit<'_> {
         if self.full() {
             return;
         }
-        self.out.push(Op { kind, line: self.src.line, group: self.src.group, cond: self.src.cond.clone(), conj: false });
+        self.out.push(Op { kind, line: self.src.line, group: self.src.group, cond: self.src.cond.clone(), conj: false, noise_on: None });
     }
     fn gate(&mut self, name: &'static str, m: Mat2, target: u32, controls: &[u32]) {
         self.op(OpKind::Gate { name, m, target, controls: controls.to_vec() });
@@ -269,6 +269,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
     // Pass 2 (MPS): everything to ≤ 2 qubits.
     let mut pass2 = Vec::with_capacity(pass1.len());
     for op in &pass1 {
+        let start = pass2.len();
         let mut e = Emit { out: &mut pass2, src: op };
         match &op.kind {
             OpKind::Gate { name, m, target, controls } if controls.len() > 1 => {
@@ -288,6 +289,12 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
             _ => pass2.push(op.clone()),
         }
         within_limit(&pass2, op)?;
+        if let [pieces @ .., last] = &mut pass2[start..] {
+            if !pieces.is_empty() {
+                pieces.iter_mut().for_each(|p| p.noise_on = Some(Vec::new()));
+                last.noise_on = Some(op.qubits());
+            }
+        }
     }
     Ok(LowerOutput { ops: pass2, ancilla })
 }
