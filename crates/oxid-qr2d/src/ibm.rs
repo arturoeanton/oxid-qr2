@@ -21,6 +21,11 @@
 //! Every job carries a time limit (`cost`, in seconds of the device, which
 //! is what Qiskit sends for `max_execution_time`): IBM cancels a job that
 //! goes past it, so a mistake cannot use up the instance's time.
+//!
+//! ## Error mitigation
+//! Two Sampler options, chosen in the dialog: Pauli twirling (of the gates
+//! and of the readouts) and dynamical decoupling. What a circuit cannot take
+//! is left out and said: readout twirling with measurements in the middle.
 
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -40,6 +45,15 @@ const USER_AGENT: &str = "quantum-rest-client/0.1";
 const MAX_JOBS: usize = 50;
 /// Longest time limit IBM accepts for one job, in seconds (three hours).
 pub const MAX_SECONDS: u64 = 10_800;
+/// Pulses that fill the idle time of each qubit (dynamical decoupling).
+const DD_SEQUENCE: &str = "XpXm";
+
+/// What the dialog asked for to reduce the device's errors.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Mitigation {
+    pub twirling: bool,
+    pub dd: bool,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Credentials {
@@ -99,6 +113,9 @@ pub struct JobRecord {
     /// IBM's estimate of the device time, given while the job waits.
     #[serde(default)]
     pub estimated_seconds: Option<f64>,
+    /// Error mitigation the job was sent with, in words.
+    #[serde(default)]
+    pub mitigation: Vec<String>,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -549,6 +566,7 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
         "two_qubit_depth": isa.two_qubit_depth,
         "swaps": isa.swaps,
         "measurements": isa.measurements,
+        "mid_measurements": isa.mid_measurements,
     })
 }
 
@@ -762,18 +780,18 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 }
 
 /// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
-pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
     let work = Arc::new(Work::default());
     WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
     // Also after a panic: the ticket must not outlive the work.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, max_seconds, title, local, &work)));
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work)));
     WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
     outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
 }
 
 /// Submits the program to `backend` (uses up the instance's compute time)
 /// or, with `local`, only simulates it here with that device's noise.
-fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
+fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work) -> Result<Value, String> {
     let creds = credentials()?;
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
@@ -811,13 +829,14 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     work.check()?;
     let ideal = ideal_counts(source, params, shots, &work.stop);
     work.commit()?;
+    let (options, applied) = sampler_options(if local { Mitigation::default() } else { mitigation }, &isa);
     let id = if local {
         if model.is_empty() {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
         }
         format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
     } else {
-        let body = job_body(backend, &isa.qasm, shots, max_seconds);
+        let body = job_body(backend, &isa.qasm, shots, max_seconds, options);
         let answer = api(&creds, "POST", "/v1/jobs", Some(&body))?;
         answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
     };
@@ -845,6 +864,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         max_seconds,
         used_seconds: None,
         estimated_seconds: None,
+        mitigation: applied,
     };
     {
         let _guard = locked(&STORE);
@@ -860,13 +880,30 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
 
 /// What is posted to IBM for one job. `cost` is the time limit: IBM cancels
 /// the job if the device works on it for longer.
-fn job_body(backend: &str, qasm: &str, shots: u64, max_seconds: u64) -> Value {
+fn job_body(backend: &str, qasm: &str, shots: u64, max_seconds: u64, options: Value) -> Value {
     json!({
         "program_id": "sampler",
         "backend": backend,
         "cost": max_seconds,
-        "params": {"pubs": [[qasm, Value::Null, shots]], "options": {}, "version": 2},
+        "params": {"pubs": [[qasm, Value::Null, shots]], "options": options, "version": 2},
     })
+}
+
+/// The Sampler options for what was asked, and in words what was applied.
+/// Readouts in the middle of a circuit cannot be twirled: then only the gates are.
+fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) {
+    let mut options = serde_json::Map::new();
+    let mut applied = Vec::new();
+    if asked.twirling {
+        let measure = !isa.mid_measurements;
+        options.insert("twirling".into(), json!({"enable_gates": true, "enable_measure": measure}));
+        applied.push(if measure { "twirling of gates and readouts".into() } else { "twirling of gates (readouts in the middle of the circuit are not twirled)".into() });
+    }
+    if asked.dd {
+        options.insert("dynamical_decoupling".into(), json!({"enable": true, "sequence_type": DD_SEQUENCE}));
+        applied.push(format!("dynamical decoupling ({DD_SEQUENCE})"));
+    }
+    (Value::Object(options), applied)
 }
 
 // ───────────────────────────── Jobs ─────────────────────────────
@@ -917,7 +954,7 @@ fn job_json(job: &JobRecord) -> Value {
         "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
         "local": job.local, "model_calibrated": job.model_calibrated, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
         "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
-        "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds,
+        "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds, "mitigation": job.mitigation,
     })
 }
 
@@ -1044,7 +1081,7 @@ mod tests {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
             two_qubit_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
-            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None,
+            ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![],
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -1061,7 +1098,7 @@ mod tests {
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
             two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
-            status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None,
+            status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![],
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -1083,7 +1120,7 @@ mod tests {
 
     #[test]
     fn every_job_carries_a_time_limit() {
-        let body = job_body("ibm_x", "OPENQASM 3.0;", 100, 60);
+        let body = job_body("ibm_x", "OPENQASM 3.0;", 100, 60, json!({}));
         assert_eq!(body["cost"], json!(60));
         assert_eq!(body["params"]["pubs"][0][2], json!(100));
         // As ibm_kingston answered on 2026-12-22 (trimmed).
@@ -1091,6 +1128,29 @@ mod tests {
         assert_eq!(used_seconds(&metrics), Some(3.0));
         assert_eq!(used_seconds(&json!({"usage": {"quantum_seconds": 5.5}})), Some(5.5));
         assert_eq!(used_seconds(&json!({"timestamps": {}})), None);
+    }
+
+    /// What is asked for reaches IBM under the names of its Sampler options,
+    /// and readouts in the middle of a circuit are left untwirled.
+    #[test]
+    fn error_mitigation_follows_the_circuit() {
+        let isa = |source: &str| {
+            let program = compile_for_hardware(source, &[]).unwrap();
+            to_isa_with(&program, &Target::line(4), None, true, true).unwrap()
+        };
+        let bell = isa("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;");
+        assert!(!bell.mid_measurements);
+        let both = Mitigation { twirling: true, dd: true };
+        let (options, applied) = sampler_options(both, &bell);
+        assert_eq!(options["twirling"], json!({"enable_gates": true, "enable_measure": true}));
+        assert_eq!(options["dynamical_decoupling"]["sequence_type"], json!("XpXm"));
+        assert_eq!(applied.len(), 2);
+        assert_eq!(sampler_options(Mitigation::default(), &bell), (json!({}), vec![]));
+        // Measured, then used again: the readout in the middle is not twirled.
+        let again = isa("qreg q[2]; creg c[3]; h q[0]; measure q[0] -> c[0]; cnot q[0], q[1]; measure q[0] -> c[1]; measure q[1] -> c[2];");
+        assert!(again.mid_measurements);
+        assert_eq!(sampler_options(both, &again).0["twirling"]["enable_measure"], json!(false));
+        assert!(isa("qreg q[1]; creg c[2]; h q[0]; measure_reset q[0] -> c[0]; measure q[0] -> c[1];").mid_measurements);
     }
 
     #[test]

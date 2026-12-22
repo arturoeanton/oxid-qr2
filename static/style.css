@@ -410,6 +410,8 @@ body[data-mode="lab"] .say { display: none; }
 .ibm-send-row { display: flex; align-items: flex-end; gap: 12px; margin: 18px 0 8px; }
 .ibm-send-row label { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 4px; }
 .ibm-send-row input { width: 110px; padding: 8px 10px; background: #0a0e14; border: 1px solid var(--line); border-radius: 7px; color: var(--text); font-family: var(--mono); }
+.ibm-mitigation { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--dim); margin: 2px 0 6px; }
+.ibm-mitigation label { display: flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; color: var(--soft); cursor: pointer; }
 #ibm-joblist { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .ibm-job { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); overflow: hidden; }
 .ibm-job.open { border-color: #2f3b4c; }

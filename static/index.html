@@ -519,6 +519,11 @@ measure q -> c;         // measure both qubits</pre>
             <button id="ibm-send" class="primary" disabled>Run</button>
             <button id="ibm-local" disabled title="Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.">Simulate here first</button>
           </div>
+          <div class="ibm-mitigation">
+            <span>Error mitigation</span>
+            <label title="Runs many randomized versions of the circuit that are equivalent to it, so that the device's systematic errors average out into random noise. Readouts in the middle of a circuit are left as they are."><input type="checkbox" id="ibm-twirl" checked> Twirling</label>
+            <label title="Fills the time a qubit waits with pairs of pulses that cancel each other, so that it loses less of its state while idle."><input type="checkbox" id="ibm-dd" checked> Dynamical decoupling</label>
+          </div>
           <p class="ibm-muted" id="ibm-usage"></p>
         </div>
 

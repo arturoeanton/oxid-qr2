@@ -12,7 +12,7 @@
   const circuit = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[2] c;\nrz(1.570796326795) $0;\nsx $0;\nrz(1.570796326795) $0;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\ncz $0, $1;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\nc[0] = measure $0;\nc[1] = measure $1;\n';
   const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
   const job = (id, body, local) => ({
-    id, title: body.title, backend: body.backend, shots: body.shots, max_seconds: local ? null : body.max_seconds, used_seconds: null, estimated_seconds: local ? null : 2.5, created: new Date().toISOString(),
+    id, title: body.title, backend: body.backend, shots: body.shots, max_seconds: local ? null : body.max_seconds, used_seconds: null, estimated_seconds: local ? null : 2.5, mitigation: local ? [] : [body.mitigation?.twirling && 'twirling of gates and readouts', body.mitigation?.dd && 'dynamical decoupling (XpXm)'].filter(Boolean), created: new Date().toISOString(),
     status: local ? 'Simulated' : 'Queued', final: !!local, local: !!local, error: null,
     has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],

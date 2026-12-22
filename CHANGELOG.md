@@ -40,6 +40,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - The RSA vault makes real keys of any size up to RSA-2048. Breaking one climbs with real keys until the memory of the computer runs out, and two live clocks show what finishing would take: a fault-tolerant quantum computer against this simulator. How far it can go is now read from the RAM guard and from the exact arithmetic, instead of a fixed number.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
+- IBM jobs can ask the device for error mitigation: twirling of gates and readouts, and dynamical decoupling.
 - Every IBM job carries a time limit, the dialog shows the compute time left this period, and each finished job shows the device time it used.
 - A Stop button ends whatever is running: the program, many runs, or what a form was doing.
 - Works from the keyboard, with a screen reader, and on a narrow screen.

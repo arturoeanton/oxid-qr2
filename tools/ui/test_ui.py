@@ -568,6 +568,8 @@ def ibm_run_local_and_on_device(ide):
     body = body.replace("\u00a0", " ")
     check("limit 45 s · 3 s of device time" in body, f"the limit and the time used should be shown: {body[-200:]}")
     check(ide.js("localStorage.getItem('qr2.ibm.limit')") == "45", "the limit should be remembered")
+    check(ide.js("JSON.stringify(window.__ibm.lastBody.mitigation)") == '{"twirling":true,"dd":true}', "both mitigations are on by default")
+    check("Error mitigation on the device: twirling of gates and readouts, dynamical decoupling (XpXm)." in body, body[-300:])
     check("93.9 %" in body and "97.1 %" in body, f"device and model agreement should both be shown: {body[:200]}")
     check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-row').length") == 4, "four outcomes expected")
     check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-row:first-child .ibm-bars > div').length") == 3, "three series per outcome: device, local with noise, ideal")

@@ -168,6 +168,9 @@ pub struct IsaCircuit {
     /// Depth counting only the `cz`: how many two-qubit layers there are.
     pub two_qubit_depth: usize,
     pub measurements: usize,
+    /// Some qubit is measured and then used again (or reset): IBM does not
+    /// randomize those readouts (measurement twirling).
+    pub mid_measurements: bool,
     /// Final position in the row of each logical qubit (after placement and routing).
     pub final_positions: Vec<usize>,
 }
@@ -623,6 +626,9 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         }
     }
     let mut wire: Vec<usize> = (0..n).collect();
+    // Wires already measured: touching one again makes that a mid-circuit measurement.
+    let mut measured = vec![false; n];
+    let mut mid_measurements = false;
     let mut b = Builder {
         line: line.to_vec(),
         pos: seats,
@@ -642,6 +648,9 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
     for op in &program.ops {
         if op.cond.is_some() {
             return Err(format!("Line {}: this program decides while it runs (`if` on a measured bit). Sending run-time decisions to hardware is not supported yet.", op.line));
+        }
+        if let OpKind::Gate { target, controls, .. } = &op.kind {
+            mid_measurements |= std::iter::once(target).chain(controls).any(|q| measured[wire[*q as usize]]);
         }
         match &op.kind {
             OpKind::Breakpoint { .. } => {}
@@ -663,6 +672,8 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
                 wire.swap(*a as usize, *other as usize);
             }
             OpKind::Measure { q, c, reset } => {
+                mid_measurements |= *reset || measured[wire[*q as usize]];
+                measured[wire[*q as usize]] = true;
                 let p = b.pos[wire[*q as usize]];
                 b.flush(p);
                 let name = b.name(p);
@@ -713,6 +724,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         swaps: b.swaps,
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
         measurements: b.measurements,
+        mid_measurements,
         final_positions: wire.iter().map(|w| b.pos[*w]).collect(),
     })
 }

@@ -128,6 +128,10 @@ function renderRun() {
       qualityLine(p.quality) +
       `<details><summary>Native circuit sent to the device</summary><pre>${esc(p.qasm)}</pre></details>`;
   }
+  // What the device would leave out for this circuit, said before sending.
+  ibmEl('ibm-twirl').parentElement.title = p?.mid_measurements
+    ? 'This program measures in the middle: only its gates are twirled, not those readouts.'
+    : 'Runs many randomized versions of the circuit that are equivalent to it, so that the device\'s systematic errors average out into random noise.';
   const ready = p && !p.error && ibm.device && !ibm.busy;
   ibmEl('ibm-send').disabled = !ready;
   ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.busy ? 'Simulating…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
@@ -215,6 +219,7 @@ function jobDetail(j) {
           <span class="ibm-count">${[j.local ? '' : num('device', r.device), j.has_model ? num('model', r.model) : '', j.has_ideal ? num('ideal', r.ideal) : ''].filter(Boolean).join(' ')}</span>
         </div>`).join('') + '</div>' +
       (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
+      (j.local ? '' : `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`) +
       (j.has_model ? `<p class="ibm-muted">${j.model_calibrated
         ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.'
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
@@ -280,7 +285,8 @@ const sendIbm = async (local) => {
   ibmError(''); renderRun();
   try {
     localStorage.setItem('qr2.ibm.limit', ibmEl('ibm-limit').value);
-    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, title: ibmTitle(), local, ticket: ibm.ticket });
+    localStorage.setItem('qr2.ibm.mitigation', JSON.stringify({ twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked }));
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation: { twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked }, title: ibmTitle(), local, ticket: ibm.ticket });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     ibm.tab = 'jobs';
@@ -300,6 +306,10 @@ ibmEl('ibm-local').onclick = (ev) => {   // a double click is not start and stop
 };
 // The time limit is a habit: the last one used comes back.
 if (localStorage.getItem('qr2.ibm.limit')) ibmEl('ibm-limit').value = localStorage.getItem('qr2.ibm.limit');
+try {
+  const m = JSON.parse(localStorage.getItem('qr2.ibm.mitigation') || 'null');
+  if (m) { ibmEl('ibm-twirl').checked = !!m.twirling; ibmEl('ibm-dd').checked = !!m.dd; }
+} catch { /* a damaged setting: keep the defaults */ }
 window.openIbm = openIbm;
 window.closeIbm = closeIbm;
 // The dot on the toolbar button reflects the stored connection from the start.
