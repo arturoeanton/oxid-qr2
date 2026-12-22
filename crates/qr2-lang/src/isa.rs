@@ -17,6 +17,9 @@
 //! 3. **Synthesize.** All consecutive one-qubit gates are gathered into
 //!    a single 2×2 matrix and emitted as `rz · sx · rz · sx · rz`.
 //!
+//! A `swap` next to another gate on the same pair shares its `cz`, and when two
+//! distant qubits must meet, the gates that come next decide which one moves.
+//!
 //! It is a deliberately simple transpiler: correct and predictable, not
 //! optimal. Routing on a row spends more `swap`s than routing that exploits the
 //! chip's whole grid, and on hardware every extra `cz` is extra noise.
@@ -258,13 +261,39 @@ fn find_line(target: &Target, n: usize) -> Option<Vec<u32>> {
     None
 }
 
+/// Who walks when two distant wires must meet.
+#[derive(Clone, Copy)]
+enum Route {
+    /// Always the first one of the pair.
+    FirstWalks,
+    /// Whatever leaves the next `window` pairs closest; each later pair counts `decay` times less.
+    /// `swap` is what a future swap is expected to cost, in `cz`: 3 alone, 1 when it shares.
+    LookAhead { window: usize, decay: f64, swap: f64 },
+}
+
+/// The translation is cheap, so every one of these is tried and the best result is kept.
+const ROUTES: [Route; 7] = [
+    Route::FirstWalks,
+    Route::LookAhead { window: 4, decay: 0.6, swap: 3.0 },
+    Route::LookAhead { window: 16, decay: 0.8, swap: 3.0 },
+    Route::LookAhead { window: 48, decay: 0.95, swap: 3.0 },
+    Route::LookAhead { window: 4, decay: 0.6, swap: 1.0 },
+    Route::LookAhead { window: 16, decay: 0.8, swap: 1.0 },
+    Route::LookAhead { window: 48, decay: 0.95, swap: 1.0 },
+];
+
 /// Translation state: the row, where each logical qubit is and the
 /// one-qubit gates that have not been emitted yet.
 struct Builder {
     /// `line[i]` = physical qubit at position `i` of the row.
     line: Vec<u32>,
-    /// `pos[l]` = position in the row of logical qubit `l` (changes with swaps).
+    /// `pos[w]` = position in the row of wire `w` (changes with swaps). A wire is
+    /// a logical qubit at the start; an explicit `swap` only renames wires.
     pos: Vec<usize>,
+    /// Every pair of wires that has to meet, in program order, and how many already did.
+    meetings: Vec<(usize, usize)>,
+    met: usize,
+    route: Route,
     /// Pending accumulated matrix at each position of the row.
     pending: Vec<Mat2>,
     physical_names: bool,
@@ -363,11 +392,23 @@ impl Builder {
         self.push_1q(t, &gate_h());
     }
 
-    /// Swaps the contents of two neighbouring positions (three `cnot`).
+    /// Swaps the contents of two neighbouring positions:
+    /// `swap = HH · cz · HH · cz · HH · cz` (`HH`: an H on each).
+    ///
+    /// The pending one-qubit gates do not need to be emitted first: they cross
+    /// the swap and come out on the other side. So the first `cz` touches
+    /// whatever was there before, and if that was a `cz` on this same pair both
+    /// cancel: the swap then costs one more `cz` instead of three.
     fn swap_adjacent(&mut self, i: usize, j: usize) {
-        self.cx_adjacent(i, j);
-        self.cx_adjacent(j, i);
-        self.cx_adjacent(i, j);
+        let before_i = std::mem::replace(&mut self.pending[i], mat2_identity());
+        let before_j = std::mem::replace(&mut self.pending[j], mat2_identity());
+        for _ in 0..3 {
+            self.cz_adjacent(i, j);
+            self.push_1q(i, &gate_h());
+            self.push_1q(j, &gate_h());
+        }
+        self.push_1q(i, &before_j);
+        self.push_1q(j, &before_i);
         for p in self.pos.iter_mut() {
             if *p == i {
                 *p = j;
@@ -377,23 +418,74 @@ impl Builder {
         }
     }
 
-    /// Brings logical qubits `a` and `b` together until they are neighbours and
-    /// returns their positions. It does not put them back: the rest of the
-    /// circuit carries on with the new placement.
-    fn bring_together(&mut self, a: u32, b: u32) -> (usize, usize) {
-        loop {
-            let (pa, pb) = (self.pos[a as usize], self.pos[b as usize]);
-            if pa.abs_diff(pb) == 1 {
-                return (pa, pb);
+    /// How many of the steps that separate `a` from `b` should `a` walk (`b`
+    /// walks the rest). Every split needs the same number of swaps; what
+    /// changes is how far apart it leaves the wires that meet next.
+    fn steps_for_first(&self, a: usize, b: usize) -> usize {
+        let (pa, pb) = (self.pos[a], self.pos[b]);
+        let gap = pa.abs_diff(pb) - 1;
+        let Route::LookAhead { window, decay, swap } = self.route else { return gap };
+        let up = pa < pb;
+        let toward = |p: usize, k: usize, up: bool| if up { p + k } else { p - k };
+        // A first swap on the pair of the last `cz` is two `cz` cheaper.
+        let shares = |p: usize, q: usize| self.last_cz[p].is_some() && self.last_cz[p] == self.last_cz[q];
+        let next = &self.meetings[self.met..self.meetings.len().min(self.met + window)];
+        let cost = |k: usize| -> f64 {
+            let (end_a, end_b) = (toward(pa, k, up), toward(pb, gap - k, !up));
+            // Where a wire ends up: the ones that were passed shift by one.
+            let after = |w: usize| {
+                let p = self.pos[w];
+                if w == a {
+                    end_a
+                } else if w == b {
+                    end_b
+                } else if p.min(pa) < p && p <= end_a || end_a <= p && p < pa {
+                    toward(p, 1, !up)
+                } else if p.min(pb) < p && p <= end_b || end_b <= p && p < pb {
+                    toward(p, 1, up)
+                } else {
+                    p
+                }
+            };
+            let mut total = 0.0;
+            if k > 0 && shares(pa, toward(pa, 1, up)) {
+                total -= 2.0;
             }
-            let step = if pa < pb { pa + 1 } else { pa - 1 };
-            self.swap_adjacent(pa, step);
-            self.swaps += 1;
-        }
+            if k < gap && shares(pb, toward(pb, 1, !up)) {
+                total -= 2.0;
+            }
+            let mut weight = swap;
+            for &(x, y) in next {
+                total += weight * (after(x).abs_diff(after(y)) - 1) as f64;
+                weight *= decay;
+            }
+            total
+        };
+        // On a tie the first one walks, as without looking ahead.
+        (0..=gap).rev().map(|k| (cost(k), k)).fold((f64::INFINITY, gap), |best, c| if c.0 < best.0 - 1e-9 { c } else { best }).1
     }
 
-    /// `U` controlled by `c` on `t` (logical qubits).
-    fn controlled(&mut self, c: u32, t: u32, u: &Mat2) {
+    /// Brings wires `a` and `b` together until they are neighbours and
+    /// returns their positions. It does not put them back: the rest of the
+    /// circuit carries on with the new placement.
+    fn bring_together(&mut self, a: usize, b: usize) -> (usize, usize) {
+        self.met += 1;
+        if self.pos[a].abs_diff(self.pos[b]) > 1 {
+            let first = self.steps_for_first(a, b);
+            let gap = self.pos[a].abs_diff(self.pos[b]) - 1;
+            for (wire, other, steps) in [(a, b, first), (b, a, gap - first)] {
+                for _ in 0..steps {
+                    let p = self.pos[wire];
+                    self.swap_adjacent(p, if p < self.pos[other] { p + 1 } else { p - 1 });
+                    self.swaps += 1;
+                }
+            }
+        }
+        (self.pos[a], self.pos[b])
+    }
+
+    /// `U` controlled by `c` on `t` (wires).
+    fn controlled(&mut self, c: usize, t: usize, u: &Mat2) {
         let (pc, pt) = self.bring_together(c, t);
         if same_up_to_phase(u, &gate_z()) && (u[0][0] - C64::ONE).abs() < 1e-9 {
             self.cz_adjacent(pc, pt);
@@ -440,17 +532,24 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
         .or_else(|| find_line(target, n))
         .ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?;
     // Where to seat each logical qubit in the row: we try the order in which
-    // they were declared and one that brings together those that interact most, and
-    // keep the one that ends up with fewer two-qubit gates.
-    let mut best = translate(program, &line, (0..n).collect(), physical_names, require_measure)?;
+    // they were declared and one that brings together those that interact most, each
+    // with several ways of routing, and keep the one with fewer two-qubit gates.
+    let declared: Vec<usize> = (0..n).collect();
+    let mut seatings = vec![declared];
     let seated = seat_by_interaction(program);
-    if seated.iter().enumerate().any(|(l, p)| l != *p) {
-        let other = translate(program, &line, seated, physical_names, require_measure)?;
-        if (other.two_qubit_gates, other.two_qubit_depth) < (best.two_qubit_gates, best.two_qubit_depth) {
-            best = other;
+    if seated != seatings[0] {
+        seatings.push(seated);
+    }
+    let mut best: Option<IsaCircuit> = None;
+    for seats in &seatings {
+        for route in ROUTES {
+            let isa = translate(program, &line, seats.clone(), route, physical_names, require_measure)?;
+            if best.as_ref().is_none_or(|b| (isa.two_qubit_gates, isa.two_qubit_depth) < (b.two_qubit_gates, b.two_qubit_depth)) {
+                best = Some(isa);
+            }
         }
     }
-    Ok(best)
+    Ok(best.expect("at least one placement was tried"))
 }
 
 /// Orders the logical qubits on the row so that those that share
@@ -502,11 +601,25 @@ fn seat_by_interaction(program: &Program) -> Vec<usize> {
     pos
 }
 
-fn translate(program: &Program, line: &[u32], seats: Vec<usize>, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
+    // `wire[l]` = wire that holds logical qubit `l`; an explicit `swap` renames.
+    let mut wire: Vec<usize> = (0..n).collect();
+    let mut meetings = Vec::new();
+    for op in &program.ops {
+        match &op.kind {
+            OpKind::Gate { target, controls, .. } if controls.len() == 1 => meetings.push((wire[controls[0] as usize], wire[*target as usize])),
+            OpKind::Swap { a, b, controls } if controls.is_empty() => wire.swap(*a as usize, *b as usize),
+            _ => {}
+        }
+    }
+    let mut wire: Vec<usize> = (0..n).collect();
     let mut b = Builder {
         line: line.to_vec(),
         pos: seats,
+        meetings,
+        met: 0,
+        route,
         pending: vec![mat2_identity(); n],
         physical_names,
         body: Vec::new(),
@@ -528,20 +641,20 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, physical_names:
             }
             OpKind::Gate { m, target: t, controls, .. } => match controls.as_slice() {
                 [] => {
-                    let p = b.pos[*t as usize];
+                    let p = b.pos[wire[*t as usize]];
                     b.push_1q(p, m);
                 }
-                [c] => b.controlled(*c, *t, m),
+                [c] => b.controlled(wire[*c as usize], wire[*t as usize], m),
                 _ => return Err(format!("Line {}: internal error, a gate with {} controls reached the hardware translator.", op.line, controls.len())),
             },
             OpKind::Swap { a, b: other, controls } if controls.is_empty() => {
                 // A `swap` needs no gates: it is enough to note that the
                 // two logical qubits changed places. Everything that follows (and
                 // the measurements) already uses the new placement.
-                b.pos.swap(*a as usize, *other as usize);
+                wire.swap(*a as usize, *other as usize);
             }
             OpKind::Measure { q, c, reset } => {
-                let p = b.pos[*q as usize];
+                let p = b.pos[wire[*q as usize]];
                 b.flush(p);
                 let name = b.name(p);
                 b.last_cz[p] = None;
@@ -591,7 +704,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, physical_names:
         swaps: b.swaps,
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
         measurements: b.measurements,
-        final_positions: b.pos.clone(),
+        final_positions: wire.iter().map(|w| b.pos[*w]).collect(),
     })
 }
 
@@ -650,7 +763,7 @@ mod tests {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
             let line: Vec<u32> = (0..n as u32).collect();
-            let plain = translate(&program, &line, (0..n).collect(), true, true).unwrap();
+            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, true, true).unwrap();
             let best = to_isa(&program, &Target::line(n), true, true).unwrap();
             println!("{name}: {} cz in declared order, {} cz chosen ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
             assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: choosing never makes it worse");
@@ -661,6 +774,15 @@ mod tests {
         // Two distant pairs that interact: seated together, no swaps.
         let far = to_isa(&compile(cases[2].1, &opts).unwrap(), &Target::line(6), true, true).unwrap();
         assert_eq!((far.two_qubit_gates, far.swaps), (2, 0));
+        // On a row every pair of a QFT costs a controlled phase and a swap that
+        // share a `cz` (3 in all), except the last pair, which needs no swap (2).
+        for n in [3usize, 6, 10] {
+            let src = format!("qreg q[{n}]; creg c[{n}]; x q[0]; qft q; measure q -> c;");
+            let isa = to_isa(&compile(&src, &opts).unwrap(), &Target::line(n), true, true).unwrap();
+            let best_known = 3 * n * (n - 1) / 2 - 1;
+            println!("QFT on {n}: {} cz, {} layers", isa.two_qubit_gates, isa.two_qubit_depth);
+            assert!(isa.two_qubit_gates <= best_known, "QFT on {n}: {} cz, expected at most {best_known}", isa.two_qubit_gates);
+        }
     }
 
     /// With calibration, the chosen row is the one with the lowest error: compared
