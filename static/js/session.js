@@ -1,5 +1,5 @@
 // The session with the server: WebSocket, commands and events.
-import { $, app, fmtBytes, fmtMs, fmtRate } from './state.js';
+import { $, app, fmtBytes, fmtMs, fmtRate, wake } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
 import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
@@ -25,6 +25,7 @@ export function connect() {
   // A short interruption (reload, server restart) does not deserve a banner: wait a moment.
   ws.onclose = () => { app.ws = null; dropWaiting(); setState('off'); setOffline(true); setTimeout(connect, 1200); };
   ws.onmessage = (ev) => {
+    wake();
     if (typeof ev.data === 'string') {
       const event = JSON.parse(ev.data);
       if (event.type === 'compiled') compilesDone++;

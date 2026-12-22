@@ -1024,6 +1024,18 @@ def answers_are_rendered_as_text_never_as_html(ide):
     ide.js("import('/js/markdown.js').then(m => { for (const t of ['*'.repeat(5000), '['.repeat(5000), '`'.repeat(4999), '|'.repeat(3000) + '\\n' + '|-'.repeat(1500), '> '.repeat(300), '- '.repeat(500), '\\\\frac{'.repeat(800)]) m.markdown(t); })")
 
 
+@test
+def the_page_rests_when_nothing_changes(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("(() => { const p = CanvasRenderingContext2D.prototype, old = p.clearRect; window.__draws = 0; p.clearRect = function (...a) { if (this.canvas.id === 'cv-qubits') window.__draws++; return old.apply(this, a); }; })()")
+    per_second = lambda during: ide.js("new Promise((done) => { window.__draws = 0; const t = setInterval(() => { %s }, 100); setTimeout(() => { clearInterval(t); done(window.__draws); }, 1000); })" % during)
+    time.sleep(1.3)
+    resting = per_second("")
+    moving = per_second("window.dispatchEvent(new Event('pointermove'))")
+    check(1 <= resting <= 17, f"{resting} drawings per second at rest")
+    check(moving > resting * 1.5, f"{moving} drawings per second while the mouse moves, {resting} at rest")
+
+
 def main():
     wanted = sys.argv[1:]
     chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]

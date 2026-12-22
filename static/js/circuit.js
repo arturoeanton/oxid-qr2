@@ -1,5 +1,5 @@
 // The circuit diagram.
-import { $, app, saveFile } from './state.js';
+import { $, app, saveFile, timeToDraw } from './state.js';
 import { showDoc } from './editor.js';
 import { drawQubits, fitCanvas } from './qubits.js';
 import { drawSpectrum } from './spectrum.js';
@@ -199,6 +199,7 @@ export function revealLine(line) {
 
 export function tick(time) {
   requestAnimationFrame(tick);   // first: a drawing that fails must not stop the others
+  if (!timeToDraw(time)) return;
   if (!Dock.isCollapsed('circuit')) drawCircuit();
   if (!Dock.isCollapsed('qubits')) drawQubits(time);
   if (app.out === 'spectrum' && !Dock.isHidden('output') && !Dock.isCollapsed('output')) drawSpectrum();

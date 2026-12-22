@@ -40,6 +40,22 @@ export const app = {
   perf: null,
 };
 
+// ── When to draw ──
+let awakeUntil = 0, lastDrawing = 0;
+/** Something may have changed on the canvases: draw at full rate for a second. */
+export function wake() { awakeUntil = performance.now() + 1000; }
+/** Whether this animation frame should draw. At rest only the slow glow of the
+ *  entangled qubits moves, and drawing at full rate would take the processor and
+ *  the GPU away from the simulation, and drain the battery. */
+export function timeToDraw(time) {
+  if (time - lastDrawing < (time < awakeUntil ? 14 : 66)) return false;
+  lastDrawing = time;
+  return true;
+}
+for (const what of ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'wheel', 'scroll', 'resize', 'change', 'visibilitychange']) {
+  window.addEventListener(what, wake, { capture: true, passive: true });
+}
+
 // ── Number formatting ──
 export function fmtBytes(b) {
   if (b < 1024) return `${b} B`;
