@@ -60,17 +60,23 @@ pub fn all() -> Vec<Example> {
         .collect()
 }
 
+/// Largest panel read from disk.
+const MAX_PANEL: u64 = 4 << 20;
+
 /// Resolves the path of a `ui x = html "path.html";`.
 ///
 /// Embedded panels first; then files of the working directory (or of
 /// `OXID_UI_DIR`), for the user's own programs. The compiler has already
-/// rejected absolute paths and `..`, so nothing outside that folder is reachable.
+/// rejected absolute paths and `..`; a link that leads outside is refused here.
 pub fn panel_asset(path: &str) -> Option<String> {
     if let Some((_, html)) = FILES.iter().find(|(name, _)| *name == path) {
         return Some(html.to_string());
     }
     let base = std::env::var("OXID_UI_DIR").unwrap_or_else(|_| ".".into());
-    std::fs::read_to_string(std::path::Path::new(&base).join(path)).ok()
+    let base = std::path::Path::new(&base).canonicalize().ok()?;
+    let file = base.join(path).canonicalize().ok()?;
+    let size = file.metadata().ok().filter(|m| m.is_file())?.len();
+    (file.starts_with(&base) && size <= MAX_PANEL).then(|| std::fs::read_to_string(&file).ok())?
 }
 
 /// Three probabilities (1-qubit gate, 2-qubit gate, readout) and an optional

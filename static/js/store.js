@@ -3,11 +3,13 @@
 // It lives in a SQLite file on the server's side (see store.rs). The page
 // arrives with a copy embedded, so reading is immediate; every change goes
 // back as one small request. If the server does not answer, the change stays
-// queued and is retried until it does.
+// queued and is retried until it does. A change the server refuses does not
+// hold up the others.
 import { log } from './log.js';
 
 const data = { projects: {}, settings: {}, exercises: {} };
 const unsaved = new Map();   // "table/key" → { table, key, value } (value undefined = delete)
+const told = new Set();      // refused changes the user already knows about
 let sending = false, failed = false, leaving = false, timer = 0;
 
 const url = ({ table, key }) => `/api/store/${table}/${encodeURIComponent(key)}`;
@@ -17,8 +19,8 @@ const request = (item) => (item.value === undefined
 
 async function send(path, init) {
   const r = await fetch(path, init);
-  const reply = await r.json().catch(() => ({ ok: false, error: `the server answered ${r.status}` }));
-  if (!reply.ok) throw new Error(reply.error);
+  const reply = await r.json().catch(() => ({ ok: false, error: r.status === 413 ? 'it is larger than 16 MB' : `the server answered ${r.status}` }));
+  if (!reply.ok) throw Object.assign(new Error(reply.error), { refused: true });
 }
 
 async function flush() {
@@ -26,14 +28,24 @@ async function flush() {
   sending = true;
   clearTimeout(timer);
   try {
-    while (unsaved.size) {
-      const [id, item] = unsaved.entries().next().value;
-      await send(url(item), request(item));
+    for (let next; (next = [...unsaved].find(([, item]) => !item.refused));) {
+      const [id, item] = next;
+      try {
+        await send(url(item), request(item));
+      } catch (e) {
+        if (!e.refused) throw e;
+        item.refused = true;
+        if (!told.has(id)) log('err', 'not saved', `“${item.key}” could not be stored: ${e.message}. It stays in this page: save a copy before closing it.`);
+        told.add(id);
+        continue;
+      }
+      told.delete(id);
       // It may have changed again while it was travelling.
       if (unsaved.get(id) === item) unsaved.delete(id);
     }
     if (failed) log('ok', 'saved', 'The server is back and your changes are stored.');
     failed = false;
+    if (unsaved.size) timer = setTimeout(() => { for (const item of unsaved.values()) item.refused = false; flush(); }, 10000);
   } catch (e) {
     if (!failed) log('err', 'not saved', `Your last changes are not stored yet (${e.message}). They stay in this page and will be sent again.`);
     failed = true;
@@ -112,6 +124,7 @@ export function initStore() {
   Object.assign(data.exercises, embedded.exercises);
   if (embedded.error) log('err', 'storage', `Your projects could not be read: ${embedded.error}`);
   else adoptBrowserStorage();
+  if (embedded.damaged?.length) log('err', 'storage', `These entries are damaged and could not be read: ${embedded.damaged.join(', ')}. The rest is fine.`);
 }
 
 /** The page is closing: send what is still queued, or ask before losing it. */
@@ -119,7 +132,7 @@ export function flushOnExit(ev) {
   for (const item of unsaved.values()) {
     const init = request(item);
     // Browsers let at most 64 KB outlive the page.
-    if (failed || (init.body?.length ?? 0) > 20000) { ev.preventDefault(); return; }
+    if (failed || item.refused || (init.body?.length ?? 0) > 20000) { ev.preventDefault(); return; }
     fetch(url(item), { ...init, keepalive: true }).catch(() => {});
   }
 }

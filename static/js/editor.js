@@ -12,9 +12,9 @@ const KW = new Set(['qreg', 'creg', 'let', 'param', 'ui', 'html', 'for', 'in', '
   'OPENQASM', 'include', 'qubit', 'bit', 'gate', 'input', 'output', 'const', 'int', 'uint', 'float', 'angle', 'bool', 'else', 'negctrl', 'pow', 'pragma', 'true', 'false']);
 const GATES = new Set(['U', 'u', 'u1', 'u2', 'u3', 'sx', 'sxdg', 'id', 'gphase', 'ch', 'crx', 'cry', 'crz', 'cu', 'cswap', 'rzz', 'rxx', 'h', 'x', 'y', 'z', 's', 'sdg', 't', 'tdg', 'rx', 'ry', 'rz', 'phase', 'p', 'cnot', 'cx', 'cz', 'cy', 'cphase', 'cp', 'ccx', 'toffoli', 'swap', 'qft', 'iqft', 'aqft', 'mod_mul']);
 const MEAS = new Set(['measure', 'measure_reset', 'breakpoint', 'reset', 'barrier']);
-const FNS = new Set(['pow_mod', 'mod_inv', 'gcd', 'sqrt', 'sin', 'cos', 'asin', 'acos', 'floor', 'ceil', 'round', 'log2', 'min', 'max', 'pow', 'len']);
+const FNS = new Set(['pow_mod', 'mod_inv', 'gcd', 'sqrt', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'ln', 'floor', 'ceil', 'round', 'log2', 'min', 'max', 'pow', 'len']);
 const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("""[\s\S]*?(?:"""|$)|"(?:[^"\\\n]|\\[\s\S])*"?)|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([A-Za-z_]\w*)/g;
-export const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+export const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /** Returns the coloured HTML of every line. A multi-line token (block
  *  comment, triple-quoted HTML) is split into one <span> per line. */

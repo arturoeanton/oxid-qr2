@@ -78,7 +78,7 @@ function init() {
     scheduleSave();
   });
   src.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Tab') { ev.preventDefault(); document.execCommand('insertText', false, '  '); }
+    if (ev.key === 'Tab' && !ev.shiftKey) { ev.preventDefault(); document.execCommand('insertText', false, '  '); }
     if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(compileCmd()); }
   });
   setWrap(setting('wrap', false));
@@ -164,10 +164,11 @@ function init() {
     app.examples = list;
     app.exercises = exercises;
     // Deep link: `#<lesson-id>[:run]`, `#e:<exercise>` or `#p:<project>` (so it survives a reload).
-    const hash = decodeURIComponent(location.hash.slice(1));
+    let hash = '';
+    try { hash = decodeURIComponent(location.hash.slice(1)); } catch { /* a mistyped address: start from the beginning */ }
     const run = hash.endsWith(':run');
     const target = run ? hash.slice(0, -4) : hash;
-    const known = (target.startsWith('p:') && target.slice(2) in loadProjects()) || list.some((e) => e.id === target) || exercises.some((e) => `e:${e.id}` === target);
+    const known = (target.startsWith('p:') && Object.hasOwn(loadProjects(), target.slice(2))) || list.some((e) => e.id === target) || exercises.some((e) => `e:${e.id}` === target);
     const start = () => {
       if (!app.ws) return setTimeout(start, 60);
       openEntry(known ? target : list[0].id);

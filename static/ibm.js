@@ -228,12 +228,15 @@ function pollIbm() {
   clearTimeout(ibm.timer);
   if (ibmEl('ibm').hidden || !ibm.jobs.some((j) => !j.final)) return;
   ibm.timer = setTimeout(async () => {
+    let trouble = '';
     for (const job of ibm.jobs.filter((j) => !j.final)) {
       try {
         const fresh = await ibmCall('jobs/' + encodeURIComponent(job.id));
         ibm.jobs = ibm.jobs.map((j) => (j.id === fresh.id ? fresh : j));
-      } catch (e) { ibmError(e.message); }
+      } catch (e) { trouble = e.message; }
     }
+    if (trouble || ibm.trouble) ibmError(trouble);   // and it goes away when IBM answers again
+    ibm.trouble = trouble;
     renderIbm();
     pollIbm();
   }, 4000);

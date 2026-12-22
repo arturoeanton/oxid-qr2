@@ -19,12 +19,14 @@ fn open(dir: &Path) -> Result<Connection, String> {
     let file = dir.join("oxid-qr2.db");
     let fail = |e: String| format!("could not open {}: {e}", file.display());
     std::fs::create_dir_all(dir).map_err(|e| fail(e.to_string()))?;
-    let db = Connection::open(&file).map_err(|e| fail(e.to_string()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        // Private from its first byte, and also if an older version created it.
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&file).map_err(|e| fail(e.to_string()))?;
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).map_err(|e| fail(e.to_string()))?;
     }
+    let db = Connection::open(&file).map_err(|e| fail(e.to_string()))?;
     // Another oxid-qr2 on a different port may be using the same file.
     db.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| fail(e.to_string()))?;
     db.execute_batch(
@@ -46,20 +48,29 @@ fn table(name: &str) -> Result<&'static str, String> {
     }
 }
 
-/// `{"projects": {name: …}, "settings": {key: …}, "exercises": {id: …}}`
+/// `{"projects": {name: …}, "settings": {key: …}, "exercises": {id: …}}`, and
+/// `"damaged": ["table/key"]` if some entry cannot be read: the others still load.
 pub fn load(dir: &Path) -> Result<Value, String> {
     let db = open(dir)?;
-    let read = |table: &str| -> Result<Value, String> {
+    let mut damaged: Vec<String> = Vec::new();
+    let mut read = |table: &str| -> Result<Value, String> {
         let mut query = db.prepare(&format!("SELECT key, value FROM {table}")).map_err(|e| e.to_string())?;
         let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
         let mut all = Map::new();
         for row in rows {
             let (key, text) = row.map_err(|e| e.to_string())?;
-            all.insert(key, serde_json::from_str(&text).map_err(|e| e.to_string())?);
+            match serde_json::from_str(&text) {
+                Ok(value) => drop(all.insert(key, value)),
+                Err(_) => damaged.push(format!("{table}/{key}")),
+            }
         }
         Ok(all.into())
     };
-    Ok(json!({"projects": read("projects")?, "settings": read("settings")?, "exercises": read("exercises")?}))
+    let mut out = json!({"projects": read("projects")?, "settings": read("settings")?, "exercises": read("exercises")?});
+    if !damaged.is_empty() {
+        out["damaged"] = json!(damaged);
+    }
+    Ok(out)
 }
 
 pub fn put(dir: &Path, name: &str, key: &str, value: &Value) -> Result<(), String> {
@@ -99,6 +110,16 @@ mod tests {
         let all = load(&dir).unwrap();
         assert_eq!(all["projects"]["bell"], bell);
         assert_eq!(all["projects"].as_object().unwrap().len(), 2);
+        // A damaged entry is reported and the rest still loads.
+        open(&dir).unwrap().execute("INSERT INTO projects VALUES ('torn', '{\"main\": ', '')", []).unwrap();
+        let all = load(&dir).unwrap();
+        assert_eq!((&all["projects"]["bell"], &all["damaged"]), (&bell, &json!(["projects/torn"])));
+        delete(&dir, "projects", "torn").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join("oxid-qr2.db")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         clear(&dir, "settings").unwrap();
         delete(&dir, "projects", "x'; DROP TABLE projects; --").unwrap();
         assert_eq!(load(&dir).unwrap(), json!({"projects": {"bell": bell}, "settings": {}, "exercises": {}}));

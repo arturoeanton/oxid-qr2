@@ -31,7 +31,7 @@
     const base = defaults();
     let saved = null;
     saved = dock.saved;
-    if (!saved || saved.v !== 1 || typeof saved.zones !== 'object') return base;
+    if (!saved || saved.v !== 1 || !saved.zones || typeof saved.zones !== 'object') return base;
     // Validate: every known panel exactly once; unknown ones are dropped.
     const seen = new Set(), zones = { left: [], center: [], right: [], bottom: [] };
     for (const z of ZONES) {

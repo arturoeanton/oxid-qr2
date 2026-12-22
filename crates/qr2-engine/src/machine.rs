@@ -62,7 +62,7 @@ pub fn estimate_bytes(kind: BackendKind, n: usize, cfg: &EngineConfig) -> u64 {
     let tableau = 2 * (2 * n64 + 1) * n64.div_ceil(64) * 8;
     // Each MPS tensor is at most χ × 2 × χ f64 complexes, and χ never exceeds 2^(n/2).
     let chi = (cfg.chi_max as u64).min(1u64 << (n / 2).min(32));
-    let mps = n64.saturating_mul(chi * chi * 2 * 16);
+    let mps = chi.saturating_mul(chi).saturating_mul(32).saturating_mul(n64);
     match kind {
         BackendKind::ExactSoa | BackendKind::Metal => amps(8),
         // The oracle permutes out of place: it needs a second statevector.

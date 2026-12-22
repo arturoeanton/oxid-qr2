@@ -83,16 +83,17 @@ function verdict(kind, title, lines) {
 export async function checkExercise() {
   const e = current();
   if (!e) return;
-  const button = $('btn-ex-check');
+  const button = $('btn-ex-check'), source = app.docs[0].text;
   button.disabled = true;
   try {
-    const r = await fetch(`/api/exercises/${e.id}/check`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: app.docs[0].text }) });
+    const r = await fetch(`/api/exercises/${e.id}/check`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source }) });
     const reply = await r.json().catch(() => ({ error: `the server answered ${r.status}` }));
     if (app.exercise !== e.id) return;            // another one was opened meanwhile
     if (!reply.ok) throw new Error(reply.error);
     const v = reply.value;
     if (v.passed) {
-      saveExerciseData(e.id, { done: true, source: app.docs[0].text });
+      saveExerciseData(e.id, { done: true, source });
+      saveDraft();                                 // what was typed while it was being graded
       refreshSelector(`e:${e.id}`);
       const hints = [...$('ex-hints').children], solution = $('ex-solution').hidden;
       show(e);

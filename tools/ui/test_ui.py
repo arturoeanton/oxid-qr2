@@ -475,6 +475,26 @@ def unsaved_changes_are_retried(ide):
 
 
 @test
+def one_refused_change_does_not_hold_up_the_others(ide):
+    ide.open("01_superposition_and_phase")
+    ide.js("window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).includes('/projects/too_big') ? Promise.resolve(new Response('', { status: 413 })) : window.__fetch(u, o))")
+    ide.js("window.prompt = () => 'too_big'; document.getElementById('btn-new').click()")
+    ide.wait("document.getElementById('log').textContent.includes('larger than 16 MB')", what="the reason in the log")
+    ide.js("window.prompt = () => 'small'; document.getElementById('btn-new').click()")
+    ide.wait(f"{STORED}.then(d => !!d.projects.small)", what="the other project on the server")
+    check(names(ide) == ["small"], f"only the accepted one is stored: {names(ide)}")
+    ide.js("window.fetch = window.__fetch; fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
+    ide.js("window.onbeforeunload = null")
+
+
+@test
+def a_mistyped_address_still_opens_the_ide(ide):
+    for address in ("%", "%E0%A4%A", "p:constructor", "e:nothing"):
+        reopen(ide, address)
+        check(ide.js("window.qr2ide.app.lesson") == ide.js("window.qr2ide.app.examples[0].id"), f"#{address} should open the first lesson")
+
+
+@test
 def exercises_are_graded_and_remembered(ide):
     verdict = lambda: ide.text("#ex-verdict")
     ide.open("e:102_plus")
