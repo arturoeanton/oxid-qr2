@@ -12,6 +12,11 @@ async fn main() {
             Ok(text) => return print(&text),
             Err(msg) => fail(&msg),
         },
+        // A practice copy of a real device, with the account connected in the IDE.
+        ["ibm-snapshot", device] => match oxid_qr2d::ibm::snapshot(device) {
+            Ok(text) => return print(&text),
+            Err(msg) => fail(&msg),
+        },
         ["--help" | "-h" | "help", ..] => return print(oxid_qr2d::cli::USAGE),
         ["--version" | "-V"] => return print(concat!("oxid-qr2d ", env!("CARGO_PKG_VERSION"))),
         [] => std::env::var("PORT").ok(),

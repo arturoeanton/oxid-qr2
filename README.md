@@ -166,6 +166,7 @@ What to know:
 
 - **The API key stays on your computer.** It is checked with IBM and stored in `~/.config/oxid-qr2/ibm.json`, readable only by your user. It is never written to the project folder, never kept in the browser and never shown again. **Disconnect** deletes the file.
 - **Error mitigation on the device:** Pauli twirling of gates and readouts, and dynamical decoupling, chosen in the dialog and on by default.
+- **Practice devices need no account.** `fake_kingston` and `fake_fez` are copies of real Heron devices: their connections and one day's calibration, stored in the repository. Programs are translated for them and simulated here with their noise, without a key and without using compute time. `oxid-qr2d ibm-snapshot <device>` writes a fresh copy from a connected account.
 - **Runs use your IBM compute time.** The free plan gives ten minutes per month; the dialog shows how much is left, every job carries a time limit after which IBM cancels it, and each finished job shows the time it used.
 - **Only IBM receives data:** the translated circuit and the number of shots. Not the source code, not the comments.
 - **Errors are explained.** When IBM refuses or fails a job, the dialog says what happened and what to do (out of device time, device reserved, key revoked, too many requests…) instead of a raw error code. Anything it does not recognise is shown with IBM's own code.
@@ -334,7 +335,7 @@ The IDE tests open every lesson, run, step and step back, break and fix a progra
 
 **Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo. Exercises with a grader, and an AI assistant that works with local and cloud models.
 
-**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick without an IBM account.
+**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick for the engine's own noise model (the IBM dialog already has practice copies of real devices).
 
 **Then — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 

@@ -502,11 +502,16 @@ measure q -> c;         // measure both qubits</pre>
               <li>Open <b>Instances</b>, choose your instance and copy its <b>CRN</b>.</li>
             </ol>
           </details>
+          <div class="ibm-practice-offer">
+            <p><b>No account yet?</b> Practice on copies of real IBM devices: their connections and a recent calibration, simulated on this computer. It needs no key and uses no compute time.</p>
+            <button id="ibm-practice" type="button">Practice without an account</button>
+          </div>
         </div>
       </form>
 
       <div id="ibm-main" hidden>
         <span class="seg" id="ibm-tabs"><button data-ibm-tab="run">Run</button><button data-ibm-tab="jobs" id="ibm-tab-jobs">Jobs</button></span>
+        <p class="ibm-muted" id="ibm-practice-note" hidden>Practice mode: copies of real devices, simulated on this computer. <button class="ibm-link" id="ibm-to-signin" type="button">Connect an IBM account</button> to run on the real ones.</p>
 
         <div id="ibm-run">
           <h4>Device</h4>
@@ -516,11 +521,11 @@ measure q -> c;         // measure both qubits</pre>
           <div class="ibm-prep" id="ibm-prep"></div>
           <div class="ibm-send-row">
             <label>Shots <input id="ibm-shots" type="number" min="1" max="100000" value="1024"></label>
-            <label title="IBM cancels the job if the device works on it for longer than this. A typical small job uses a few seconds.">Time limit, seconds <input id="ibm-limit" type="number" min="1" max="10800" value="60"></label>
+            <label id="ibm-limit-label" title="IBM cancels the job if the device works on it for longer than this. A typical small job uses a few seconds.">Time limit, seconds <input id="ibm-limit" type="number" min="1" max="10800" value="60"></label>
             <button id="ibm-send" class="primary" disabled>Run</button>
             <button id="ibm-local" disabled title="Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.">Simulate here first</button>
           </div>
-          <div class="ibm-mitigation">
+          <div class="ibm-mitigation" id="ibm-mitigation">
             <span>Error mitigation</span>
             <label title="Runs many randomized versions of the circuit that are equivalent to it, so that the device's systematic errors average out into random noise. Readouts in the middle of a circuit are left as they are."><input type="checkbox" id="ibm-twirl" checked> Twirling</label>
             <label title="Fills the time a qubit waits with pairs of pulses that cancel each other, so that it loses less of its state while idle."><input type="checkbox" id="ibm-dd" checked> Dynamical decoupling</label>

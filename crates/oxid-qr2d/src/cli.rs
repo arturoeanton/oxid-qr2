@@ -23,6 +23,7 @@ usage:
   oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
   oxid-qr2d exercises [id]                   lists the exercises, or writes the starting code of one
   oxid-qr2d check <id> <file>                grades an answer; the exit code is 0 only if it is correct
+  oxid-qr2d ibm-snapshot <device>            a practice copy of an IBM device (needs the account connected)
   oxid-qr2d --version
 
 <file> can be .qr2 or OpenQASM (2.0 / 3.x).

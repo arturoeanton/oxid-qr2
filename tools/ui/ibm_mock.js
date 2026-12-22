@@ -9,6 +9,9 @@
     { name: 'ibm_example_a', qubits: 156, processor: 'Heron r2', online: true, queue: 0, status: 'online', reason: '', two_qubit_error: 0.0025, readout_error: 0.0107 },
     { name: 'ibm_example_b', qubits: 156, processor: 'Heron r2', online: true, queue: 34, status: 'online', reason: '', two_qubit_error: 0.0018, readout_error: 0.0101 },
   ];
+  const practice = [
+    { name: 'fake_example', qubits: 156, processor: 'Heron r2', online: true, queue: 0, status: 'practice', reason: '', two_qubit_error: 0.0024, readout_error: 0.0109, practice: true, based_on: 'ibm_example_a', taken: '2026-12-22T17:26:40Z' },
+  ];
   const circuit = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[2] c;\nrz(1.570796326795) $0;\nsx $0;\nrz(1.570796326795) $0;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\ncz $0, $1;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\nc[0] = measure $0;\nc[1] = measure $1;\n';
   const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
   const job = (id, body, local) => ({
@@ -36,11 +39,15 @@
       return ok(status());
     }
     if (path === 'disconnect') { state.connected = false; return ok(status()); }
-    if (!state.connected) return fail('Connect your IBM Quantum account first.');
+    const fake = /^fake_/.test(body?.backend || '');
+    // Practice copies need no account; everything else does.
+    if (!state.connected && path === 'devices') return ok({ devices: practice, usage: null });
+    if (!state.connected && !fake && !(path === 'jobs' && method === 'GET')) return fail('Connect your IBM Quantum account first.');
+    if (fake && path === 'jobs' && !body.local) return fail(`${body.backend} is a practice copy of a real device: it can only be simulated here.`);
     // Tests can set `__ibm.devicesError` (a message) or `__ibm.noDevices` to see those states.
     if (path === 'devices' && state.devicesError) return fail(state.devicesError);
     if (path === 'devices' && state.noDevices) return ok({ devices: [], usage: { used_seconds: 0, limit_seconds: 600, limit_reached: false } });
-    if (path === 'devices') return ok({ devices, usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
+    if (path === 'devices') return ok({ devices: [...devices, ...practice], usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
       if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
       return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),

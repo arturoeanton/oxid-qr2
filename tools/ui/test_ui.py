@@ -583,10 +583,38 @@ def ibm_connection_form(ide):
 
 
 @test
+def ibm_practice_devices_need_no_account(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ibm.connected = false")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-signin').hidden", what="the connection form")
+    ide.click("#ibm-practice")
+    ide.wait("document.querySelectorAll('.ibm-device.practice').length === 1", what="the practice device")
+    check(ide.js("document.getElementById('ibm-signin').hidden") and not ide.js("document.getElementById('ibm-practice-note').hidden"), "practice mode replaces the form")
+    check("copy of ibm_example_a" in ide.text(".ibm-device.selected"), ide.text(".ibm-device.selected"))
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation for the copy")
+    check(ide.js("document.getElementById('ibm-send').hidden && document.getElementById('ibm-mitigation').hidden"), "a copy is never sent: no Run button, no mitigation")
+    check(ide.text("#ibm-local") == "Simulate on fake_example", ide.text("#ibm-local"))
+    check("uses no IBM time" in ide.text("#ibm-usage"), ide.text("#ibm-usage"))
+    ide.click("#ibm-local")
+    ide.wait("!!document.querySelector('.ibm-job.open .ibm-hist')", what="the simulation on the copy")
+    check("this practice copy keeps" in ide.text(".ibm-job.open"), ide.text(".ibm-job.open"))
+    # Back to the form, and connected: real devices come first.
+    ide.click("[data-ibm-tab=run]")
+    ide.click("#ibm-to-signin")
+    ide.wait("!document.getElementById('ibm-signin').hidden", what="the form again")
+    ide.js("document.getElementById('ibm-key').value = 'k'.repeat(44); document.getElementById('ibm-crn').value = 'crn:v1:example'; document.getElementById('ibm-connect').click()")
+    ide.wait("document.querySelectorAll('.ibm-device').length === 3", what="real and practice devices")
+    check(ide.js("document.querySelector('.ibm-device.selected').dataset.device") == "ibm_example_a", "a real device is picked first")
+    check(not ide.js("document.getElementById('ibm-send').hidden"), "a real device can be sent to")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_run_local_and_on_device(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.click("#btn-ibm")
-    ide.wait("document.querySelectorAll('.ibm-device').length === 2", what="the device cards")
+    ide.wait("document.querySelectorAll('.ibm-device').length === 3", what="the device cards")
     ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation summary")
     ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
     check("latest calibration" in ide.text("#ibm-prep"), "the dialog should say the qubits were picked from the calibration")
@@ -745,7 +773,7 @@ def loading_empty_and_offline_states(ide):
     ide.wait("document.querySelectorAll('#ibm-devices .ibm-skeleton').length === 2", what="the placeholders while devices load")
     check(ide.js("document.getElementById('ibm-devices').getAttribute('aria-busy')") == "true", "the list should be marked busy while loading")
     check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled until a device is chosen")
-    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 2", what="the devices")
+    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 3", what="the devices")
     ide.js("window.__ibm.delay = 0")
     ide.key("Escape", vk=27)
     # IBM fails: the reason and a way to try again.
@@ -756,7 +784,7 @@ def loading_empty_and_offline_states(ide):
     check("having trouble" in ide.text("#ibm-devices"), "a failed load should say why")
     ide.js("window.__ibm.devicesError = ''")
     ide.click("#ibm-retry")
-    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 2", what="the devices after trying again")
+    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 3", what="the devices after trying again")
     ide.key("Escape", vk=27)
     # An instance without devices, and an empty job list, explain what to do.
     ide.open("02_bell_and_spooky_collapse")

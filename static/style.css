@@ -664,3 +664,8 @@ body[data-mode="lab"] .say { display: none; }
   .help-body { padding: 4px 14px 18px; }
   .help-body td:first-child { width: 46%; }
 }
+/* Practice copies of IBM devices: simulated here, never sent. */
+.ibm-device.practice { border-style: dashed; }
+.ibm-practice-offer { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ibm-practice-offer p { margin: 0 0 10px; color: var(--soft); }
+#ibm-practice-note { margin: 10px 0 0; }

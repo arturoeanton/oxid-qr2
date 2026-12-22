@@ -42,6 +42,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
 - Programs that decide at run time run on IBM devices as dynamic circuits (`if` / `else` on measured bits).
+- Practice copies of real IBM devices (`fake_kingston`, `fake_fez`): translate and simulate with their calibration without an account; `oxid-qr2d ibm-snapshot` refreshes them.
 - The local prediction with the device's noise counts the right bits in programs that reset qubits.
 - IBM jobs can ask the device for error mitigation: twirling of gates and readouts, and dynamical decoupling.
 - Every IBM job carries a time limit, the dialog shows the compute time left this period, and each finished job shows the device time it used.

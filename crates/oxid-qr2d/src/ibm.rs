@@ -33,6 +33,13 @@
 //! blocks (see [`qr2_lang::isa`]), to devices whose configuration lists
 //! `if_else` or the `dynamic_circuits` feature. Their `conditional` field is
 //! not used: on Heron devices it says `false` while they run them.
+//!
+//! ## Practice devices
+//! `fake_kingston` and its siblings are copies of real devices: their
+//! connections and one day's calibration, kept in `practice/*.json` (written
+//! with `oxid-qr2d ibm-snapshot <device>`). They need no account and use no
+//! compute time: a program is translated for them and simulated here with
+//! their noise, exactly as "Simulate here first" does for the real device.
 
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -374,9 +381,11 @@ fn credentials() -> Result<Credentials, String> {
 
 /// Devices of the instance and how much compute time is left.
 pub fn devices() -> Result<Value, String> {
-    let creds = credentials()?;
+    let practice = PRACTICE.iter().map(Practice::listing);
+    // Without an account there is still something to work with.
+    let Ok(creds) = credentials() else { return Ok(json!({"devices": practice.collect::<Vec<_>>(), "usage": null})) };
     let list = api(&creds, "GET", "/v1/backends", None)?;
-    let devices: Vec<Value> = list["devices"]
+    let mut devices: Vec<Value> = list["devices"]
         .as_array()
         .map(|items| {
             items
@@ -398,6 +407,7 @@ pub fn devices() -> Result<Value, String> {
                 .collect()
         })
         .unwrap_or_default();
+    devices.extend(practice);
     // Usage is informative: if it fails, the devices are shown anyway.
     let usage = api(&creds, "GET", "/v1/instances/usage", None).ok().map(|u| {
         json!({
@@ -556,6 +566,153 @@ fn calibration_of(creds: &Credentials, backend: &str, n_qubits: usize) -> Option
     Some(cal)
 }
 
+// ───────────────────────── Practice devices ─────────────────────────
+
+/// A copy of a real device: its connections and one day's calibration.
+struct Practice {
+    name: String,
+    based_on: String,
+    processor: String,
+    taken: String,
+    device: Device,
+    cal: Arc<DeviceCal>,
+}
+
+const SNAPSHOTS: &[&str] = &[include_str!("practice/fake_fez.json"), include_str!("practice/fake_kingston.json")];
+
+static PRACTICE: LazyLock<Vec<Practice>> = LazyLock::new(|| SNAPSHOTS.iter().filter_map(|text| from_snapshot(text).ok()).collect());
+
+fn practice(backend: &str) -> Option<&'static Practice> {
+    PRACTICE.iter().find(|p| p.name == backend)
+}
+
+impl Practice {
+    fn listing(&self) -> Value {
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 2).copied()
+        };
+        json!({
+            "name": self.name,
+            "qubits": self.device.target.n_qubits,
+            "online": true,
+            "status": "practice",
+            "queue": 0,
+            "processor": self.processor,
+            "two_qubit_error": median(self.cal.quality.cz_error.values().copied().collect()),
+            "readout_error": median(self.cal.quality.readout_error.clone()),
+            "practice": true,
+            "based_on": self.based_on,
+            "taken": self.taken,
+        })
+    }
+}
+
+/// Rounds to 4 significant digits: the snapshot stays small and readable.
+fn sig(x: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return 0.0;
+    }
+    let scale = 10f64.powi(3 - x.abs().log10().floor() as i32);
+    (x * scale).round() / scale
+}
+
+fn snapshot_json(based_on: &str, processor: &str, device: &Device, cal: &DeviceCal) -> Value {
+    let n = device.target.n_qubits;
+    let at = |v: &Vec<f64>, q: usize| sig(v.get(q).copied().unwrap_or(0.0));
+    let mut cz: Vec<_> = cal.quality.cz_error.iter().map(|(&(a, b), &e)| (a, b, e)).collect();
+    cz.sort_by_key(|&(a, b, _)| (a, b));
+    let mut edges: Vec<(u32, u32)> = device.target.edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
+    edges.sort_unstable();
+    edges.dedup();
+    json!({
+        "name": format!("fake_{}", based_on.trim_start_matches("ibm_")),
+        "based_on": based_on,
+        "processor": processor,
+        "taken": cal.updated,
+        "n_qubits": n,
+        "dynamic_circuits": device.dynamic,
+        "sx_seconds": sig(cal.sx_seconds),
+        "coupling_map": edges.iter().map(|&(a, b)| json!([a, b])).collect::<Vec<_>>(),
+        "cz": cz.iter().map(|&(a, b, e)| json!([a, b, sig(e), sig(cal.cz_seconds.get(&(a, b)).copied().unwrap_or(84e-9))])).collect::<Vec<_>>(),
+        // Per qubit: T1, T2 (s), readout error, P(0|1), P(1|0), sx error.
+        "qubits": (0..n).map(|q| json!([at(&cal.t1, q), at(&cal.t2, q), at(&cal.quality.readout_error, q), at(&cal.read0_given1, q), at(&cal.read1_given0, q), at(&cal.sx_error, q)])).collect::<Vec<_>>(),
+    })
+}
+
+fn from_snapshot(text: &str) -> Result<Practice, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let pair = |p: &Value| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32));
+    let n = v["n_qubits"].as_u64().ok_or("no n_qubits")? as usize;
+    let edges = v["coupling_map"].as_array().ok_or("no coupling_map")?.iter().filter_map(pair).collect();
+    let mut cal = DeviceCal { sx_seconds: v["sx_seconds"].as_f64().unwrap_or(24e-9), updated: v["taken"].as_str().unwrap_or("").into(), ..Default::default() };
+    for c in v["cz"].as_array().into_iter().flatten() {
+        let (Some(key), Some(e)) = (pair(c), c[2].as_f64()) else { continue };
+        cal.quality.cz_error.insert(key, e);
+        cal.cz_seconds.insert(key, c[3].as_f64().unwrap_or(84e-9));
+    }
+    for q in v["qubits"].as_array().into_iter().flatten() {
+        let f = |i: usize| q[i].as_f64().unwrap_or(0.0);
+        cal.t1.push(f(0));
+        cal.t2.push(f(1));
+        cal.quality.readout_error.push(f(2));
+        cal.read0_given1.push(f(3));
+        cal.read1_given0.push(f(4));
+        cal.sx_error.push(f(5));
+    }
+    if cal.t1.len() != n {
+        return Err("the snapshot lists a different number of qubits".into());
+    }
+    Ok(Practice {
+        name: v["name"].as_str().ok_or("no name")?.into(),
+        based_on: v["based_on"].as_str().unwrap_or("").into(),
+        processor: v["processor"].as_str().unwrap_or("").into(),
+        taken: cal.updated.clone(),
+        device: Device { target: Arc::new(Target { n_qubits: n, edges }), dynamic: v["dynamic_circuits"].as_bool().unwrap_or(false) },
+        cal: Arc::new(cal),
+    })
+}
+
+/// A practice copy of `backend` as it is today: `oxid-qr2d ibm-snapshot ibm_kingston`.
+pub fn snapshot(backend: &str) -> Result<String, String> {
+    let creds = credentials()?;
+    let device = target_of(&creds, backend)?;
+    let props = api(&creds, "GET", &format!("/v1/backends/{backend}/properties"), None)?;
+    let cal = parse_calibration(&props, device.target.n_qubits);
+    let list = api(&creds, "GET", "/v1/backends", None)?;
+    let entry = list["devices"].as_array().and_then(|d| d.iter().find(|d| d["name"] == backend)).cloned().unwrap_or(Value::Null);
+    let processor = format!("{} r{}", entry["processor_type"]["family"].as_str().unwrap_or("?"), entry["processor_type"]["revision"].as_str().unwrap_or("?"));
+    Ok(one_per_line(&snapshot_json(backend, &processor, &device, &cal)))
+}
+
+/// JSON with one key, one coupling and one qubit per line, so that a new
+/// snapshot reads well in a diff.
+fn one_per_line(v: &Value) -> String {
+    let Some(fields) = v.as_object() else { return v.to_string() };
+    let body: Vec<String> = fields
+        .iter()
+        .map(|(key, value)| match value.as_array() {
+            Some(items) if items.iter().all(Value::is_array) => {
+                let rows: Vec<String> = items.iter().map(|i| format!("    {i}")).collect();
+                format!("  {}: [\n{}\n  ]", json!(key), rows.join(",\n"))
+            }
+            _ => format!("  {}: {value}", json!(key)),
+        })
+        .collect();
+    format!("{{\n{}\n}}", body.join(",\n"))
+}
+
+/// The device and its calibration: a practice copy, or the real one through the account.
+fn device_for(backend: &str) -> Result<(Device, Option<Arc<DeviceCal>>), String> {
+    if let Some(p) = practice(backend) {
+        return Ok((p.device.clone(), Some(Arc::clone(&p.cal))));
+    }
+    let creds = credentials()?;
+    let device = target_of(&creds, backend)?;
+    let cal = calibration_of(&creds, backend, device.target.n_qubits);
+    Ok((device, cal))
+}
+
 /// Compiles for hardware: everything in gates on at most two qubits, no fusion.
 /// The `ui` panels of a program do not travel to the device, and the dialog
 /// only sends the `.qr2`: each file a panel asks for is a stand-in. It cannot
@@ -603,10 +760,8 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
 
 /// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
-    let creds = credentials()?;
     let program = compile_for_hardware(source, params)?;
-    let device = target_of(&creds, backend)?;
-    let cal = calibration_of(&creds, backend, device.target.n_qubits);
+    let (device, cal) = device_for(backend)?;
     let isa = translate_for(&program, backend, &device, cal.as_deref().map(|c| &c.quality), true)?;
     let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
@@ -842,7 +997,11 @@ pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str,
 /// Submits the program to `backend` (uses up the instance's compute time)
 /// or, with `local`, only simulates it here with that device's noise.
 fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work) -> Result<Value, String> {
-    let creds = credentials()?;
+    if practice(backend).is_some() && !local {
+        return Err(format!("{backend} is a practice copy of a real device: it can only be simulated here. Connect an IBM account to run on the real one."));
+    }
+    // A practice device needs no account.
+    let creds = if practice(backend).is_some() { None } else { Some(credentials()?) };
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
     }
@@ -853,8 +1012,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     if program.n_clbits > 64 {
         return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
     }
-    let device = target_of(&creds, backend)?;
-    let cal = calibration_of(&creds, backend, device.target.n_qubits);
+    let (device, cal) = device_for(backend)?;
     let quality = cal.as_deref().map(|c| &c.quality);
     let isa = translate_for(&program, backend, &device, quality, true)?;
     // The same circuit with `q[i]` names, to simulate it here with noise.
@@ -869,7 +1027,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
             (calibrated_counts(&program, v, cal, shots, &work.stop), read.map(|r| (two.unwrap_or(0.0), r)), true)
         }
         (Some(v), None) => {
-            let rates = device_rates(&creds, backend);
+            let rates = creds.as_ref().and_then(|creds| device_rates(creds, backend));
             (rates.map(|r| model_counts(&program, &v.qasm, r, shots, &work.stop)).unwrap_or_default(), rates, false)
         }
         _ => (BTreeMap::new(), None, false),
@@ -887,7 +1045,8 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
     } else {
         let body = job_body(backend, &isa.qasm, shots, max_seconds, options);
-        let answer = api(&creds, "POST", "/v1/jobs", Some(&body))?;
+        let creds = creds.as_ref().ok_or("Connect an IBM account first.")?;
+        let answer = api(creds, "POST", "/v1/jobs", Some(&body))?;
         answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
     };
     let record = JobRecord {
@@ -1238,6 +1397,56 @@ mod tests {
         assert!(isa.qasm.contains("reset"), "{}", isa.qasm);
         let counts = model_counts(&program, &isa.qasm, (0.0, 0.0), 50, &AtomicBool::new(false));
         assert_eq!(counts, [("11".to_string(), 50u64)].into_iter().collect());
+    }
+
+    /// The practice copies load, translate a program with their own
+    /// calibration and noise, and are never sent to IBM.
+    #[test]
+    fn practice_devices_work_without_an_account() {
+        assert_eq!(PRACTICE.len(), SNAPSHOTS.len(), "every snapshot must load");
+        for p in PRACTICE.iter() {
+            assert!(p.name.starts_with("fake_") && p.device.target.n_qubits > 100 && p.device.dynamic, "{}", p.name);
+            assert_eq!(p.cal.t1.len(), p.device.target.n_qubits);
+            assert!(p.cal.quality.cz_error.len() >= p.device.target.edges.len() / 2);
+        }
+        let source = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
+        let prep = prepare(source, &[], "fake_kingston").unwrap();
+        assert_eq!(prep["two_qubit_gates"], 1);
+        assert!(prep["quality"]["calibrated"].as_str().is_some_and(|t| t.starts_with("20")), "{prep}");
+        // The local model uses the copy's calibration: a Bell pair, a little noisy.
+        let program = compile_for_hardware(source, &[]).unwrap();
+        let (device, cal) = device_for("fake_kingston").unwrap();
+        let isa = translate_for(&program, "fake_kingston", &device, cal.as_deref().map(|c| &c.quality), false).unwrap();
+        let counts = calibrated_counts(&program, &isa, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
+        let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
+        assert!((3700..4000).contains(&agree), "{counts:?}");
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test").unwrap_err();
+        assert!(refused.contains("practice copy"), "{refused}");
+    }
+
+    /// A snapshot written and read back gives the same device.
+    #[test]
+    fn a_snapshot_reads_back_as_it_was_written() {
+        let device = Device { target: Arc::new(Target { n_qubits: 3, edges: vec![(1, 0), (1, 2), (0, 1)] }), dynamic: true };
+        let mut cal = DeviceCal { sx_seconds: 3.6e-8, updated: "2026-12-22T17:26:40Z".into(), ..Default::default() };
+        cal.quality.cz_error = [((0, 1), 0.004969), ((1, 2), 0.001467)].into_iter().collect();
+        cal.cz_seconds = [((0, 1), 6.8e-8), ((1, 2), 6.8e-8)].into_iter().collect();
+        cal.quality.readout_error = vec![0.01086, 0.02, 0.0123456];
+        cal.t1 = vec![2.339e-4, 1e-4, 5e-5];
+        cal.t2 = vec![2.072e-4, 9e-5, 4e-5];
+        cal.read0_given1 = vec![0.01367, 0.02, 0.01];
+        cal.read1_given0 = vec![0.008057, 0.02, 0.01];
+        cal.sx_error = vec![2.235e-4, 3e-4, 4e-4];
+        let text = one_per_line(&snapshot_json("ibm_kingston", "Heron r2", &device, &cal));
+        assert!(text.contains("\n    [0,1],\n"), "{text}");
+        let back = from_snapshot(&text).unwrap();
+        assert_eq!((back.name.as_str(), back.based_on.as_str(), back.processor.as_str()), ("fake_kingston", "ibm_kingston", "Heron r2"));
+        assert_eq!(back.device.target.edges, vec![(0, 1), (1, 2)]);
+        assert!(back.device.dynamic);
+        assert_eq!(back.cal.quality.cz(1, 0), Some(0.004969));
+        assert_eq!(back.cal.quality.readout_error[2], 0.01235, "4 significant digits");
+        assert_eq!((back.cal.t1[0], back.cal.sx_seconds, back.cal.updated.as_str()), (2.339e-4, 3.6e-8, "2026-12-22T17:26:40Z"));
+        assert!(from_snapshot(&text.replace("\"n_qubits\": 3", "\"n_qubits\": 4")).is_err());
     }
 
     #[test]

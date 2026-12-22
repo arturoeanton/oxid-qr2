@@ -461,7 +461,7 @@ Good to know:
 
 ## 20. Run on a real quantum computer
 
-Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform.
+Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform, or, without an account, to a practice copy of one.
 
 **Connect, once.**
 
@@ -473,6 +473,10 @@ Everything so far ran on a simulator. The `IBM` button at the right of the top b
 ![The connection form](docs/img/26-ibm-connect.png)
 
 The key is checked with IBM and then stored in a file on your computer that only your user can read. It is not kept in the browser and it is not shown again; from then on the dialog shows only its last four characters. The dot on the `IBM` button turns green while a key is stored. **Disconnect** deletes the file.
+
+**No account? Practice first.** Under the form, **Practice without an account** opens the same dialog with practice copies of real devices: `fake_kingston` and `fake_fez` keep the connections of `ibm_kingston` and `ibm_fez` and one day's calibration (the date is on each card). A program is translated for the copy exactly as for the real device, and **Simulate on fake_kingston** runs it on your computer with that device's noise. Copies are never sent anywhere and use no compute time. Once an account is connected they stay in the list, after the real devices. To refresh a copy with today's calibration, run `oxid-qr2d ibm-snapshot ibm_kingston` with an account connected; it prints the file that goes in `crates/oxid-qr2d/src/practice/`.
+
+![Practice mode: copies of real devices, simulated here](docs/img/37-ibm-practice.png)
 
 **Send a program.** Open lesson 2 (a Bell pair) and click `IBM`.
 

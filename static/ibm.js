@@ -6,7 +6,11 @@
 // the browser and never comes back.
 const { app, esc } = window.qr2ide;
 
-const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '' };
+const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false };
+/** Practice copies (`fake_kingston`…) are simulated here; they never reach IBM. */
+const isPractice = (name) => /^fake_/.test(name || '');
+const chosen = () => ibm.devices.find((d) => d.name === ibm.device);
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : 'a recent day');
 
 async function ibmCall(path, body, method) {
   const opts = body === undefined ? { method: method || 'GET' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -45,7 +49,7 @@ async function openIbm(tab) {
   try {
     ibm.status = await ibmCall('status');
     renderIbm();
-    if (ibm.status.connected) await loadIbm();
+    if (ibm.status.connected || ibm.practice) await loadIbm();
   } catch (e) { ibm.loading = false; ibm.loadError = e.message; renderIbm(); }
 }
 function closeIbm() {
@@ -70,7 +74,8 @@ async function loadIbm() {
   ibm.devices = data.devices;
   ibm.usage = data.usage;
   if (!ibm.devices.some((d) => d.name === ibm.device)) {
-    const online = ibm.devices.filter((d) => d.online).sort((a, b) => a.queue - b.queue);
+    // A real device first, the shortest queue; a practice copy only without one.
+    const online = ibm.devices.filter((d) => d.online).sort((a, b) => !!a.practice - !!b.practice || a.queue - b.queue);
     ibm.device = (online[0] || ibm.devices[0] || {}).name || null;
   }
   renderIbm();
@@ -85,11 +90,13 @@ function renderIbm() {
   ibmEl('ibm-checking').hidden = !!ibm.status;
   ibmEl('ibm-dot').dataset.on = s.connected ? '1' : '';
   document.getElementById('btn-ibm').dataset.on = s.connected ? '1' : '';
-  ibmEl('ibm-account').textContent = s.connected ? `Connected · key ••••${s.key_hint} · instance …${s.instance}` : ibm.status ? 'Not connected' : '';
+  const practicing = !s.connected && ibm.practice;
+  ibmEl('ibm-account').textContent = s.connected ? `Connected · key ••••${s.key_hint} · instance …${s.instance}` : practicing ? 'Not connected · practice devices' : ibm.status ? 'Not connected' : '';
   ibmEl('ibm-disconnect').hidden = !s.connected;
-  ibmEl('ibm-signin').hidden = !ibm.status || !!s.connected;
-  ibmEl('ibm-main').hidden = !s.connected;
-  if (!s.connected) {
+  ibmEl('ibm-signin').hidden = !ibm.status || !!s.connected || practicing;
+  ibmEl('ibm-main').hidden = !s.connected && !practicing;
+  ibmEl('ibm-practice-note').hidden = !practicing;
+  if (!s.connected && !practicing) {
     ibmEl('ibm-where').textContent = s.stored_in || '';
     return;
   }
@@ -103,10 +110,10 @@ function renderIbm() {
 
 function renderRun() {
   ibmEl('ibm-devices').innerHTML = ibm.devices.length ? ibm.devices.map((d) => `
-    <button class="ibm-device${d.name === ibm.device ? ' selected' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
+    <button class="ibm-device${d.name === ibm.device ? ' selected' : ''}${d.practice ? ' practice' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
       <span class="ibm-device-name">${esc(d.name)}</span>
-      <span class="ibm-device-meta">${d.qubits} qubits · ${esc(d.processor)}</span>
-      <span class="ibm-device-state"><i data-on="${d.online ? '1' : ''}"></i>${d.online ? (d.queue ? `${d.queue} jobs waiting` : 'no queue') : esc(d.reason || d.status || 'offline')}</span>
+      <span class="ibm-device-meta">${d.qubits} qubits · ${esc(d.processor)}${d.practice ? ` · copy of ${esc(d.based_on)}` : ''}</span>
+      <span class="ibm-device-state">${d.practice ? `<i></i>practice · calibration of ${esc(day(d.taken))}` : `<i data-on="${d.online ? '1' : ''}"></i>${d.online ? (d.queue ? `${d.queue} jobs waiting` : 'no queue') : esc(d.reason || d.status || 'offline')}`}</span>
       <span class="ibm-device-meta">two-qubit error ${pct(d.two_qubit_error)} · readout ${pct(d.readout_error)}</span>
     </button>`).join('')
     : ibm.loadError ? `<div class="ibm-empty"><b>Could not load the devices</b><span>${esc(ibm.loadError)}</span><button id="ibm-retry">Try again</button></div>`
@@ -117,7 +124,7 @@ function renderRun() {
   ibmEl('ibm-devices').querySelectorAll('[data-device]').forEach((b) => (b.onclick = () => { ibm.device = b.dataset.device; renderRun(); prepareIbm(); }));
 
   ibmEl('ibm-program').textContent = ibmTitle();
-  const p = ibm.prep, box = ibmEl('ibm-prep');
+  const p = ibm.prep, box = ibmEl('ibm-prep'), practice = isPractice(ibm.device);
   if (!ibm.device) box.innerHTML = ibm.loading ? '<span class="ibm-muted">Waiting for the list of devices…</span>' : '<span class="ibm-muted">Pick a device to see how the program translates to it.</span>';
   else if (!p) box.innerHTML = '<span class="ibm-muted ibm-working">Translating the program for this device…</span>';
   else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
@@ -126,23 +133,30 @@ function renderRun() {
       ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
       (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
       (p.conditionals ? ` · decides while it runs: ${p.conditionals} <code>if</code> block${p.conditionals === 1 ? '' : 's'} on measured bits (a dynamic circuit; twirling and dynamical decoupling do not apply)` : '') +
-      qualityLine(p.quality) +
-      `<details><summary>Native circuit sent to the device</summary><pre>${esc(p.qasm)}</pre></details>`;
+      qualityLine(p.quality, practice) +
+      `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>`;
   }
   // What the device would leave out for this circuit, said before sending.
   ibmEl('ibm-twirl').parentElement.title = p?.mid_measurements
     ? 'This program measures in the middle: only its gates are twirled, not those readouts.'
     : 'Runs many randomized versions of the circuit that are equivalent to it, so that the device\'s systematic errors average out into random noise.';
   const ready = p && !p.error && ibm.device && !ibm.busy;
+  // A practice copy is only simulated: no sending, no time limit, no mitigation.
+  for (const id of ['ibm-send', 'ibm-limit-label', 'ibm-mitigation']) ibmEl(id).hidden = practice;
+  ibmEl('ibm-local').classList.toggle('primary', practice);
   ibmEl('ibm-send').disabled = !ready;
   ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.busy ? 'Simulating…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
   // While something is computed here, this button stops it.
   const local = ibmEl('ibm-local');
   local.disabled = ibm.busy ? ibm.stopping : !ready;
-  local.textContent = !ibm.busy ? 'Simulate here first' : ibm.stopping ? 'Stopping…' : '■ Stop';
-  local.title = !ibm.busy ? 'Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.'
+  local.textContent = !ibm.busy ? (practice ? `Simulate on ${ibm.device}` : 'Simulate here first') : ibm.stopping ? 'Stopping…' : '■ Stop';
+  local.title = !ibm.busy ? (practice ? `Run the native circuit on this computer with the calibration of ${chosen()?.based_on || 'the real device'}. Uses no IBM time.` : 'Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.')
     : ibm.busy === 'local' ? 'Stop the simulation' : 'Stop before the job is sent to IBM: first its local prediction is computed here';
   const u = ibm.usage;
+  if (practice) {
+    ibmEl('ibm-usage').textContent = `Practice copy of ${chosen()?.based_on || 'a real device'}, with its connections and its calibration of ${day(chosen()?.taken)}. It uses no IBM time.`;
+    return;
+  }
   const left = u && u.limit_seconds ? Math.max(0, u.limit_seconds - (u.used_seconds || 0)) : null;
   ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached || left === 0
     ? 'This instance has used all its compute time for this period.'
@@ -151,10 +165,11 @@ function renderRun() {
 }
 
 /** One sentence on how good the chosen qubits are, from the device's last calibration. */
-function qualityLine(q) {
+function qualityLine(q, practice) {
   if (!q || q.readout_error == null) return '';
   const pair = q.cz_error != null ? `two-qubit error ${pct(q.cz_error)} (chip median ${pct(q.device_cz_error)}), ` : '';
-  return `<div class="ibm-muted ibm-quality">Qubits picked from the latest calibration${q.calibrated ? ` (${ago(q.calibrated)})` : ''}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
+  const source = practice ? `the calibration this copy keeps (${day(q.calibrated)})` : `the latest calibration${q.calibrated ? ` (${ago(q.calibrated)})` : ''}`;
+  return `<div class="ibm-muted ibm-quality">Qubits picked from ${source}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
 async function prepareIbm() {
@@ -204,7 +219,7 @@ function jobDetail(j) {
     const label = (r) => r.cregs.length > 1 ? r.cregs.map((c) => `${esc(c.name)}=${c.value}`).join(' ') : '';
     const rates = j.model_rates ? `${j.model_calibrated ? 'on the chosen qubits, ' : 'chip medians: '}two-qubit error ${pct(j.model_rates.two_qubit)}, readout ${pct(j.model_rates.readout)}` : '';
     const head = j.local
-      ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with the device's latest calibration (${rates}).</span></p>`
+      ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with ${isPractice(j.backend) ? 'the calibration this practice copy keeps' : 'the device\'s latest calibration'} (${rates}).</span></p>`
       : (j.fidelity != null ? `<p class="ibm-fidelity"><b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
           (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; device and model agree with each other ${pct(j.model_vs_device, 1)}.</span>` : ' <span class="ibm-muted">The difference is the noise of the real machine.</span>') + '</p>' : '');
     const bar = (kind, value) => `<div class="ibm-bar-${kind}" style="width:${(100 * value / top).toFixed(2)}%"></div>`;
@@ -272,11 +287,15 @@ ibmEl('ibm-signin').onsubmit = async (ev) => {
   try {
     ibm.status = await ibmCall('connect', { api_key: ibmEl('ibm-key').value, crn: ibmEl('ibm-crn').value, region: ibmEl('ibm-region').value });
     ibmEl('ibm-key').value = '';
+    // With an account, a real device comes before the practice copy that was open.
+    if (isPractice(ibm.device)) { ibm.device = null; ibm.prep = null; }
     renderIbm();
     await loadIbm();
   } catch (e) { ibmError(e.message); }
   button.disabled = false; button.textContent = 'Connect';
 };
+ibmEl('ibm-practice').onclick = () => { ibm.practice = true; ibm.tab = 'run'; ibmError(''); renderIbm(); loadIbm(); };
+ibmEl('ibm-to-signin').onclick = () => { ibm.practice = false; ibmError(''); renderIbm(); };
 ibmEl('ibm-disconnect').onclick = async () => {
   if (!confirm('Forget the IBM Quantum API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.')) return;
   try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.device = null; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
