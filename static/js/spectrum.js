@@ -44,17 +44,13 @@ export function drawSpectrum() {
     const pct = scale * frac * 100;
     ctx.fillText(`${pct >= 10 ? pct.toFixed(0) : pct ? pct.toPrecision(2) : 0}%`, pad.l - 4, y + 3);
   }
-  const bw = Math.min(46, plotW / Math.max(1, top.length));
+  const slot = Math.min(150, plotW / Math.max(1, top.length)), bw = Math.min(46, slot), side = (slot - bw) / 2;
   top.forEach((t, i) => {
-    const x = pad.l + i * bw, bh = Math.min(1, t.prob / scale) * plotH;
+    const x = pad.l + i * slot + side, bh = Math.min(1, t.prob / scale) * plotH;
     ctx.fillStyle = phaseColor(t.phase, 85, 58);
     ctx.fillRect(x + 1, pad.t + plotH - bh, Math.max(1, bw - 2), bh);
-    specHit.push({ x, w: bw, text: `${basisLabel(t.index)}\n|${basisBits(t.index)}⟩\nP = ${(t.prob * 100).toFixed(3)}%\nphase = ${(t.phase * 180 / Math.PI).toFixed(1)}°` });
-    if (bw >= 30 || top.length <= 8) {
-      ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'center'; ctx.font = `10px ${mono}`;
-      const lab = basisLabel(t.index);
-      ctx.fillText(lab.length > 12 ? lab.slice(0, 11) + '…' : lab, x + bw / 2, h - pad.b + 13);
-    }
+    specHit.push({ x: x - side, w: slot, text: `${basisLabel(t.index)}\n|${basisBits(t.index)}⟩\nP = ${(t.prob * 100).toFixed(3)}%\nphase = ${(t.phase * 180 / Math.PI).toFixed(1)}°` });
+    slotLabel(ctx, basisLabel(t.index), x + bw / 2, h - pad.b + 13, slot);
   });
   ctx.fillStyle = '#56657a'; ctx.textAlign = 'left'; ctx.font = `10px ${mono}`;
   ctx.fillText(`top ${top.length} basis states · colour = phase`, pad.l, h - 4);
@@ -76,36 +72,68 @@ export function drawSpectrum() {
   }
 }
 
-/** Histogram of the values of one creg over the runs. */
+/** A label under a bar, cut to the room it has (10px monospace: 6 px a letter). */
+function slotLabel(ctx, text, x, y, room) {
+  const fits = Math.floor((room - 4) / 6.05);
+  if (fits < Math.min(3, text.length)) return;
+  ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'center';
+  ctx.fillText(text.length > fits ? `${text.slice(0, fits - 1)}…` : text, x, y);
+}
+
+/** The registers that can be drawn; with several, also all of them together. */
+function drawnRegister() {
+  const regs = (app.compiled?.cregs || []).filter((r) => r.name !== '_reset');
+  const choice = $('spec-reg'), names = regs.map((r) => r.name).join();
+  if (choice.dataset.names !== names) {
+    choice.dataset.names = names;
+    choice.replaceChildren(...regs.map((r) => new Option(r.name, r.name)), ...(regs.length > 1 ? [new Option('all registers', '*')] : []));
+    choice.hidden = regs.length < 2;
+    // The widest, or all of them when they are single bits.
+    const widest = [...regs].sort((a, b) => b.size - a.size)[0];
+    choice.value = regs.length > 1 && widest.size === 1 ? '*' : widest?.name || '';
+  }
+  return choice.value === '*' ? { all: true } : regs.find((r) => r.name === choice.value);
+}
+
+/** Histogram of what the runs measured. */
 function drawShots(ctx, w, h, mono) {
-  const pad = { l: 30, r: 10, t: 16, b: 28 };
+  const pad = { l: 34, r: 10, t: 16, b: 28 };
   const plotW = w - pad.l - pad.r, plotH = h - pad.t - pad.b;
   ctx.font = `10px ${mono}`;
-  // The widest classical register of the program is the one plotted.
-  const reg = [...(app.compiled?.cregs || [])].sort((a, b) => b.size - a.size)[0];
-  if (!reg || !app.shots.length) {
+  const reg = drawnRegister(), { total, seen } = app.runs;
+  if (!reg || !total) {
     ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center';
-    ctx.fillText(reg ? 'Run the program several times: the measurement histogram builds up here' : 'The program declares no creg', w / 2, h / 2);
+    ctx.fillText(reg ? `Press ${$('btn-many').textContent} to run the program many times and see what it measures` : 'The program declares no creg', w / 2, h / 2);
     return;
   }
-  const M = 2 ** reg.size;
-  const xOf = (y) => pad.l + ((Number(y) + 0.5) / M) * plotW;
-  ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(pad.l, pad.t + plotH); ctx.lineTo(w - pad.r, pad.t + plotH); ctx.stroke();
   const counts = new Map();
-  for (const s of app.shots) { const y = s[reg.name]; if (y != null) counts.set(y, (counts.get(y) || 0) + 1); }
-  const maxC = Math.max(...counts.values());
-  const bw = Math.max(3, Math.min(40, plotW / M - 2));
-  for (const [y, c] of counts) {
-    const x = xOf(y), bh = (c / maxC) * plotH;
-    ctx.fillStyle = '#37e0c8'; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
-    specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.name} = ${y}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}\n${c} of ${app.shots.length} runs (${(c / app.shots.length * 100).toFixed(1)}%)` });
-    if (M <= 16) { ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'center'; ctx.fillText(String(y), x, h - 14); }
+  for (const { cregs, count } of seen.values()) {
+    const y = reg.all ? Object.entries(cregs).filter(([k]) => k !== '_reset').map(([k, v]) => `${k}=${v}`).join(' ') : cregs[reg.name];
+    if (y != null) counts.set(y, (counts.get(y) || 0) + count);
   }
+  const maxC = Math.max(...counts.values());
+  ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1; ctx.textAlign = 'right';
+  for (const frac of [0, 0.5, 1]) {
+    const y = pad.t + plotH * (1 - frac), pct = 100 * frac * maxC / total;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillStyle = '#56657a'; ctx.fillText(`${pct >= 10 ? pct.toFixed(0) : pct ? pct.toPrecision(2) : 0}%`, pad.l - 4, y + 3);
+  }
+  // A register is drawn over all its values; combinations, the most frequent first.
+  const M = reg.all ? Math.min(counts.size, 64) : 2 ** reg.size;
+  const shown = reg.all ? [...counts].sort((a, b) => b[1] - a[1]).slice(0, 64) : [...counts];
+  const slot = plotW / M, bw = Math.max(3, Math.min(40, slot - 2));
+  shown.forEach(([y, c], i) => {
+    const x = pad.l + ((reg.all ? i : Number(y)) + 0.5) * slot, bh = (c / maxC) * plotH, p = c / total;
+    ctx.fillStyle = '#37e0c8'; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
+    const error = 100 * Math.sqrt(p * (1 - p) / total);   // one standard deviation
+    specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.all ? y : `${reg.name} = ${y}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}`}\n${c} of ${total} runs (${(100 * p).toFixed(2)} ± ${error.toFixed(2)} %)` });
+    if (reg.all || M <= 32) slotLabel(ctx, String(y), x, h - 14, slot);
+  });
   ctx.fillStyle = '#56657a';
-  if (M > 16) { ctx.textAlign = 'left'; ctx.fillText('0', pad.l, h - 14); ctx.textAlign = 'right'; ctx.fillText(`2^${reg.size}`, w - pad.r, h - 14); }
+  if (!reg.all && M > 32) { ctx.textAlign = 'left'; ctx.fillText('0', pad.l, h - 14); ctx.textAlign = 'right'; ctx.fillText(`2^${reg.size}`, w - pad.r, h - 14); }
   ctx.textAlign = 'center';
-  ctx.fillText(`${app.shots.length} runs · register ${reg.name}`, w / 2, h - 3);
+  const left = counts.size - shown.length;
+  ctx.fillText(`${total.toLocaleString('en')} runs · ${reg.all ? 'all registers' : `register ${reg.name}`}${left ? ` · ${left} rarer outcomes not drawn` : ''}`, w / 2, h - 3);
 }
 
 export function cregValues(clbits) {

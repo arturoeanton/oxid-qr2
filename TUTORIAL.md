@@ -89,6 +89,7 @@ The other transport buttons:
 - `▶` (**run**) executes the program to the end without pausing.
 - `⏸` (**pause**) interrupts a long run.
 - `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
+- `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
 
 When the program reaches the end, a line under the banner says what the lesson was about and why the next one follows, with a **Next: …** button that opens it. A lesson you have finished gets a tick (✓) in the selector, so you can see how far you are.
 
@@ -254,6 +255,8 @@ The tabs of the Output panel:
 
 - **Log** keeps every breakpoint message, result and error of the session. **clear** empties it.
 - **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase. **Measurements** draws a histogram of the results of the runs so far.
+
+One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and the button turns into **■ Stop** while it works. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
 
 Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
 
@@ -486,6 +489,7 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `⏪` | Go back to the previous breakpoint |
 | `⏸` | Pause a run |
 | `↺` | Reset to `|00…0⟩` |
+| `×1000` | Run many times and count the measurements |
 | Click on a qubit | Measure it by hand |
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
 | `Ctrl+K` / `⌘K` | Command palette |

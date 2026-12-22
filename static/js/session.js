@@ -8,6 +8,7 @@ import { cregValues, renderCregs } from './spectrum.js';
 import { layoutCircuit } from './circuit.js';
 import { log, logRun, say, showOutput } from './log.js';
 import { lessonDone } from './projects.js';
+import { addRuns, clearRuns } from './runs.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // WebSocket
@@ -50,7 +51,16 @@ export function send(obj) {
   if (!app.ws || app.ws.readyState !== 1) return;
   const text = JSON.stringify(obj);
   if (obj.cmd === 'compile') { compilesSent++; compileSent = text; }
+  if (obj.cmd === 'shots') { batches.set(JSON.stringify(obj.id), obj.count); showBatches(); }
   app.ws.send(text);
+}
+
+// ── Batches of runs on their way: the only sign that the simulator is busy ──
+const batches = new Map();       // id → runs asked for
+function showBatches() {
+  if (!batches.size) return setState(app.ws ? app.frame?.state || 'idle' : 'off');
+  const runs = [...batches.values()].reduce((a, b) => a + b, 0);
+  setState('running', `${runs.toLocaleString('en')} runs…`);
 }
 
 // ── Commands whose answer is awaited (the assistant's tools) ──
@@ -60,6 +70,7 @@ const waiting = new Set();       // { done(event), fail(error), wants(event) }
 function dropWaiting() {
   compilesSent = compilesDone = 0;
   app.pending = [];
+  batches.clear();
   toPanels('lost', {});
   for (const w of [...waiting]) w.fail(new Error('the connection to the simulator was lost'));
 }
@@ -81,9 +92,9 @@ export function compileNow() {
   return answerTo((ev) => ev.type === 'compiled' && compilesDone >= mine, () => { app.dirty = true; send(compileCmd()); mine = compilesSent; }, 60);
 }
 /** Sends a command that answers with a `result` (shots, call) and returns its value. */
-export async function ask(cmd) {
+export async function ask(cmd, seconds = 120) {
   const id = ['ask', ++askSeq];
-  const ev = await answerTo((e) => (e.type === 'result' && e.id?.[0] === 'ask' && e.id[1] === id[1]) || e.type === 'error', () => send({ ...cmd, id }), 120)
+  const ev = await answerTo((e) => (e.type === 'result' && e.id?.[0] === 'ask' && e.id[1] === id[1]) || e.type === 'error', () => send({ ...cmd, id }), seconds)
     .catch((e) => { send({ cmd: 'pause' }); throw e; });   // nobody waits for those runs any more
   if (ev.type === 'error') throw new Error(ev.msg);
   if (!ev.ok) throw new Error(ev.error);
@@ -142,8 +153,7 @@ function onEvent(ev) {
       say(`Breakpoint · line ${ev.line}`, ev.msg);
       return log('bp current', `breakpoint · line ${ev.line}`, ev.msg);
     case 'finished': {
-      app.shots.push(ev.cregs || {});
-      if (app.shots.length > 4096) app.shots.shift();
+      addRuns(ev.cregs || {});
       toPanels('finished', { cregs: ev.cregs || {}, elapsed_ms: ev.elapsed_ms, ops: ev.ops });
       const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
       const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
@@ -154,6 +164,7 @@ function onEvent(ev) {
     }
     case 'perf': return onPerf(ev);
     case 'result': {
+      if (batches.delete(JSON.stringify(ev.id))) showBatches();
       // Reply to a panel's `call`: the id is [panel key, panel's own id].
       const [key, id] = Array.isArray(ev.id) ? ev.id : [];
       const panel = app.panels.find((p) => p.key === key);
@@ -216,7 +227,7 @@ function onCompiled(ev) {
   // What was written while it compiled still has to be compiled.
   const last = compilesDone >= compilesSent;
   app.dirty = !last || JSON.stringify(compileCmd()) !== compileSent;
-  app.compiled = ev; app.errorLine = 0; app.activeLine = 0; app.disp = []; app.shots = []; app.lastClbits = null;
+  app.compiled = ev; app.errorLine = 0; app.activeLine = 0; app.disp = []; clearRuns(); app.lastClbits = null;
   const s = ev.stats;
   const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
   info.className = 'compile-info';
@@ -248,7 +259,7 @@ function onCompiled(ev) {
 
 function onFrame(f) {
   app.frame = f;
-  setState(f.state);
+  if (batches.size) showBatches(); else setState(f.state);
   const follow = f.line !== app.activeLine;
   app.activeLine = f.line;
   $('m-pc').textContent = `${f.pc}/${f.total}`;
@@ -275,7 +286,7 @@ function onPerf(ev) {
   renderTelemetry();
 }
 
-function setState(s) {
+function setState(s, text) {
   const el = $('st-state');
-  el.dataset.state = s; el.textContent = STATE_LABEL[s] || s;
+  el.dataset.state = s; el.textContent = text || STATE_LABEL[s] || s;
 }

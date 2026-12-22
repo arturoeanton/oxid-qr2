@@ -55,13 +55,8 @@ export function describeCounts(results, total) {
     + (rows.length > 32 ? `\n… and ${rows.length - 32} other results` : '');
 }
 function describeResults() {
-  if (!app.shots.length) return 'The program has not run to the end since it was compiled.';
-  const seen = new Map();
-  for (const cregs of app.shots) {
-    const key = JSON.stringify(cregs);
-    seen.set(key, { cregs, count: (seen.get(key)?.count || 0) + 1 });
-  }
-  return `${app.shots.length} complete run(s) since the last compilation. Registers as numbers:\n${describeCounts([...seen.values()], app.shots.length)}`;
+  if (!app.runs.total) return 'The program has not run to the end since it was compiled.';
+  return `${app.runs.total} complete run(s) since the last compilation. Registers as numbers:\n${describeCounts([...app.runs.seen.values()], app.runs.total)}`;
 }
 
 function describeSettings() {
@@ -91,7 +86,7 @@ export const CONTEXTS = [
   { name: 'form', title: 'Form', about: 'The HTML of the program panel', there: () => forms().length > 0, text: () => forms().map((d) => `File ${d.name}:\n${clip(d.text, 40000)}`).join('\n\n') },
   { name: 'qubits', title: 'Qubits', about: 'The state of every qubit right now', there: () => !!app.compiled && !!app.frame, text: describeState },
   { name: 'circuit', title: 'Circuit', about: 'The gates, in order', there: () => !!app.circ, text: describeCircuit },
-  { name: 'results', title: 'Results', about: 'What the runs measured', there: () => app.shots.length > 0, text: describeResults },
+  { name: 'results', title: 'Results', about: 'What the runs measured', there: () => app.runs.total > 0, text: describeResults },
   { name: 'log', title: 'Log', about: 'The last messages of the log', there: () => $('log').children.length > 0,
     text: () => clip([...$('log').children].slice(-40).map((e) => `[${e.firstElementChild.textContent}] ${e.lastChild.textContent}`).join('\n'), 12000) },
   { name: 'settings', title: 'Settings', about: 'Backend, noise and engine options', there: () => true, text: describeSettings },

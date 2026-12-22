@@ -110,6 +110,9 @@ button {
 button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.primary { background: rgba(55, 224, 200, .12); border-color: var(--accent); color: var(--accent); }
+#spec-tools:not([hidden]), #shots-tools:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+#shots-tools select { width: auto; padding: 0 4px; font-size: 11px; }
+#btn-many { font-variant-numeric: tabular-nums; }
 button.mini { padding: 0 7px; font-size: 11px; }
 .seg { display: inline-flex; }
 .seg button { border-radius: 0; padding: 0 8px; font-size: 11px; color: var(--dim); margin-left: -1px; }

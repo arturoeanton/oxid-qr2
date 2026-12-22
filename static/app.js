@@ -16,6 +16,7 @@ import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initAssistant } from './js/assistant.js';
+import { initRuns } from './js/runs.js';
 import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
@@ -59,6 +60,7 @@ function init() {
   Dock.init({ root: $('dock'), store: $('panel-store'), saved: setting('layout', null), onSave: (state) => saveSetting('layout', state), narrowOpen: ['editor', 'qubits'] });
   Dock.setHidden('ui', true);
   initChrome();
+  initRuns();
   $('btn-layout-reset').onclick = () => Dock.reset();
   $('btn-reload').onclick = () => openEntry(app.lesson);
   $('btn-reset-settings').onclick = resetSettings;

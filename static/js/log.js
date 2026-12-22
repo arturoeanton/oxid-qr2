@@ -43,7 +43,7 @@ export function showOutput(tab, reveal = false) {
   document.querySelectorAll('[data-out]').forEach((b) => b.classList.toggle('active', b.dataset.out === tab));
   $('out-log').hidden = tab !== 'log';
   $('out-spectrum').hidden = tab !== 'spectrum';
-  $('spec-modes').hidden = tab !== 'spectrum';
+  $('spec-tools').hidden = tab !== 'spectrum';
   $('btn-log-clear').hidden = tab !== 'log';
   if (reveal) { if (app.mode !== 'lab') setMode('lab'); Dock.collapse('output', false); }
 }

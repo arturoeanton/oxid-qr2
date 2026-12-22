@@ -5,6 +5,7 @@ import { setMode, showOutput, toggleDrawer } from './log.js';
 import { lessonThread, openEntry } from './projects.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
+import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -14,6 +15,7 @@ function commands() {
   const click = (id) => () => $(id).click();
   const list = [
     ['Run to the end', click('btn-run')],
+    ['Run many times and count the measurements', runMany],
     ['Step: execute one statement', click('btn-step')],
     ['Step back: undo the last statement', click('btn-back')],
     ['Run to the next breakpoint', click('btn-next')],
@@ -49,6 +51,7 @@ function commands() {
     ['Show the spectrum (amplitudes)', () => { setSpecMode('state'); showOutput('spectrum', true); }],
     ['Show the measurement histogram', () => { setSpecMode('shots'); showOutput('spectrum', true); }],
     ['Clear the log', click('btn-log-clear')],
+    ...(app.runs.total ? [['Download the counted runs (CSV)', click('btn-csv')]] : []),
     ['Wrap long lines: toggle', () => $('chk-wrap').click()],
     ['Reset layout', click('btn-layout-reset')],
     ...(lessonThread().current ? [['Restore the original lesson', click('btn-reload')]] : []),
@@ -128,4 +131,5 @@ export function initChrome() {
 export function setSpecMode(mode) {
   app.specMode = mode;
   document.querySelectorAll('[data-spec]').forEach((b) => b.classList.toggle('active', b.dataset.spec === mode));
+  $('shots-tools').hidden = mode !== 'shots';
 }

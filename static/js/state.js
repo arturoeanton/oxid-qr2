@@ -29,7 +29,7 @@ export const app = {
   specMode: 'state',
   out: 'log',            // visible tab of the Output panel
   mode: 'learn',         // view: learn (the essentials) or lab (everything)
-  shots: [],             // creg values at the end of every run
+  runs: { total: 0, seen: new Map() },   // what the runs since the last compilation measured: JSON of the cregs → { cregs, count }
   hover: -1,
   panels: [],            // mounted `ui` panels: {name, html, iframe}
   formErrors: [],        // JavaScript errors of the mounted panels since the last compilation by the assistant

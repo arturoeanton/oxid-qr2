@@ -40,6 +40,7 @@
     <button id="btn-prev" title="Back to the previous breakpoint" aria-label="Previous breakpoint">⏪</button>
     <button id="btn-back" title="Step back: undo the last statement (measurements keep their outcome)" aria-label="Step back">⏮</button>
     <button id="btn-run" class="primary" title="Run to the end" aria-label="Run">▶</button>
+    <button id="btn-many" title="Run it many times and count the measurements. While it runs, this button stops it.">×1000</button>
     <button id="btn-step" title="Step: execute one statement" aria-label="Step">⏭</button>
     <button id="btn-next" title="Run to the next breakpoint" aria-label="Next breakpoint">⏩</button>
     <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
@@ -186,9 +187,22 @@
         <button data-out="log" class="active">Log</button>
         <button data-out="spectrum">Spectrum</button>
       </span>
-      <span class="seg" id="spec-modes" hidden>
-        <button data-spec="state" class="active">Amplitudes</button>
-        <button data-spec="shots">Measurements</button>
+      <span id="spec-tools" hidden>
+        <span class="seg">
+          <button data-spec="state" class="active">Amplitudes</button>
+          <button data-spec="shots">Measurements</button>
+        </span>
+        <span id="shots-tools" hidden>
+          <select id="many-count" title="How many runs the × button makes" aria-label="Runs">
+            <option value="100">100 runs</option>
+            <option value="1000" selected>1,000 runs</option>
+            <option value="10000">10,000 runs</option>
+            <option value="100000">100,000 runs</option>
+            <option value="1000000">1,000,000 runs</option>
+          </select>
+          <select id="spec-reg" title="Register to draw" aria-label="Register to draw" hidden></select>
+          <button id="btn-csv" class="mini" title="Download the counts as a table (CSV)" disabled>CSV</button>
+        </span>
       </span>
       <button id="btn-log-clear" class="mini" title="Clear the log">clear</button>
     </div>

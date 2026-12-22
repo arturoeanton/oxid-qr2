@@ -126,9 +126,9 @@ def edits_made_while_compiling_are_not_lost(ide):
       document.getElementById('btn-run').click();
       type('qreg q[1];\\ncreg c[2];\\nx q[0];\\nmeasure q[0] -> c[1];\\n');
     })()""")
-    ide.wait("window.qr2ide.app.dirty === false || window.qr2ide.app.shots.length > 0", what="the first answer")
+    ide.wait("window.qr2ide.app.dirty === false || window.qr2ide.app.runs.total > 0", what="the first answer")
     ide.click("#btn-run")
-    ide.wait("window.qr2ide.app.shots.some(s => s.c === 2)", what="a run of the text on the screen")
+    ide.wait("[...window.qr2ide.app.runs.seen.values()].some(r => r.cregs.c === 2)", what="a run of the text on the screen")
 
 
 @test
@@ -161,6 +161,32 @@ def rsa_panel_factors_and_explains_what_it_cannot(ide):
         panel.js(f"document.getElementById('own-n').value = {n}; document.getElementById('factor').click()")
         panel.wait(f"/{expected}/.test(document.getElementById('steps').textContent) && !busy", timeout=60, what=f"the answer for {n}")
     panel.close()
+
+
+@test
+def many_runs_are_counted_and_can_be_stopped(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.wait("window.qr2ide.app.compiled", what="the lesson to compile")
+    ide.js("document.getElementById('btn-many').click()")
+    ide.wait("window.qr2ide.app.runs.total === 1000", what="the thousand runs")
+    check(ide.js("document.body.dataset.mode") == "lab" and ide.js("!document.getElementById('shots-tools').hidden"), "the histogram should be on the screen")
+    csv = ide.js("import('/js/runs.js').then(m => m.runsAsCsv())").strip().split("\n")
+    check(csv[0] == "c,count,fraction" and len(csv) == 3, f"a Bell pair has two outcomes: {csv}")
+    check({row.split(",")[0] for row in csv[1:]} == {"0", "3"}, f"both bits are equal: {csv}")
+    # A second batch adds to the first; any change of the program starts again.
+    ide.js("document.getElementById('btn-many').click()")
+    ide.wait("window.qr2ide.app.runs.total === 2000", what="the second batch")
+    # Slow on purpose: 16 qubits, a million runs, each one with its own noise.
+    set_source(ide, "qreg q[16]; creg c[1]; h q; measure q[0] -> c[0]; if (c[0] == 1) { h q; } measure q[1] -> c[0];")
+    ide.js("(s => { s.value = '1000000'; s.dispatchEvent(new Event('change')); })(document.getElementById('many-count')); document.getElementById('btn-many').click()")
+    ide.wait("document.getElementById('st-state').textContent.includes('1,000,000')", what="the sign that it is busy")
+    check("Stop" in ide.text("#btn-many"), "the button should offer to stop")
+    ide.js("document.getElementById('btn-many').click()")
+    ide.wait("document.getElementById('btn-many').textContent === '×1M' && document.getElementById('st-state').dataset.state !== 'running'", what="the runs to stop")
+    check(ide.js("window.qr2ide.app.runs.total") == 0, "stopped runs are not counted")
+    set_source(ide, "qreg q[1]; h q;")
+    ide.js("document.getElementById('btn-many').click()")
+    ide.wait("document.getElementById('log').lastElementChild.textContent.includes('does not measure')", what="the advice to measure")
 
 
 @test

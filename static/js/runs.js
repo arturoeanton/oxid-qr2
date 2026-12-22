@@ -1,0 +1,86 @@
+// Many runs of the program: the count of what they measured, the button that
+// asks for them and the table to take elsewhere.
+import { $, app, fmtMs } from './state.js';
+import { ask, compileNow, send } from './session.js';
+import { log, showOutput } from './log.js';
+import { setSpecMode } from './chrome.js';
+import { setting, saveSetting } from './store.js';
+import { describeCounts } from './assistant_context.js';
+
+const label = (n) => (n >= 1e6 ? `${n / 1e6}M` : n >= 1e4 ? `${n / 1e3}k` : String(n));
+const HOW = {
+  sampled: 'one simulation, drawn from its final state',
+  frames: 'one reference run and the differences of the others',
+  trajectories: 'every run simulated',
+};
+
+let busy = false;
+function setBusy(on) {
+  busy = on;
+  $('btn-many').textContent = on ? '■ Stop' : `×${label(+$('many-count').value)}`;
+  $('btn-many').setAttribute('aria-label', on ? 'Stop the runs' : `Run ${(+$('many-count').value).toLocaleString('en')} times and count the measurements`);
+  $('btn-many').classList.toggle('active', on);
+  $('many-count').disabled = on;
+}
+
+/** Runs the program as many times as the selector says; asked again, stops. */
+export async function runMany() {
+  if (busy) return send({ cmd: 'pause' });
+  const count = +$('many-count').value;
+  setBusy(true);
+  try {
+    if (app.dirty || !app.compiled) if (!(await compileNow()).ok) return;   // the error is under the editor
+    if (!app.compiled.cregs.some((r) => r.name !== '_reset')) {
+      return log('err', 'many runs', 'The program does not measure anything into a classical register. Add, for example: creg c[2]; measure q -> c;');
+    }
+    const program = app.compiled;
+    const value = await ask({ cmd: 'shots', count }, 24 * 3600);   // there is a Stop button
+    if (app.compiled !== program) return;                          // it was changed meanwhile
+    for (const r of value.results) addRuns(r.cregs, r.count);
+    setSpecMode('shots');
+    showOutput('spectrum', true);
+    log('ok', `${count.toLocaleString('en')} runs in ${fmtMs(value.elapsed_ms)}`,
+      `${HOW[value.strategy] || value.strategy}${value.noise_events ? ` · ${value.noise_events.toLocaleString('en')} noise errors` : ''}\n${describeCounts(value.results, value.shots)}`);
+  } catch (e) {
+    if (e.message === 'stopped') log('info', 'many runs', 'Stopped: nothing was counted.');
+    else log('err', 'many runs', e.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** Adds `count` runs that measured `cregs` to the ones since the last compilation. */
+export function addRuns(cregs, count = 1) {
+  const key = JSON.stringify(cregs), row = app.runs.seen.get(key);
+  if (row) row.count += count; else app.runs.seen.set(key, { cregs, count });
+  app.runs.total += count;
+  $('btn-csv').disabled = false;
+}
+export function clearRuns() {
+  app.runs = { total: 0, seen: new Map() };
+  $('btn-csv').disabled = true;
+}
+
+/** One row per outcome: a column per register, how many runs and what fraction. */
+export function runsAsCsv() {
+  const rows = [...app.runs.seen.values()].sort((a, b) => b.count - a.count);
+  const names = Object.keys(rows[0]?.cregs || {});
+  return [[...names, 'count', 'fraction'].join(','), ...rows.map((r) => [...names.map((n) => r.cregs[n]), r.count, r.count / app.runs.total].join(','))].join('\n') + '\n';
+}
+function downloadCsv() {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([runsAsCsv()], { type: 'text/csv' }));
+  link.download = `${app.docs[0].name.replace(/\.[^.]*$/, '')}.runs.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+export function initRuns() {
+  $('many-count').value = String(setting('many', 1000));
+  if (!$('many-count').value) $('many-count').value = '1000';
+  $('many-count').onchange = () => { saveSetting('many', +$('many-count').value); setBusy(false); };
+  $('btn-many').onclick = runMany;
+  $('btn-csv').onclick = downloadCsv;
+  clearRuns();
+  setBusy(false);
+}
