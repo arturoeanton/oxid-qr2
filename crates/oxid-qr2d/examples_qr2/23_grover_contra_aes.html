@@ -1,0 +1,88 @@
+<h3 style="margin:0 0 4px">1 · ¿Cuántas vueltas?</h3>
+<div class="row">
+  <label>Bits de la clave <input id="bits" type="number" min="2" max="9" value="5"></label>
+  <button id="go" class="primary">Medir</button>
+</div>
+<svg id="plot" viewBox="0 0 320 130" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px"></svg>
+<div style="font-size:11px;color:var(--dim)">→ vueltas de Grover &nbsp; ↑ probabilidad de medir la clave correcta &nbsp; <span style="color:var(--accent-2)">┆</span> (π/4)·√N</div>
+<p id="n1" style="color:var(--soft)">«Medir» corre el circuito con 0, 1, 2, … vueltas (2000 mediciones cada vez).</p>
+
+<h3 style="margin:14px 0 4px">2 · Extrapolar a claves reales</h3>
+<div class="row"><label>Velocidad de la máquina: <b id="lv">1 millón</b> de iteraciones por segundo
+  <input id="vel" type="range" min="3" max="12" step="1" value="6"></label></div>
+<table id="tabla"></table>
+<p style="color:var(--dim);font-size:11px">Piso muy optimista: cuenta cada iteración como una sola operación y una sola máquina. La edad del universo es ~1,4 × 10¹⁰ años.</p>
+
+<h3 style="margin:14px 0 4px">3 · ¿Cuándo migrar? (desigualdad de Mosca)</h3>
+<div class="row">
+  <label>X · años que tus datos deben seguir secretos: <b id="lx">10</b><input id="mx" type="range" min="0" max="40" value="10"></label>
+</div>
+<div class="row">
+  <label>Y · años que te lleva migrar todos tus sistemas: <b id="ly">5</b><input id="my" type="range" min="0" max="20" value="5"></label>
+</div>
+<div class="row">
+  <label>Z · años hasta que exista una máquina que rompa RSA-2048: <b id="lz">12</b><input id="mz" type="range" min="1" max="40" value="12"></label>
+</div>
+<svg id="mosca" viewBox="0 0 320 54" style="width:100%"></svg>
+<p id="n3" style="color:var(--soft)"></p>
+<script>
+const $ = (id) => document.getElementById(id);
+const SHOTS = 2000;
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    const bits = Math.max(2, Math.min(9, +$('bits').value)), N = 2 ** bits;
+    const clave = Math.floor(N * 0.61), ideal = Math.PI / 4 * Math.sqrt(N), tope = Math.ceil(2.2 * ideal) + 1;
+    const pts = [];
+    const X = (v) => 24 + 286 * v / tope, Y = (p) => 118 - 104 * p;
+    for (let v = 0; v <= tope; v++) {
+      qr2.setParams({ bits, clave, vueltas: v });
+      await qr2.compile();
+      const lote = await qr2.shots(SHOTS);
+      const ok = lote.results.filter((r) => r.cregs.c === clave).reduce((s, r) => s + r.count, 0);
+      pts.push([v, ok / SHOTS]);
+      $('plot').innerHTML = `<line x1="24" y1="118" x2="310" y2="118" stroke="#1f2937"/><line x1="24" y1="14" x2="310" y2="14" stroke="#1a2230"/>` +
+        `<text x="2" y="17" fill="#7b8794" font-size="9">100%</text><text x="8" y="121" fill="#7b8794" font-size="9">0</text>` +
+        `<line x1="${X(ideal)}" y1="10" x2="${X(ideal)}" y2="118" stroke="#b48cff" stroke-dasharray="3 3"/>` +
+        `<polyline fill="none" stroke="#37e0c8" stroke-width="1.6" points="${pts.map(([a, p]) => X(a).toFixed(1) + ',' + Y(p).toFixed(1)).join(' ')}"/>` +
+        pts.map(([a, p]) => `<circle cx="${X(a)}" cy="${Y(p)}" r="2.4" fill="#37e0c8"/>`).join('') +
+        `<text x="${X(tope) - 6}" y="128" fill="#7b8794" font-size="9" text-anchor="end">${tope} vueltas</text>`;
+    }
+    const mejor = pts.reduce((a, b) => (b[1] > a[1] ? b : a));
+    $('n1').innerHTML = `Clave de ${bits} bits: ${N} posibilidades. Probando al azar harían falta ~${N / 2} intentos; Grover llega al <b>${(100 * mejor[1]).toFixed(0)} %</b> en <b>${mejor[0]}</b> vueltas (la fórmula da ${ideal.toFixed(1)}). ` +
+      `Y fijate qué pasa después del máximo: la probabilidad BAJA. Grover gira el estado; si seguís de largo, te alejás.`;
+  } catch (e) { $('n1').textContent = 'Error: ' + e.message; }
+  $('go').disabled = false;
+};
+const NOMBRES = { 3: 'mil', 6: '1 millón', 9: 'mil millones', 12: '1 billón' };
+const años = (log10) => log10 < 0 ? 'menos de un año' : log10 < 6 ? `${Math.round(10 ** log10).toLocaleString('es')} años` : `10^${log10.toFixed(0)} años`;
+async function tabla() {
+  const e = +$('vel').value;
+  $('lv').textContent = NOMBRES[e] || `10^${e}`;
+  let out = '<tr><th>Clave</th><th>Clásico</th><th>Grover</th><th>Tiempo con Grover</th><th></th></tr>';
+  for (const [nombre, bits] of [['juguete de 40 bits', 40], ['DES (56)', 56], ['AES-128', 128], ['AES-192', 192], ['AES-256', 256]]) {
+    const g = await qr2.call('grover_cost', bits, 10 ** e);
+    const roto = g.log10_years_grover < 2;
+    out += `<tr><td>${nombre}</td><td>2^${g.log2_classical.toFixed(0)}</td><td>2^${g.log2_grover.toFixed(1)}</td><td>${años(g.log10_years_grover)}</td>` +
+      `<td style="color:${roto ? 'var(--err)' : 'var(--ok)'}">${roto ? 'al alcance' : 'fuera de alcance'}</td></tr>`;
+  }
+  $('tabla').innerHTML = out;
+}
+$('vel').oninput = () => tabla().catch(() => {});
+function mosca() {
+  const x = +$('mx').value, y = +$('my').value, z = +$('mz').value;
+  $('lx').textContent = x; $('ly').textContent = y; $('lz').textContent = z;
+  const tope = Math.max(x + y, z) * 1.08, W = (a) => 300 * a / tope;
+  $('mosca').innerHTML =
+    `<rect x="10" y="6" width="${W(y)}" height="14" fill="#ffb454"/><rect x="${10 + W(y)}" y="6" width="${W(x)}" height="14" fill="#b48cff"/>` +
+    `<text x="14" y="17" font-size="9" fill="#0e131b">${y ? 'migrar' : ''}</text><text x="${14 + W(y)}" y="17" font-size="9" fill="#0e131b">${x ? 'secreto vigente' : ''}</text>` +
+    `<rect x="10" y="28" width="${W(z)}" height="14" fill="#37e0c8"/><text x="14" y="39" font-size="9" fill="#0e131b">hasta la máquina</text>` +
+    `<line x1="${10 + W(z)}" y1="2" x2="${10 + W(z)}" y2="50" stroke="#ff5d6c" stroke-dasharray="3 2"/>`;
+  $('n3').innerHTML = x + y > z
+    ? `<b style="color:var(--err)">X + Y = ${x + y} &gt; Z = ${z}: ya vas tarde.</b> Lo que cifres hoy con RSA o curvas elípticas puede guardarse y descifrarse cuando exista la máquina, antes de que deje de ser secreto ("cosechar ahora, descifrar luego"). Nadie sabe cuánto vale Z: por eso se migra con tiempo.`
+    : `<b style="color:var(--ok)">X + Y = ${x + y} ≤ Z = ${z}: llegás</b>, si tu estimación de Z es correcta. Nadie sabe cuánto vale Z. La migración recomendada es HÍBRIDA: acordar la clave con el método clásico y con ML-KEM a la vez, y mezclar los dos resultados. Sólo se rompe si caen los dos.`;
+}
+['mx', 'my', 'mz'].forEach((id) => ($(id).oninput = mosca));
+tabla().catch((e) => ($('n1').textContent = 'Error: ' + e.message));
+mosca();
+</script>

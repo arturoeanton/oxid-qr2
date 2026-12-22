@@ -1,0 +1,251 @@
+// IBM Quantum: connect, pick a device, send the open program and compare
+// what the real machine returns with the ideal simulation.
+//
+// The API key is typed here once and sent to this computer's own server,
+// which stores it in a private file and talks to IBM. It is never kept in
+// the browser and never comes back.
+const { app, esc } = window.qr2ide;
+
+const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false };
+
+async function ibmCall(path, body, method) {
+  const opts = body === undefined ? { method: method || 'GET' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch('/api/ibm/' + path, opts);
+  if (!r.ok) throw new Error(`The local server answered ${r.status}.`);
+  const out = await r.json();
+  if (!out.ok) throw new Error(out.error);
+  return out.value;
+}
+const ibmEl = (id) => document.getElementById(id);
+const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + ' %');
+const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').trim();
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+function ibmError(text) {
+  const box = ibmEl('ibm-error');
+  box.hidden = !text;
+  box.textContent = text || '';
+}
+
+// ── Opening and closing ────────────────────────────────────────────────
+async function openIbm(tab) {
+  ibmEl('ibm').hidden = false;
+  ibmError('');
+  if (tab) ibm.tab = tab;
+  try {
+    ibm.status = await ibmCall('status');
+    renderIbm();
+    if (ibm.status.connected) await loadIbm();
+  } catch (e) { ibmError(e.message); }
+}
+function closeIbm() {
+  ibmEl('ibm').hidden = true;
+  clearTimeout(ibm.timer);
+}
+async function loadIbm() {
+  ibm.jobs = await ibmCall('jobs');
+  renderIbm();
+  const data = await ibmCall('devices');
+  ibm.devices = data.devices;
+  ibm.usage = data.usage;
+  if (!ibm.devices.some((d) => d.name === ibm.device)) {
+    const online = ibm.devices.filter((d) => d.online).sort((a, b) => a.queue - b.queue);
+    ibm.device = (online[0] || ibm.devices[0] || {}).name || null;
+  }
+  renderIbm();
+  prepareIbm();
+  pollIbm();
+}
+
+// ── Rendering ──────────────────────────────────────────────────────────
+function renderIbm() {
+  const s = ibm.status || {};
+  ibmEl('ibm-dot').dataset.on = s.connected ? '1' : '';
+  document.getElementById('btn-ibm').dataset.on = s.connected ? '1' : '';
+  ibmEl('ibm-account').textContent = s.connected ? `Connected · key ••••${s.key_hint} · instance …${s.instance}` : 'Not connected';
+  ibmEl('ibm-disconnect').hidden = !s.connected;
+  ibmEl('ibm-signin').hidden = !!s.connected;
+  ibmEl('ibm-main').hidden = !s.connected;
+  if (!s.connected) {
+    ibmEl('ibm-where').textContent = s.stored_in || '';
+    return;
+  }
+  ibmEl('ibm-tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.ibmTab === ibm.tab));
+  const pending = ibm.jobs.filter((j) => !j.final).length;
+  ibmEl('ibm-tab-jobs').textContent = ibm.jobs.length ? `Jobs · ${ibm.jobs.length}${pending ? ` (${pending} running)` : ''}` : 'Jobs';
+  ibmEl('ibm-run').hidden = ibm.tab !== 'run';
+  ibmEl('ibm-jobs').hidden = ibm.tab !== 'jobs';
+  if (ibm.tab === 'run') renderRun(); else renderJobs();
+}
+
+function renderRun() {
+  ibmEl('ibm-devices').innerHTML = ibm.devices.length ? ibm.devices.map((d) => `
+    <button class="ibm-device${d.name === ibm.device ? ' selected' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
+      <span class="ibm-device-name">${esc(d.name)}</span>
+      <span class="ibm-device-meta">${d.qubits} qubits · ${esc(d.processor)}</span>
+      <span class="ibm-device-state"><i data-on="${d.online ? '1' : ''}"></i>${d.online ? (d.queue ? `${d.queue} jobs waiting` : 'no queue') : esc(d.reason || d.status || 'offline')}</span>
+      <span class="ibm-device-meta">two-qubit error ${pct(d.two_qubit_error)} · readout ${pct(d.readout_error)}</span>
+    </button>`).join('') : '<p class="ibm-muted">Looking for devices…</p>';
+  ibmEl('ibm-devices').querySelectorAll('[data-device]').forEach((b) => (b.onclick = () => { ibm.device = b.dataset.device; renderRun(); prepareIbm(); }));
+
+  ibmEl('ibm-program').textContent = ibmTitle();
+  const p = ibm.prep, box = ibmEl('ibm-prep');
+  if (!p) box.innerHTML = '<span class="ibm-muted">Translating the program for this device…</span>';
+  else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
+  else {
+    box.innerHTML = `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} on physical qubit${p.physical.length === 1 ? '' : 's'} ${p.physical.join(', ')}` +
+      ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
+      (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
+      `<details><summary>Native circuit sent to the device</summary><pre>${esc(p.qasm)}</pre></details>`;
+  }
+  const ready = p && !p.error && ibm.device && !ibm.busy;
+  ibmEl('ibm-send').disabled = !ready;
+  ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
+  ibmEl('ibm-local').disabled = !ready;
+  ibmEl('ibm-local').textContent = ibm.busy === 'local' ? 'Simulating…' : 'Simulate here first';
+  const u = ibm.usage;
+  ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached
+    ? 'This instance has used all its compute time for this period.'
+    : `Runs use your instance's compute time: ${u.used_seconds} s of ${Math.round((u.limit_seconds || 0) / 60)} min used this period.`;
+}
+
+async function prepareIbm() {
+  if (!ibm.device || ibmEl('ibm').hidden) return;
+  ibm.prep = null;
+  if (ibm.tab === 'run') renderRun();
+  const device = ibm.device;
+  try {
+    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device });
+  } catch (e) { ibm.prep = { error: e.message }; }
+  if (device === ibm.device && ibm.tab === 'run') renderRun();
+}
+
+function chip(job) {
+  if (job.local) return '<span class="ibm-chip" data-kind="local">Simulated here</span>';
+  const kind = job.status === 'Completed' ? 'ok' : job.status === 'Failed' ? 'err' : job.final ? 'off' : 'run';
+  return `<span class="ibm-chip" data-kind="${kind}">${esc(job.status)}</span>`;
+}
+
+function renderJobs() {
+  const list = ibmEl('ibm-joblist');
+  if (!ibm.jobs.length) {
+    list.innerHTML = '<p class="ibm-muted">Nothing sent yet. Pick a device in <b>Run</b> and send the open program.</p>';
+    return;
+  }
+  list.innerHTML = ibm.jobs.map((j) => `
+    <div class="ibm-job${j.id === ibm.open ? ' open' : ''}">
+      <button class="ibm-job-head" data-job="${esc(j.id)}">
+        ${chip(j)}<span class="ibm-job-title">${esc(j.title)}</span>
+        <span class="ibm-muted">${esc(j.backend)} · ${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
+      </button>
+      ${j.id === ibm.open ? jobDetail(j) : ''}
+    </div>`).join('');
+  list.querySelectorAll('[data-job]').forEach((b) => (b.onclick = () => { ibm.open = ibm.open === b.dataset.job ? null : b.dataset.job; renderJobs(); }));
+  list.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = () => jobAction(b.dataset.cancel, 'cancel')));
+  list.querySelectorAll('[data-forget]').forEach((b) => (b.onclick = () => jobAction(b.dataset.forget, 'forget')));
+}
+
+function jobDetail(j) {
+  let body;
+  if (j.status === 'Failed') body = `<p class="ibm-warn">${esc(j.error || 'The device reported a failure.')}</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'The device is running your circuit.' : 'Waiting in the queue of the device.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
+  else {
+    const top = Math.max(1, ...j.rows.map((r) => Math.max(r.device, r.ideal, r.model)));
+    const label = (r) => r.cregs.length > 1 ? r.cregs.map((c) => `${esc(c.name)}=${c.value}`).join(' ') : '';
+    const rates = j.model_rates ? `two-qubit error ${pct(j.model_rates.two_qubit)}, readout ${pct(j.model_rates.readout)}` : '';
+    const head = j.local
+      ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with the device's published error rates (${rates}).</span></p>`
+      : (j.fidelity != null ? `<p class="ibm-fidelity"><b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
+          (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; device and model agree with each other ${pct(j.model_vs_device, 1)}.</span>` : ' <span class="ibm-muted">The difference is the noise of the real machine.</span>') + '</p>' : '');
+    const bar = (kind, value) => `<div class="ibm-bar-${kind}" style="width:${(100 * value / top).toFixed(2)}%"></div>`;
+    const num = (kind, value) => `<span class="ibm-num-${kind}">${value}</span>`;
+    body = head +
+      `<div class="ibm-legend">${j.local ? '' : `<span><i class="ibm-bar-device"></i>${esc(j.backend)} (real device)</span>`}` +
+      `${j.has_model ? '<span><i class="ibm-bar-model"></i>this computer, with the device\'s noise</span>' : ''}` +
+      `${j.has_ideal ? '<span><i class="ibm-bar-ideal"></i>this computer, ideal</span>' : ''}</div>` +
+      '<div class="ibm-hist">' + j.rows.map((r) => `
+        <div class="ibm-row" title="${label(r)}">
+          <code>${r.bits}</code>
+          <div class="ibm-bars">${j.local ? '' : bar('device', r.device)}${j.has_model ? bar('model', r.model) : ''}${j.has_ideal ? bar('ideal', r.ideal) : ''}</div>
+          <span class="ibm-count">${[j.local ? '' : num('device', r.device), j.has_model ? num('model', r.model) : '', j.has_ideal ? num('ideal', r.ideal) : ''].filter(Boolean).join(' ')}</span>
+        </div>`).join('') + '</div>' +
+      (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
+      (j.has_model ? '<p class="ibm-muted">The noise model is rough: it uses the median error of the chip, not each qubit\'s calibration, and ignores qubits losing their state while they wait.</p>' : '');
+  }
+  return `<div class="ibm-job-body">${body}
+    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}
+      ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
+}
+
+async function jobAction(id, action) {
+  try {
+    const out = await ibmCall(`jobs/${encodeURIComponent(id)}/${action}`, undefined, 'POST');
+    if (action === 'forget') ibm.jobs = out; else ibm.jobs = ibm.jobs.map((j) => (j.id === id ? out : j));
+    renderIbm();
+  } catch (e) { ibmError(e.message); }
+}
+
+/** Checks unfinished jobs every few seconds while the window is open. */
+function pollIbm() {
+  clearTimeout(ibm.timer);
+  if (ibmEl('ibm').hidden || !ibm.jobs.some((j) => !j.final)) return;
+  ibm.timer = setTimeout(async () => {
+    for (const job of ibm.jobs.filter((j) => !j.final)) {
+      try {
+        const fresh = await ibmCall('jobs/' + encodeURIComponent(job.id));
+        ibm.jobs = ibm.jobs.map((j) => (j.id === fresh.id ? fresh : j));
+      } catch (e) { ibmError(e.message); }
+    }
+    renderIbm();
+    pollIbm();
+  }, 4000);
+}
+
+// ── Actions ────────────────────────────────────────────────────────────
+ibmEl('btn-ibm').onclick = () => openIbm();
+ibmEl('btn-ibm-menu').onclick = () => openIbm('run');
+ibmEl('ibm-close').onclick = closeIbm;
+ibmEl('ibm').onclick = (ev) => { if (ev.target === ibmEl('ibm')) closeIbm(); };
+ibmEl('ibm-tabs').querySelectorAll('button').forEach((b) => (b.onclick = () => { ibm.tab = b.dataset.ibmTab; ibmError(''); renderIbm(); if (ibm.tab === 'run') prepareIbm(); }));
+
+ibmEl('ibm-signin').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const button = ibmEl('ibm-connect');
+  button.disabled = true; button.textContent = 'Checking with IBM…';
+  ibmError('');
+  try {
+    ibm.status = await ibmCall('connect', { api_key: ibmEl('ibm-key').value, crn: ibmEl('ibm-crn').value, region: ibmEl('ibm-region').value });
+    ibmEl('ibm-key').value = '';
+    renderIbm();
+    await loadIbm();
+  } catch (e) { ibmError(e.message); }
+  button.disabled = false; button.textContent = 'Connect';
+};
+ibmEl('ibm-disconnect').onclick = async () => {
+  if (!confirm('Forget the IBM Quantum API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.')) return;
+  try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
+};
+const sendIbm = (local) => async () => {
+  ibm.busy = local ? 'local' : 'send'; ibmError(''); renderRun();
+  try {
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, title: ibmTitle(), local });
+    ibm.jobs = [job, ...ibm.jobs];
+    ibm.open = job.id;
+    ibm.tab = 'jobs';
+  } catch (e) { ibmError(e.message); }
+  ibm.busy = false;
+  renderIbm();
+  pollIbm();
+};
+ibmEl('ibm-send').onclick = sendIbm(false);
+ibmEl('ibm-local').onclick = sendIbm(true);
+window.openIbm = openIbm;
+window.closeIbm = closeIbm;
+// The dot on the toolbar button reflects the stored connection from the start.
+ibmCall('status').then((s) => { ibm.status = s; ibmEl('btn-ibm').dataset.on = s.connected ? '1' : ''; }).catch(() => {});

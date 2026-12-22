@@ -30,6 +30,8 @@ opciones:
   --seed N                semilla de las mediciones (por defecto 1)
   --shots K               repite K veces y cuenta los resultados clásicos
   --amplitudes            incluye el vector de estado final (hasta 20 qubits)
+  --fusion NIVEL          run: fusión de compuertas: off, 1q, 2q, 4q (por omisión, la del backend)
+  --threads N             run: cantidad de hilos de cómputo (por omisión, todos los núcleos)
   --timing                run: agrega compile_ms y run_ms (tiempo de simulación) al resultado
   --noise P1,P2,PR        run: ruido por compuerta de 1 qubit, de 2+ y de lectura (p. ej. 0.01,0.02,0)
   --error-rate P          estimate: error por operación física (por defecto 1e-3)
@@ -45,11 +47,13 @@ struct Args {
     error_rate: Option<f64>,
     noise: Option<[f64; 3]>,
     timing: bool,
+    fusion: Option<String>,
+    threads: Option<usize>,
     budget: Option<f64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, threads: None };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` espera un valor"));
@@ -64,6 +68,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` espera un entero".to_string())?),
             "--amplitudes" => out.amplitudes = true,
             "--timing" => out.timing = true,
+            "--fusion" => out.fusion = Some(value("--fusion")?),
+            "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` espera un entero".to_string())?),
             "--noise" => {
                 let text = value("--noise")?;
                 let v: Vec<f64> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
@@ -99,7 +105,22 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
         let e = qr2_lang::estimate_resources(&source, env, crate::session::assumptions(args.error_rate, args.budget)).map_err(located)?;
         return Ok(crate::session::estimate_json(&e).to_string());
     }
-    let mut settings = EngineSettings::default();
+    // Acá nadie avanza paso a paso: la fusión puede cruzar sentencias. El
+    // nivel «2q» es el más rápido medido (ver BENCHMARKS.md): junta las
+    // compuertas de 1 qubit con sus vecinas de 2 sin armar matrices grandes.
+    let mut settings = EngineSettings { fusion: "2q".into(), fusion_global: true, ..EngineSettings::default() };
+    if let Some(level) = &args.fusion {
+        if !matches!(level.as_str(), "off" | "1q" | "2q" | "4q") {
+            return Err(format!("`--fusion {level}`: se esperaba off, 1q, 2q o 4q"));
+        }
+        settings.fusion = level.clone();
+        settings.fusion_global = true;
+    }
+    if let Some(n) = args.threads {
+        qr2_engine::set_threads(n);
+    }
+    // El pool de hilos se crea una sola vez por proceso: que no cuente como simulación.
+    qr2_engine::warm_up();
     if let Some([p1, p2, readout]) = args.noise {
         (settings.noise_1q, settings.noise_2q, settings.noise_readout) = (p1, p2, readout);
     }
@@ -112,12 +133,13 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     machine.set_noise(crate::session::noise_model(&settings));
     let cregs = |clbits: u64| -> Value { program.cregs.iter().map(|r| (r.name.clone(), json!(program.creg_value(&r.name, clbits)))).collect::<Map<_, _>>().into() };
 
+    let ram_budget = crate::system::default_guard_bytes();
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
     let t_run = std::time::Instant::now();
     match args.shots {
         Some(shots) => {
             // Histograma: clave = bits clásicos como entero (bit 0 = primer bit declarado).
-            let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, crate::system::default_guard_bytes())
+            let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, ram_budget)
                 .map_err(|e| e.to_string())?;
             let counts = report.counts;
             result["shots"] = json!(shots);

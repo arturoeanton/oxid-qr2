@@ -10,7 +10,8 @@
 //! Los enteros viajan como números JSON; JavaScript los representa exactos
 //! hasta `2^53`, de sobra para los módulos de ≤ 30 bits que se simulan.
 
-use crate::{pqc, rsa, shor};
+use crate::lattice::{self, Dice, Poly};
+use crate::{hash, pqc, rsa, shor};
 use qr2_lang::math::{gcd, mod_inv, pow_mod};
 use serde_json::{json, Value};
 
@@ -34,6 +35,21 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ("rsa_decrypt", "(n, d, cifrado)", "descifra una lista de enteros a texto"),
     ("shor_resources", "(bits)", "recursos estimados para factorizar un módulo de `bits` bits"),
     ("pqc_tables", "()", "estimaciones físicas publicadas y comparativa de KEMs"),
+    ("lwe_keygen", "(n, m, q, ruido)", "instancia LWE de juguete {q, A, s, e, b} con b = A·s + e mod q (q primo)"),
+    ("lwe_encrypt", "(A, b, q, bit)", "cifra un bit: {u, v, rows}"),
+    ("lwe_decrypt", "(s, u, v, q)", "descifra: {bit, d} con d = v − u·s mod q"),
+    ("lwe_attack", "(A, b, q)", "eliminación de Gauss: {s, fits, total}; sólo acierta si no hay ruido"),
+    ("lattice_cvp", "(base, punto)", "vector más cercano en 2D: redondeo de Babai con esa base y el verdadero"),
+    ("mlkem_toy_keygen", "(n)", "ML-KEM en miniatura (k = 2, q = 3329): {n, q, A, s, e, t}"),
+    ("mlkem_toy_encaps", "(A, t, bits)", "encapsula n bits: {r, e1, e2, u, v}"),
+    ("mlkem_toy_decaps", "(s, u, v)", "desencapsula: {bits, w, noise}"),
+    ("sha256", "(texto)", "SHA-256 en hexadecimal"),
+    ("lamport_keygen", "(bits)", "clave de un solo uso {secret: [[hex]; 2], public: [[hex]; 2]}"),
+    ("lamport_sign", "(secret, texto)", "firma: {bits, signature}"),
+    ("lamport_verify", "(public, texto, firma)", "verifica: {ok, checks, bits}"),
+    ("merkle_tree", "(hojas)", "árbol de Merkle sobre textos: {levels, root}"),
+    ("merkle_path", "(hojas, indice)", "camino de autenticación: {leaf, path, root, ok}"),
+    ("grover_cost", "(bits, ops_por_segundo)", "búsqueda de una clave de `bits` bits: clásica vs. Grover"),
 ];
 
 fn int(args: &[Value], i: usize, name: &str) -> Result<u64, String> {
@@ -51,6 +67,74 @@ fn int_in(args: &[Value], i: usize, name: &str, lo: u64, hi: u64) -> Result<u64,
     } else {
         Err(format!("`{name}` = {v} fuera de rango (debe estar entre {lo} y {hi})"))
     }
+}
+
+fn list<'a>(args: &'a [Value], i: usize, name: &str) -> Result<&'a Vec<Value>, String> {
+    args.get(i).and_then(Value::as_array).ok_or_else(|| format!("el argumento `{name}` debe ser una lista"))
+}
+
+/// Lista de enteros (acepta negativos), acotada en largo.
+fn ints(v: &Value, name: &str, max_len: usize) -> Result<Vec<i64>, String> {
+    let items = v.as_array().filter(|a| a.len() <= max_len).ok_or_else(|| format!("`{name}` debe ser una lista de hasta {max_len} enteros"))?;
+    items.iter().map(|x| x.as_i64().or_else(|| x.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)).ok_or_else(|| format!("`{name}` debe contener enteros"))).collect()
+}
+
+fn uints(v: &Value, name: &str, max_len: usize, q: u64) -> Result<Vec<u64>, String> {
+    Ok(ints(v, name, max_len)?.into_iter().map(|x| x.rem_euclid(q as i64) as u64).collect())
+}
+
+fn matrix(v: &Value, name: &str, q: u64) -> Result<Vec<Vec<u64>>, String> {
+    let rows = v.as_array().filter(|a| !a.is_empty() && a.len() <= 64).ok_or_else(|| format!("`{name}` debe ser una matriz"))?;
+    let out = rows.iter().map(|r| uints(r, name, 16, q)).collect::<Result<Vec<_>, _>>()?;
+    if out.iter().any(|r| r.len() != out[0].len() || r.is_empty()) {
+        return Err(format!("las filas de `{name}` deben tener el mismo largo"));
+    }
+    Ok(out)
+}
+
+/// Vector de polinomios del mini ML-KEM (coeficientes reducidos módulo q).
+fn polys(v: &Value, name: &str, n: usize) -> Result<Vec<Poly>, String> {
+    let items = v.as_array().filter(|a| a.len() == lattice::TOY_K).ok_or_else(|| format!("`{name}` debe tener {} polinomios", lattice::TOY_K))?;
+    items.iter().map(|p| poly(p, name, n)).collect()
+}
+
+fn poly(v: &Value, name: &str, n: usize) -> Result<Poly, String> {
+    let p: Poly = ints(v, name, 16)?.into_iter().map(|x| x.rem_euclid(lattice::KYBER_Q)).collect();
+    if p.len() == n { Ok(p) } else { Err(format!("cada polinomio de `{name}` debe tener {n} coeficientes")) }
+}
+
+fn hex_list<const N: usize>(v: &Value, name: &str) -> Result<Vec<[u8; N]>, String> {
+    let items = v.as_array().filter(|a| a.len() <= 64).ok_or_else(|| format!("`{name}` debe ser una lista de hasta 64 valores hexadecimales"))?;
+    items
+        .iter()
+        .map(|x| x.as_str().and_then(hash::from_hex).and_then(|b| <[u8; N]>::try_from(b).ok()).ok_or_else(|| format!("`{name}` debe contener cadenas hexadecimales de {} dígitos", 2 * N)))
+        .collect()
+}
+
+fn hex_pair<const N: usize>(v: &Value, name: &str) -> Result<[Vec<[u8; N]>; 2], String> {
+    let pair = v.as_array().filter(|a| a.len() == 2).ok_or_else(|| format!("`{name}` debe tener dos columnas"))?;
+    let (zero, one) = (hex_list(&pair[0], name)?, hex_list(&pair[1], name)?);
+    if zero.len() != one.len() || zero.is_empty() {
+        return Err(format!("las dos columnas de `{name}` deben tener el mismo largo"));
+    }
+    Ok([zero, one])
+}
+
+fn text<'a>(args: &'a [Value], i: usize, name: &str) -> Result<&'a str, String> {
+    args.get(i).and_then(Value::as_str).filter(|t| t.len() <= 256).ok_or_else(|| format!("el argumento `{name}` debe ser un texto de hasta 256 bytes"))
+}
+
+/// Hojas de un árbol de Merkle: 2, 4, 8 o 16 textos.
+fn leaves(args: &[Value]) -> Result<Vec<[u8; 32]>, String> {
+    let items = list(args, 0, "hojas")?;
+    if !matches!(items.len(), 2 | 4 | 8 | 16) {
+        return Err("`hojas` debe tener 2, 4, 8 o 16 textos".into());
+    }
+    items.iter().map(|x| x.as_str().map(|t| hash::sha256(t.as_bytes())).ok_or_else(|| "cada hoja debe ser un texto".to_string())).collect()
+}
+
+fn hexes<const N: usize>(items: &[[u8; N]]) -> Vec<String> {
+    items.iter().map(|b| hash::to_hex(b)).collect()
 }
 
 /// Tope de los módulos: mantiene exactos los productos de 64 bits y los enteros de JavaScript.
@@ -147,6 +231,128 @@ pub fn call(name: &str, args: &[Value], rand: &mut dyn FnMut() -> u64) -> Result
                 "attack": k.quantum_attack, "cost": k.quantum_cost,
             })).collect::<Vec<_>>(),
         }),
+        "lwe_keygen" => {
+            let (n, m) = (int_in(args, 0, "n", 1, 8)? as usize, int_in(args, 1, "m", 1, 32)? as usize);
+            let q = int_in(args, 2, "q", 5, 8191)?;
+            if !rsa::is_prime(q) {
+                return Err(format!("`q` = {q} debe ser primo"));
+            }
+            let noise = int_in(args, 3, "ruido", 0, q / 4)?;
+            let k = lattice::lwe_keygen(n, m, q, noise, &mut Dice(rand));
+            json!({"q": k.q, "A": k.a, "s": k.s, "e": k.e, "b": k.b})
+        }
+        "lwe_encrypt" => {
+            let q = int_in(args, 2, "q", 5, 8191)?;
+            let a = matrix(args.first().unwrap_or(&Value::Null), "A", q)?;
+            let b = uints(args.get(1).unwrap_or(&Value::Null), "b", 64, q)?;
+            if b.len() != a.len() {
+                return Err("`A` y `b` deben tener la misma cantidad de filas".into());
+            }
+            let (u, v, rows) = lattice::lwe_encrypt(&a, &b, q, int_in(args, 3, "bit", 0, 1)?, &mut Dice(rand));
+            json!({"u": u, "v": v, "rows": rows})
+        }
+        "lwe_decrypt" => {
+            let q = int_in(args, 3, "q", 5, 8191)?;
+            let s = uints(args.first().unwrap_or(&Value::Null), "s", 16, q)?;
+            let u = uints(args.get(1).unwrap_or(&Value::Null), "u", 16, q)?;
+            if s.len() != u.len() {
+                return Err("`s` y `u` deben tener el mismo largo".into());
+            }
+            let (bit, d) = lattice::lwe_decrypt(&s, &u, int(args, 2, "v")? % q, q);
+            json!({"bit": bit, "d": d})
+        }
+        "lwe_attack" => {
+            let q = int_in(args, 2, "q", 5, 8191)?;
+            if !rsa::is_prime(q) {
+                return Err(format!("`q` = {q} debe ser primo"));
+            }
+            let a = matrix(args.first().unwrap_or(&Value::Null), "A", q)?;
+            let b = uints(args.get(1).unwrap_or(&Value::Null), "b", 64, q)?;
+            if b.len() != a.len() {
+                return Err("`A` y `b` deben tener la misma cantidad de filas".into());
+            }
+            match lattice::lwe_gauss_attack(&a, &b, q) {
+                Some((s, fits)) => json!({"ok": true, "s": s, "fits": fits, "total": a.len()}),
+                None => json!({"ok": false, "reason": "las ecuaciones no alcanzan para despejar"}),
+            }
+        }
+        "lattice_cvp" => {
+            let floats = |v: Option<&Value>, len: usize, name: &str| -> Result<Vec<f64>, String> {
+                let out: Vec<f64> = v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).filter(|x| x.abs() <= 1e4).collect()).unwrap_or_default();
+                if out.len() == len { Ok(out) } else { Err(format!("`{name}` debe tener {len} números")) }
+            };
+            let rows = list(args, 0, "base")?;
+            let (r0, r1) = (floats(rows.first(), 2, "base[0]")?, floats(rows.get(1), 2, "base[1]")?);
+            let p = floats(args.get(1), 2, "punto")?;
+            let basis = [[r0[0], r0[1]], [r1[0], r1[1]]];
+            let (coef, point) = lattice::babai_round(basis, [p[0], p[1]]).ok_or("la base no puede tener sus dos vectores alineados")?;
+            let closest = lattice::closest_point(basis, [p[0], p[1]], 40).unwrap_or(point);
+            json!({"coef": coef, "babai": point, "closest": closest, "hit": (point[0] - closest[0]).abs() < 1e-6 && (point[1] - closest[1]).abs() < 1e-6})
+        }
+        "mlkem_toy_keygen" => {
+            let n = int_in(args, 0, "n", 4, 16)? as usize;
+            let k = lattice::toy_keygen(n, &mut Dice(rand));
+            json!({"n": n, "q": lattice::KYBER_Q, "k": lattice::TOY_K, "eta": lattice::TOY_ETA, "A": k.a, "s": k.s, "e": k.e, "t": k.t})
+        }
+        "mlkem_toy_encaps" => {
+            let bits = ints(args.get(2).unwrap_or(&Value::Null), "bits", 16)?;
+            let n = bits.len();
+            if !(4..=16).contains(&n) {
+                return Err("`bits` debe tener entre 4 y 16 bits".into());
+            }
+            let rows = list(args, 0, "A")?;
+            if rows.len() != lattice::TOY_K {
+                return Err(format!("`A` debe tener {} filas", lattice::TOY_K));
+            }
+            let a = rows.iter().map(|r| polys(r, "A", n)).collect::<Result<Vec<_>, _>>()?;
+            let t = polys(args.get(1).unwrap_or(&Value::Null), "t", n)?;
+            let message: Vec<u8> = bits.iter().map(|b| (*b & 1) as u8).collect();
+            let c = lattice::toy_encaps(&a, &t, &message, &mut Dice(rand));
+            json!({"r": c.r, "e1": c.e1, "e2": c.e2, "u": c.u, "v": c.v})
+        }
+        "mlkem_toy_decaps" => {
+            let v = ints(args.get(2).unwrap_or(&Value::Null), "v", 16)?;
+            let n = v.len();
+            let (s, u) = (polys(args.first().unwrap_or(&Value::Null), "s", n)?, polys(args.get(1).unwrap_or(&Value::Null), "u", n)?);
+            let v: Poly = v.into_iter().map(|x| x.rem_euclid(lattice::KYBER_Q)).collect();
+            let (bits, w, noise) = lattice::toy_decaps(&s, &u, &v);
+            json!({"bits": bits, "w": w, "noise": noise, "threshold": lattice::KYBER_Q / 4})
+        }
+        "sha256" => json!(hash::to_hex(&hash::sha256(text(args, 0, "texto")?.as_bytes()))),
+        "lamport_keygen" => {
+            let key = hash::lamport_keygen(int_in(args, 0, "bits", 4, 64)? as usize, rand);
+            json!({"secret": [hexes(&key.secret[0]), hexes(&key.secret[1])], "public": [hexes(&key.public[0]), hexes(&key.public[1])]})
+        }
+        "lamport_sign" => {
+            let secret = hex_pair::<16>(args.first().unwrap_or(&Value::Null), "secret")?;
+            let message = text(args, 1, "texto")?;
+            json!({"bits": hash::digest_bits(message, secret[0].len()), "signature": hexes(&hash::lamport_sign(&secret, message))})
+        }
+        "lamport_verify" => {
+            let public = hex_pair::<32>(args.first().unwrap_or(&Value::Null), "public")?;
+            let message = text(args, 1, "texto")?;
+            let signature = hex_list::<16>(args.get(2).unwrap_or(&Value::Null), "firma")?;
+            let checks = hash::lamport_verify(&public, message, &signature);
+            json!({"ok": checks.iter().all(|c| *c), "checks": checks, "bits": hash::digest_bits(message, public[0].len())})
+        }
+        "merkle_tree" => {
+            let levels = hash::merkle_levels(&leaves(args)?);
+            json!({"levels": levels.iter().map(|l| hexes(l)).collect::<Vec<_>>(), "root": levels.last().map(|l| hash::to_hex(&l[0]))})
+        }
+        "merkle_path" => {
+            let hashed = leaves(args)?;
+            let index = int_in(args, 1, "indice", 0, hashed.len() as u64 - 1)? as usize;
+            let levels = hash::merkle_levels(&hashed);
+            let path = hash::merkle_path(&levels, index);
+            let root = levels.last().map(|l| l[0]).unwrap_or_default();
+            json!({"leaf": hash::to_hex(&hashed[index]), "path": hexes(&path), "root": hash::to_hex(&root), "ok": hash::merkle_root_from_path(hashed[index], index, &path) == root})
+        }
+        "grover_cost" => {
+            let bits = int_in(args, 0, "bits", 1, 4096)? as f64;
+            let rate = args.get(1).and_then(Value::as_f64).filter(|r| *r > 0.0).unwrap_or(1e6);
+            let g = pqc::grover_cost(bits, rate);
+            json!({"bits": bits, "log2_classical": g.log2_classical, "log2_grover": g.log2_grover, "log10_years_classical": g.log10_years_classical, "log10_years_grover": g.log10_years_grover, "effective_bits": bits / 2.0})
+        }
         other => return Err(format!("función desconocida `{other}` (pedí `catalog` para ver las disponibles)")),
     })
 }
@@ -196,6 +402,43 @@ mod tests {
         assert_eq!(run("rsa_decrypt", json!([n, private["d"], cipher])).unwrap(), json!("QR2"));
         let a = run("random_coprime", json!([n])).unwrap().as_u64().unwrap();
         assert_eq!(run("gcd", json!([a, n])).unwrap(), json!(1));
+    }
+
+    #[test]
+    fn post_cuantica_por_nombre() {
+        // LWE: cifrar y descifrar; el ataque lineal sólo gana sin ruido.
+        let key = run("lwe_keygen", json!([4, 12, 257, 2])).unwrap();
+        let ct = run("lwe_encrypt", json!([key["A"], key["b"], 257, 1])).unwrap();
+        assert_eq!(run("lwe_decrypt", json!([key["s"], ct["u"], ct["v"], 257])).unwrap()["bit"], json!(1));
+        assert!(run("lwe_attack", json!([key["A"], key["b"], 257])).unwrap()["fits"].as_u64().unwrap() < 12);
+        let clean = run("lwe_keygen", json!([4, 12, 257, 0])).unwrap();
+        assert_eq!(run("lwe_attack", json!([clean["A"], clean["b"], 257])).unwrap()["s"], clean["s"]);
+        assert!(run("lwe_keygen", json!([4, 12, 256, 2])).unwrap_err().contains("primo"));
+
+        let cvp = run("lattice_cvp", json!([[[4, 1], [-1, 4]], [5.4, 6.3]])).unwrap();
+        assert_eq!(cvp["hit"], json!(true));
+
+        // Mini ML-KEM: lo que entra es lo que sale.
+        let kem = run("mlkem_toy_keygen", json!([8])).unwrap();
+        let bits = json!([1, 0, 1, 1, 0, 0, 1, 0]);
+        let c = run("mlkem_toy_encaps", json!([kem["A"], kem["t"], bits])).unwrap();
+        assert_eq!(run("mlkem_toy_decaps", json!([kem["s"], c["u"], c["v"]])).unwrap()["bits"], bits);
+
+        // Firmas con hash.
+        assert_eq!(run("sha256", json!(["abc"])).unwrap(), json!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        let lk = run("lamport_keygen", json!([16])).unwrap();
+        let sig = run("lamport_sign", json!([lk["secret"], "hola"])).unwrap();
+        assert_eq!(run("lamport_verify", json!([lk["public"], "hola", sig["signature"]])).unwrap()["ok"], json!(true));
+        assert_eq!(run("lamport_verify", json!([lk["public"], "chau", sig["signature"]])).unwrap()["ok"], json!(false));
+        let names = json!(["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"]);
+        let tree = run("merkle_tree", json!([names])).unwrap();
+        let path = run("merkle_path", json!([names, 5])).unwrap();
+        assert_eq!((path["ok"].clone(), path["root"].clone(), path["path"].as_array().unwrap().len()), (json!(true), tree["root"].clone(), 3));
+
+        // Grover: la mitad de los bits.
+        let g = run("grover_cost", json!([128, 1e6])).unwrap();
+        assert!((g["log2_grover"].as_f64().unwrap() - (64.0 + (std::f64::consts::PI / 4.0).log2())).abs() < 1e-9);
+        assert_eq!(g["log2_classical"], json!(127.0));
     }
 
     #[test]

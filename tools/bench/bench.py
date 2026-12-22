@@ -22,7 +22,7 @@ HEAD = 'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
 
 def qft(n):
     """QFT completa sobre un estado no trivial (para que no sea todo |0>)."""
-    out = [f"qreg q[{n}];", "creg c[1];"] + [f"x q[{i}];" for i in range(0, n, 3)]
+    out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"x q[{i}];" for i in range(0, n, 3)]
     for i in reversed(range(n)):
         out.append(f"h q[{i}];")
         for j in reversed(range(i)):
@@ -34,7 +34,7 @@ def qft(n):
 def random_circuit(n, depth=20, seed=7):
     """Capas de rotaciones al azar + CZ entre vecinos, alternando pares (estilo «supremacía»)."""
     rng = random.Random(seed)
-    out = [f"qreg q[{n}];", "creg c[1];"] + [f"h q[{i}];" for i in range(n)]
+    out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"h q[{i}];" for i in range(n)]
     for layer in range(depth):
         for i in range(n):
             gate = rng.choice(["rx", "ry", "rz"])
@@ -46,7 +46,7 @@ def random_circuit(n, depth=20, seed=7):
 def qaoa(n, layers=3, seed=11):
     """QAOA para MaxCut sobre un anillo: e^{-iγ Z_i Z_j} por arista y e^{-iβ X} por nodo."""
     rng = random.Random(seed)
-    out = [f"qreg q[{n}];", "creg c[1];"] + [f"h q[{i}];" for i in range(n)]
+    out = [f"qreg q[{n}];", f"creg c[{n}];"] + [f"h q[{i}];" for i in range(n)]
     for _ in range(layers):
         gamma, beta = rng.uniform(0, math.pi), rng.uniform(0, math.pi)
         for i in range(n):
@@ -57,7 +57,7 @@ def qaoa(n, layers=3, seed=11):
 
 
 def ghz(n):
-    return [f"qreg q[{n}];", "creg c[1];", "h q[0];"] + [f"cx q[{i}], q[{i + 1}];" for i in range(n - 1)]
+    return [f"qreg q[{n}];", f"creg c[{n}];", "h q[0];"] + [f"cx q[{i}], q[{i + 1}];" for i in range(n - 1)]
 
 
 CIRCUITS = {"QFT": qft, "Random (depth 20)": random_circuit, "QAOA ring (p=3)": qaoa, "GHZ": ghz}
@@ -66,7 +66,7 @@ CIRCUITS = {"QFT": qft, "Random (depth 20)": random_circuit, "QAOA ring (p=3)": 
 def run_oxid(path, backend, repeat):
     best = None
     for _ in range(repeat):
-        out = subprocess.run([BIN, "run", path, "--backend", backend, "--timing", "--seed", "3"], capture_output=True, text=True)
+        out = subprocess.run([BIN, "run", path, "--backend", backend, "--timing", "--seed", "3", "--shots", "1"], capture_output=True, text=True)
         if out.returncode != 0:
             return None, out.stderr.strip().splitlines()[-1][:80] if out.stderr.strip() else "error"
         ms = json.loads(out.stdout)["run_ms"]
@@ -119,7 +119,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for name, make in CIRCUITS.items():
             for n in sizes:
-                body = make(n) + ["measure q[0] -> c[0];"]
+                body = make(n) + ["measure q -> c;"]
                 path = os.path.join(tmp, "c.qasm")
                 with open(path, "w") as f:
                     f.write(HEAD + "\n".join(body) + "\n")
@@ -136,7 +136,7 @@ def main():
         f"- oxid-qr2: `CPU SoA` backend (single precision){' and `Metal` (GPU)' if args.metal else ''}, default gate fusion",
         f"- Reference: {aer or 'not installed'}, `statevector` method, single precision, default settings",
         f"- Best of {args.repeat} runs; only simulation time is counted (no process start-up, no parsing)",
-        "- Each circuit ends with one measurement of qubit 0", "",
+        "- Each circuit ends by measuring every qubit, one shot (so neither simulator can skip part of the circuit)", "",
         "Reproduce with `tools/bench/bench.py` (see the top of that file).", "",
         "| Circuit | Qubits | Gates | oxid-qr2 CPU |" + (" oxid-qr2 Metal |" if args.metal else "") + " Aer | Aer / oxid-qr2 |",
         "|---|---:|---:|---:|" + ("---:|" if args.metal else "") + "---:|---:|",
@@ -145,7 +145,15 @@ def main():
         ratio = f"{theirs / ours['exact']:.2f}×" if theirs and ours["exact"] else "—"
         metal = f" {fmt(ours.get('metal'))} |" if args.metal else ""
         lines.append(f"| {name} | {n} | {gates} | {fmt(ours['exact'])} |{metal} {fmt(theirs)} | {ratio} |")
-    lines += ["", "The last column is how many times longer Aer takes: above 1× oxid-qr2 is faster, below 1× Aer is faster.", ""]
+    lines += [
+        "", "The last column is how many times longer Aer takes: above 1× oxid-qr2 is faster, below 1× Aer is faster.", "",
+        "## What these numbers do and do not say", "",
+        "- One machine, four circuit families, sizes up to what fits comfortably in memory. Other machines, circuits and settings will give other ratios.",
+        "- Aer runs with its default settings. On Apple Silicon it has no hand-written SIMD kernels, which it does have on x86 (AVX2). On an Intel or AMD machine expect Aer to do better than here.",
+        "- qsim is not in the table: its Python package could not be loaded on this machine (arm64, Python 3.9), so it was not measured.",
+        "- Both simulators use single precision. oxid-qr2 fuses neighbouring gates into two-qubit matrices (`--fusion 2q`, the command-line default) and corrects the rounding drift of the norm every 1024 gates.",
+        "- Other programs running on the machine change these times a lot; compare columns within one run, not across runs.", "",
+    ]
     text = "\n".join(lines)
     if args.out:
         with open(args.out, "w") as f:

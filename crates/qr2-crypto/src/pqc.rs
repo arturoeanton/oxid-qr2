@@ -154,3 +154,31 @@ mod tests {
         }
     }
 }
+
+/// Costo de buscar una clave de `bits` bits probando una por una.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroverCost {
+    /// log2 de las pruebas clásicas esperadas: la mitad del espacio, `2^(bits−1)`.
+    pub log2_classical: f64,
+    /// log2 de las iteraciones de Grover: `(π/4)·2^(bits/2)`.
+    pub log2_grover: f64,
+    /// log10 de los años que llevaría cada una a `rate` operaciones por segundo.
+    pub log10_years_classical: f64,
+    pub log10_years_grover: f64,
+}
+
+/// Grover da una ventaja **cuadrática**, no exponencial: una clave de `bits`
+/// bits pasa a costar como una de `bits/2`. Además sus iteraciones van una
+/// detrás de la otra: repartir el trabajo entre `M` máquinas sólo lo acelera
+/// `√M` veces (Zalka, 1999), mientras que la búsqueda clásica se acelera `M`.
+///
+/// Los años son un piso muy optimista: cuentan una iteración como UNA
+/// operación, cuando cada una es un circuito completo del cifrado con
+/// corrección de errores.
+pub fn grover_cost(bits: f64, rate: f64) -> GroverCost {
+    let log2_classical = bits - 1.0;
+    let log2_grover = bits / 2.0 + (std::f64::consts::PI / 4.0).log2();
+    let seconds_per_year: f64 = 365.25 * 24.0 * 3600.0;
+    let years = |log2_ops: f64| log2_ops * 2f64.log10() - rate.log10() - seconds_per_year.log10();
+    GroverCost { log2_classical, log2_grover, log10_years_classical: years(log2_classical), log10_years_grover: years(log2_grover) }
+}

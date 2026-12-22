@@ -1,0 +1,79 @@
+<h3 style="margin:0 0 4px">Acordar una clave con ML-KEM en miniatura</h3>
+<p style="color:var(--dim);margin:2px 0">n = 8 coeficientes · k = 2 · q = 3329 · cada lista es un polinomio · <span style="color:var(--warn)">naranja</span> = chico y secreto</p>
+
+<div class="row"><button id="b1" class="primary">1 · Bob genera sus claves</button></div>
+<div id="s1"></div>
+
+<div class="row"><button id="b2" disabled>2 · Alice tira las monedas y encapsula</button></div>
+<div id="s2"></div>
+
+<div class="row"><button id="b3" disabled>3 · Bob desencapsula</button></div>
+<div id="s3"></div>
+<svg id="barras" viewBox="0 0 320 96" style="width:100%"></svg>
+<p id="nota" style="color:var(--soft)">Empezá por el paso 1.</p>
+<script>
+const $ = (id) => document.getElementById(id);
+const Q = 3329;
+let llave = null, cifrado = null, mensaje = null;
+const centrado = (x) => (x > Q / 2 ? x - Q : x);
+const poli = (p, chico) => chico
+  ? `<span style="color:var(--warn)">[${p.map(centrado).join(', ')}]</span>`
+  : `<span style="color:var(--soft)">[${p.join(', ')}]</span>`;
+const fila = (nombre, quien, valor) => `<tr><td style="white-space:nowrap"><b>${nombre}</b></td><td style="color:var(--dim);white-space:nowrap">${quien}</td><td style="word-break:break-all">${valor}</td></tr>`;
+const vector = (v, chico) => v.map((p) => poli(p, chico)).join('<br>');
+const error = (e) => ($('nota').textContent = 'Error: ' + e.message);
+
+$('b1').onclick = async () => {
+  try {
+    llave = await qr2.call('mlkem_toy_keygen', 8);
+    cifrado = mensaje = null;
+    $('s1').innerHTML = '<table>' +
+      fila('A', 'pública', llave.A.map((r) => vector(r, false)).join('<br>')) +
+      fila('s', 'privada', vector(llave.s, true)) +
+      fila('e', 'se descarta', vector(llave.e, true)) +
+      fila('t = A·s + e', 'pública', vector(llave.t, false)) + '</table>';
+    $('s2').innerHTML = $('s3').innerHTML = $('barras').innerHTML = '';
+    $('b2').disabled = false; $('b3').disabled = true;
+    $('nota').textContent = 'Bob publica A y t. Mirando t no se nota que sea A·s + e: parece azar. Recuperar s de ahí es el problema de la lección 20, ahora con polinomios (Module-LWE).';
+  } catch (e) { error(e); }
+};
+$('b2').onclick = async () => {
+  try {
+    await qr2.compile();
+    const lote = await qr2.shots(1);                 // una tirada de las 8 monedas cuánticas
+    const valor = lote.results[0].cregs.m;
+    mensaje = Array.from({ length: 8 }, (_, i) => (valor >> i) & 1);
+    cifrado = await qr2.call('mlkem_toy_encaps', llave.A, llave.t, mensaje);
+    $('s2').innerHTML = '<table>' +
+      fila('m', 'secreto de Alice', `<b style="color:var(--accent)">${mensaje.join(' ')}</b> &nbsp;(las 8 monedas)`) +
+      fila('r, e1, e2', 'se descartan', vector(cifrado.r, true) + '<br>' + vector(cifrado.e1, true) + '<br>' + poli(cifrado.e2, true)) +
+      fila('u = Aᵀ·r + e1', 'se envía', vector(cifrado.u, false)) +
+      fila('v = tᵀ·r + e2 + (q/2)·m', 'se envía', poli(cifrado.v, false)) + '</table>';
+    $('s3').innerHTML = $('barras').innerHTML = '';
+    $('b3').disabled = false;
+    $('nota').textContent = 'Por el canal viajan u y v: 24 números que parecen azar. El mensaje está en v, tapado por tᵀ·r, que sólo se puede quitar conociendo s.';
+  } catch (e) { error(e); }
+};
+$('b3').onclick = async () => {
+  try {
+    const r = await qr2.call('mlkem_toy_decaps', llave.s, cifrado.u, cifrado.v);
+    const igual = r.bits.join() === mensaje.join();
+    $('s3').innerHTML = '<table>' +
+      fila('w = v − sᵀ·u', 'Bob', poli(r.w, false)) +
+      fila('redondeado', 'Bob', `<b style="color:var(--accent)">${r.bits.join(' ')}</b> ${igual ? '✔ igual al de Alice' : '<b style="color:var(--err)">✘ distinto</b>'}`) + '</table>';
+    // Cada barra: cuánto se alejó el coeficiente de su valor ideal, contra el umbral q/4.
+    const U = r.threshold;
+    let out = `<line x1="10" y1="48" x2="310" y2="48" stroke="#3a4656"/>` +
+      `<line x1="10" y1="8" x2="310" y2="8" stroke="#ff5d6c" stroke-dasharray="3 3"/><line x1="10" y1="88" x2="310" y2="88" stroke="#ff5d6c" stroke-dasharray="3 3"/>` +
+      `<text x="232" y="18" fill="#ff5d6c" font-size="9">umbral ±q/4 = ${U}</text>`;
+    r.noise.forEach((x, i) => {
+      const h = 40 * x / U;                      // a escala real: casi no se ve, y ése es el punto
+      out += `<rect x="${24 + i * 36}" y="${h >= 0 ? 48 - h : 48}" width="20" height="${Math.max(1.5, Math.abs(h))}" fill="#ffb454"/>` +
+        `<text x="${34 + i * 36}" y="${h >= 0 ? 44 - h : 62 - h}" text-anchor="middle" fill="#ffb454" font-size="9">${x > 0 ? '+' : ''}${x}</text>`;
+    });
+    $('barras').innerHTML = out;
+    const peor = Math.max(...r.noise.map(Math.abs));
+    $('nota').innerHTML = `Los dos tienen <b>${r.bits.join('')}</b> sin haberlo mandado nunca. Las barras son el ruido que quedó en cada coeficiente (el peor: ${peor}) dibujado a escala contra el umbral ${U}: hay margen de sobra, por eso ML-KEM casi nunca falla (menos de 1 vez en 2¹³⁹ con los parámetros reales).`;
+  } catch (e) { error(e); }
+};
+</script>

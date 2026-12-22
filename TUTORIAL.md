@@ -21,7 +21,10 @@ The lesson texts inside the IDE are written in Spanish. The interface itself is 
 13. [Backends and engine settings](#13-backends-and-engine-settings)
 14. [Arrange the panels](#14-arrange-the-panels)
 15. [Help inside the IDE](#15-help-inside-the-ide)
-16. [Quick reference](#16-quick-reference)
+16. [A tour of the algorithm lessons](#16-a-tour-of-the-algorithm-lessons)
+17. [A tour of the post-quantum lessons](#17-a-tour-of-the-post-quantum-lessons)
+18. [Run on a real quantum computer](#18-run-on-a-real-quantum-computer)
+19. [Quick reference](#19-quick-reference)
 
 ---
 
@@ -289,7 +292,92 @@ The `?` button at the right of the top bar (or `F1`) opens the built-in help. It
 
 ![The language reference inside the IDE](docs/img/16-help.png)
 
-## 16. Quick reference
+## 16. A tour of the algorithm lessons
+
+Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of times and draws the result. The lesson texts are in Spanish; the steps below tell you what to press.
+
+**Lesson 15, phase estimation.** Press `⏩` four times and watch the counting qubits: after the controlled rotations they all show different colours, and after the inverse QFT each one points straight up or down. In the form, move the `φ` slider and press **Medir 4000 veces**. The bars are the measured estimates. When `φ` fits exactly in the number of bits there is one bar; when it does not, the result spreads over the neighbours.
+
+![Phase estimation: a single peak at the true phase](docs/img/17-phase-estimation.png)
+
+**Lesson 16, BB84.** One run is one photon. Press **Enviar** to send 20,000 photons, then tick **Eve espía** and send again. Without an eavesdropper the error rate of the key is 0 %. With one it is 25 %, which is how Alice and Bob find out.
+
+![BB84 with an eavesdropper](docs/img/18-bb84.png)
+
+**Lesson 17, a chain of spins.** Each `⏩` advances the simulated time by one step, and the needles are the atomic magnets. **Simular** plots the average magnetization against time twice: with coarse steps and with fine steps. Where the two curves separate, the coarse steps are no longer accurate enough.
+
+![Magnetization of a spin chain over time](docs/img/19-trotter.png)
+
+**Lesson 18, QAOA.** The circuit has two knobs, `gamma` and `beta`. **Explorar** tries 192 pairs of values and paints how many edges each pair cuts on average. Click anywhere on the map to pick a pair; the graph on the right shows the most frequent answer, with the cut edges dashed.
+
+![QAOA: the map of the two knobs and the best cut found](docs/img/20-qaoa.png)
+
+**Lesson 19, VQE.** **Barrer θ** measures the energy of the hydrogen molecule for 25 values of the knob `θ` and draws them over the exact curve. **Optimizar** starts from a bad value and walks down the curve. Lower **Mediciones por base** to 200 and sweep again to see how much the statistical noise matters.
+
+![VQE: the energy curve of H₂ and the path of the optimizer](docs/img/21-vqe.png)
+
+## 17. A tour of the post-quantum lessons
+
+Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work happens in the form; the circuit shows the quantum side of each story. The numbers are deliberately tiny so that they fit on the screen: these forms explain the schemes and protect nothing.
+
+**Lesson 20, lattices and LWE.** In part 1, click anywhere in the picture: the green circle is the lattice point found with the good basis, and the red one with the bad basis. In part 2, press **Atacar con Gauss** with the noise at 2 and then at 0: without noise, the secret falls at once. In part 3, **Cifrar 0** and **Cifrar 1** show where the decrypted value lands on the number line. For the circuit, switch to **Lab**, open the **Spectrum** tab, and compare `ruido = 0` (four clean peaks) with `ruido = 1` (no structure).
+
+![Lattices: the closest point with a good and a bad basis, and an LWE instance](docs/img/22-lattices-lwe.png)
+
+**Lesson 21, ML-KEM in miniature.** Press the three buttons in order. Bob creates his keys, Alice tosses eight quantum coins and encapsulates the result, and Bob recovers it. The bars at the end show the leftover noise in each coefficient against the threshold where decryption would fail.
+
+![ML-KEM in miniature: keys, ciphertext and the recovered secret](docs/img/23-ml-kem.png)
+
+**Lesson 22, hash-based signatures.** Press **Firmar**, change the message, and press **Firmar** again with the same key: the grid shows how many secrets are now exposed, which is why a Lamport key signs only once. Below, click a leaf of the Merkle tree to see the three hashes that prove it belongs to the root.
+
+![A Lamport signature used twice, and a Merkle authentication path](docs/img/24-hash-signatures.png)
+
+**Lesson 23, Grover against AES.** **Medir** runs Grover's search with 0, 1, 2, … iterations and plots the probability of finding the key. It peaks near `(π/4)·√N` and then falls again. The table extrapolates to real key sizes, and the three sliders at the bottom answer the practical question of when a migration has to start.
+
+![Grover: success probability against iterations, and the cost for real key sizes](docs/img/25-grover-aes.png)
+
+## 18. Run on a real quantum computer
+
+Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform.
+
+**Connect, once.**
+
+1. Create a free account at `quantum.cloud.ibm.com`.
+2. On its dashboard, create an **API key** and copy it. IBM shows it only once.
+3. Open **Instances**, choose your instance and copy its **CRN**.
+4. In the IDE, click `IBM`, paste both values and press **Connect**.
+
+![The connection form](docs/img/26-ibm-connect.png)
+
+The key is checked with IBM and then stored in a file on your computer that only your user can read. It is not kept in the browser and it is not shown again; from then on the dialog shows only its last four characters. The dot on the `IBM` button turns green while a key is stored. **Disconnect** deletes the file.
+
+**Send a program.** Open lesson 2 (a Bell pair) and click `IBM`.
+
+![Choosing a device and reviewing what will be sent](docs/img/27-ibm-run.png)
+
+- **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
+- **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
+- **Shots** is how many times the device runs the circuit.
+
+Press **Run on …**. The dialog switches to **Jobs**. A job waits in the queue of the device, runs, and completes; the dialog checks every few seconds, and you can close it and come back later.
+
+![Results from the device next to the ideal simulation](docs/img/28-ibm-results.png)
+
+For every result there are three bars and three numbers:
+
+- what the **real device** returned;
+- what **this computer** gets running the same native circuit **with the device's noise** (the error rates IBM publishes for that chip);
+- what this computer gets with **no noise at all**.
+
+A perfect Bell pair gives only `00` and `11`. The device also returned some `01` and `10`: that is its noise, and the local noisy run predicts the same kind of leak. The percentage at the top says how close the device is to the ideal result; the sentence next to it says what the local model predicted and how well device and model agree with each other.
+
+**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. The model is rough (median errors of the chip, nothing about qubits decaying while they wait), so the real device usually does a little worse than predicted.
+
+Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
+
+Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
+
+## 19. Quick reference
 
 | Control | What it does |
 |---|---|
@@ -304,6 +392,7 @@ The `?` button at the right of the top bar (or `F1`) opens the built-in help. It
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
 | `Ctrl+K` / `⌘K` | Command palette |
 | `?` or `F1` | Help, language reference and About |
+| `IBM` | Run the open program on a real quantum computer |
 | **Learn / Lab** | Essentials only / everything |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
 | **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |

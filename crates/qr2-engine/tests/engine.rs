@@ -1216,3 +1216,52 @@ fn las_trayectorias_en_paralelo_no_cambian_la_estadistica() {
     // Misma semilla y mismos hilos → mismo resultado exacto.
     assert_eq!(shots_of(src, BackendKind::Clifford, noise, 500, 2).counts, shots_of(src, BackendKind::Clifford, noise, 500, 2).counts);
 }
+
+/// El traductor a compuertas nativas (`rz`, `sx`, `x`, `cz` entre vecinos
+/// de una fila) no cambia la física: mismo estado, salvo una fase global y
+/// el reacomodo de qubits que deja el ruteo.
+#[test]
+fn el_circuito_nativo_da_el_mismo_estado() {
+    use qr2_lang::isa::{final_positions, to_isa, Target};
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let programs = [
+        "qreg q[2]; h q[0]; cnot q[0], q[1];",
+        "qreg q[4]; h q; cnot q[0], q[3]; t q[3]; cz q[1], q[3]; ry(0.7) q[2]; cnot q[3], q[0];",
+        "qreg q[3]; h q[0]; ry(1.1) q[1]; x q[2]; ccx q[0], q[1], q[2]; swap q[0], q[2];",
+        "qreg q[4]; x q[0]; h q[2]; rx(0.4) q[3]; qft q;",
+        "qreg q[3]; h q; ctrl(q[0]) ry(0.9) q[2]; cphase(1.3) q[2], q[0]; ctrl(q[1]) rz(0.5) q[0]; ctrl(q[2]) sx q[1]; ctrl(q[0]) y q[1];",
+        "qreg q[5]; h q; ctrl(q[0..4]) z q[4]; h q; sdg q[1]; ctrl(q[4], q[0]) rx(0.3) q[2];",
+    ];
+    for src in programs {
+        let program = compile(src, &opts).unwrap();
+        let n = program.n_qubits;
+        let target = Target::line(n);
+        let isa = to_isa(&program, &target, false, false).unwrap();
+        for line in isa.qasm.lines().skip(3) {
+            let gate = line.split(|c| c == ' ' || c == '(').next().unwrap();
+            assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "compuerta no nativa `{line}` en `{src}`");
+            if gate == "cz" {
+                let idx: Vec<i64> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+                assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` no es entre vecinos");
+            }
+        }
+        let pos = final_positions(&program, &target).unwrap();
+        let mut a = run(src, BackendKind::ExactSoa);
+        let mut b = run(&isa.qasm, BackendKind::ExactSoa);
+        // Índice de base del original → índice en la fila tras el ruteo.
+        let moved = |x: u64| (0..n).fold(0u64, |y, l| y | (((x >> l) & 1) << pos[l]));
+        let big = (0..1u64 << n).max_by(|x, y| a.backend.amplitude(*x).norm_sqr().total_cmp(&a.backend.amplitude(*y).norm_sqr())).unwrap();
+        let (ra, rb) = (a.backend.amplitude(big), b.backend.amplitude(moved(big)));
+        assert!((ra.abs() - rb.abs()).abs() < 1e-5, "módulos distintos en `{src}`");
+        let phase = rb * ra.conj().scale(1.0 / ra.norm_sqr());
+        for x in 0..1u64 << n {
+            let d = (a.backend.amplitude(x) * phase - b.backend.amplitude(moved(x))).abs();
+            assert!(d < 1e-4, "`{src}`: amplitud {x} difiere en {d}");
+        }
+    }
+    // Lo que el hardware no puede hacer todavía se rechaza con un mensaje claro.
+    let dynamic = compile("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c == 1) { x q[0]; }", &opts).unwrap();
+    assert!(to_isa(&dynamic, &Target::line(4), true, true).unwrap_err().contains("run"));
+    let silent = compile("qreg q[1]; h q[0];", &opts).unwrap();
+    assert!(to_isa(&silent, &Target::line(4), true, true).unwrap_err().contains("measure"));
+}

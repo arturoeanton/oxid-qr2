@@ -1,0 +1,164 @@
+//! titulo: 19 · Química: la energía de la molécula de hidrógeno (VQE)
+//! backend: exact
+//! tarjeta: La molécula más simple que existe, H₂, en dos qubits. Un circuito con una sola perilla (θ) prepara un candidato a estado de los electrones; midiendo se calcula su energía; una computadora clásica gira la perilla hasta encontrar la más baja. Usá el panel: «Barrer θ» dibuja la curva y «Optimizar» baja por ella.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 19 — VQE (Peruzzo y otros, 2014)
+//  "La naturaleza siempre busca la energía más baja. Nosotros también."
+// ═══════════════════════════════════════════════════════════════════════
+//
+// LA PREGUNTA. ¿Qué energía tienen los dos electrones de una molécula de
+// hidrógeno en su estado más estable? De ese número salen la longitud del
+// enlace, cuánto cuesta romperlo y cómo reacciona. Para moléculas grandes
+// es el cálculo que la química no puede hacer exacto.
+//
+// LA TRADUCCIÓN. Con la base más chica posible y aprovechando simetrías,
+// los electrones de H₂ entran en DOS qubits, y la energía es esta suma
+// (los números dependen de la distancia entre los núcleos; éstos son para
+// 0,75 Å, publicados por O'Malley y otros, Phys. Rev. X 6, 031007, 2016):
+//
+//   H = g0  +  g1·Z0  +  g2·Z1  +  g3·Z0·Z1  +  g4·X0·X1  +  g5·Y0·Y1
+//
+//   g0 = −0.4804   g1 = +0.3435   g2 = −0.4347
+//   g3 = +0.5716   g4 = +0.0910   g5 = +0.0910      (en hartree)
+//
+// Es la energía de los electrones; la repulsión entre los dos núcleos es
+// un número fijo que se suma aparte. Si vas a usar estos coeficientes
+// fuera de esta lección, verificalos contra el artículo.
+//
+// EL MÉTODO (variacional). No sabemos cuál es el estado de menor energía,
+// pero hay un principio: NINGÚN estado tiene menos energía que el
+// verdadero. Entonces:
+//
+//   1. Un circuito con una perilla θ prepara un estado candidato.
+//   2. Se mide muchas veces y se promedia para estimar su energía.
+//   3. Una computadora clásica mueve θ para bajar la energía. Repetir.
+//
+// El mínimo que se encuentre es una cota superior de la energía real, y
+// si el circuito es lo bastante expresivo, la alcanza.
+//
+// EL DETALLE. Z se mide directo. X·X y Y·Y no: hay que girar los qubits
+// antes de medir (H para X; sdg y H para Y). Por eso cada energía sale de
+// TRES circuitos, uno por base. `base` elige cuál.
+
+param theta = 0.0;       // la perilla
+param base = 0;          // 0 = medir Z · 1 = medir X · 2 = medir Y
+
+qreg q[2];
+creg c[2];
+
+// Candidato:  cos θ · |q0=1, q1=0>  +  sin θ · |q0=0, q1=1>
+// Con θ = 0 es el estado de la química "de libro" (Hartree-Fock): cada
+// electrón por su lado. θ ≠ 0 mezcla la otra configuración: eso es la
+// "correlación" entre electrones, lo difícil de calcular.
+ry(2 * theta) q[0];
+cnot q[0], q[1];
+x q[0];
+breakpoint "Candidato preparado. Con θ = 0 es |q0=1, q1=0> sin entrelazamiento; con θ ≠ 0 los dos qubits se entrelazan (anillo naranja).";
+
+if (base == 1) { h q; }
+if (base == 2) { sdg q; h q; }
+
+measure q -> c;
+breakpoint "Medido en la base elegida. Una sola medición no dice nada: la energía es un promedio sobre miles.";
+
+ui energia = html """
+<h3 style="margin:0 0 6px">Energía de H₂ según θ</h3>
+<svg id="plot" viewBox="0 0 400 200" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px"></svg>
+<div style="font-size:11px;color:var(--dim)">
+  <span style="color:var(--accent)">●</span> medida (con ruido estadístico) &nbsp;
+  <span style="color:#5b6777">━</span> exacta &nbsp; <span style="color:var(--accent-2)">●</span> optimizador
+</div>
+<div class="row">
+  <label>Mediciones por base <input id="n" type="number" value="4000" min="100" max="200000"></label>
+  <button id="sweep" class="primary">Barrer θ</button>
+  <button id="opt">Optimizar</button>
+</div>
+<table>
+  <tr><td>θ = 0 (sin correlación, "Hartree-Fock")</td><td id="ehf">–</td></tr>
+  <tr><td>Mínimo encontrado</td><td id="emin">–</td></tr>
+  <tr><td>Mínimo exacto de este H</td><td id="eex">–</td></tr>
+</table>
+<p id="nota" style="color:var(--soft)">Cada punto son 3 circuitos (bases Z, X, Y). Bajá las mediciones a 200 y mirá cómo tiembla la curva: ése es el costo real de un algoritmo variacional. Con ⚙ → «Noise model» además se corre hacia arriba.</p>
+<script>
+const $ = (id) => document.getElementById(id);
+const g = [-0.4804, 0.3435, -0.4347, 0.5716, 0.0910, 0.0910];
+// Para este candidato la energía tiene fórmula cerrada: sirve de referencia.
+const exacta = (t) => g[0] - g[3] + (g[2] - g[1]) * Math.cos(2 * t) + (g[4] + g[5]) * Math.sin(2 * t);
+const tMin = Math.atan2(g[4] + g[5], g[2] - g[1]) / 2 + Math.PI / 2;
+const eMin = g[0] - g[3] - Math.hypot(g[2] - g[1], g[4] + g[5]);
+const T0 = -Math.PI / 2, T1 = Math.PI / 2, E0 = -1.95, E1 = -0.15;
+const X = (t) => 36 + 354 * (t - T0) / (T1 - T0), Y = (e) => 12 + 170 * (E1 - e) / (E1 - E0);
+let puntos = [], camino = [];
+
+async function promedio(theta, base, n) {
+  qr2.setParams({ theta, base });
+  await qr2.compile();
+  const lote = await qr2.shots(n);
+  let z0 = 0, z1 = 0, zz = 0;
+  for (const r of lote.results) {
+    const a = r.cregs.c & 1 ? -1 : 1, b = r.cregs.c & 2 ? -1 : 1;
+    z0 += a * r.count; z1 += b * r.count; zz += a * b * r.count;
+  }
+  return [z0 / n, z1 / n, zz / n];
+}
+async function energia(theta) {
+  const n = +$('n').value;
+  const [z0, z1, zz] = await promedio(theta, 0, n);
+  const [, , xx] = await promedio(theta, 1, n);
+  const [, , yy] = await promedio(theta, 2, n);
+  return g[0] + g[1] * z0 + g[2] * z1 + g[3] * zz + g[4] * xx + g[5] * yy;
+}
+function dibujar() {
+  let out = '';
+  for (let e = -1.8; e <= -0.2; e += 0.4) out += `<line x1="36" y1="${Y(e)}" x2="390" y2="${Y(e)}" stroke="#1a2230"/><text x="4" y="${Y(e) + 3}" fill="#7b8794" font-size="9">${e.toFixed(1)}</text>`;
+  out += `<text x="36" y="196" fill="#7b8794" font-size="9">θ = −π/2</text><text x="205" y="196" fill="#7b8794" font-size="9">0</text><text x="352" y="196" fill="#7b8794" font-size="9">+π/2</text>`;
+  const curva = [];
+  for (let i = 0; i <= 120; i++) { const t = T0 + (T1 - T0) * i / 120; curva.push(X(t).toFixed(1) + ',' + Y(exacta(t)).toFixed(1)); }
+  out += `<polyline fill="none" stroke="#5b6777" stroke-width="1.2" points="${curva.join(' ')}"/>`;
+  out += puntos.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="2.4" fill="#37e0c8"/>`).join('');
+  if (camino.length) out += `<polyline fill="none" stroke="#b48cff" stroke-width="1" stroke-dasharray="3 2" points="${camino.map(([t, e]) => X(t).toFixed(1) + ',' + Y(e).toFixed(1)).join(' ')}"/>` +
+    camino.map(([t, e]) => `<circle cx="${X(t)}" cy="${Y(e)}" r="3" fill="#b48cff"/>`).join('');
+  $('plot').innerHTML = out;
+}
+const ocupado = (v) => ($('sweep').disabled = $('opt').disabled = v);
+$('sweep').onclick = async () => {
+  ocupado(true);
+  try {
+    puntos = [];
+    for (let i = 0; i <= 24; i++) {
+      const t = T0 + (T1 - T0) * i / 24;
+      puntos.push([t, await energia(t)]);
+      dibujar();
+    }
+    const hf = puntos[12][1], min = puntos.reduce((a, b) => (b[1] < a[1] ? b : a));
+    $('ehf').textContent = hf.toFixed(4) + ' Ha';
+    $('emin').textContent = `${min[1].toFixed(4)} Ha  en θ = ${min[0].toFixed(3)}`;
+    $('eex').textContent = `${eMin.toFixed(4)} Ha  en θ = ${(tMin > Math.PI / 2 ? tMin - Math.PI : tMin).toFixed(3)}`;
+    $('nota').textContent = `La diferencia entre θ = 0 y el mínimo (${(1000 * (hf - min[1])).toFixed(0)} milihartree) es la energía de correlación: lo que se pierde al suponer que cada electrón va por su lado.`;
+  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  ocupado(false);
+};
+$('opt').onclick = async () => {
+  ocupado(true);
+  try {
+    // Descenso por gradiente. La pendiente sale de dos mediciones más
+    // ("regla del corrimiento de parámetro"): exacta, sin diferencias finitas.
+    let t = 0.9;
+    camino = [[t, await energia(t)]];
+    dibujar();
+    for (let paso = 0; paso < 14; paso++) {
+      const pendiente = (await energia(t + Math.PI / 4)) - (await energia(t - Math.PI / 4));
+      t -= 0.3 * pendiente;
+      camino.push([t, await energia(t)]);
+      dibujar();
+    }
+    const [tf, ef] = camino[camino.length - 1];
+    $('emin').textContent = `${ef.toFixed(4)} Ha  en θ = ${tf.toFixed(3)}`;
+    $('eex').textContent = `${eMin.toFixed(4)} Ha`;
+    $('nota').textContent = `El optimizador arrancó en θ = 0.90 y bajó en 14 pasos (${camino.length + 28} energías medidas, ${3 * (camino.length + 28)} circuitos). Error contra el mínimo exacto: ${(1000 * Math.abs(ef - eMin)).toFixed(1)} milihartree. La "precisión química" es 1,6.`;
+  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  ocupado(false);
+};
+dibujar();
+</script>
+""";

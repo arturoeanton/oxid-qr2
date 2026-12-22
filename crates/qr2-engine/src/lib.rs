@@ -102,3 +102,14 @@ pub trait StateBackend: Send {
     }
     fn memory_bytes(&self) -> usize;
 }
+
+/// Fija la cantidad de hilos de cómputo. Sólo tiene efecto antes del primer uso.
+pub fn set_threads(n: usize) {
+    let _ = rayon::ThreadPoolBuilder::new().num_threads(n.max(1)).build_global();
+}
+
+/// Crea el pool de hilos ahora, para que su costo (único por proceso) no se
+/// mezcle con el de la primera compuerta.
+pub fn warm_up() {
+    rayon::broadcast(|_| ());
+}

@@ -22,7 +22,9 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
 - **Forms declared by the program** — a `.qr2` can bring its own HTML panel, which runs isolated in a sandboxed iframe and talks to the IDE through a small message bridge.
 - **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored in the browser.
-- **Fifteen guided lessons**, from a single qubit to Shor's algorithm, post-quantum cryptography and error correction.
+- **Twenty-four guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
+- **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
+- **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation; otherwise the runs are spread over all cores.
 
 ## Quick start
 
@@ -101,7 +103,7 @@ oxid-qr2d export program.qr2 > program.qasm
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT`, `--timing`, `--error-rate P`, `--budget E`.
+All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT`, `--timing`, `--fusion off|1q|2q|4q`, `--threads N`, `--error-rate P`, `--budget E`.
 
 ## Language reference in one page
 
@@ -128,6 +130,29 @@ A condition known at compile time is resolved at compile time. A condition that 
 ## Noise
 
 The `Noise model` box in the engine settings (the `⚙` button) has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Gate fusion is turned off while noise is on, so that every gate you wrote is a place where an error can happen. Amplitude damping is not modelled yet.
+
+## Many runs
+
+A form can ask for thousands of runs with `qr2.shots(n)`, and the command line with `--shots n`. There are two strategies, chosen automatically. If the program has no noise and all its measurements are at the end, it is simulated once and the results are drawn from the final state. Otherwise every run is really different (noise, mid-circuit measurements, run-time decisions), and the runs are spread over all processor cores. Both give the same statistics as repeating the program one run at a time.
+
+## Running on a real quantum computer
+
+The `IBM` button opens a dialog that connects the IDE to [IBM Quantum Platform](https://quantum.cloud.ibm.com). You paste an API key and the CRN of your instance, pick a device, and press **Run**. When the job finishes, the dialog shows the device's results next to the ideal simulation of the same program, with one number for how well they agree.
+
+Before sending, the program is translated to what the device can actually do: `rz`, `sx`, `x` and `cz` between neighbouring qubits. The translator places the qubits on a row of connected physical qubits and adds swaps when two distant qubits must interact. It is deliberately simple and does not try to minimise the number of gates, so deep circuits will come back noisier than with a production transpiler. The dialog shows the cost (two-qubit gates, layers, swaps) and the native circuit before you confirm.
+
+**Simulate here first** runs that same native circuit on your computer with the error rates the device publishes, without using any IBM time. Every job sent to the device also carries this local prediction, so the results show three series for each outcome: the real device, your computer with the device's noise, and the ideal simulation. The noise model is rough: it uses the chip's median two-qubit and readout errors, not each qubit's calibration, and it ignores qubits losing their state while they wait, so it tends to be optimistic.
+
+What to know:
+
+- **The API key stays on your computer.** It is checked with IBM and stored in `~/.config/oxid-qr2/ibm.json`, readable only by your user. It is never written to the project folder, never kept in the browser and never shown again. **Disconnect** deletes the file.
+- **Runs use your IBM compute time.** The free plan gives ten minutes per month; the dialog shows how much is used.
+- **Only IBM receives data:** the translated circuit and the number of shots. Not the source code, not the comments.
+- **Limits for now:** devices whose native gates include `cz` (the Heron family), programs without run-time decisions (`if` / `while` on measured bits), and at most 64 classical bits.
+
+## Performance
+
+[BENCHMARKS.md](BENCHMARKS.md) compares the CPU backend with Qiskit Aer on QFT, random, QAOA and GHZ circuits from 12 to 28 qubits, on one Apple Silicon machine, with the script to reproduce it. Read the notes there before quoting a number: it is one machine and four circuit families.
 
 ## Resource estimates
 
@@ -167,6 +192,17 @@ The interoperability is checked against Qiskit for circuits without run-time con
 12. OpenQASM as a common language
 13. Deciding on the fly: `while`, `if / else`, `switch`, `def` and `int`
 14. Noise and error correction with a three-qubit code
+15. Phase estimation: reading a phase as a number
+16. BB84: sharing a key that cannot be eavesdropped
+17. Simulating a material: a chain of spins, step by step (Trotter)
+18. Optimization: QAOA on MaxCut
+19. Chemistry: the energy of the hydrogen molecule (VQE)
+20. Post-quantum: lattices and the LWE problem
+21. Post-quantum: ML-KEM (Kyber) in miniature
+22. Post-quantum: signatures that only need a hash (Lamport, Merkle)
+23. Post-quantum: Grover against AES, and when to migrate
+
+The cryptography in lessons 20 to 22 uses toy parameters so that every number fits on the screen. It shows how the schemes work and must not be used to protect anything.
 
 The lesson texts and the comments in the source code are in Spanish. The IDE is in English.
 
@@ -183,7 +219,7 @@ The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching 
 | `crates/qr2-crypto` | Shor post-processing, RSA helpers and resource estimates |
 | `crates/oxid-qr2d` | The server, the command line and the lessons |
 | `static/` | The web IDE |
-| `tools/` | Cross-validation against Qiskit |
+| `tools/` | Cross-validation against Qiskit, and the benchmark script |
 | `docs/img/` | Screenshots used by the tutorial |
 
 ## Tests
@@ -194,13 +230,15 @@ cargo test --workspace
 
 ## Roadmap
 
-**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger and the resource estimator.
+**Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms and post-quantum cryptography.
 
-**Next phase — more realistic noise.** Amplitude damping and dephasing with T1 / T2 times, noise per qubit and per gate, and device profiles.
+**Next — speed for error correction.** A Clifford simulator based on Pauli frames, to sample large error-correcting codes millions of times, and a surface-code lesson on top of it.
+
+**Then — more realistic noise.** Amplitude damping and dephasing with T1 / T2 times, noise per qubit and per gate, and device profiles.
 
 **After that — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 
-**Much later — real hardware.** Sending programs to actual quantum computers. Until then, the bridge is the OpenQASM export.
+**Later — more of the real hardware.** A first bridge to IBM Quantum Platform is in place. Still to do: a transpiler that uses the whole chip instead of a row of qubits, run-time decisions on the device, and other providers.
 
 ## License
 

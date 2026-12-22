@@ -31,7 +31,12 @@ pub struct CpuSoaBackend {
     scratch_im: Vec<f32>,
     /// log2 del tile de cache-blocking en amplitudes (0 = desactivado).
     tile_bits: usize,
+    /// Compuertas aplicadas desde la última corrección de norma.
+    since_renorm: usize,
 }
+
+/// Cada cuántas compuertas se corrige la norma (ver [`CpuSoaBackend::renormalize`]).
+const RENORM_EVERY: usize = 1024;
 
 /// Aplica un lote de unitarias sobre `(re, im)` agrupando rachas locales en tiles.
 pub fn apply_batch_tiled(re: &mut [f32], im: &mut [f32], ops: &[&OpKind], tile_bits: usize) {
@@ -80,7 +85,32 @@ impl CpuSoaBackend {
         let len = 1usize << n;
         let mut re = vec![0f32; len];
         re[0] = 1.0;
-        Ok(CpuSoaBackend { n, re, im: vec![0f32; len], scratch_re: Vec::new(), scratch_im: Vec::new(), tile_bits })
+        Ok(CpuSoaBackend { n, re, im: vec![0f32; len], scratch_re: Vec::new(), scratch_im: Vec::new(), tile_bits, since_renorm: 0 })
+    }
+
+    /// Corrige la deriva de la norma cada [`RENORM_EVERY`] compuertas.
+    ///
+    /// Una matriz unitaria redondeada a `f32` deja de serlo por ~10⁻⁸, y ese
+    /// sesgo siempre empuja para el mismo lado: tras decenas de miles de
+    /// compuertas (la aritmética modular de Shor) la norma se aleja de 1 en la
+    /// cuarta cifra. La evolución exacta conserva la norma, así que
+    /// reescalar el estado no cambia la física: sólo quita el sesgo. Cuesta
+    /// una pasada de lectura cada mil compuertas.
+    fn renormalize(&mut self, applied: usize) {
+        self.since_renorm += applied;
+        if self.since_renorm < RENORM_EVERY {
+            return;
+        }
+        self.since_renorm = 0;
+        let [p0, p1, ..] = reduced_density(&self.re, &self.im, 0, true);
+        let norm = p0 + p1;
+        if norm > 0.0 && (norm - 1.0).abs() > 1e-7 {
+            let k = (1.0 / norm.sqrt()) as f32;
+            self.re.par_chunks_mut(CHUNK).zip(self.im.par_chunks_mut(CHUNK)).for_each(|(r, i)| {
+                r.iter_mut().for_each(|v| *v *= k);
+                i.iter_mut().for_each(|v| *v *= k);
+            });
+        }
     }
 
     /// **Oráculo reversible**: `|x> → |a·x mod N>` sobre el registro `targets`
@@ -174,6 +204,7 @@ impl StateBackend for CpuSoaBackend {
             return Err(reject_non_gate(op));
         }
         apply_unitary(&mut self.re, &mut self.im, op, true);
+        self.renormalize(1);
         Ok(())
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
@@ -181,6 +212,7 @@ impl StateBackend for CpuSoaBackend {
             return Err(reject_non_gate(bad));
         }
         apply_batch_tiled(&mut self.re, &mut self.im, ops, self.tile_bits);
+        self.renormalize(ops.len());
         Ok(())
     }
     fn prob_one(&mut self, q: usize) -> f64 {

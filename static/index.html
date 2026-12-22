@@ -25,6 +25,7 @@
         <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
         <hr>
         <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
+        <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
       </div>
       <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" hidden>
@@ -58,6 +59,7 @@
       <button data-mode="learn" class="active">Learn</button>
       <button data-mode="lab">Lab</button>
     </span>
+    <button id="btn-ibm" title="IBM Quantum: run this program on a real quantum computer" aria-label="IBM Quantum"><i></i>IBM</button>
     <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
@@ -255,6 +257,8 @@
         <p>Each horizontal line is a qubit and time runs from left to right. A box is a gate, a dot joined to <code>⊕</code> is a controlled-NOT, <code>M</code> is a measurement that writes into the classical line at the bottom, a dotted line is a breakpoint and violet brackets are run-time <code>while</code> / <code>if</code> blocks. Click any element to jump to its line.</p>
         <h4>Two views</h4>
         <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model.</p>
+        <h4>A real quantum computer</h4>
+        <p>The <kbd>IBM</kbd> button connects the IDE to IBM Quantum Platform. With a free account you can send the open program to an actual device and see its answer next to the ideal simulation. The difference between the two is the noise of today's machines.</p>
         <p>A longer walk-through with screenshots is in <code>TUTORIAL.md</code>, in the project repository.</p>
       </section>
 
@@ -342,6 +346,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Click on a qubit</td><td>Measure it by hand</td></tr>
           <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
+          <tr><td><kbd>IBM</kbd></td><td>Run the open program on a real quantum computer, and see past jobs</td></tr>
           <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Close a dialog, the drawer or a maximized panel</td></tr>
           <tr><td>Double-click a panel title</td><td>Maximize the panel</td></tr>
@@ -364,12 +369,69 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Version</td><td id="about-version-2">–</td></tr>
           <tr><td>This machine</td><td id="about-system">–</td></tr>
           <tr><td>Backends</td><td>CPU SoA, Metal (GPU), Block-FP16, Hybrid Oracle, MPS / CAMPS, Clifford tableau</td></tr>
+          <tr><td>Real hardware</td><td>IBM Quantum Platform (devices with native <code>cz</code>)</td></tr>
           <tr><td>Source code</td><td><a href="https://github.com/arturoeanton/oxid-qr2" target="_blank" rel="noopener noreferrer">github.com/arturoeanton/oxid-qr2</a></td></tr>
           <tr><td>License</td><td>MIT</td></tr>
         </table>
-        <p>It is a simulator: nothing here runs on real quantum hardware. The RSA lessons factor small keys as a teaching exercise; RSA-2048 is not broken, and lesson 10 explains what it would take.</p>
+        <p>Everything runs on a simulator unless you send a program to IBM Quantum yourself. The RSA lessons factor small keys as a teaching exercise; RSA-2048 is not broken, and lesson 10 explains what it would take.</p>
         <p class="dim">Built with Claude Code.</p>
       </section>
+    </div>
+  </div>
+</div>
+
+<!-- IBM Quantum: conexión, dispositivos y trabajos. -->
+<div class="palette help" id="ibm" hidden>
+  <div class="help-box ibm-box" role="dialog" aria-label="IBM Quantum">
+    <div class="help-head">
+      <div class="ibm-title"><b>IBM Quantum</b><i id="ibm-dot"></i><span id="ibm-account"></span></div>
+      <div><button class="ibm-link" id="ibm-disconnect" hidden>Disconnect</button><button id="ibm-close" title="Close (Esc)" aria-label="Close">✕</button></div>
+    </div>
+    <div class="help-body ibm-body">
+      <p class="ibm-error" id="ibm-error" hidden></p>
+
+      <form id="ibm-signin" autocomplete="off" hidden>
+        <div id="ibm-form-wrap">
+          <h3>Run on a real quantum computer</h3>
+          <p>Connect your IBM Quantum Platform account to send the open program to an actual device and compare its answer with the simulation. The free plan includes ten minutes of device time per month.</p>
+          <label for="ibm-key">API key</label>
+          <input id="ibm-key" type="password" placeholder="44 characters" spellcheck="false" autocomplete="off" required>
+          <label for="ibm-crn">Instance CRN</label>
+          <input id="ibm-crn" type="text" placeholder="crn:v1:bluemix:public:quantum-computing:…" spellcheck="false" autocomplete="off" required>
+          <div class="ibm-form-row">
+            <select id="ibm-region" title="Where your instance lives"><option value="us">Region: US</option><option value="eu-de">Region: EU (Frankfurt)</option></select>
+            <button id="ibm-connect" class="primary" type="submit">Connect</button>
+          </div>
+          <p class="ibm-muted">The key is checked with IBM and then stored only on this computer, in a file that only your user can read (<code id="ibm-where"></code>). It is sent to IBM and nowhere else, and it is never shown again.</p>
+          <details><summary>Where do I find these?</summary>
+            <ol>
+              <li>Sign in at <b>quantum.cloud.ibm.com</b> (a free account is enough).</li>
+              <li>On the dashboard, create an <b>API key</b> and copy it. IBM shows it only once.</li>
+              <li>Open <b>Instances</b>, choose your instance and copy its <b>CRN</b>.</li>
+            </ol>
+          </details>
+        </div>
+      </form>
+
+      <div id="ibm-main" hidden>
+        <span class="seg" id="ibm-tabs"><button data-ibm-tab="run">Run</button><button data-ibm-tab="jobs" id="ibm-tab-jobs">Jobs</button></span>
+
+        <div id="ibm-run">
+          <h4>Device</h4>
+          <div class="ibm-devices" id="ibm-devices"></div>
+          <h4>Program</h4>
+          <p class="ibm-program"><b id="ibm-program"></b></p>
+          <div class="ibm-prep" id="ibm-prep"></div>
+          <div class="ibm-send-row">
+            <label>Shots <input id="ibm-shots" type="number" min="1" max="100000" value="1024"></label>
+            <button id="ibm-send" class="primary" disabled>Run</button>
+            <button id="ibm-local" disabled title="Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.">Simulate here first</button>
+          </div>
+          <p class="ibm-muted" id="ibm-usage"></p>
+        </div>
+
+        <div id="ibm-jobs" hidden><div id="ibm-joblist"></div></div>
+      </div>
     </div>
   </div>
 </div>
@@ -384,5 +446,6 @@ measure q -> c;         // measure both qubits</pre>
 
 <script src="/layout.js"></script>
 <script type="module" src="/app.js"></script>
+<script type="module" src="/ibm.js"></script>
 </body>
 </html>

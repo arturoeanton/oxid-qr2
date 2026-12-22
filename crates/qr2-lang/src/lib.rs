@@ -14,6 +14,7 @@
 pub mod dag;
 pub mod elab;
 pub mod ir;
+pub mod isa;
 pub mod lexer;
 pub mod lower;
 pub mod math;

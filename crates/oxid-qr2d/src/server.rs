@@ -4,7 +4,8 @@ use crate::session::{Outgoing, Session};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::extract::Path;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
@@ -13,6 +14,7 @@ const INDEX_HTML: &str = include_str!("../../../static/index.html");
 const STYLE_CSS: &str = include_str!("../../../static/style.css");
 const LAYOUT_JS: &str = include_str!("../../../static/layout.js");
 const APP_JS: &str = include_str!("../../../static/app.js");
+const IBM_JS: &str = include_str!("../../../static/ibm.js");
 
 pub fn router() -> Router {
     Router::new()
@@ -20,9 +22,44 @@ pub fn router() -> Router {
         .route("/style.css", get(|| async { asset("text/css; charset=utf-8", STYLE_CSS) }))
         .route("/layout.js", get(|| async { asset("text/javascript; charset=utf-8", LAYOUT_JS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
+        .route("/ibm.js", get(|| async { asset("text/javascript; charset=utf-8", IBM_JS) }))
         .route("/api/examples", get(examples))
         .route("/api/system", get(|| async { Json(crate::system::info()) }))
         .route("/ws", get(upgrade))
+        .route("/api/ibm/status", get(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::status()), Value::Null)))
+        .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| ibm(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
+        .route("/api/ibm/disconnect", post(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
+        .route("/api/ibm/devices", get(|h: HeaderMap| ibm(h, |_| crate::ibm::devices(), Value::Null)))
+        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| ibm(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
+        .route("/api/ibm/jobs", get(|h: HeaderMap| ibm(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
+            ibm(h, |b| crate::ibm::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true), b)
+        }))
+        .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| ibm(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
+}
+
+fn text<'a>(body: &'a Value, key: &str) -> &'a str {
+    body[key].as_str().unwrap_or("")
+}
+
+/// `{"params": {"nombre": 1.5}}` → lista de parámetros del programa.
+fn params(body: &Value) -> Vec<(String, f64)> {
+    body["params"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()).unwrap_or_default()
+}
+
+/// Envoltorio de las rutas de IBM: sólo páginas de este servidor, trabajo
+/// bloqueante (HTTPS) fuera del reactor, y siempre `{ok, value | error}`.
+async fn ibm(headers: HeaderMap, work: impl FnOnce(&Value) -> Result<Value, String> + Send + 'static, input: Value) -> Response {
+    if !same_origin(&headers) {
+        return (StatusCode::FORBIDDEN, "origen no permitido").into_response();
+    }
+    let outcome = tokio::task::spawn_blocking(move || work(&input)).await.unwrap_or_else(|_| Err("Internal error while talking to IBM Quantum.".into()));
+    Json(match outcome {
+        Ok(value) => json!({"ok": true, "value": value}),
+        Err(error) => json!({"ok": false, "error": error}),
+    })
+    .into_response()
 }
 
 fn asset(mime: &'static str, body: &'static str) -> Response {

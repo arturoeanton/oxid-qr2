@@ -22,7 +22,9 @@ Este proyecto fue hecho con [Claude Code](https://claude.com/claude-code).
 - **Un estimador de recursos** — cuántas compuertas T tiene un programa y, a grandes rasgos, qué máquina tolerante a fallos necesitaría.
 - **Formularios declarados por el programa** — un `.qr2` puede traer su propio panel HTML, que corre aislado en un iframe con sandbox y habla con el IDE por un pequeño puente de mensajes.
 - **Tus propios proyectos** — crear, copiar, archivar y eliminar proyectos (un programa más sus formularios) desde el IDE. Se guardan en el navegador.
-- **Quince lecciones guiadas**, desde un solo qubit hasta el algoritmo de Shor, la criptografía post-cuántica y la corrección de errores.
+- **Veinticuatro lecciones guiadas**, desde un solo qubit hasta el algoritmo de Shor, corrección de errores, química (VQE), optimización (QAOA), distribución cuántica de claves y criptografía post-cuántica (LWE, ML-KEM, firmas con hash).
+- **Hardware real.** Conectá una cuenta de IBM Quantum Platform desde el IDE, enviá el programa abierto a una computadora cuántica de verdad y compará su respuesta con la simulación ideal.
+- **Muchas corridas al precio de una.** Si todas las mediciones están al final, miles de corridas se muestrean de una sola simulación; si no, se reparten entre todos los núcleos.
 
 ## Inicio rápido
 
@@ -101,7 +103,7 @@ oxid-qr2d export programa.qr2 > programa.qasm
 oxid-qr2d estimate programa.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,LECTURA`, `--timing`, `--error-rate P`, `--budget E`.
+Todos los comandos aceptan archivos `.qr2` y OpenQASM. Opciones: `--param nombre=valor`, `--backend nombre`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,LECTURA`, `--timing`, `--fusion off|1q|2q|4q`, `--threads N`, `--error-rate P`, `--budget E`.
 
 ## Referencia del lenguaje en una página
 
@@ -128,6 +130,29 @@ Una condición que se conoce al compilar se resuelve al compilar. Una condición
 ## Ruido
 
 El recuadro `Noise model` de los ajustes del motor (el botón `⚙`) tiene tres números: la probabilidad de error después de una compuerta de un qubit, después de una compuerta de dos o más qubits, y al leer una medición. Un error de compuerta aplica un X, Y o Z al azar sobre el qubit (ruido de despolarización). El simulador no guarda una matriz de densidad: sortea los errores, un conjunto distinto en cada corrida, así que los resultados tienen sentido como promedio de muchas corridas. La fusión de compuertas se apaga mientras hay ruido, para que cada compuerta que escribiste sea un lugar donde puede ocurrir un error. El amortiguamiento de amplitud todavía no se modela.
+
+## Muchas corridas
+
+Un formulario puede pedir miles de corridas con `qr2.shots(n)`, y la línea de comandos con `--shots n`. Hay dos estrategias, que se eligen solas. Si el programa no tiene ruido y todas sus mediciones están al final, se simula una vez y los resultados se sortean del estado final. Si no, cada corrida es distinta de verdad (ruido, mediciones intermedias, decisiones en ejecución), y las corridas se reparten entre todos los núcleos del procesador. Las dos dan la misma estadística que repetir el programa de a una corrida.
+
+## Correr en una computadora cuántica de verdad
+
+El botón `IBM` abre un diálogo que conecta el IDE con [IBM Quantum Platform](https://quantum.cloud.ibm.com). Pegás una clave de API y el CRN de tu instancia, elegís un dispositivo y apretás **Run**. Cuando el trabajo termina, el diálogo muestra los resultados del dispositivo al lado de la simulación ideal del mismo programa, con un número que dice cuánto coinciden.
+
+Antes de enviar, el programa se traduce a lo que el dispositivo sabe hacer de verdad: `rz`, `sx`, `x` y `cz` entre qubits vecinos. El traductor ubica los qubits sobre una fila de qubits físicos conectados y agrega swaps cuando dos qubits lejanos tienen que interactuar. Es simple a propósito y no intenta minimizar la cantidad de compuertas, así que los circuitos profundos vuelven con más ruido que con un transpilador de producción. El diálogo muestra el costo (compuertas de dos qubits, capas, swaps) y el circuito nativo antes de confirmar.
+
+**Simulate here first** corre ese mismo circuito nativo en tu computadora con las tasas de error que publica el dispositivo, sin gastar tiempo de IBM. Cada trabajo enviado al dispositivo lleva también esta predicción local, así que los resultados muestran tres series por cada salida: el dispositivo real, tu computadora con el ruido del dispositivo, y la simulación ideal. El modelo de ruido es grueso: usa la mediana de los errores de dos qubits y de lectura del chip, no la calibración de cada qubit, e ignora que los qubits pierden su estado mientras esperan, así que tiende a ser optimista.
+
+Para tener en cuenta:
+
+- **La clave de API queda en tu computadora.** Se verifica con IBM y se guarda en `~/.config/oxid-qr2/ibm.json`, legible sólo por tu usuario. Nunca se escribe en la carpeta del proyecto, nunca queda en el navegador y nunca se vuelve a mostrar. **Disconnect** borra el archivo.
+- **Las corridas gastan tu tiempo de cómputo de IBM.** El plan gratuito da diez minutos por mes; el diálogo muestra cuánto se usó.
+- **Sólo IBM recibe datos:** el circuito traducido y la cantidad de corridas. Ni el código fuente ni los comentarios.
+- **Límites por ahora:** dispositivos cuyas compuertas nativas incluyen `cz` (la familia Heron), programas sin decisiones en ejecución (`if` / `while` sobre bits medidos), y hasta 64 bits clásicos.
+
+## Rendimiento
+
+[BENCHMARKS.md](BENCHMARKS.md) compara el backend de CPU con Qiskit Aer en circuitos QFT, aleatorios, QAOA y GHZ de 12 a 28 qubits, en una máquina Apple Silicon, con el script para reproducirlo. Leé las notas de ese archivo antes de citar un número: es una sola máquina y cuatro familias de circuitos.
 
 ## Estimación de recursos
 
@@ -167,6 +192,17 @@ La interoperabilidad se comprueba contra Qiskit para los circuitos sin control d
 12. OpenQASM como idioma común
 13. Decidir sobre la marcha: `while`, `if / else`, `switch`, `def` e `int`
 14. Ruido y corrección de errores con un código de tres qubits
+15. Estimación de fase: leer una fase como un número
+16. BB84: repartir una clave que no se puede espiar
+17. Simular un material: una cadena de espines, paso a paso (Trotter)
+18. Optimización: QAOA sobre MaxCut
+19. Química: la energía de la molécula de hidrógeno (VQE)
+20. Post-cuántica: retículos y el problema LWE
+21. Post-cuántica: ML-KEM (Kyber) en miniatura
+22. Post-cuántica: firmas que sólo necesitan un hash (Lamport, Merkle)
+23. Post-cuántica: Grover contra AES, y cuándo migrar
+
+La criptografía de las lecciones 20 a 22 usa parámetros de juguete para que todos los números entren en pantalla. Muestra cómo funcionan los esquemas y no debe usarse para proteger nada.
 
 Los textos de las lecciones y los comentarios del código fuente están en español. El IDE está en inglés.
 
@@ -183,7 +219,7 @@ Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejer
 | `crates/qr2-crypto` | Post-procesamiento de Shor, utilidades de RSA y estimaciones de recursos |
 | `crates/oxid-qr2d` | El servidor, la línea de comandos y las lecciones |
 | `static/` | El IDE web |
-| `tools/` | Validación cruzada contra Qiskit |
+| `tools/` | Validación cruzada contra Qiskit, y el script de benchmarks |
 | `docs/img/` | Capturas de pantalla que usa el tutorial |
 
 ## Tests
@@ -194,13 +230,15 @@ cargo test --workspace
 
 ## Hoja de ruta
 
-**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás y el estimador de recursos.
+**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás, el estimador de recursos, muchas corridas baratas, kernels en precisión simple con un benchmark contra Qiskit Aer, y lecciones de algoritmos y criptografía post-cuántica.
 
-**Próxima fase — ruido más realista.** Amortiguamiento de amplitud y desfasaje con tiempos T1 / T2, ruido por qubit y por compuerta, y perfiles de dispositivos.
+**Próximo — velocidad para corrección de errores.** Un simulador Clifford basado en marcos de Pauli, para muestrear códigos de corrección grandes millones de veces, y una lección de código de superficie encima.
+
+**Luego — ruido más realista.** Amortiguamiento de amplitud y desfasaje con tiempos T1 / T2, ruido por qubit y por compuerta, y perfiles de dispositivos.
 
 **Después — un lenguaje más rico.** Subrutinas que devuelven valores, `break` y `continue`, y variables `float` en ejecución.
 
-**Mucho más adelante — hardware real.** Enviar programas a computadoras cuánticas de verdad. Hasta entonces, el puente es la exportación a OpenQASM.
+**Más adelante — más del hardware real.** Ya hay un primer puente con IBM Quantum Platform. Falta: un transpilador que use todo el chip en vez de una fila de qubits, decisiones en ejecución en el dispositivo, y otros proveedores.
 
 ## Licencia
 

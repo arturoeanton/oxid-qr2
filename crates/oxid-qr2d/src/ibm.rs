@@ -1,0 +1,626 @@
+//! Puente con **IBM Quantum Platform**: enviar un programa a una computadora
+//! cuántica de verdad y traer los resultados.
+//!
+//! ## Dónde vive la credencial
+//! La clave de API se guarda en `~/.config/oxid-qr2/ibm.json` con permisos
+//! `600`, fuera de cualquier repositorio. El navegador la manda UNA vez, al
+//! conectar; después sólo viaja de este proceso a IBM. Ninguna respuesta de
+//! este módulo la devuelve: el IDE sólo ve sus últimos cuatro caracteres.
+//!
+//! ## Qué se manda a IBM
+//! El circuito traducido a las compuertas nativas del dispositivo
+//! ([`qr2_lang::isa`]) como OpenQASM 3, la cantidad de mediciones y nada más:
+//! ni el código fuente, ni comentarios, ni nombres de archivos.
+//!
+//! ## API
+//! REST de Qiskit Runtime: `POST /v1/jobs` con la primitiva `sampler`
+//! (versión 2). La autenticación es un token IAM de IBM Cloud, que dura una
+//! hora y se renueva solo.
+
+use qr2_lang::isa::{to_isa, IsaCircuit, Target};
+use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const IAM_URL: &str = "https://iam.cloud.ibm.com/identity/token";
+const API_VERSION: &str = "2026-04-15";
+/// Nombre con el que este cliente se identifica ante la API.
+const USER_AGENT: &str = "quantum-rest-client/0.1";
+/// Cuántos trabajos recuerda el historial local.
+const MAX_JOBS: usize = 50;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Credentials {
+    pub api_key: String,
+    pub crn: String,
+    /// `us` o `eu-de`.
+    #[serde(default)]
+    pub region: String,
+}
+
+/// Lo que se recuerda de cada trabajo enviado: lo necesario para leer sus
+/// resultados (qué bit es de qué registro) y para compararlos con el ideal.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct JobRecord {
+    pub id: String,
+    pub backend: String,
+    pub title: String,
+    pub created: String,
+    pub shots: u64,
+    pub n_clbits: usize,
+    /// `(nombre, primer bit, tamaño)` de cada registro clásico.
+    pub cregs: Vec<(String, u32, u32)>,
+    pub qubits: usize,
+    pub physical: Vec<u32>,
+    pub two_qubit_gates: usize,
+    pub two_qubit_depth: usize,
+    pub swaps: usize,
+    /// Resultado del simulador ideal con las mismas corridas (bits → veces).
+    #[serde(default)]
+    pub ideal: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub status: String,
+    /// El mismo circuito nativo simulado acá con las tasas de error
+    /// publicadas del dispositivo (bits → veces).
+    #[serde(default)]
+    pub model: BTreeMap<String, u64>,
+    /// Tasas usadas por ese modelo: (dos qubits, lectura).
+    #[serde(default)]
+    pub model_rates: Option<(f64, f64)>,
+    /// El trabajo corrió sólo en esta computadora (no se envió a IBM).
+    #[serde(default)]
+    pub local: bool,
+    /// Resultado del dispositivo, una vez que terminó (bits → veces).
+    #[serde(default)]
+    pub counts: Option<BTreeMap<String, u64>>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+fn config_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("OXID_QR2_CONFIG_DIR") {
+        return PathBuf::from(dir);
+    }
+    let base = std::env::var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".config"));
+    base.join("oxid-qr2")
+}
+
+/// Escribe un archivo que sólo su dueño puede leer.
+fn write_private(name: &str, content: &str) -> Result<(), String> {
+    let dir = config_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let path = dir.join(name);
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+        file.write_all(content.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&path, content).map_err(|e| format!("Could not write {}: {e}", path.display()))
+}
+
+pub fn load_credentials() -> Option<Credentials> {
+    let text = std::fs::read_to_string(config_dir().join("ibm.json")).ok()?;
+    let creds: Credentials = serde_json::from_str(&text).ok()?;
+    (!creds.api_key.is_empty() && !creds.crn.is_empty()).then_some(creds)
+}
+
+static STORE: Mutex<()> = Mutex::new(());
+
+fn load_jobs() -> Vec<JobRecord> {
+    std::fs::read_to_string(config_dir().join("ibm_jobs.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn save_jobs(jobs: &[JobRecord]) -> Result<(), String> {
+    write_private("ibm_jobs.json", &serde_json::to_string(jobs).map_err(|e| e.to_string())?)
+}
+
+fn update_job(id: &str, change: impl FnOnce(&mut JobRecord)) -> Option<JobRecord> {
+    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut jobs = load_jobs();
+    let job = jobs.iter_mut().find(|j| j.id == id)?;
+    change(job);
+    let out = job.clone();
+    let _ = save_jobs(&jobs);
+    Some(out)
+}
+
+// ─────────────────────────────── HTTP ───────────────────────────────
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(40)).user_agent(USER_AGENT).build()
+}
+
+/// Token IAM vigente: `(huella de la clave, token, vencimiento)`.
+static TOKEN: Mutex<Option<(u64, String, Instant)>> = Mutex::new(None);
+
+fn fingerprint(key: &str) -> u64 {
+    key.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Mensaje legible de una respuesta de error de IBM: `{"errors": [{"message": …}]}`.
+fn error_text(code: u16, body: &str) -> String {
+    let detail = serde_json::from_str::<Value>(body).ok().and_then(|v| {
+        v["errors"][0]["message"].as_str().or(v["errorMessage"].as_str()).or(v["detail"].as_str()).or(v["message"].as_str()).map(str::to_string)
+    });
+    match (code, detail) {
+        (400, Some(d)) if d.contains("apikey") || d.contains("API key") => "IBM did not accept the API key. Check that you copied all 44 characters.".into(),
+        (401, _) => "IBM rejected the credentials (401). The API key may have been revoked.".into(),
+        (403, Some(d)) => format!("IBM refused the request (403): {d}"),
+        (404, Some(d)) => format!("Not found on IBM (404): {d}"),
+        (_, Some(d)) => format!("IBM answered {code}: {d}"),
+        (_, None) => format!("IBM answered {code}."),
+    }
+}
+
+fn token(creds: &Credentials) -> Result<String, String> {
+    let print = fingerprint(&creds.api_key);
+    {
+        let cache = TOKEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((p, t, until)) = cache.as_ref() {
+            if *p == print && Instant::now() < *until {
+                return Ok(t.clone());
+            }
+        }
+    }
+    let response = agent().post(IAM_URL).set("Accept", "application/json").send_form(&[("grant_type", "urn:ibm:params:oauth:grant-type:apikey"), ("apikey", &creds.api_key)]);
+    let body: Value = match response {
+        Ok(r) => r.into_json().map_err(|e| format!("Unreadable answer from IBM Cloud: {e}"))?,
+        Err(ureq::Error::Status(code, r)) => return Err(error_text(code, &r.into_string().unwrap_or_default())),
+        Err(e) => return Err(format!("Could not reach IBM Cloud: {e}")),
+    };
+    let access = body["access_token"].as_str().ok_or("IBM Cloud did not return a token.")?.to_string();
+    let lifetime = body["expires_in"].as_u64().unwrap_or(3600).saturating_sub(120).max(60);
+    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((print, access.clone(), Instant::now() + Duration::from_secs(lifetime)));
+    Ok(access)
+}
+
+fn base_url(creds: &Credentials) -> &'static str {
+    if creds.region == "eu-de" { "https://eu-de.quantum.cloud.ibm.com/api" } else { "https://quantum.cloud.ibm.com/api" }
+}
+
+/// Una llamada a la API de Qiskit Runtime. Devuelve `Null` si no hay cuerpo.
+fn api(creds: &Credentials, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    let bearer = format!("Bearer {}", token(creds)?);
+    let request = agent()
+        .request(method, &format!("{}{path}", base_url(creds)))
+        .set("Authorization", &bearer)
+        .set("Service-CRN", &creds.crn)
+        .set("IBM-API-Version", API_VERSION)
+        .set("Accept", "application/json");
+    let response = match body {
+        Some(b) => request.send_json(b.clone()),
+        None => request.call(),
+    };
+    match response {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| format!("Unreadable answer from IBM: {e}"))?;
+            if text.trim().is_empty() { Ok(Value::Null) } else { serde_json::from_str(&text).map_err(|e| format!("Unreadable answer from IBM: {e}")) }
+        }
+        Err(ureq::Error::Status(code, r)) => Err(error_text(code, &r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("Could not reach IBM Quantum: {e}")),
+    }
+}
+
+// ─────────────────────────── Estado y conexión ───────────────────────────
+
+fn tail(text: &str, n: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    chars[chars.len().saturating_sub(n)..].iter().collect()
+}
+
+/// Lo que el IDE puede saber de la credencial: que existe y cómo termina.
+fn describe(creds: &Credentials) -> Value {
+    // El CRN termina en `…:<id de instancia>::`.
+    let instance = creds.crn.trim_end_matches(':').rsplit(':').next().unwrap_or("").to_string();
+    json!({
+        "connected": true,
+        "key_hint": tail(&creds.api_key, 4),
+        "instance": tail(&instance, 8),
+        "region": if creds.region == "eu-de" { "eu-de" } else { "us" },
+        "stored_in": config_dir().join("ibm.json").display().to_string(),
+    })
+}
+
+pub fn status() -> Value {
+    match load_credentials() {
+        Some(creds) => describe(&creds),
+        None => json!({"connected": false, "stored_in": config_dir().join("ibm.json").display().to_string()}),
+    }
+}
+
+/// Prueba la credencial contra IBM y, sólo si funciona, la guarda.
+pub fn connect(api_key: &str, crn: &str, region: &str) -> Result<Value, String> {
+    let creds = Credentials { api_key: api_key.trim().to_string(), crn: crn.trim().to_string(), region: if region == "eu-de" { "eu-de".into() } else { "us".into() } };
+    if creds.api_key.len() < 20 || creds.api_key.contains(char::is_whitespace) {
+        return Err("That does not look like an IBM Cloud API key (it has 44 characters and no spaces).".into());
+    }
+    if !creds.crn.starts_with("crn:") {
+        return Err("The instance CRN starts with `crn:`. Copy it from the Instances page of IBM Quantum Platform.".into());
+    }
+    api(&creds, "GET", "/v1/backends", None)?;
+    write_private("ibm.json", &serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?)?;
+    Ok(describe(&creds))
+}
+
+/// Olvida la credencial (el historial de trabajos queda).
+pub fn disconnect() -> Value {
+    let _ = std::fs::remove_file(config_dir().join("ibm.json"));
+    *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    status()
+}
+
+fn credentials() -> Result<Credentials, String> {
+    load_credentials().ok_or_else(|| "Not connected to IBM Quantum.".to_string())
+}
+
+/// Dispositivos de la instancia y cuánto tiempo de cómputo queda.
+pub fn devices() -> Result<Value, String> {
+    let creds = credentials()?;
+    let list = api(&creds, "GET", "/v1/backends", None)?;
+    let devices: Vec<Value> = list["devices"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|d| {
+                    let metric = |name: &str| d["performance_metrics"][name]["value"].as_f64();
+                    json!({
+                        "name": d["name"],
+                        "qubits": d["qubits"],
+                        "online": d["status"]["name"] == "online",
+                        "status": d["status"]["name"],
+                        "reason": d["status"]["reason"],
+                        "queue": d["queue_length"],
+                        "processor": format!("{} r{}", d["processor_type"]["family"].as_str().unwrap_or("?"), d["processor_type"]["revision"].as_str().unwrap_or("?")),
+                        "two_qubit_error": metric("two_q_error_median"),
+                        "readout_error": metric("readout_error_median"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // El uso es informativo: si falla, los dispositivos se muestran igual.
+    let usage = api(&creds, "GET", "/v1/instances/usage", None).ok().map(|u| {
+        json!({
+            "used_seconds": u["usage_consumed_seconds"],
+            "limit_seconds": u["usage_limit_seconds"],
+            "limit_reached": u["usage_limit_reached"],
+            "period_end": u["usage_period"]["end_time"],
+        })
+    });
+    Ok(json!({"devices": devices, "usage": usage}))
+}
+
+// ───────────────────────── Preparar y enviar ─────────────────────────
+
+/// Conectividad de cada dispositivo ya consultado (no cambia entre calibraciones).
+static TARGETS: Mutex<Option<HashMap<String, Arc<Target>>>> = Mutex::new(None);
+
+fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> {
+    if let Some(t) = TARGETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(backend)) {
+        return Ok(Arc::clone(t));
+    }
+    if backend.is_empty() || !backend.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err("Unknown device name.".into());
+    }
+    let config = api(creds, "GET", &format!("/v1/backends/{backend}/configuration"), None)?;
+    let gates: Vec<&str> = config["basis_gates"].as_array().map(|g| g.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if let Some(missing) = ["cz", "rz", "sx", "x"].iter().find(|g| !gates.contains(g)) {
+        return Err(format!("{backend} does not offer the `{missing}` gate. Only devices with native cz, rz, sx and x are supported for now."));
+    }
+    let edges = config["coupling_map"].as_array().map(|pairs| pairs.iter().filter_map(|p| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32))).collect()).unwrap_or_default();
+    let target = Arc::new(Target { n_qubits: config["n_qubits"].as_u64().unwrap_or(0) as usize, edges });
+    TARGETS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(backend.to_string(), Arc::clone(&target));
+    Ok(target)
+}
+
+/// Compila para hardware: todo en compuertas de a lo sumo dos qubits, sin fusionar.
+fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
+    // Los paneles `ui` no viajan al dispositivo: cualquier archivo que pidan sirve vacío.
+    let assets = |_: &str| Some(String::new());
+    let env = CompileEnv { params, assets: Some(&assets) };
+    let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 127, ..CompileOptions::exact() };
+    compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
+}
+
+fn summary(program: &Program, isa: &IsaCircuit, backend: &str) -> Value {
+    json!({
+        "backend": backend,
+        "qubits": program.n_qubits,
+        "physical": isa.physical,
+        "two_qubit_gates": isa.two_qubit_gates,
+        "one_qubit_pulses": isa.one_qubit_pulses,
+        "two_qubit_depth": isa.two_qubit_depth,
+        "swaps": isa.swaps,
+        "measurements": isa.measurements,
+    })
+}
+
+/// Traduce el programa para `backend` sin enviarlo: lo que el IDE muestra antes de confirmar.
+pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
+    let creds = credentials()?;
+    let program = compile_for_hardware(source, params)?;
+    let isa = to_isa(&program, &*target_of(&creds, backend)?, true, true)?;
+    let mut out = summary(&program, &isa, backend);
+    out["qasm"] = json!(isa.qasm);
+    Ok(out)
+}
+
+/// Bits clásicos como texto, con `c[0]` a la derecha (igual que el IDE).
+fn bit_string(value: u64, n: usize) -> String {
+    (0..n).rev().map(|i| if (value >> i) & 1 == 1 { '1' } else { '0' }).collect()
+}
+
+/// Lo mismo, en el simulador ideal: la referencia contra la que se compara el dispositivo.
+fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<String, u64> {
+    let assets = |_: &str| Some(String::new());
+    let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
+    let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&assets) }) else { return BTreeMap::new() };
+    let n = program.n_clbits;
+    let report = qr2_engine::run_shots(&Arc::new(program), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), None, 7, shots, 0, crate::system::default_guard_bytes());
+    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+}
+
+/// Tasas de error medianas que IBM publica para `backend`: (dos qubits, lectura).
+fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
+    let list = api(creds, "GET", "/v1/backends", None).ok()?;
+    let device = list["devices"].as_array()?.iter().find(|d| d["name"] == backend)?;
+    let metric = |name: &str| device["performance_metrics"][name]["value"].as_f64();
+    Some((metric("two_q_error_median")?, metric("readout_error_median")?))
+}
+
+/// Simula ACÁ el mismo circuito nativo que recibe el dispositivo, con un
+/// modelo de ruido armado con sus tasas publicadas.
+///
+/// Es una aproximación gruesa, y conviene saber qué deja afuera: usa la
+/// mediana del chip (no la calibración de cada qubit), trata todo error como
+/// despolarización, y no modela la pérdida de estado mientras un qubit
+/// espera (T1/T2) ni la interferencia entre vecinos. Sirve para ver si el
+/// resultado del dispositivo es "el ruido esperable" o algo peor.
+///
+/// Las `rz` son virtuales en el hardware (no fallan) pero acá cuentan como
+/// compuertas; por eso el error de un qubit se reparte: un pulso `sx` real
+/// viene acompañado, en promedio, de dos `rz`.
+fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64) -> BTreeMap<String, u64> {
+    let (two_qubit, readout) = rates;
+    let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout };
+    let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let Ok(native) = compile_with(isa_virtual, &options, CompileEnv::default()) else { return BTreeMap::new() };
+    let n = program.n_clbits;
+    let report = qr2_engine::run_shots(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes());
+    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+}
+
+/// Segundos desde 1970 como fecha ISO-8601 (UTC), sin dependencias.
+fn iso_now() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Algoritmo civil de Howard Hinnant (días → año-mes-día).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// Envía el programa a `backend` (consume tiempo de cómputo de la instancia)
+/// o, con `local`, sólo lo simula acá con el ruido de ese dispositivo.
+pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool) -> Result<Value, String> {
+    let creds = credentials()?;
+    if !(1..=100_000).contains(&shots) {
+        return Err("Shots must be between 1 and 100,000.".into());
+    }
+    let program = compile_for_hardware(source, params)?;
+    if program.n_clbits > 64 {
+        return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
+    }
+    let target = target_of(&creds, backend)?;
+    let isa = to_isa(&program, &target, true, true)?;
+    // El mismo circuito con nombres `q[i]`, para simularlo acá con ruido.
+    let rates = device_rates(&creds, backend);
+    let model = match (rates, program.n_qubits <= 24) {
+        (Some(r), true) => to_isa(&program, &target, false, true).map(|v| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(),
+        _ => BTreeMap::new(),
+    };
+    let id = if local {
+        if model.is_empty() {
+            return Err("This program cannot be simulated here with the device's noise (more than 24 qubits, or the device publishes no error rates).".into());
+        }
+        format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+    } else {
+        let body = json!({"program_id": "sampler", "backend": backend, "params": {"pubs": [[isa.qasm, Value::Null, shots]], "options": {}, "version": 2}});
+        let answer = api(&creds, "POST", "/v1/jobs", Some(&body))?;
+        answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
+    };
+    let record = JobRecord {
+        id: id.clone(),
+        model,
+        model_rates: rates,
+        local,
+        backend: backend.to_string(),
+        title: title.chars().take(80).collect(),
+        created: iso_now(),
+        shots,
+        n_clbits: program.n_clbits,
+        cregs: program.cregs.iter().map(|r| (r.name.clone(), r.start, r.size)).collect(),
+        qubits: program.n_qubits,
+        physical: isa.physical.clone(),
+        two_qubit_gates: isa.two_qubit_gates,
+        two_qubit_depth: isa.two_qubit_depth,
+        swaps: isa.swaps,
+        ideal: ideal_counts(source, params, shots),
+        status: if local { "Simulated".into() } else { "Queued".into() },
+        counts: None,
+        error: None,
+    };
+    {
+        let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut jobs = load_jobs();
+        jobs.insert(0, record.clone());
+        jobs.truncate(MAX_JOBS);
+        save_jobs(&jobs)?;
+    }
+    Ok(job_json(&record))
+}
+
+// ───────────────────────────── Trabajos ─────────────────────────────
+
+fn is_final(status: &str) -> bool {
+    matches!(status, "Completed" | "Failed" | "Simulated") || status.starts_with("Cancelled")
+}
+
+/// Un trabajo como lo ve el IDE: con las filas del histograma ya armadas.
+fn job_json(job: &JobRecord) -> Value {
+    // Por resultado: (dispositivo, ideal, modelo local con ruido).
+    let mut rows: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
+    for (bits, n) in job.counts.iter().flatten() {
+        rows.entry(bits).or_default().0 = *n;
+    }
+    for (bits, n) in &job.ideal {
+        rows.entry(bits).or_default().1 = *n;
+    }
+    for (bits, n) in &job.model {
+        rows.entry(bits).or_default().2 = *n;
+    }
+    let mut list: Vec<(&str, (u64, u64, u64))> = rows.into_iter().collect();
+    list.sort_by(|a, b| (b.1 .0 + b.1 .1 + b.1 .2).cmp(&(a.1 .0 + a.1 .1 + a.1 .2)).then(a.0.cmp(b.0)));
+    let shown = list.len().min(32);
+    let rows: Vec<Value> = list[..shown]
+        .iter()
+        .map(|(bits, (device, ideal, model))| {
+            let value = u64::from_str_radix(bits, 2).unwrap_or(0);
+            let cregs: Vec<Value> = job.cregs.iter().map(|(name, start, size)| json!({"name": name, "value": (value >> start) & ((1u64 << (*size).min(63)) - 1)})).collect();
+            json!({"bits": bits, "device": device, "ideal": ideal, "model": model, "cregs": cregs})
+        })
+        .collect();
+    // Fidelidad clásica (Hellinger) entre dos distribuciones: 1 = idénticas.
+    let agreement = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| {
+        let (total_a, total_b) = (a.values().sum::<u64>().max(1) as f64, b.values().sum::<u64>().max(1) as f64);
+        let overlap: f64 = a.iter().map(|(bits, n)| (*n as f64 / total_a * *b.get(bits).unwrap_or(&0) as f64 / total_b).sqrt()).sum();
+        overlap * overlap
+    };
+    let fidelity = job.counts.as_ref().filter(|_| !job.ideal.is_empty()).map(|counts| agreement(counts, &job.ideal));
+    let model_fidelity = (!job.model.is_empty() && !job.ideal.is_empty()).then(|| agreement(&job.model, &job.ideal));
+    let model_vs_device = job.counts.as_ref().filter(|_| !job.model.is_empty()).map(|counts| agreement(counts, &job.model));
+    json!({
+        "id": job.id, "backend": job.backend, "title": job.title, "created": job.created, "shots": job.shots,
+        "status": job.status, "final": is_final(&job.status), "error": job.error,
+        "qubits": job.qubits, "physical": job.physical, "two_qubit_gates": job.two_qubit_gates,
+        "two_qubit_depth": job.two_qubit_depth, "swaps": job.swaps,
+        "has_ideal": !job.ideal.is_empty(), "has_counts": job.counts.is_some(),
+        "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
+        "local": job.local, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
+        "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
+    })
+}
+
+/// Historial local, tal como quedó la última vez que se consultó cada trabajo.
+pub fn jobs() -> Value {
+    json!(load_jobs().iter().map(job_json).collect::<Vec<_>>())
+}
+
+/// Muestras del sampler: una cadena hexadecimal por corrida (`"0x3"`).
+fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u64>> {
+    let data = results["results"][0]["data"].as_object()?;
+    let samples = data.get("c").or_else(|| data.values().next())?["samples"].as_array()?;
+    let mut counts = BTreeMap::new();
+    for s in samples {
+        let value = u64::from_str_radix(s.as_str()?.trim_start_matches("0x"), 16).ok()?;
+        *counts.entry(bit_string(value, n_clbits)).or_insert(0) += 1;
+    }
+    Some(counts)
+}
+
+/// Consulta el estado de un trabajo en IBM y, si terminó, trae los resultados.
+pub fn refresh(id: &str) -> Result<Value, String> {
+    let known = load_jobs().into_iter().find(|j| j.id == id).ok_or("That job is not in the local history.")?;
+    if known.local || (is_final(&known.status) && (known.counts.is_some() || known.status != "Completed")) {
+        return Ok(job_json(&known));
+    }
+    let creds = credentials()?;
+    let remote = api(&creds, "GET", &format!("/v1/jobs/{id}?exclude_params=true"), None)?;
+    let status = remote["state"]["status"].as_str().or(remote["status"].as_str()).unwrap_or("Queued").to_string();
+    let reason = remote["state"]["reason"].as_str().map(str::to_string);
+    let counts = if status == "Completed" {
+        let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
+        Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?)
+    } else {
+        None
+    };
+    let updated = update_job(id, |job| {
+        job.status = status.clone();
+        job.error = if status == "Failed" { reason.clone().or(Some("The device reported a failure.".into())) } else { None };
+        if counts.is_some() {
+            job.counts = counts.clone();
+        }
+    });
+    updated.map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
+}
+
+pub fn cancel(id: &str) -> Result<Value, String> {
+    if id.starts_with("local-") {
+        return Err("A local simulation has nothing to cancel.".into());
+    }
+    let creds = credentials()?;
+    api(&creds, "POST", &format!("/v1/jobs/{id}/cancel"), None)?;
+    update_job(id, |job| job.status = "Cancelled".into()).map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
+}
+
+/// Quita un trabajo del historial local (no lo borra de IBM).
+pub fn forget(id: &str) -> Value {
+    let _guard = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut jobs = load_jobs();
+    jobs.retain(|j| j.id != id);
+    let _ = save_jobs(&jobs);
+    json!(jobs.iter().map(job_json).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn las_muestras_se_cuentan_y_se_reparten_en_registros() {
+        let results = json!({"results": [{"data": {"c": {"samples": ["0x3", "0x0", "0x3", "0x5"], "num_bits": 3}}}]});
+        let counts = decode_samples(&results, 3).unwrap();
+        assert_eq!(counts.get("011"), Some(&2));
+        assert_eq!(counts.get("101"), Some(&1));
+        let job = JobRecord {
+            id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 4, n_clbits: 3,
+            cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
+            two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false,
+            ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
+            status: "Completed".into(), counts: Some(counts), error: None,
+        };
+        let view = job_json(&job);
+        let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
+        assert_eq!((row["cregs"][0]["value"].clone(), row["cregs"][1]["value"].clone()), (json!(1), json!(1)));
+        // Coincidencia parcial: √(0.5·0.5) + √(0.25·0.5) al cuadrado.
+        let expected = (0.5f64 + (0.125f64).sqrt()).powi(2);
+        assert!((view["fidelity"].as_f64().unwrap() - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn la_fecha_y_el_resumen_de_la_credencial() {
+        assert!(iso_now().starts_with("20") && iso_now().ends_with('Z'));
+        let creds = Credentials { api_key: "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH".into(), crn: "crn:v1:bluemix:public:quantum-computing:us-east:a/acct:1234-5678-instance::".into(), region: String::new() };
+        let view = describe(&creds);
+        assert_eq!(view["key_hint"], json!("EFGH"));
+        assert!(!view.to_string().contains("abcdefgh"), "la clave nunca sale completa");
+        assert_eq!(error_text(401, "{}"), "IBM rejected the credentials (401). The API key may have been revoked.");
+    }
+}

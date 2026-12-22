@@ -1,0 +1,61 @@
+//! titulo: 23 · Post-cuántica: Grover contra AES y cuándo migrar
+//! backend: exact
+//! tarjeta: ¿Las computadoras cuánticas rompen el cifrado simétrico (AES)? No: lo debilitan a la mitad de los bits, y se arregla usando claves de 256. Acá Grover busca una clave de pocos bits; el panel mide cuántas vueltas hacen falta, lo extrapola a AES y termina con la pregunta práctica: ¿cuándo hay que migrar?
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 23 — Grover contra una clave simétrica
+//  "Raíz cuadrada no es lo mismo que romper"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// Shor destruye RSA y las curvas elípticas: pasa de "imposible" a "horas".
+// Contra el cifrado simétrico (AES, ChaCha20) no hay nada parecido. Lo
+// mejor que se conoce es Grover: probar todas las claves, pero en
+// superposición, y llegar en ~√N pasos en vez de ~N.
+//
+//   AES-128   2^127 pruebas clásicas   →   ~2^64 iteraciones de Grover
+//   AES-256   2^255 pruebas clásicas   →   ~2^128 iteraciones de Grover
+//
+// TRES MOTIVOS por los que ni siquiera 2^64 es un ataque práctico:
+//
+//   1. Cada iteración es un circuito AES completo, reversible y con
+//      corrección de errores: miles de qubits lógicos y millones de
+//      compuertas por vuelta.
+//   2. Las iteraciones van EN SERIE. Con M máquinas, Grover sólo acelera
+//      √M veces (la búsqueda clásica, M veces).
+//   3. Hay que frenar justo a tiempo: si te pasás de vueltas, la
+//      probabilidad vuelve a bajar. El panel lo muestra.
+//
+// La recomendación es simple: AES-256 y hashes de 384 bits o más. No hay
+// que cambiar de algoritmo, sólo de tamaño.
+//
+// ESTE CIRCUITO: Grover sobre una "clave" de `bits` bits. El oráculo sabe
+// reconocer la clave correcta (en un ataque real: "descifrar con esta
+// clave da un texto que tiene sentido").
+
+param bits = 5;          // tamaño de la clave (2 a 10)
+param clave = 19;        // la clave correcta
+param vueltas = 4;       // iteraciones de Grover: lo ideal es (π/4)·√(2^bits)
+
+qreg k[bits];
+creg c[bits];
+
+h k;
+breakpoint "Todas las claves posibles a la vez, cada una con probabilidad 1 / 2^bits.";
+
+for v in 0..vueltas {
+  compute {
+    for i in 0..bits {
+      if ((clave >> i) % 2 == 0) { x k[i]; }
+    }
+  }
+  action { ctrl(k[0..bits - 1]) z k[bits - 1]; }
+  uncompute;
+  compute { h k; x k; }
+  action { ctrl(k[0..bits - 1]) z k[bits - 1]; }
+  uncompute;
+  breakpoint "Una vuelta: el oráculo marca la clave correcta con un signo y el difusor convierte ese signo en probabilidad. Las agujas se inclinan hacia los bits de la clave.";
+}
+
+measure k -> c;
+breakpoint "Medido. Si las vueltas fueron las justas, c es la clave.";
+
+ui costo = html "23_grover_contra_aes.html";

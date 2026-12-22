@@ -1,0 +1,71 @@
+//! titulo: 20 · Post-cuántica: retículos y el problema LWE
+//! backend: exact
+//! tarjeta: Por qué Shor no puede con la criptografía nueva. El circuito muestra lo que la QFT «escucha»: con `ruido = 0` una señal periódica da picos limpios; con `ruido = 1` no queda nada. El panel te deja jugar con el problema en el que se apoya ML-KEM: ecuaciones lineales con un poquito de error.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 20 — Retículos y "Learning With Errors" (Regev, 2005)
+//  "Un sistema de ecuaciones, pero mal copiado a propósito"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// RECORDATORIO (lecciones 5, 7 y 15). Shor rompe RSA porque a^x mod N se
+// REPITE con un período exacto, y la QFT convierte una repetición exacta
+// en picos nítidos. Sin período exacto, la QFT no tiene nada que mostrar.
+//
+// ESTE CIRCUITO lo hace visible en 5 qubits:
+//
+//   ruido = 0   el registro guarda sólo los números 3, 7, 11, 15, ...
+//               (período 4). Tras la QFT quedan 4 picos parejos.
+//   ruido = 1   el mismo registro, "revuelto" con giros sin patrón. Tras
+//               la QFT la probabilidad se desparrama: no hay picos.
+//
+// Es una ilustración, no una demostración. Que LWE resista a las
+// computadoras cuánticas es una CONJETURA: nadie encontró un ataque en
+// veinte años de intentos, y eso es todo lo que se sabe. (Con RSA pasaba
+// lo mismo frente a las computadoras clásicas.)
+//
+// EL PROBLEMA NUEVO (LWE). Elegís un vector secreto s. Publicás una matriz
+// A al azar y el resultado  b = A·s + e  (mod q), donde e es un error
+// chico distinto en cada fila. Hay que encontrar s.
+//
+//   · Sin e: eliminación de Gauss, un segundo.
+//   · Con e: el error se amplifica en cada paso de la eliminación y el
+//     resultado es basura. Los mejores métodos conocidos (clásicos Y
+//     cuánticos) tardan un tiempo exponencial en el tamaño de s.
+//
+// Geométricamente, A·s recorre una grilla de puntos (un RETÍCULO) y b es
+// un punto que cayó cerca de uno de ellos: hay que decir de cuál. En dos
+// dimensiones se ve a ojo; en quinientas, no. Todo eso está en el panel.
+
+param ruido = 0;         // 0 = señal periódica limpia · 1 = revuelta
+let giro = [0.9, 2.3, 1.1, 2.9, 0.4];   // ángulos sin patrón, para revolver
+
+qreg x[5];
+creg c[5];
+
+// Superposición de los x con resto 3 al dividir por 4: 3, 7, 11, ..., 31.
+x x[0];
+x x[1];
+h x[2..5];
+breakpoint "Señal periódica: 8 valores separados de a 4. Pasá a la vista Lab y mirá el espectro (pestaña Spectrum).";
+
+if (ruido == 1) {
+  // Giros sin ningún patrón, repetidos en tres capas: destruyen la
+  // repetición exacta.
+  for capa in 0..3 {
+    for i in 0..5 {
+      ry(giro[(i + capa) % 5]) x[i];
+      rz(giro[(i + 2 * capa + 1) % 5] * 1.7) x[i];
+    }
+    for i in 0..4 {
+      cnot x[i], x[i + 1];
+    }
+    cnot x[4], x[0];
+  }
+  breakpoint "Señal revuelta: en el espectro ya no se ve una separación regular.";
+}
+
+qft x;
+breakpoint "Después de la QFT. Con ruido = 0: cuatro picos parejos en 0, 8, 16 y 24 (32 / período). Con ruido = 1: probabilidad desparramada, sin estructura.";
+
+measure x -> c;
+
+ui lwe = html "20_reticulos_y_lwe.html";

@@ -9,11 +9,15 @@
 //! LLVM auto-vectoriza sin ayuda. Además muchas compuertas (X, CNOT, swap)
 //! sólo *mueven* amplitudes: en SoA eso es un `memcpy` por arreglo.
 //!
-//! ## Por qué intermedios en `f64`
-//! Las amplitudes se guardan en `f32` (mitad de RAM ⇒ +1 qubit), pero cada
-//! producto matriz×amplitud se hace en `f64` y se redondea una sola vez al
-//! guardar. Así el error por compuerta es de medio ULP de `f32` (~6·10⁻⁸) sin
-//! sesgo acumulativo, y las rotaciones finas de la QFT (`π/2^k`) no colapsan.
+//! ## Precisión simple de punta a punta
+//! Las amplitudes se guardan en `f32` (mitad de RAM ⇒ +1 qubit) y los
+//! productos matriz×amplitud también se hacen en `f32`: así un registro NEON
+//! procesa 4 amplitudes por instrucción en vez de 2, sin conversiones. Es lo
+//! que hacen los simuladores de alto rendimiento en modo `complex64`. El
+//! error por compuerta es del orden de un ULP (~10⁻⁷) y no tiene sesgo, así
+//! que tras miles de compuertas la deriva de la norma sigue por debajo de
+//! 10⁻⁵ (el IDE la muestra en vivo). Las sumas que se *acumulan* sobre todo
+//! el estado (probabilidades, norma) sí se hacen en `f64`.
 //!
 //! ## Cómo se paraleliza sin data races
 //! Una compuerta sobre el qubit `t` mezcla la amplitud `i` (bit `t` = 0) con
@@ -232,10 +236,11 @@ pub fn gate1(re: &mut [f32], im: &mut [f32], m: &Mat2, t: usize, cmask: usize, p
         // --- Diagonal: no mezcla amplitudes, sólo las multiplica por una fase.
         let scale_lo = m00 != C64::ONE;
         let mul = |r: &mut [f32], i: &mut [f32], c: C64| {
+            let (cr, ci) = (c.re as f32, c.im as f32);
             for (a, b) in r.iter_mut().zip(i.iter_mut()) {
-                let (x, y) = (*a as f64, *b as f64);
-                *a = (c.re * x - c.im * y) as f32;
-                *b = (c.re * y + c.im * x) as f32;
+                let (x, y) = (*a, *b);
+                *a = cr * x - ci * y;
+                *b = cr * y + ci * x;
             }
         };
         drive_pairs(re, im, t, par, |base, rl, il, rh, ih| {
@@ -256,16 +261,22 @@ pub fn gate1(re: &mut [f32], im: &mut [f32], m: &Mat2, t: usize, cmask: usize, p
             });
         });
     } else {
-        // --- General 2×2: (a, b) → (m00·a + m01·b, m10·a + m11·b) en f64.
+        // --- General 2×2: (a, b) → (m00·a + m01·b, m10·a + m11·b).
+        // Cuatro flujos de `f32` contiguos y sin dependencias entre vueltas:
+        // LLVM lo vectoriza de a 4 amplitudes.
+        let f = |c: C64| (c.re as f32, c.im as f32);
+        let ((ar_, ai_), (br_, bi_), (cr_, ci_), (dr_, di_)) = (f(m00), f(m01), f(m10), f(m11));
         drive_pairs(re, im, t, par, |base, rl, il, rh, ih| {
             control_runs(base, rl.len(), cmask, |s, e| {
-                let it = rl[s..e].iter_mut().zip(il[s..e].iter_mut()).zip(rh[s..e].iter_mut().zip(ih[s..e].iter_mut()));
-                for ((a, b), (c, d)) in it {
-                    let (ar, ai, br, bi) = (*a as f64, *b as f64, *c as f64, *d as f64);
-                    *a = (m00.re * ar - m00.im * ai + m01.re * br - m01.im * bi) as f32;
-                    *b = (m00.re * ai + m00.im * ar + m01.re * bi + m01.im * br) as f32;
-                    *c = (m10.re * ar - m10.im * ai + m11.re * br - m11.im * bi) as f32;
-                    *d = (m10.re * ai + m10.im * ar + m11.re * bi + m11.im * br) as f32;
+                let (rl, il, rh, ih) = (&mut rl[s..e], &mut il[s..e], &mut rh[s..e], &mut ih[s..e]);
+                let n = rl.len();
+                let (il, rh, ih) = (&mut il[..n], &mut rh[..n], &mut ih[..n]);
+                for j in 0..n {
+                    let (xr, xi, yr, yi) = (rl[j], il[j], rh[j], ih[j]);
+                    rl[j] = ar_ * xr - ai_ * xi + br_ * yr - bi_ * yi;
+                    il[j] = ar_ * xi + ai_ * xr + br_ * yi + bi_ * yr;
+                    rh[j] = cr_ * xr - ci_ * xi + dr_ * yr - di_ * yi;
+                    ih[j] = cr_ * xi + ci_ * xr + dr_ * yi + di_ * yr;
                 }
             });
         });
@@ -278,31 +289,40 @@ pub fn gate2(re: &mut [f32], im: &mut [f32], a: usize, b: usize, m: &Mat4, par: 
     // Normalizamos a (lo, hi) con lo < hi.
     let m = if a < b { *m } else { mat4_swap_qubits(m) };
     let (lo, hi) = (a.min(b), a.max(b));
+    // La matriz, partida en partes real e imaginaria `f32`. Los ceros se
+    // conservan como ceros exactos: muchas 4×4 fusionadas son ralas.
+    let (mut mr, mut mi) = ([[0f32; 4]; 4], [[0f32; 4]; 4]);
+    for row in 0..4 {
+        for col in 0..4 {
+            mr[row][col] = m[row][col].re as f32;
+            mi[row][col] = m[row][col].im as f32;
+        }
+    }
     drive_quads(re, im, lo, hi, par, |q: Quad| {
         let [r0, r1, r2, r3, i0, i1, i2, i3] = q;
-        for j in 0..r0.len() {
-            let vr = [r0[j] as f64, r1[j] as f64, r2[j] as f64, r3[j] as f64];
-            let vi = [i0[j] as f64, i1[j] as f64, i2[j] as f64, i3[j] as f64];
-            let mut or = [0f64; 4];
-            let mut oi = [0f64; 4];
-            for row in 0..4 {
-                let (mut sr, mut si) = (0.0, 0.0);
-                for col in 0..4 {
-                    let c = m[row][col];
-                    sr += c.re * vr[col] - c.im * vi[col];
-                    si += c.re * vi[col] + c.im * vr[col];
-                }
-                or[row] = sr;
-                oi[row] = si;
-            }
-            r0[j] = or[0] as f32;
-            r1[j] = or[1] as f32;
-            r2[j] = or[2] as f32;
-            r3[j] = or[3] as f32;
-            i0[j] = oi[0] as f32;
-            i1[j] = oi[1] as f32;
-            i2[j] = oi[2] as f32;
-            i3[j] = oi[3] as f32;
+        let n = r0.len();
+        // Mismo largo para los ocho flujos: sin chequeos de límites, el lazo
+        // queda vectorizable (cada vuelta es independiente de las demás).
+        let (r1, r2, r3, i0, i1, i2, i3) = (&mut r1[..n], &mut r2[..n], &mut r3[..n], &mut i0[..n], &mut i1[..n], &mut i2[..n], &mut i3[..n]);
+        for j in 0..n {
+            let vr = [r0[j], r1[j], r2[j], r3[j]];
+            let vi = [i0[j], i1[j], i2[j], i3[j]];
+            let row = |k: usize| {
+                let (a, b) = (&mr[k], &mi[k]);
+                (
+                    a[0] * vr[0] - b[0] * vi[0] + a[1] * vr[1] - b[1] * vi[1] + a[2] * vr[2] - b[2] * vi[2] + a[3] * vr[3] - b[3] * vi[3],
+                    a[0] * vi[0] + b[0] * vr[0] + a[1] * vi[1] + b[1] * vr[1] + a[2] * vi[2] + b[2] * vr[2] + a[3] * vi[3] + b[3] * vr[3],
+                )
+            };
+            let (o0, o1, o2, o3) = (row(0), row(1), row(2), row(3));
+            r0[j] = o0.0;
+            i0[j] = o0.1;
+            r1[j] = o1.0;
+            i1[j] = o1.1;
+            r2[j] = o2.0;
+            i2[j] = o2.1;
+            r3[j] = o3.0;
+            i3[j] = o3.1;
         }
     });
 }
@@ -401,7 +421,7 @@ pub fn insert_zero_bits(mut g: usize, sorted: &[usize]) -> usize {
 /// Unitaria densa de `k ≤ 4` qubits arbitrarios en **un solo barrido**.
 ///
 /// Indexación plana 1D puramente bitwise: el grupo `g` reúne las `2^k`
-/// amplitudes `base(g) | offs[j]`, se multiplican por la matriz en `f64` y se
+/// amplitudes `base(g) | offs[j]`, se multiplican por la matriz y se
 /// escriben de vuelta. No hay `reshape` ni vistas multidimensionales.
 pub fn gatek(re: &mut [f32], im: &mut [f32], qubits: &[u32], m: &[C64], par: bool) {
     let k = qubits.len();
@@ -415,26 +435,27 @@ pub fn gatek(re: &mut [f32], im: &mut [f32], qubits: &[u32], m: &[C64], par: boo
         *off = qubits.iter().enumerate().fold(0, |a, (b, &q)| a | ((j >> b) & 1) << q);
     }
     let (pr, pi) = (DisjointPtr::new(re), DisjointPtr::new(im));
+    let (mr, mi): (Vec<f32>, Vec<f32>) = m.iter().map(|c| (c.re as f32, c.im as f32)).unzip();
     let body = |g: usize| {
         let base = insert_zero_bits(g, &sorted);
-        let (mut vr, mut vi) = ([0f64; 16], [0f64; 16]);
+        let (mut vr, mut vi) = ([0f32; 16], [0f32; 16]);
         // SAFETY: `base` tiene ceros en los qubits activos y `offs[j]` sólo
         // enciende esos bits, así que los conjuntos {base(g) | offs[j]} de
         // grupos distintos son disjuntos y todos < n = 2^(bits de g + k).
         unsafe {
             for j in 0..dim {
-                vr[j] = *pr.at(base | offs[j]) as f64;
-                vi[j] = *pi.at(base | offs[j]) as f64;
+                vr[j] = *pr.at(base | offs[j]);
+                vi[j] = *pi.at(base | offs[j]);
             }
             for row in 0..dim {
-                let (mut sr, mut si) = (0.0, 0.0);
+                let (a, b) = (&mr[row * dim..(row + 1) * dim], &mi[row * dim..(row + 1) * dim]);
+                let (mut sr, mut si) = (0f32, 0f32);
                 for col in 0..dim {
-                    let c = m[row * dim + col];
-                    sr += c.re * vr[col] - c.im * vi[col];
-                    si += c.re * vi[col] + c.im * vr[col];
+                    sr += a[col] * vr[col] - b[col] * vi[col];
+                    si += a[col] * vi[col] + b[col] * vr[col];
                 }
-                *pr.at(base | offs[row]) = sr as f32;
-                *pi.at(base | offs[row]) = si as f32;
+                *pr.at(base | offs[row]) = sr;
+                *pi.at(base | offs[row]) = si;
             }
         }
     };

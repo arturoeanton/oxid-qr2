@@ -1,0 +1,160 @@
+//! titulo: 18 · Optimización: QAOA sobre MaxCut
+//! backend: exact
+//! tarjeta: Partir una red en dos equipos cortando la mayor cantidad posible de conexiones. Un circuito con dos perillas (γ y β) y una computadora clásica que las ajusta. En el panel, «Explorar» pinta qué tan bien corta cada par de perillas.
+// ═══════════════════════════════════════════════════════════════════════
+//  LECCIÓN 18 — QAOA (Farhi, Goldstone y Gutmann, 2014)
+//  "Un circuito con perillas y alguien que las gira"
+// ═══════════════════════════════════════════════════════════════════════
+//
+// EL PROBLEMA (MaxCut). Hay una red de nodos unidos por aristas. Hay que
+// pintar cada nodo de uno de dos colores de modo que la mayor cantidad de
+// aristas una nodos de DISTINTO color (esas aristas quedan "cortadas").
+// Con 5 nodos se prueba a mano; con 500 nadie conoce un método rápido.
+//
+// LA TRADUCCIÓN. Un qubit por nodo: 0 = un color, 1 = el otro. Medir da
+// una forma de pintar la red.
+//
+// EL CIRCUITO, con dos perillas:
+//
+//   1. H en todos: todas las formas de pintar a la vez.
+//   2. COSTO (perilla γ): por cada arista, girar la fase según si sus dos
+//      nodos son iguales o distintos. Las pintadas buenas y las malas
+//      quedan con "colores" de fase diferentes.
+//   3. MEZCLA (perilla β): rx en todos. Convierte esas diferencias de fase
+//      en diferencias de PROBABILIDAD (interferencia, como en Grover).
+//
+// Con las perillas bien puestas, las pintadas que cortan mucho salen más
+// seguido. Encontrar las perillas es trabajo de una computadora clásica:
+// prueba, mira el corte promedio, ajusta, repite. A ese ida y vuelta se lo
+// llama algoritmo "variacional" o "híbrido".
+//
+// Honestidad: nadie demostró que QAOA le gane a los mejores métodos
+// clásicos en problemas reales. Es un candidato para máquinas chicas y
+// ruidosas, y un área de investigación abierta.
+
+param gamma = 0.6;       // perilla del costo
+param beta = 0.4;        // perilla de la mezcla
+
+// La red: 5 nodos en ronda (0-1-2-3-4-0) más un atajo 0-2.
+let desde = [0, 1, 2, 3, 4, 0];
+let hasta = [1, 2, 3, 4, 0, 2];
+
+qreg nodo[5];
+creg color[5];
+
+h nodo;
+breakpoint "Paso 1 · Todas las pintadas posibles (32) con la misma probabilidad.";
+
+for e in 0..len(desde) {
+  // e^(+i·γ/2·Z·Z) sobre la arista: fase distinta si los nodos difieren.
+  cnot nodo[desde[e]], nodo[hasta[e]];
+  rz(-gamma) nodo[hasta[e]];
+  cnot nodo[desde[e]], nodo[hasta[e]];
+}
+breakpoint "Paso 2 · Costo. Las probabilidades NO cambiaron (siguen en 50 %): la información está en las fases. Pasá a la vista Lab y mirá el espectro: mismos tamaños, distintos colores.";
+
+for i in 0..5 {
+  rx(2 * beta) nodo[i];
+}
+breakpoint "Paso 3 · Mezcla. Ahora sí cambiaron las probabilidades: en el espectro, las pintadas que cortan más aristas crecieron.";
+
+measure nodo -> color;
+breakpoint "Medido: `color` es una pintada. Cada bit es el color de un nodo.";
+
+ui perillas = html """
+<h3 style="margin:0 0 6px">Las perillas γ y β</h3>
+<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
+  <div>
+    <canvas id="mapa" width="192" height="144" style="width:192px;height:144px;border:1px solid var(--line);border-radius:4px;cursor:crosshair;image-rendering:pixelated;background:var(--panel-2)"></canvas>
+    <div style="font-size:10.5px;color:var(--dim)">→ γ de 0 a π &nbsp; ↑ β de 0 a π/2<br>claro = corta más</div>
+  </div>
+  <svg id="red" viewBox="0 0 150 140" style="width:150px"></svg>
+</div>
+<div class="row">
+  <button id="go" class="primary">Explorar</button>
+  <button id="medir">Medir con estas perillas</button>
+</div>
+<p id="nota" style="color:var(--soft)">«Explorar» prueba 192 pares de perillas y pinta el corte promedio de cada uno. Después hacé clic en el mapa para elegir un par.</p>
+<script>
+const $ = (id) => document.getElementById(id);
+const E = [[0,1],[1,2],[2,3],[3,4],[4,0],[0,2]], N = 5, GX = 16, GY = 12, SHOTS = 2000;
+const corte = (bits) => E.reduce((s, [a, b]) => s + (((bits >> a) ^ (bits >> b)) & 1), 0);
+let maximo = 0;
+for (let b = 0; b < 32; b++) maximo = Math.max(maximo, corte(b));
+let gamma = 0.6, beta = 0.4, mapa = null;
+
+async function probar(g, b) {
+  qr2.setParams({ gamma: g, beta: b });
+  await qr2.compile();
+  const lote = await qr2.shots(SHOTS);
+  let suma = 0, mejor = { count: -1 };
+  for (const r of lote.results) {
+    suma += r.count * corte(r.cregs.color);
+    if (r.count > mejor.count) mejor = { count: r.count, bits: r.cregs.color };
+  }
+  const optimas = lote.results.filter((r) => corte(r.cregs.color) === maximo).reduce((s, r) => s + r.count, 0);
+  return { medio: suma / SHOTS, bits: mejor.bits, optimas: optimas / SHOTS };
+}
+function red(bits) {
+  const P = [0, 1, 2, 3, 4].map((i) => [75 + 52 * Math.sin(2 * Math.PI * i / 5), 68 - 52 * Math.cos(2 * Math.PI * i / 5)]);
+  let out = '';
+  for (const [a, b] of E) {
+    const cut = bits != null && (((bits >> a) ^ (bits >> b)) & 1);
+    out += `<line x1="${P[a][0]}" y1="${P[a][1]}" x2="${P[b][0]}" y2="${P[b][1]}" stroke="${cut ? '#37e0c8' : '#3a4656'}" stroke-width="${cut ? 2.4 : 1.2}" ${cut ? 'stroke-dasharray="5 3"' : ''}/>`;
+  }
+  P.forEach(([x, y], i) => {
+    const on = bits != null && ((bits >> i) & 1);
+    out += `<circle cx="${x}" cy="${y}" r="11" fill="${bits == null ? '#131a24' : on ? '#b48cff' : '#ffb454'}" stroke="#1f2937"/><text x="${x}" y="${y + 3.5}" text-anchor="middle" font-size="10" fill="#0e131b" font-weight="700">${i}</text>`;
+  });
+  $('red').innerHTML = out;
+}
+function pintar() {
+  const ctx = $('mapa').getContext('2d'), w = 192 / GX, h = 144 / GY;
+  ctx.clearRect(0, 0, 192, 144);
+  if (mapa) for (let j = 0; j < GY; j++) for (let i = 0; i < GX; i++) {
+    const v = mapa[j][i];
+    if (v == null) continue;
+    const k = Math.max(0, Math.min(1, (v - 2) / (maximo - 2)));
+    ctx.fillStyle = `rgb(${Math.round(20 + 35 * k)}, ${Math.round(30 + 194 * k)}, ${Math.round(45 + 155 * k)})`;
+    ctx.fillRect(i * w, (GY - 1 - j) * h, w, h);
+  }
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+  ctx.strokeRect(gamma / Math.PI * 192 - 4, (1 - beta / (Math.PI / 2)) * 144 - 4, 8, 8);
+}
+async function medir() {
+  const r = await probar(gamma, beta);
+  red(r.bits);
+  pintar();
+  $('nota').innerHTML = `γ = ${gamma.toFixed(2)}, β = ${beta.toFixed(2)} → corte promedio <b>${r.medio.toFixed(2)}</b> de ${maximo} posibles. ` +
+    `Sale una pintada óptima el <b>${(100 * r.optimas).toFixed(0)} %</b> de las veces (al azar sería ${(100 * [...Array(32).keys()].filter((b) => corte(b) === maximo).length / 32).toFixed(0)} %). ` +
+    `El dibujo muestra la más frecuente: corta ${corte(r.bits)} aristas (punteadas).`;
+}
+$('go').onclick = async () => {
+  $('go').disabled = $('medir').disabled = true;
+  try {
+    mapa = Array.from({ length: GY }, () => new Array(GX).fill(null));
+    let top = { medio: -1 };
+    for (let j = 0; j < GY; j++) {
+      for (let i = 0; i < GX; i++) {
+        const g = Math.PI * (i + 0.5) / GX, b = (Math.PI / 2) * (j + 0.5) / GY;
+        const r = await probar(g, b);
+        mapa[j][i] = r.medio;
+        if (r.medio > top.medio) top = { medio: r.medio, g, b };
+      }
+      pintar();
+    }
+    gamma = top.g; beta = top.b;
+    await medir();
+  } catch (e) { $('nota').textContent = 'Error: ' + e.message; }
+  $('go').disabled = $('medir').disabled = false;
+};
+$('medir').onclick = () => medir().catch((e) => ($('nota').textContent = 'Error: ' + e.message));
+$('mapa').onclick = (ev) => {
+  const r = $('mapa').getBoundingClientRect();
+  gamma = Math.PI * (ev.clientX - r.left) / r.width;
+  beta = (Math.PI / 2) * (1 - (ev.clientY - r.top) / r.height);
+  medir().catch((e) => ($('nota').textContent = 'Error: ' + e.message));
+};
+red(null); pintar();
+</script>
+""";

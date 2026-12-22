@@ -1176,6 +1176,8 @@ function commands() {
     ['Open file from disk…', click('btn-open')],
     ['Export to OpenQASM 3', click('btn-export')],
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
+    ['IBM Quantum: run on a real quantum computer', () => window.openIbm('run')],
+    ['IBM Quantum: jobs and results', () => window.openIbm('jobs')],
     ['Help: getting started', () => openHelp('start')],
     ['Help: the .qr2 language', () => openHelp('language')],
     ['Help: controls and shortcuts', () => openHelp('shortcuts')],
@@ -1255,7 +1257,7 @@ function initChrome() {
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
     else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
-    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else toggleDrawer(false); }
+    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
   let mode = 'learn';
   try { mode = localStorage.getItem('oxid-qr2.mode') || 'learn'; } catch { /* sin almacenamiento */ }
@@ -1683,3 +1685,6 @@ function init() {
   });
 }
 init();
+
+// Lo que usan los módulos vecinos (ibm.js).
+window.qr2ide = { app, esc };
