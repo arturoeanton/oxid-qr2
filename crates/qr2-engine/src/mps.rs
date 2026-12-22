@@ -38,7 +38,7 @@
 
 use crate::telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 use crate::{BackendKind, EngineError, StateBackend};
-use nalgebra::{Complex, DMatrix};
+use nalgebra::{Complex, DMatrix, DVector};
 use qr2_lang::math::{mat4_controlled, mat4_swap, mat4_swap_qubits, Mat2, Mat4, C64};
 use crate::pauli::{literal_matrix, PauliString};
 use qr2_lang::OpKind;
@@ -83,11 +83,19 @@ fn row_major(m: &DMatrix<C>) -> Vec<C> {
 }
 
 /// SVD `M = U · diag(s) · V†` with singular values sorted from largest to smallest.
+///
+/// The library's algorithm is fast, but when a singular value is almost zero
+/// (common here: the state barely entangles the two halves) it sometimes
+/// returns factors that do not multiply back to `M`. So the result is checked,
+/// and in that case computed again with [`svd_jacobi`].
 fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
+    let original = m.clone();
     let svd = m.svd(true, true);
-    let u = svd.u.expect("SVD: U");
-    let vt = svd.v_t.expect("SVD: V†");
+    let (Some(u), Some(vt)) = (svd.u, svd.v_t) else { return svd_jacobi(original) };
     let s: Vec<f64> = svd.singular_values.iter().copied().collect();
+    if !svd_holds(&original, &u, &s, &vt) {
+        return svd_jacobi(original);
+    }
     let mut order: Vec<usize> = (0..s.len()).collect();
     order.sort_by(|&a, &b| s[b].total_cmp(&s[a]));
     if order.iter().enumerate().all(|(i, &o)| i == o) {
@@ -96,6 +104,72 @@ fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
     let u2 = DMatrix::from_fn(u.nrows(), s.len(), |i, j| u[(i, order[j])]);
     let vt2 = DMatrix::from_fn(s.len(), vt.ncols(), |i, j| vt[(order[i], j)]);
     (u2, order.iter().map(|&o| s[o]).collect(), vt2)
+}
+
+/// Is `M = U · diag(s) · V†`, with `U` an isometry? Both sides are applied to
+/// one arbitrary vector, which costs far less than multiplying the matrices.
+fn svd_holds(m: &DMatrix<C>, u: &DMatrix<C>, s: &[f64], vt: &DMatrix<C>) -> bool {
+    let mut rng = crate::rng::Rng64::new(0x5EED);
+    let mut arbitrary = |n: usize| DVector::from_fn(n, |_, _| C::new(rng.next_f64() - 0.5, rng.next_f64() - 0.5));
+    let x = arbitrary(m.ncols());
+    let y = DVector::from_iterator(s.len(), (vt * &x).iter().zip(s).map(|(v, s)| v * *s));
+    let scale = m.norm() * x.norm();
+    let residual = (m * &x - u * y).norm();
+    let z = arbitrary(s.len());
+    let skew = (u.ad_mul(&(u * &z)) - &z).norm();
+    // Written so that a NaN counts as a failure.
+    residual <= 1e-12 * scale.max(1e-300) && skew <= 1e-11 * z.norm()
+}
+
+/// SVD by one-sided Jacobi rotations: slower, and accurate for every matrix.
+/// Pairs of columns are rotated until all are perpendicular; their lengths are
+/// then the singular values. The null ones are left out.
+fn svd_jacobi(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
+    if m.nrows() < m.ncols() {
+        let (u, s, vt) = svd_jacobi(m.adjoint());
+        return (vt.adjoint(), s, u.adjoint());
+    }
+    let n = m.ncols();
+    let mut a = m;
+    let mut v = DMatrix::<C>::identity(n, n);
+    for _ in 0..60 {
+        let mut rotated = false;
+        for p in 0..n {
+            for q in p + 1..n {
+                let (app, aqq) = (a.column(p).norm_squared(), a.column(q).norm_squared());
+                let apq = a.column(p).dotc(&a.column(q));
+                let size = apq.norm();
+                if size <= 1e-15 * (app * aqq).sqrt() {
+                    continue;
+                }
+                rotated = true;
+                // The phase makes the product real; then it is the 2×2 real case.
+                let phase = apq / size;
+                let zeta = (aqq - app) / (2.0 * size);
+                let t = if zeta >= 0.0 { 1.0 } else { -1.0 } / (zeta.abs() + (1.0 + zeta * zeta).sqrt());
+                let c = 1.0 / (1.0 + t * t).sqrt();
+                let sn = c * t;
+                for w in [&mut a, &mut v] {
+                    for i in 0..w.nrows() {
+                        let (x, y) = (w[(i, p)], w[(i, q)] * phase.conj());
+                        w[(i, p)] = x * c - y * sn;
+                        w[(i, q)] = x * sn + y * c;
+                    }
+                }
+            }
+        }
+        if !rotated {
+            break;
+        }
+    }
+    let mut lengths: Vec<(f64, usize)> = (0..n).map(|j| (a.column(j).norm(), j)).collect();
+    lengths.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let largest = lengths[0].0;
+    let rank = lengths.iter().filter(|(s, _)| *s > 1e-14 * largest).count().max(1);
+    lengths.truncate(rank);
+    let u = DMatrix::from_fn(a.nrows(), rank, |i, j| if lengths[j].0 > 0.0 { a[(i, lengths[j].1)] / lengths[j].0 } else { C::new((i == j) as u8 as f64, 0.0) });
+    let vt = DMatrix::from_fn(rank, n, |i, j| v[(j, lengths[i].1)].conj());
+    (u, lengths.iter().map(|l| l.0).collect(), vt)
 }
 
 #[derive(Clone)]
@@ -641,5 +715,36 @@ impl StateBackend for MpsSvdBackend {
     }
     fn memory_bytes(&self) -> usize {
         self.sites.iter().map(|s| s.a.len() * 16).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn exact(m: &DMatrix<C>, (u, s, vt): &(DMatrix<C>, Vec<f64>, DMatrix<C>)) -> bool {
+        let us = DMatrix::from_fn(u.nrows(), s.len(), |i, j| u[(i, j)] * s[j]);
+        let near_identity = |x: DMatrix<C>| (&x - DMatrix::<C>::identity(x.nrows(), x.ncols())).norm() < 1e-10;
+        (us * vt - m).norm() <= 1e-11 * m.norm().max(1e-300) && near_identity(u.adjoint() * u) && near_identity(vt * vt.adjoint()) && s.windows(2).all(|w| w[0] >= w[1])
+    }
+
+    /// Matrices of every rank, with singular values that fall off to almost
+    /// nothing: the ones for which the library alone gave wrong factors.
+    #[test]
+    fn svd_is_right_for_nearly_singular_matrices() {
+        let mut rng = crate::rng::Rng64::new(11);
+        for round in 0..20_000 {
+            let mut pick = |n: u64| (rng.next_u64() % n) as usize;
+            let (rows, cols) = (1 + pick(8), 1 + pick(8));
+            let (rank, fall) = (1 + pick(rows.min(cols) as u64), [1.0, 1e-3, 1e-8, 1e-15, 1e-16][pick(5)]);
+            let mut random = |r: usize, c: usize| DMatrix::from_fn(r, c, |_, _| C::new((rng.next_f64() * 4.0).round() - 2.0, (rng.next_f64() * 4.0).round() - 2.0));
+            let (left, right) = (random(rows, rank), random(rank, cols));
+            let m = DMatrix::from_fn(rows, rank, |i, j| left[(i, j)] * f64::powi(fall, j as i32)) * right;
+            if m.norm() == 0.0 {
+                continue;
+            }
+            assert!(exact(&m, &svd_sorted(m.clone())), "round {round}: {rows}x{cols} rank {rank} fall {fall}");
+            assert!(exact(&m, &svd_jacobi(m.clone())), "Jacobi, round {round}: {rows}x{cols} rank {rank} fall {fall}");
+        }
     }
 }
