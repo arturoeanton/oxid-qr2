@@ -57,6 +57,8 @@ pub struct IsaCircuit {
     /// Profundidad contando sólo las `cz`: cuántas capas de dos qubits hay.
     pub two_qubit_depth: usize,
     pub measurements: usize,
+    /// Posición final en la fila de cada qubit lógico (tras ubicarlos y rutear).
+    pub final_positions: Vec<usize>,
 }
 
 /// Ángulos de Euler ZYZ: `u = e^{iα} · Rz(β) · Ry(γ) · Rz(δ)`,
@@ -327,9 +329,74 @@ pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_
         return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
     }
     let line = find_line(target, n).ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?;
+    // Dónde sentar a cada qubit lógico en la fila: se prueban el orden en que
+    // se declararon y uno que acerca a los que más interactúan, y queda el
+    // que termina con menos compuertas de dos qubits.
+    let mut best = translate(program, &line, (0..n).collect(), physical_names, require_measure)?;
+    let seated = seat_by_interaction(program);
+    if seated.iter().enumerate().any(|(l, p)| l != *p) {
+        let other = translate(program, &line, seated, physical_names, require_measure)?;
+        if (other.two_qubit_gates, other.two_qubit_depth) < (best.two_qubit_gates, best.two_qubit_depth) {
+            best = other;
+        }
+    }
+    Ok(best)
+}
+
+/// Ordena los qubits lógicos sobre la fila para que los que comparten
+/// compuertas queden cerca. Voraz: arranca por el par que más interactúa y
+/// va sumando, en el extremo que menos distancia agrega, al qubit con más
+/// compuertas hacia los ya ubicados. Devuelve `pos[lógico] = posición`.
+fn seat_by_interaction(program: &Program) -> Vec<usize> {
+    let n = program.n_qubits;
+    let mut w = vec![vec![0u32; n]; n];
+    // Un `swap` sólo re-etiqueta: `wire[l]` dice qué lugar inicial ocupa hoy
+    // el qubit lógico `l`. Lo que se sienta son esos lugares iniciales.
+    let mut wire: Vec<usize> = (0..n).collect();
+    for op in &program.ops {
+        match &op.kind {
+            OpKind::Gate { target, controls, .. } => {
+                if let [c] = controls.as_slice() {
+                    let (a, b) = (wire[*c as usize], wire[*target as usize]);
+                    w[a][b] += 1;
+                    w[b][a] += 1;
+                }
+            }
+            OpKind::Swap { a, b, controls } if controls.is_empty() => wire.swap(*a as usize, *b as usize),
+            _ => {}
+        }
+    }
+    let mut order: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let mut placed = vec![false; n];
+    let first = (0..n).max_by_key(|a| (w[*a].iter().sum::<u32>(), std::cmp::Reverse(*a))).unwrap_or(0);
+    if n > 0 {
+        order.push_back(first);
+        placed[first] = true;
+    }
+    while order.len() < n {
+        // El más atado a los ya ubicados (a igualdad, el de menor índice).
+        let next = (0..n).filter(|q| !placed[*q]).max_by_key(|q| (order.iter().map(|o| w[*q][*o]).sum::<u32>(), std::cmp::Reverse(*q))).expect("queda alguno");
+        // Costo de sentarlo en cada extremo: peso × distancia a cada ubicado.
+        let cost = |front: bool| -> u64 { order.iter().enumerate().map(|(i, o)| w[next][*o] as u64 * if front { i as u64 + 1 } else { (order.len() - i) as u64 }).sum() };
+        if cost(true) < cost(false) {
+            order.push_front(next);
+        } else {
+            order.push_back(next);
+        }
+        placed[next] = true;
+    }
+    let mut pos = vec![0; n];
+    for (i, l) in order.iter().enumerate() {
+        pos[*l] = i;
+    }
+    pos
+}
+
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+    let n = program.n_qubits;
     let mut b = Builder {
-        line,
-        pos: (0..n).collect(),
+        line: line.to_vec(),
+        pos: seats,
         pending: vec![mat2_identity(); n],
         physical_names,
         body: Vec::new(),
@@ -358,11 +425,10 @@ pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_
                 _ => return Err(format!("Line {}: internal error, a gate with {} controls reached the hardware translator.", op.line, controls.len())),
             },
             OpKind::Swap { a, b: other, controls } if controls.is_empty() => {
-                // Tres cnot entre los dos, donde sea que estén.
-                let (pa, pb) = b.bring_together(*a, *other);
-                b.cx_adjacent(pa, pb);
-                b.cx_adjacent(pb, pa);
-                b.cx_adjacent(pa, pb);
+                // Un `swap` no necesita compuertas: alcanza con anotar que los
+                // dos qubits lógicos cambiaron de lugar. Todo lo que sigue (y
+                // las mediciones) ya usa la ubicación nueva.
+                b.pos.swap(*a as usize, *other as usize);
             }
             OpKind::Measure { q, c, reset } => {
                 let p = b.pos[*q as usize];
@@ -415,39 +481,14 @@ pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_
         swaps: b.swaps,
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
         measurements: b.measurements,
+        final_positions: b.pos.clone(),
     })
 }
 
 /// Posición final (en la fila) de cada qubit lógico tras el ruteo. Sólo la
 /// necesitan los tests, que comparan estados sin medir.
 pub fn final_positions(program: &Program, target: &Target) -> Option<Vec<usize>> {
-    let n = program.n_qubits;
-    let mut pos: Vec<usize> = (0..n).collect();
-    find_line(target, n)?;
-    for op in &program.ops {
-        let pair = match &op.kind {
-            OpKind::Gate { target, controls, .. } if controls.len() == 1 => Some((controls[0], *target)),
-            OpKind::Swap { a, b, .. } => Some((*a, *b)),
-            _ => None,
-        };
-        if let Some((a, b)) = pair {
-            loop {
-                let (pa, pb) = (pos[a as usize], pos[b as usize]);
-                if pa.abs_diff(pb) == 1 {
-                    break;
-                }
-                let step = if pa < pb { pa + 1 } else { pa - 1 };
-                for p in pos.iter_mut() {
-                    if *p == pa {
-                        *p = step;
-                    } else if *p == step {
-                        *p = pa;
-                    }
-                }
-            }
-        }
-    }
-    Some(pos)
+    to_isa(program, target, false, false).ok().map(|isa| isa.final_positions)
 }
 
 #[cfg(test)]
@@ -480,6 +521,36 @@ mod tests {
             assert!(edges.iter().any(|&(a, b)| (a, b) == (w[0], w[1]) || (b, a) == (w[0], w[1])), "{w:?} no son vecinos");
         }
         assert!(find_line(&Target::line(3), 4).is_none());
+    }
+
+    /// Ubicar bien los qubits y no gastar compuertas en los `swap` baja la
+    /// cuenta de `cz` (lo que más ruido mete) en circuitos típicos.
+    #[test]
+    fn ubicar_y_reetiquetar_ahorra_compuertas() {
+        use crate::{compile, CompileOptions, Fusion};
+        let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+        let star = format!("qreg q[8]; creg c[8]; h q[0]; {} measure q -> c;", (1..8).map(|i| format!("cnot q[0], q[{i}];")).collect::<String>());
+        let cases = [
+            ("GHZ en estrella, 8 qubits", star.as_str()),
+            ("QFT de 6 qubits", "qreg q[6]; creg c[6]; x q[0]; qft q; measure q -> c;"),
+            ("pares lejanos", "qreg q[6]; creg c[6]; h q; cnot q[0], q[5]; cnot q[0], q[5]; cz q[1], q[4]; cnot q[5], q[0]; measure q -> c;"),
+            ("swap explícito", "qreg q[5]; creg c[5]; h q[0]; swap q[0], q[4]; cnot q[4], q[3]; measure q -> c;"),
+        ];
+        for (name, src) in cases {
+            let program = compile(src, &opts).unwrap();
+            let n = program.n_qubits;
+            let line: Vec<u32> = (0..n as u32).collect();
+            let plain = translate(&program, &line, (0..n).collect(), true, true).unwrap();
+            let best = to_isa(&program, &Target::line(n), true, true).unwrap();
+            println!("{name}: {} cz en el orden declarado, {} cz elegidas ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
+            assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: elegir nunca empeora");
+        }
+        // El `swap` explícito no cuesta ninguna compuerta: sólo la `cnot` que sigue.
+        let free = to_isa(&compile(cases[3].1, &opts).unwrap(), &Target::line(5), true, true).unwrap();
+        assert_eq!(free.two_qubit_gates, 1);
+        // Dos pares lejanos que interactúan: sentados juntos, ningún swap.
+        let far = to_isa(&compile(cases[2].1, &opts).unwrap(), &Target::line(6), true, true).unwrap();
+        assert_eq!((far.two_qubit_gates, far.swaps), (2, 0));
     }
 
     /// Chips de formas incómodas: lo traducido sólo usa acoplamientos que
