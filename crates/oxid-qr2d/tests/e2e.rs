@@ -277,6 +277,26 @@ fn lesson_12_openqasm_teleports_and_can_be_exported() {
     assert_eq!(c.wait("exported")["error"]["line"], json!(3));
 }
 
+/// `run` uses the simulator that the file asks for, unless `--backend` says otherwise.
+#[test]
+fn command_line_follows_the_header_of_the_file() {
+    let file = std::env::temp_dir().join(format!("oxid-qr2-header-{}.qr2", std::process::id()));
+    let run = |header: &str, extra: &[&str]| {
+        std::fs::write(&file, format!("{header}qreg q[60]; creg c[60]; h q[0]; for i in 0..59 {{ cnot q[i], q[i + 1]; }} measure q -> c;")).unwrap();
+        let args: Vec<String> = std::iter::once(file.to_str().unwrap()).chain(extra.iter().copied()).map(String::from).collect();
+        oxid_qr2d::cli::run("run", &args)
+    };
+    for header in ["//! title: GHZ\n//! backend: mps\n", "//! backend: clifford\n"] {
+        let c = serde_json::from_str::<Value>(&run(header, &[]).unwrap()).unwrap()["cregs"]["c"].as_u64().unwrap();
+        assert!(c == 0 || c == (1 << 60) - 1, "{c}");
+    }
+    // 60 qubits do not fit in a full state vector: that is what the others have used.
+    assert!(run("//! backend: mps\n", &["--backend", "exact"]).is_err());
+    assert!(run("", &[]).is_err());
+    assert!(run("//! backend: abacus\n", &[]).unwrap_err().contains("abacus"));
+    std::fs::remove_file(file).unwrap();
+}
+
 #[test]
 fn command_line_exports_and_runs() {
     let dir = std::env::temp_dir().join(format!("oxid-qr2-cli-{}", std::process::id()));

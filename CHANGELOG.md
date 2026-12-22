@@ -12,7 +12,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Decisions at run time: `while`, `if / else`, `switch`, `int` variables and arrays, and `def` subroutines.
 - OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
 - A resource estimator, and error messages that suggest the closest valid name.
-- A command line: `run`, `export`, `estimate`, `exercises` and `check`.
+- A command line: `run`, `export`, `estimate`, `exercises` and `check`. `run` uses the simulator that the file asks for.
 
 ### The simulators
 

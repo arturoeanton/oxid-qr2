@@ -29,7 +29,8 @@ usage:
 
 options:
   --param name=value      injects a `param` / `input` (repeatable)
-  --backend name          exact (default), metal, fp16, hybrid, mps, camps, clifford
+  --backend name          exact, metal, fp16, hybrid, mps, camps, clifford (default: the one that
+                          the file asks for with a line `//! backend: name` at the top, or else exact)
   --seed N                measurement seed (default 1)
   --shots K               repeats K times (up to 100 million) and counts the classical results
   --amplitudes            includes the final state vector (up to 20 qubits; not with --shots)
@@ -47,7 +48,7 @@ const MAX_SHOTS: u64 = 100_000_000;
 struct Args {
     file: String,
     params: Vec<(String, f64)>,
-    backend: String,
+    backend: Option<String>,
     seed: u64,
     shots: Option<u64>,
     amplitudes: bool,
@@ -60,7 +61,7 @@ struct Args {
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: "exact".into(), seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, threads: None };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: None, seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, threads: None };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` expects a value"));
@@ -70,7 +71,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 let parsed = pair.split_once('=').and_then(|(k, v)| Some((k.trim().to_string(), v.trim().parse::<f64>().ok()?)));
                 out.params.push(parsed.ok_or_else(|| format!("`--param {pair}`: expected name=number"))?);
             }
-            "--backend" => out.backend = value("--backend")?,
+            "--backend" => out.backend = Some(value("--backend")?),
             "--seed" => out.seed = value("--seed")?.parse().map_err(|_| "`--seed` expects an integer".to_string())?,
             "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` expects an integer".to_string())?),
             "--amplitudes" => out.amplitudes = true,
@@ -178,7 +179,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     if let Some([p1, p2, readout, damping]) = args.noise {
         (settings.noise_1q, settings.noise_2q, settings.noise_readout, settings.noise_damping) = (p1, p2, readout, damping);
     }
-    let kind = parse_backend(&args.backend).ok_or_else(|| format!("unknown backend `{}`", args.backend))?;
+    // Like the IDE: a program can say in its header which simulator it is meant for.
+    let backend = args.backend.clone().or_else(|| crate::examples::header(&source, "backend")).unwrap_or_else(|| "exact".into());
+    let kind = parse_backend(&backend).ok_or_else(|| format!("unknown backend `{backend}`"))?;
     if let Some(noise) = crate::session::noise_model(&settings) {
         noise.check_backend(kind).map_err(|e| e.0)?;
     }
@@ -191,7 +194,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let needed = qr2_engine::estimate_bytes(kind, program.n_qubits, &engine_config(&settings));
     if needed > ram_budget {
         let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
-        return Err(format!("{} qubits on `{}` need {:.1} GB of memory and the limit is {:.1} GB (75 % of this computer). Try `--backend fp16` (half the memory) or `--backend mps`", program.n_qubits, args.backend, gb(needed), gb(ram_budget)));
+        return Err(format!("{} qubits on `{}` need {:.1} GB of memory and the limit is {:.1} GB (75 % of this computer). Try `--backend fp16` (half the memory) or `--backend mps`", program.n_qubits, backend, gb(needed), gb(ram_budget)));
     }
     if args.amplitudes && program.n_qubits > 20 {
         return Err(format!("`--amplitudes` supports up to 20 qubits (the program has {})", program.n_qubits));
