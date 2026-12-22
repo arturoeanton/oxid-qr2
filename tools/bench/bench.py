@@ -141,7 +141,7 @@ def main():
     metal_note = []
     if args.metal:
         wins = [f"{name} {n}q" for name, n, _, ours, _ in rows if ours.get("metal") and ours["metal"] < ours["exact"]]
-        metal_note = [f"- `Metal` (GPU) was faster than the CPU backend in {len(wins)} of {len(rows)} rows" + (f" ({', '.join(wins)})" if wins else "") + ". On this machine the CPU backend is the one to use; Metal is kept for comparison."]
+        metal_note = [f"- `Metal` (GPU) was faster than the CPU backend in {len(wins)} of {len(rows)} rows" + (f" ({', '.join(wins)})" if wins else "") + ". Every Metal time includes a fixed 30 to 50 ms, in which macOS prepares the GPU programs of a new process; that is most of the time in the small rows, and the IDE pays it only once."]
     cpu = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip() or platform.processor()
     lines = [
         "# Benchmarks", "",

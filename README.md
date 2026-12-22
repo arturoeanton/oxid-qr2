@@ -83,7 +83,7 @@ while (c[0] == 0) {
 | Backend | What it is | Good for |
 |---|---|---|
 | CPU SoA (`exact`) | Full state vector, multithreaded | The default; exact up to about 30 qubits |
-| Metal (`metal`) | State vector on the GPU, zero-copy | Large circuits with many gates. On the machine we measured it starts to beat CPU SoA at about 28 qubits, and is slower below (see [BENCHMARKS.md](BENCHMARKS.md)) |
+| Metal (`metal`) | State vector on the GPU, zero-copy | Large circuits with many gates. On the machine we measured it beats CPU SoA from 26 qubits on circuits with many gates, and is slower below (see [BENCHMARKS.md](BENCHMARKS.md)) |
 | Block-FP16 (`fp16`) | Compressed state vector | Trading a little fidelity for memory |
 | Hybrid Oracle (`hybrid`) | Modular multiplication as one operation | Shor's algorithm without ancilla qubits |
 | MPS (`mps`) | Matrix product state | Many qubits with limited entanglement |
@@ -171,6 +171,8 @@ What to know:
 ## Performance
 
 [BENCHMARKS.md](BENCHMARKS.md) compares the CPU backend with Qiskit Aer on QFT, random, QAOA and GHZ circuits from 12 to 28 qubits, on one Apple Silicon machine, with the script to reproduce it. Read the notes there before quoting a number: it is one machine and four circuit families. The script records the version and commit it measured and refuses to start if the machine is busy.
+
+On that machine (an Apple M4), from 20 to 28 qubits Aer takes between 6 and 11 times as long as the CPU backend, depending on the circuit. At 12 qubits the two are close, and Aer wins on GHZ. A 28-qubit QFT takes 2.9 s. Aer has no hand-written vector kernels for Apple Silicon and does have them for Intel and AMD, so expect a smaller difference there.
 
 The number of threads follows the size of the state: one up to 14 qubits, four up to 18, every core from 19 on. Small states fit in one core's cache and each gate takes microseconds, so waking every core (and waiting for the efficiency cores) costs more than the work. `--threads N` overrides it.
 
