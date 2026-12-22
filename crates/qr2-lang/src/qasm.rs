@@ -41,7 +41,7 @@ use crate::lexer::Pos;
 use crate::math::{gate_h, gate_phase, gate_rx, gate_ry, gate_rz, gate_sx, gate_u, gate_x, gate_y, gate_z, mat2_dagger, mat2_identity, Mat2, C64};
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
 use crate::Diag;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// Is the source OpenQASM? (Its first statement, skipping comments, is `OPENQASM …;`.)
@@ -259,17 +259,22 @@ struct Importer {
     needs_reset_bit: bool,
     /// Classical variables the program assigns to after declaring
     /// them: those live at run time (`int`), the rest are constants.
-    mutable: std::collections::HashSet<String>,
+    mutable: HashSet<String>,
     /// Names that hold integers, to tell `n / 2` (an integer) from `x / 2`.
-    ints: std::collections::HashSet<String>,
+    ints: HashSet<String>,
     /// OpenQASM 3: dividing two integers truncates.
     whole_division: bool,
+    /// In OpenQASM 2 `^` is a power, not XOR.
+    caret_power: bool,
+    /// Names the bodies of the gates use, and loop variables renamed so as not to capture them.
+    gate_names: HashSet<String>,
+    renamed: HashMap<String, String>,
     /// `def` subroutines: for each argument, whether it is a qubit.
     defs: HashMap<String, Vec<bool>>,
 }
 
 /// Throwaway classical bit that absorbs the measurements of `reset`.
-const RESET_BIT: &str = "_reset";
+pub(crate) const RESET_BIT: &str = "_reset";
 
 /// Gates from `qelib1.inc` that are not a standard one with controls: the
 /// "relative-phase" Toffolis. They are defined in OpenQASM, just as in the original.
@@ -283,7 +288,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, defs: HashMap::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new() }
     }
 }
 
@@ -304,7 +309,7 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     let start = p.pos();
     p.expect_id("OPENQASM")?;
     match p.bump() {
-        T::Num(v, _) if (2.0..4.0).contains(&v) => p.whole_division = v >= 3.0,
+        T::Num(v, _) if (2.0..4.0).contains(&v) => (p.whole_division, p.caret_power) = (v >= 3.0, v < 3.0),
         _ => return Err(Diag::new(start, "expected the version: `OPENQASM 2.0;` or `OPENQASM 3.0;`")),
     }
     p.expect(";")?;
@@ -414,16 +419,16 @@ impl Importer {
         if whole { self.ints.insert(name.to_string()); } else { self.ints.remove(name); }
     }
 
-    /// Increasing precedence: || < && < comparison < bits < shift < sum < product.
+    /// Increasing precedence, in the order of the OpenQASM 3 specification.
     fn binary(&mut self, level: usize) -> PResult<(Expr, bool)> {
-        const LEVELS: &[&[&str]] = &[&["||"], &["&&"], &["==", "!="], &["<", ">", "<=", ">="], &["|", "^"], &["&"], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
+        const LEVELS: &[&[&str]] = &[&["||"], &["&&"], &["|"], &["^"], &["&"], &["==", "!="], &["<", ">", "<=", ">="], &["<<", ">>"], &["+", "-"], &["*", "/", "%"]];
         if level == LEVELS.len() {
             return self.unary();
         }
         let (mut lhs, mut whole) = self.binary(level + 1)?;
         loop {
             let pos = self.pos();
-            let Some(op) = LEVELS[level].iter().find(|op| self.is(op)).copied() else { break };
+            let Some(op) = LEVELS[level].iter().find(|op| self.is(op) && !(**op == "^" && self.caret_power)).copied() else { break };
             self.bump();
             self.nesting.operator(pos)?;
             let (rhs, also) = self.binary(level + 1)?;
@@ -449,7 +454,7 @@ impl Importer {
             return Ok((Expr::Not(Box::new(self.unary()?.0)), true));
         }
         let (base, whole) = self.primary()?;
-        if self.is("**") {
+        if self.is("**") || (self.caret_power && self.is("^")) {
             let pos = self.pos();
             self.bump();
             // `**` is right-associative and binds tighter than the unary minus of its exponent.
@@ -527,6 +532,7 @@ impl Importer {
                     let index = self.from_the_end(&name, index, pos);
                     return Ok((Expr::Index(name, Box::new(index), pos), whole));
                 }
+                let name = self.renamed.get(&name).cloned().unwrap_or(name);
                 let whole = self.is_int(&name);
                 Ok((Expr::Ident(name, pos), whole))
             }
@@ -1033,19 +1039,24 @@ impl Importer {
         let name = self.ident("the subroutine name")?;
         self.expect("(")?;
         let (mut params, mut qargs, mut signature) = (Vec::new(), Vec::new(), Vec::new());
+        // Inside, an argument hides the register or variable of the same name.
+        let (qregs, cregs, ints, mut outer_names) = (self.qregs.clone(), self.cregs.clone(), self.ints.clone(), Vec::new());
         while !self.is(")") {
             let kind = self.ident("the argument type")?;
             if self.eat("[") {
                 self.expr()?;
                 self.expect("]")?;
             }
-            let arg = self.ident("the argument name")?;
+            let mut arg = self.ident("the argument name")?;
             match kind.as_str() {
                 "qubit" => {
+                    self.qregs.remove(&arg);
+                    self.cregs.remove(&arg);
                     qargs.push(arg);
                     signature.push(true);
                 }
                 "int" | "uint" | "float" | "angle" | "bool" | "const" => {
+                    arg = self.own_name(arg, &mut outer_names);
                     self.declare_int(&arg, matches!(kind.as_str(), "int" | "uint" | "bool"));
                     params.push(arg);
                     signature.push(false);
@@ -1064,6 +1075,8 @@ impl Importer {
         // the compiler, with a clear message.
         self.defs.insert(name.clone(), signature);
         let body = self.body()?;
+        (self.qregs, self.cregs, self.ints) = (qregs, cregs, ints);
+        self.restore_names(outer_names);
         out.push(Stmt { kind: StmtKind::Def { name, params, qargs, body }, pos });
         Ok(())
     }
@@ -1080,7 +1093,6 @@ impl Importer {
             }
         }
         let var = self.ident("the `for` variable")?;
-        self.declare_int(&var, true);
         self.expect_id("in")?;
         if self.eat("{") {
             // Discrete set: one copy of the body per value.
@@ -1092,7 +1104,7 @@ impl Importer {
                 }
             }
             self.expect("}")?;
-            let body = self.body()?;
+            let (var, body) = self.loop_body(var)?;
             self.grow(Size::of(&body).nodes.saturating_mul(values.len()), pos)?;
             for value in values {
                 let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var.clone(), value }, pos }];
@@ -1107,7 +1119,10 @@ impl Importer {
         let second = self.expr()?;
         let third = if self.eat(":") { Some(self.expr()?) } else { None };
         self.expect("]")?;
-        let body = self.body()?;
+        let (var, body) = self.loop_body(var)?;
+        // A range that may start or end below zero goes the general way.
+        let plain = matches!(lo, Expr::Num(v) if v >= 0.0) && !matches!(second, Expr::Neg(_));
+        let (second, third) = if third.is_none() && !plain { (num(1.0), Some(second)) } else { (second, third) };
         let kind = match third {
             // [lo:hi] inclusive → lo..hi+1
             None => StmtKind::For { var, lo, hi: bin(second, "+", num(1.0), pos), body },
@@ -1124,6 +1139,31 @@ impl Importer {
         };
         out.push(Stmt { kind, pos });
         Ok(())
+    }
+
+    /// The name an inner variable gets. It changes when the body of a gate could
+    /// confuse it with another variable: gates are expanded in the place of the call.
+    fn own_name(&mut self, name: String, outer: &mut Vec<(String, Option<String>)>) -> String {
+        let new = if self.formals.is_some() || self.gate_names.contains(&name) { self.fresh(&name) } else { name.clone() };
+        outer.push((name.clone(), self.renamed.insert(name, new.clone())));
+        new
+    }
+    fn restore_names(&mut self, outer: Vec<(String, Option<String>)>) {
+        for (name, before) in outer.into_iter().rev() {
+            match before {
+                Some(b) => self.renamed.insert(name, b),
+                None => self.renamed.remove(&name),
+            };
+        }
+    }
+    /// The body of a `for`, with its variable.
+    fn loop_body(&mut self, var: String) -> PResult<(String, Vec<Stmt>)> {
+        let mut outer = Vec::new();
+        let var = self.own_name(var, &mut outer);
+        self.declare_int(&var, true);
+        let body = self.body()?;
+        self.restore_names(outer);
+        Ok((var, body))
     }
 
     /// Counts what expanding gates and sets adds to the program.
@@ -1169,7 +1209,9 @@ impl Importer {
         let body = self.body();
         self.formals = None;
         self.ints = outside;
-        self.gates.insert(name, GateDef { params, qubits, body: body? });
+        let body = body?;
+        names_in(&body, &mut self.gate_names);
+        self.gates.insert(name, GateDef { params, qubits, body });
         Ok(())
     }
 
@@ -1463,6 +1505,48 @@ impl Size {
     }
 }
 
+/// Every name the expressions of `stmts` mention.
+fn names_in(stmts: &[Stmt], names: &mut HashSet<String>) {
+    fn expr(e: &Expr, names: &mut HashSet<String>) {
+        match e {
+            Expr::Num(_) => {}
+            Expr::Ident(name, _) => drop(names.insert(name.clone())),
+            Expr::Index(name, i, _) => {
+                names.insert(name.clone());
+                expr(i, names);
+            }
+            Expr::Neg(a) | Expr::Not(a) => expr(a, names),
+            Expr::Bin(a, _, b, _) => {
+                expr(a, names);
+                expr(b, names);
+            }
+            Expr::Call(_, args, _) => args.iter().for_each(|a| expr(a, names)),
+        }
+    }
+    for s in stmts {
+        match &s.kind {
+            StmtKind::Gate { params, .. } => params.iter().for_each(|p| expr(p, names)),
+            StmtKind::Ctrl { body, .. } | StmtKind::Inv { body } => names_in(body, names),
+            StmtKind::Power { k, body } => {
+                expr(k, names);
+                names_in(body, names);
+            }
+            StmtKind::For { lo, hi, body, .. } => {
+                expr(lo, names);
+                expr(hi, names);
+                names_in(body, names);
+            }
+            StmtKind::If { cond, body, otherwise } => {
+                expr(cond, names);
+                names_in(body, names);
+                names_in(otherwise.as_deref().unwrap_or_default(), names);
+            }
+            StmtKind::Let { value, .. } => expr(value, names),
+            _ => {}
+        }
+    }
+}
+
 /// Copies `s` replacing formal parameters and qubits with the actual ones.
 fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>, pos: Pos) -> Stmt {
     let e = |x: &Expr| subst_expr(x, pmap);
@@ -1508,6 +1592,8 @@ const RESERVED: &[&str] = &[
     // Gates from stdgates.inc: they share a namespace with variables.
     "p", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "rx", "ry", "rz", "cx", "cy", "cz", "cp", "crx", "cry", "crz", "ch", "swap", "ccx", "cswap", "cu",
     "CX", "phase", "cphase", "id", "u1", "u2", "u3",
+    "return", "array", "switch", "case", "default", "break", "continue", "extern", "void", "duration", "stretch", "durationof", "sizeof", "complex", "cal", "defcal",
+    "defcalgrammar", "readonly", "mutable", "creg", "qreg", "opaque", "reset", "OPENQASM", "im", "nop",
 ];
 
 /// Readable angle: rational multiples of π when it is one, exact decimal otherwise.

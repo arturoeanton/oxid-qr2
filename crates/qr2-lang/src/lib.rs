@@ -134,7 +134,10 @@ pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result
     let lowered = lower::lower(hir, opts.modmul, opts.arity2, el.nq)?;
     let mut qregs = el.qregs;
     let mut n_qubits = el.nq as usize;
-    if let Some(anc) = lowered.ancilla {
+    if let Some(mut anc) = lowered.ancilla {
+        while qregs.iter().chain(&el.cregs).any(|r| r.name == anc.name) {
+            anc.name.push('_');
+        }
         n_qubits += anc.size as usize;
         qregs.push(anc);
     }

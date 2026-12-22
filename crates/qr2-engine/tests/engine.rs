@@ -977,6 +977,90 @@ while (c[0] == 0) {
     assert!(distinct.len() >= 3, "the number of iterations should vary: {distinct:?}");
 }
 
+/// Programs whose final basis state is known: on every backend, and again after
+/// a trip through OpenQASM.
+#[test]
+fn programs_with_a_known_answer() {
+    let q3 = |body: &str| format!("OPENQASM 3.0; include \"stdgates.inc\"; {body}");
+    let cases: Vec<(String, usize)> = vec![
+        // The branch of an `if` is chosen once, even if its body measures into the condition.
+        ("qreg q[2]; creg c[1]; if (c[0] == 0) { x q[0]; measure q[0] -> c[0]; x q[1]; }".into(), 3),
+        ("qreg q[2]; creg c[2]; c = 3; if (c == 3) measure q -> c; if (c == 0) { x q[0]; }".into(), 1),
+        ("qreg q[2]; creg c[1]; c = 1; if (c[0] == 1) { measure q[0] -> c[0]; } if (c[0] == 1) { x q[1]; }".into(), 0),
+        (q3("qubit[2] q; bit c; x q[0]; c = measure q[0]; if (c) { c = measure q[1]; x q[1]; }"), 3),
+        // Conditions that are not `creg == constant`.
+        ("qreg q[1]; creg c[2]; if (c[0] == c[1]) x q[0];".into(), 1),
+        ("qreg q[1]; creg c[2]; int k = 0; if (c == k) x q[0];".into(), 1),
+        ("qreg q[1]; int a[2]; if (a[1] == 0) x q[0];".into(), 1),
+        ("qreg q[2]; int a[2]; a[1] = 2; switch (a[1]) { case 0 { x q[0]; } case 2 { x q[1]; } }".into(), 2),
+        // An empty selection does nothing, also through a subroutine.
+        ("qreg q[3]; def f a { h a; x a; } f q[1..1]; x q[2];".into(), 4),
+        // Constants: no overflow in shifts, no evaluation of what is not needed.
+        ("qreg q[1]; if ((1 << 64) == 2 ** 64 && (5 << 62) == 5 * 2 ** 62) x q[0];".into(), 1),
+        ("qreg q[1]; let xs = [1, 0, 1]; let i = 3; if (i < 3 && xs[i] == 1) h q[0]; if (i == 3 || xs[i] == 1) x q[0];".into(), 1),
+        ("qreg q[1]; if ((1 | 3 ^ 1) == 3) x q[0];".into(), 1),
+        // The arguments of a `def` hide the registers of the same name.
+        (q3("qubit[2] r; qubit[3] q; def f(qubit[3] r) { x r; } f(q);"), 28),
+        (q3("qubit[2] q; def f(qubit q) { x q; } f(q[1]);"), 2),
+        (q3("qubit[2] q; def f(qubit a) { x a; } x q[-1]; f(q[-2]);"), 3),
+        // `reset` of a slice; ranges below zero, and empty.
+        (q3("qubit[3] q; x q; reset q[0:1];"), 4),
+        (q3("qubit[3] q; def f(qubit[2] r) { reset r; } x q; f(q[1:2]);"), 1),
+        (q3("qubit[3] q; for int i in [-1:1] { x q[i + 1]; } for int i in [0:-2] { x q[0]; }"), 7),
+        // Precedence of the bitwise operators in OpenQASM 3.
+        (q3("qubit[2] q; if ((1 | 3 ^ 1) == 3) x q[0]; if (1 | 0 == 1) x q[1];"), 3),
+    ];
+    for (src, want) in &cases {
+        let exported = qr2_lang::export_qasm(src, Default::default()).unwrap_or_else(|e| panic!("{src}: {e}"));
+        for text in [src, &exported] {
+            for kind in [BackendKind::ExactSoa, BackendKind::Mps, BackendKind::Clifford, BackendKind::Camps, BackendKind::BlockFp16, BackendKind::HybridOracle] {
+                let mut m = run(text, kind);
+                let n = m.program.n_qubits;
+                let got = (0..n).fold(0, |all, q| all | (m.measure(q, false).unwrap() as usize) << q);
+                assert_eq!(got, *want, "{kind:?}: {text}");
+            }
+        }
+    }
+}
+
+/// Expressions of OpenQASM that must give the same rotation as a plain number.
+#[test]
+fn qasm_gates_do_not_capture_the_variables_of_the_caller() {
+    let angle = |src: &str| {
+        let mut m = run(src, BackendKind::ExactSoa);
+        let a = amplitudes(&mut m);
+        2.0 * (-a[1].im as f64).atan2(a[0].re as f64)
+    };
+    let close = |src: &str, want: f64| {
+        let off = (angle(src) - want).rem_euclid(4.0 * std::f64::consts::PI);
+        assert!(off < 1e-5 || off > 4.0 * std::f64::consts::PI - 1e-5, "{src}: {} instead of {want}", angle(src));
+    };
+    // In OpenQASM 2, `^` is a power.
+    close("OPENQASM 2.0; include \"qelib1.inc\"; qreg q[1]; rx(2^3) q[0];", 8.0);
+    close("OPENQASM 2.0; include \"qelib1.inc\"; qreg q[1]; rx(pi/2^2) q[0];", std::f64::consts::FRAC_PI_4);
+    let q3 = "OPENQASM 3.0; include \"stdgates.inc\"; qubit[1] q; ";
+    close(&format!("{q3} gate g(t) a {{ for int i in [0:1] {{ rx(t) a; }} }} for int i in [3:3] {{ g(i) q[0]; }}"), 6.0);
+    close(&format!("{q3} gate g(t) a {{ for int i in {{1, 2}} {{ rx(t * i) a; }} }} for int i in {{2}} {{ g(i) q[0]; }}"), 6.0);
+    close(&format!("{q3} const float th = 1.0; gate g a {{ rx(th) a; }} for int th in [3:3] {{ g q[0]; rx(th) q[0]; }}"), 4.0);
+    close(&format!("{q3} const float th = 1.0; gate g a {{ rx(th) a; }} def f(float th, qubit b) {{ g b; rx(th) b; }} f(2.0, q[0]);"), 3.0);
+}
+
+/// Short programs that need more gates than fit in memory end in a message.
+#[test]
+fn programs_that_explode_are_stopped() {
+    for (src, options) in [
+        ("qreg q[30]; for i in 0..20000 { qft q; }", CompileOptions::exact()),
+        ("qreg q[28]; ctrl(q[0..27]) x q[27];", CompileOptions::mps()),
+    ] {
+        assert!(compile(src, &options).unwrap_err().msg.contains("exceeds"), "{src}");
+    }
+    let e = compile("qreg q[2]; creg c[1]; compute { if (c[0] == 1) x q[0]; } action { c = 0; } uncompute;", &CompileOptions::exact()).unwrap_err();
+    assert!(e.msg.contains("uncompute"), "{e}");
+    // A register called like the one the compiler adds.
+    let text = qr2_lang::export_qasm("qreg anc[1]; qreg return[2]; creg duration[1]; x return[0]; mod_mul(2, 3) return; measure return[1] -> duration[0];", Default::default()).unwrap();
+    compile(&text, &CompileOptions::exact()).unwrap_or_else(|e| panic!("{e}\n{text}"));
+}
+
 #[test]
 fn if_else_switch_def_and_arrays_at_run_time() {
     let src = "qreg q[3]; creg c[3]; creg r[2];

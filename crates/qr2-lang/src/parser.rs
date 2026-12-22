@@ -562,7 +562,10 @@ impl Parser {
         }
     }
     fn bitor(&mut self) -> PResult<Expr> {
-        self.binary_level(&["|", "^"], Self::bitand)
+        self.binary_level(&["|"], Self::bitxor)
+    }
+    fn bitxor(&mut self) -> PResult<Expr> {
+        self.binary_level(&["^"], Self::bitand)
     }
     fn bitand(&mut self) -> PResult<Expr> {
         self.binary_level(&["&"], Self::shift)

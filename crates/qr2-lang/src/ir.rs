@@ -228,6 +228,15 @@ impl Op {
         !matches!(self.kind, OpKind::Measure { .. } | OpKind::Breakpoint { .. } | OpKind::Flow { .. } | OpKind::Assign { .. })
     }
 
+    /// Does it change any of these classical bits?
+    pub fn writes(&self, bits: &[u32]) -> bool {
+        match &self.kind {
+            OpKind::Measure { c, .. } => bits.contains(c),
+            OpKind::Assign { dest: Dest::Bits { start, size }, .. } => bits.iter().any(|b| (*start..start + size).contains(b)),
+            _ => false,
+        }
+    }
+
     /// Is it part of the classical machine (control flow or assignment)?
     pub fn is_classical(&self) -> bool {
         matches!(self.kind, OpKind::Flow { .. } | OpKind::Assign { .. })

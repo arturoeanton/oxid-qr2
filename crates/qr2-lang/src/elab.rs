@@ -26,7 +26,7 @@ use crate::math::*;
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
 use crate::{CompileEnv, Diag};
 
-const MAX_OPS: usize = 4_000_000;
+pub(crate) const MAX_OPS: usize = 4_000_000;
 /// Blocks one inside another, counting the ones of the subroutines called.
 const MAX_NESTING: u32 = 128;
 
@@ -285,6 +285,11 @@ impl<'a> Elab<'a> {
             }
             Expr::Neg(a) => -self.eval(a)?,
             Expr::Not(a) => (self.eval(a)? == 0.0) as u8 as f64,
+            // Like at run time, the right side only counts if the left one does not decide.
+            Expr::Bin(a, op @ ("&&" | "||"), b, _) => {
+                let left = self.eval(a)? != 0.0;
+                (if left == (*op == "||") { left } else { self.eval(b)? != 0.0 }) as u8 as f64
+            }
             Expr::Bin(a, op, b, pos) => {
                 let (x, y) = (self.eval(a)?, self.eval(b)?);
                 let b2f = |c: bool| if c { 1.0 } else { 0.0 };
@@ -305,13 +310,11 @@ impl<'a> Elab<'a> {
                         x.rem_euclid(y)
                     }
                     "**" => x.powf(y),
-                    "<<" => (self.to_int(x, *pos, "the operand of `<<`")? << self.to_int(y, *pos, "the shift amount")?.min(63)) as f64,
+                    "<<" => self.to_int(x, *pos, "the operand of `<<`")? as f64 * 2f64.powi(self.to_int(y, *pos, "the shift amount")?.min(1100) as i32),
                     ">>" => (self.to_int(x, *pos, "the operand of `>>`")? >> self.to_int(y, *pos, "the shift amount")?.min(63)) as f64,
                     "&" => (self.to_int(x, *pos, "the operand of `&`")? & self.to_int(y, *pos, "the operand of `&`")?) as f64,
                     "|" => (self.to_int(x, *pos, "the operand of `|`")? | self.to_int(y, *pos, "the operand of `|`")?) as f64,
                     "^" => (self.to_int(x, *pos, "the operand of `^`")? ^ self.to_int(y, *pos, "the operand of `^`")?) as f64,
-                    "&&" => b2f(x != 0.0 && y != 0.0),
-                    "||" => b2f(x != 0.0 || y != 0.0),
                     "==" => b2f((x - y).abs() < 1e-12),
                     "!=" => b2f((x - y).abs() >= 1e-12),
                     "<" => b2f(x < y),
@@ -667,6 +670,9 @@ impl<'a> Elab<'a> {
                 // travels attached to each gate (no jumps), so it keeps working
                 // inside `ctrl` / `inv`.
                 let simple = if otherwise.is_none() && !ops.iter().any(|o| o.is_classical()) { self.runtime_cond(cond)? } else { None };
+                // The branch is chosen once: a measurement that changes the condition
+                // must not change what is left of the body.
+                let simple = simple.filter(|c| !ops.iter().any(|o| o.writes(&c.bits)));
                 if let Some(c) = simple {
                     for op in &mut ops {
                         op.cond = Some(match op.cond.take() {
@@ -838,6 +844,10 @@ impl<'a> Elab<'a> {
                     op.conj = true;
                 }
                 let a = self.block(action)?;
+                let read: Vec<u32> = c.iter().filter_map(|o| o.cond.as_ref()).flat_map(|c| c.bits.iter().copied()).collect();
+                if a.iter().any(|o| o.writes(&read)) {
+                    return Err(Diag::new(pos, "the `action` changes a classical bit that an `if` of the `compute` block reads: `uncompute` could not undo what was done"));
+                }
                 // `uncompute` = automatic adjoint of the compute block. Returns the
                 // ancillas to |0> and undoes the temporary entanglement.
                 self.group += 1;
@@ -854,7 +864,11 @@ impl<'a> Elab<'a> {
             StmtKind::Measure { q, c, reset } => {
                 self.group += 1;
                 let qs = self.resolve(q, false)?;
-                let cs = self.resolve(c, true)?;
+                let mut cs = self.resolve(c, true)?;
+                // A `reset` throws every outcome away in the same bit.
+                if c.name == crate::qasm::RESET_BIT {
+                    cs = vec![cs[0]; qs.len()];
+                }
                 if qs.len() != cs.len() {
                     return Err(Diag::new(
                         pos,
@@ -880,14 +894,19 @@ impl<'a> Elab<'a> {
     /// Is it `creg == value` or `creg[i] == value`? Then it is a run time condition.
     fn runtime_cond(&self, cond: &Expr) -> EResult<Option<Cond>> {
         let Expr::Bin(lhs, "==", rhs, pos) = cond else { return Ok(None) };
+        if self.is_runtime(rhs) {
+            return Ok(None);
+        }
         let bits: Vec<u32> = match &**lhs {
             Expr::Ident(name, _) if self.lookup(name).is_none() => match self.creg(name) {
                 Some(r) => (r.start..r.start + r.size).collect(),
                 None => return Ok(None),
             },
             Expr::Index(name, idx, ipos) => {
-                let Some(r) = self.creg(name) else {
-                    return Err(Diag::new(*ipos, format!("`{name}` is not a classical register")));
+                let r = match self.creg(name) {
+                    Some(r) if !self.is_runtime(idx) => r,
+                    None if self.var(name).is_none() => return Err(Diag::new(*ipos, format!("`{name}` is not a classical register"))),
+                    _ => return Ok(None),
                 };
                 let i = self.to_int(self.eval(idx)?, *ipos, "the index")?;
                 if i >= r.size as u64 {
@@ -996,7 +1015,7 @@ impl<'a> Elab<'a> {
         for (formal, actual) in def.qargs.iter().zip(args) {
             let qubits = self.resolve(actual, false)?;
             // Every selection (`q`, `q[i]`, `q[a..b]`) is a contiguous range.
-            aliases.push(Reg { name: formal.clone(), start: qubits[0], size: qubits.len() as u32, ancilla: false });
+            aliases.push(Reg { name: formal.clone(), start: qubits.first().copied().unwrap_or(0), size: qubits.len() as u32, ancilla: false });
         }
         // The body sees the global constants and its own names, not the caller's.
         let hidden = self.consts.split_off(self.global_consts.min(self.consts.len()));

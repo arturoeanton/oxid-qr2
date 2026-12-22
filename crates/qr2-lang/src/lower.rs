@@ -16,6 +16,7 @@
 //! and transforming back leaves `|b + a mod M>`. Adding a classical constant costs
 //! zero extra qubits and no 2-qubit gates.
 
+use crate::elab::MAX_OPS;
 use crate::ir::{Op, OpKind, Reg};
 use crate::math::*;
 use crate::Diag;
@@ -36,7 +37,14 @@ struct Emit<'a> {
 }
 
 impl Emit<'_> {
+    /// Past the limit nothing else is written: `lower` reports it.
+    fn full(&self) -> bool {
+        self.out.len() > MAX_OPS
+    }
     fn op(&mut self, kind: OpKind) {
+        if self.full() {
+            return;
+        }
         self.out.push(Op { kind, line: self.src.line, group: self.src.group, cond: self.src.cond.clone(), conj: false });
     }
     fn gate(&mut self, name: &'static str, m: Mat2, target: u32, controls: &[u32]) {
@@ -199,6 +207,9 @@ fn multi_controlled(e: &mut Emit, name: &'static str, m: &Mat2, target: u32, con
         e.gate(name, *m, target, controls);
         return;
     }
+    if e.full() {
+        return;
+    }
     let (rest, last) = controls.split_at(controls.len() - 1);
     let v = mat2_sqrt(m);
     e.gate("u", v, target, last);
@@ -212,6 +223,14 @@ pub struct LowerOutput {
     pub ops: Vec<Op>,
     /// Ancilla register created by the compiler (if one was needed).
     pub ancilla: Option<Reg>,
+}
+
+/// A short program may need more gates than fit in memory.
+fn within_limit(out: &[Op], op: &Op) -> Result<(), Diag> {
+    if out.len() <= MAX_OPS {
+        return Ok(());
+    }
+    Err(Diag { line: op.line, col: 1, msg: format!("the program exceeds {MAX_OPS} operations once translated to the gates of this backend") })
 }
 
 pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Result<LowerOutput, Diag> {
@@ -241,6 +260,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
             }
             _ => pass1.push(op.clone()),
         }
+        within_limit(&pass1, op)?;
     }
     if !arity2 {
         return Ok(LowerOutput { ops: pass1, ancilla });
@@ -267,6 +287,7 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
             }
             _ => pass2.push(op.clone()),
         }
+        within_limit(&pass2, op)?;
     }
     Ok(LowerOutput { ops: pass2, ancilla })
 }
