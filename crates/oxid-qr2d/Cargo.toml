@@ -3,6 +3,7 @@ name = "oxid-qr2d"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "oxid_qr2d"
@@ -23,3 +24,6 @@ axum.workspace = true
 futures-core.workspace = true
 rusqlite.workspace = true
 ureq.workspace = true
+
+[lints]
+workspace = true

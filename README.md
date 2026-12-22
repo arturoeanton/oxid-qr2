@@ -37,7 +37,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 
 ## Quick start
 
-You need a recent stable [Rust](https://rustup.rs) toolchain.
+You need [Rust](https://rustup.rs) 1.90 or newer.
 
 ```bash
 cargo build --release

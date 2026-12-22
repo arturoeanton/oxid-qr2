@@ -283,8 +283,8 @@ fn tokens(source: &str) -> Vec<(String, u32)> {
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let (end, code) = if rest.starts_with("//") {
             (rest.find('\n').unwrap_or(rest.len()), false)
-        } else if rest.starts_with("/*") {
-            (rest[2..].find("*/").map_or(rest.len(), |i| i + 4), false)
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            (comment.find("*/").map_or(rest.len(), |i| i + 4), false)
         } else if c == '"' {
             (rest[1..].find('"').map_or(rest.len(), |i| i + 2), true)
         } else if word(c) {

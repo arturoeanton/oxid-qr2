@@ -725,7 +725,7 @@ impl Session {
         let memory = m.backend.memory_bytes();
         let gates_per_s = rate(ops, self.perf_busy);
         let kind = m.backend.kind();
-        // The hybrid backend allocates two statevectors, but each gate sweeps one.
+        // The hybrid backend also reserves room for its arithmetic, which gates do not touch.
         let state_bytes = if kind == BackendKind::HybridOracle { 8usize << m.program.n_qubits } else { memory };
         let gb_per_s = match gates_per_s {
             Some(g) if is_dense(kind) => Some(g * state_bytes as f64 / 1e9),

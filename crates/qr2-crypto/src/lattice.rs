@@ -100,24 +100,23 @@ pub fn lwe_decrypt(s: &[u64], u: &[u64], v: u64, q: u64) -> (u64, u64) {
 pub fn lwe_gauss_attack(a: &[Vec<u64>], b: &[u64], q: u64) -> Option<(Vec<u64>, usize)> {
     let n = a.first()?.len();
     let mut rows: Vec<Vec<u64>> = a.iter().zip(b).map(|(r, &y)| r.iter().copied().chain([y]).collect()).collect();
-    let mut pivot_row = 0;
+    // The pivot of each column goes to the row with its number.
     for col in 0..n {
-        let found = (pivot_row..rows.len()).find(|&r| rows[r][col] % q != 0)?;
-        rows.swap(pivot_row, found);
-        let inv = mod_inv(rows[pivot_row][col], q)?;
-        for x in rows[pivot_row].iter_mut() {
+        let found = (col..rows.len()).find(|&r| rows[r][col] % q != 0)?;
+        rows.swap(col, found);
+        let inv = mod_inv(rows[col][col], q)?;
+        for x in rows[col].iter_mut() {
             *x = *x * inv % q;
         }
-        let pivot = rows[pivot_row].clone();
+        let pivot = rows[col].clone();
         for (r, row) in rows.iter_mut().enumerate() {
-            if r != pivot_row && row[col] != 0 {
+            if r != col && row[col] != 0 {
                 let k = row[col];
                 for (x, p) in row.iter_mut().zip(&pivot) {
                     *x = (*x + q * q - k * p) % q;
                 }
             }
         }
-        pivot_row += 1;
     }
     let s: Vec<u64> = (0..n).map(|i| rows[i][n]).collect();
     let fits = a.iter().zip(b).filter(|(row, &y)| dot(row, &s, q) == y).count();

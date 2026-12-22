@@ -7,6 +7,17 @@ default-members = ["crates/oxid-qr2d"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+rust-version = "1.90"
+
+# Matters of taste where the code is clearer as it is: numerical loops that index
+# several arrays at once, `n % p == 0` as in the books, and the names of the parser.
+[workspace.lints.clippy]
+collapsible_match = "allow"
+manual_is_multiple_of = "allow"
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+wrong_self_convention = "allow"
 
 [workspace.dependencies]
 qr2-lang = { path = "crates/qr2-lang" }

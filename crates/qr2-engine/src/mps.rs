@@ -778,7 +778,7 @@ impl MpsSvdBackend {
     /// each bit string seen its exact probability and phase are known.
     fn sample_top(&self, k: usize, samples: usize) -> Vec<BasisEntry> {
         debug_assert_eq!(self.center, 0);
-        let mut rng = crate::rng::Rng64::new(0x5EED_0F_0A1D);
+        let mut rng = crate::rng::Rng64::new(0x5E_ED0F_0A1D);
         let mut seen: std::collections::HashMap<u64, (f64, f64)> = std::collections::HashMap::new();
         for _ in 0..samples {
             let mut v: Vec<C> = vec![C::new(1.0, 0.0)];
