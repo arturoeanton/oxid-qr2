@@ -307,6 +307,10 @@ impl StateBackend for CpuSoaBackend {
             _ => self.pending.populations(&self.re, &self.im, q),
         };
         self.pending.add(q, outcome, p[outcome as usize & 1]);
+        // An impossible outcome: erase the state now, before another one selects it again.
+        if self.pending.weight <= 0.0 {
+            self.settle();
+        }
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
         self.settle();
