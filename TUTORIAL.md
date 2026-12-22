@@ -165,7 +165,7 @@ Things to know about projects:
 - **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
 - **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.
 - **remove form**, in the tab bar, deletes the form of the current tab together with its `ui` line.
-- **Open file…** loads a `.qr2` or OpenQASM file from your disk.
+- **Open file…** loads a `.qr2` or OpenQASM file from your disk. Dropping the file on the page does the same.
 
 ## 8. Programs that decide while they run
 
@@ -507,7 +507,8 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
 | **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
 | **Project ▾ → Archive / Delete** | Hide a project / remove it permanently |
-| **Project ▾ → Open file…** | Load a `.qr2` or OpenQASM file |
+| **Project ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |
+| **Project ▾ → Download this file** | Save the visible tab on your disk |
 | **Project ▾ → Export to OpenQASM** | Translate to OpenQASM 3 |
 | **Project ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |

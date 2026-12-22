@@ -21,7 +21,8 @@
         <button id="btn-archive" role="menuitem" title="Archive the project: it leaves the main list but can be restored" hidden>Archive</button>
         <button id="btn-delete" role="menuitem" title="Delete the project permanently" hidden>Delete</button>
         <hr>
-        <button id="btn-open" role="menuitem" title="Open a .qr2 or OpenQASM (.qasm) program from your disk">Open file…</button>
+        <button id="btn-open" role="menuitem" title="Open a .qr2 or OpenQASM (.qasm) program from your disk. You can also drop the file on the page">Open file…</button>
+        <button id="btn-download" role="menuitem" title="Save the visible tab as a file on your disk">Download this file</button>
         <button id="btn-export" role="menuitem" title="Translate the program to standard OpenQASM 3 (elementary gates), for another tool or real hardware">Export to OpenQASM</button>
         <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
         <hr>
@@ -439,7 +440,8 @@ measure q -> c;         // measure both qubits</pre>
         <table>
           <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored on this computer, in a database of the oxid-qr2 server, and are the same from any browser. <b>Restore the original lesson</b>, <b>Reset all settings…</b> and <b>Delete all projects…</b>, in the same menu, take you back to a clean start.</td></tr>
           <tr><td>Archive / Delete</td><td>Hide a project, or remove it for good.</td></tr>
-          <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file.</td></tr>
+          <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file. Dropping it on the page does the same.</td></tr>
+          <tr><td>Download this file</td><td>Save the visible tab on your disk.</td></tr>
           <tr><td>Export to OpenQASM</td><td>Translate the program to OpenQASM 3.</td></tr>
           <tr><td>Estimate resources</td><td>Count T gates and estimate the fault-tolerant machine the program would need.</td></tr>
         </table>

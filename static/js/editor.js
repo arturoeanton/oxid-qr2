@@ -1,5 +1,5 @@
 // The editor: highlighting, tabs and parameters.
-import { $, app } from './state.js';
+import { $, app, saveFile } from './state.js';
 import { saveSetting } from './store.js';
 import { recompile } from './engine.js';
 import { addForm, removeForm } from './projects.js';
@@ -94,13 +94,7 @@ export function renderTabs() {
   if (d.kind === 'export') {
     const b = document.createElement('button');
     b.className = 'mini'; b.textContent = 'download';
-    b.onclick = () => {
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob([d.text], { type: 'text/plain' }));
-      link.download = d.name;
-      link.click();
-      URL.revokeObjectURL(link.href);
-    };
+    b.onclick = () => saveFile(d.name, d.text);
     box.append(b);
   }
 }

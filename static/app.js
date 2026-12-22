@@ -4,7 +4,7 @@
 // (3) bridges the program and its `ui` panel (an isolated iframe). What is
 // specific to each demo lives in its .qr2.
 
-import { $, app } from './js/state.js';
+import { $, app, saveFile } from './js/state.js';
 import { compileCmd, connect, editedAssets, exec, send } from './js/session.js';
 import { recompile, syncBackendUi } from './js/engine.js';
 import { curDoc, esc, refreshEditor, renderTabs, setSource, setWrap } from './js/editor.js';
@@ -14,7 +14,7 @@ import { specHit } from './js/spectrum.js';
 import { circuitItemAt, revealLine, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
-import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { deleteAllProjects, deleteProject, initProjects, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
 import { initTyping } from './js/typing.js';
@@ -37,6 +37,26 @@ function bindTooltip(canvasId, tipId, pick) {
     }
   });
   cv.addEventListener('mouseleave', () => { tip.hidden = true; app.hover = -1; });
+}
+
+/** A program from disk (.qr2 or OpenQASM; the language is detected automatically). */
+async function openFile(file) {
+  if (!/\.(qr2|qasm|inc|txt)$/i.test(file.name)) return log('err', 'open', `“${file.name}” is not a .qr2 or OpenQASM (.qasm) program`);
+  if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
+  const text = await file.text();
+  saveProject();
+  closeExercise();
+  app.project = null;
+  app.lesson = null;                // a file from disk is not part of the lesson path
+  showNextLesson(false);
+  refreshSelector('');
+  setSource(file.name, text);
+  app.params = {};
+  $('lesson-card').innerHTML = '';
+  $('log').innerHTML = '';
+  say(file.name, 'Opened from your disk. Changes are not written back to the file: use Project ▾ → Download this file, or save a copy as a project.');
+  log('info', 'file opened', `${file.name} · compiled with the selected backend`);
+  recompile();
 }
 
 function init() {
@@ -62,6 +82,7 @@ function init() {
   Dock.setHidden('ui', true);
   initChrome();
   initRuns();
+  initProjects();
   $('btn-layout-reset').onclick = () => Dock.reset();
   $('btn-reload').onclick = () => openEntry(app.lesson);
   $('btn-reset-settings').onclick = resetSettings;
@@ -107,27 +128,17 @@ function init() {
   $('btn-export').onclick = () => {
     send({ cmd: 'export', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   };
-  // Open a program from disk (.qr2 or OpenQASM): the language is detected automatically.
   $('btn-open').onclick = () => $('file-open').click();
-  $('file-open').onchange = async (ev) => {
+  $('file-open').onchange = (ev) => {
     const file = ev.target.files[0];
     ev.target.value = '';
-    if (!file) return;
-    if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
-    saveProject();
-    closeExercise();
-    app.project = null;
-    app.lesson = null;                // a file from disk is not part of the lesson path
-    showNextLesson(false);
-    refreshSelector('');
-    setSource(file.name, await file.text());
-    app.params = {};
-    $('lesson-card').innerHTML = '';
-    $('log').innerHTML = '';
-    say(file.name, 'Opened from your disk.');
-    log('info', 'file opened', `${file.name} · compiled with the selected backend`);
-    recompile();
+    if (file) openFile(file);
   };
+  $('btn-download').onclick = () => saveFile(curDoc().name, curDoc().text);
+  // Or dropped anywhere on the page.
+  const carries = (ev) => ev.dataTransfer?.types.includes('Files');
+  window.addEventListener('dragover', (ev) => { if (carries(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } });
+  window.addEventListener('drop', (ev) => { if (carries(ev)) { ev.preventDefault(); if (ev.dataTransfer.files[0]) openFile(ev.dataTransfer.files[0]); } });
 
   // Any engine change recompiles on the fly: nothing has to be restarted.
   for (const id of ['sel-backend', 'eng-fusion', 'eng-global', 'eng-tile', 'eng-chi', 'eng-cut', 'eng-camps', 'eng-ram', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', recompile);

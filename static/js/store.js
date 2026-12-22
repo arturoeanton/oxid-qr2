@@ -59,10 +59,27 @@ const canonical = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object'
   ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const same = (a, b) => canonical(a) === canonical(b);
 
+// ── The other tabs of this browser ──
+// Each one has its own copy: without this, the last tab to save a project would
+// undo what was written in the others.
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('oxid-qr2') : null;
+/** `react(name, project)`: another tab saved a project (`undefined` if it deleted it). */
+export function onOtherTab(react) {
+  if (!tabs) return;
+  tabs.onmessage = ({ data: { table, key, value, cleared } }) => {
+    if (cleared) { leaving = true; location.reload(); return; }
+    if (table !== 'projects' && key !== 'lessonsDone') return;   // each tab keeps its own layout
+    if (value === undefined) delete data[table][key]; else data[table][key] = value;
+    unsaved.delete(`${table}/${key}`);
+    if (table === 'projects') react(key, value);
+  };
+}
+
 function change(table, key, value) {
   if (leaving || same(data[table][key], value)) return;
   if (value === undefined) delete data[table][key]; else data[table][key] = value;
   unsaved.set(`${table}/${key}`, { table, key, value });
+  tabs?.postMessage({ table, key, value });
   flush();
 }
 
@@ -80,6 +97,7 @@ export async function clearTable(table) {
   for (const [id, item] of unsaved) if (item.table === table) unsaved.delete(id);
   while (sending) await new Promise((r) => setTimeout(r, 50));   // nothing may land after the reset
   await send(`/api/store/${table}`, { method: 'DELETE' });
+  tabs?.postMessage({ cleared: table });
   leaving = true;
   location.hash = '';
   location.reload();

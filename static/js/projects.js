@@ -5,7 +5,7 @@ import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
 import { setSpecMode } from './chrome.js';
 import { closeExercise, exerciseDone, openExercise, saveDraft } from './exercises.js';
-import { allProjects, clearTable, isLeaving, removeProjectData, saveProjectData, saveSetting, setting } from './store.js';
+import { allProjects, clearTable, isLeaving, onOtherTab, removeProjectData, saveProjectData, saveSetting, setting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // The user's projects: program + forms, stored on the server (store.js)
@@ -30,8 +30,29 @@ let saveTimer = 0;
 export function scheduleSave() {
   if (!app.project && !app.exercise) return;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveProject, 400);
+  saveTimer = setTimeout(() => { saveTimer = 0; saveProject(); }, 400);
 }
+/** The project was saved or deleted from another tab of the browser. */
+function changedElsewhere(name, project) {
+  if (app.project !== name) return refreshSelector($('sel-example').value);
+  if (!project) {
+    app.project = app.lesson = null;
+    refreshSelector('');
+    return say(`“${name}” was deleted in another tab.`, 'What you see here is no longer stored. Project ▾ → Save a copy… keeps it.');
+  }
+  if (saveTimer) return;   // being written here right now: this is the latest version
+  const mine = app.docs.filter((d) => d.kind === 'qr2' || (d.kind === 'html' && d.local));
+  const files = Object.keys(project.files);
+  if (mine.length !== files.length || !mine.every((d) => d.name in project.files)) return openProject(name);
+  if (mine.every((d) => d.text === project.files[d.name])) return;
+  for (const d of mine) d.text = project.files[d.name];
+  const box = $('editor'), at = [box.scrollTop, box.scrollLeft], src = $('src'), caret = src.selectionStart;
+  showDoc(app.doc);
+  [box.scrollTop, box.scrollLeft] = at;
+  src.setSelectionRange(caret, caret);
+  recompile();
+}
+export const initProjects = () => onOtherTab(changedElsewhere);
 
 /** Asks for a valid, free name. Returns null if cancelled. */
 function askName(message, suggestion, taken) {
@@ -74,6 +95,7 @@ export function refreshSelector(selected) {
 /** Opens what was chosen in the selector: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
 export function openEntry(value) {
   clearTimeout(saveTimer);
+  saveTimer = 0;
   saveProject();
   closeExercise();
   if (value.startsWith('p:')) openProject(value.slice(2));
@@ -228,6 +250,7 @@ export function deleteProject() {
   const name = app.project;
   if (!name || !confirm(`Delete the project “${name}” and its forms? This cannot be undone.`)) return;
   clearTimeout(saveTimer);
+  saveTimer = 0;
   removeProjectData(name);
   app.project = null;
   openEntry(app.examples[0].id);

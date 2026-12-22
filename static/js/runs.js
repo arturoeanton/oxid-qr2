@@ -1,6 +1,6 @@
 // Many runs of the program: the count of what they measured, the button that
 // asks for them and the table to take elsewhere.
-import { $, app, fmtMs } from './state.js';
+import { $, app, fmtMs, saveFile } from './state.js';
 import { ask, compileNow, send } from './session.js';
 import { log, showOutput } from './log.js';
 import { setSpecMode } from './chrome.js';
@@ -67,13 +67,7 @@ export function runsAsCsv() {
   const names = Object.keys(rows[0]?.cregs || {});
   return [[...names, 'count', 'fraction'].join(','), ...rows.map((r) => [...names.map((n) => r.cregs[n]), r.count, r.count / app.runs.total].join(','))].join('\n') + '\n';
 }
-function downloadCsv() {
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([runsAsCsv()], { type: 'text/csv' }));
-  link.download = `${app.docs[0].name.replace(/\.[^.]*$/, '')}.runs.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
+const downloadCsv = () => saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.runs.csv`, runsAsCsv(), 'text/csv');
 
 export function initRuns() {
   $('many-count').value = String(setting('many', 1000));

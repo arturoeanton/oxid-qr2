@@ -227,6 +227,34 @@ def the_editor_helps_while_typing(ide):
 
 
 @test
+def a_dropped_file_opens(ide):
+    ide.open("01_superposition_and_phase")
+    drop = """(() => { const t = new DataTransfer(); t.items.add(new File([%s], %s)); window.dispatchEvent(new DragEvent('drop', {dataTransfer: t, cancelable: true})); })()"""
+    ide.js(drop % ("'OPENQASM 3.0; qubit[3] q; h q;'", "'mine.qasm'"))
+    ide.wait("window.qr2ide.app.docs[0].name === 'mine.qasm' && window.qr2ide.app.compiled?.qubits.length === 3", what="the dropped program")
+    ide.js(drop % ("'x'", "'photo.png'"))
+    ide.wait("document.getElementById('log').textContent.includes('photo.png')", what="the refusal of an image")
+    check(ide.js("window.qr2ide.app.docs[0].name") == "mine.qasm", "the image should not replace the program")
+
+
+@test
+def two_tabs_show_the_same_project(ide):
+    ide.open("01_superposition_and_phase")
+    ide.js("window.prompt = () => 'shared'; window.confirm = () => true; document.getElementById('btn-new').click()")
+    ide.wait("window.qr2ide.app.project === 'shared' && window.qr2ide.app.compiled", what="the new project")
+    # The other tab, as this one sees it.
+    ide.js("window.other = new BroadcastChannel('oxid-qr2'); window.heard = []; other.onmessage = (e) => heard.push(e.data)")
+    set_source(ide, "qreg q[1]; h q; // here")
+    ide.wait("heard.some(m => m.key === 'shared' && m.value.files['shared.qr2'].includes('// here'))", what="the change to be told to the other tabs")
+    ide.js("other.postMessage({table: 'projects', key: 'shared', value: {main: 'shared.qr2', backend: 'exact', archived: false, files: {'shared.qr2': 'qreg q[4]; h q; // there'}}})")
+    ide.wait("document.getElementById('src').value.includes('// there') && window.qr2ide.app.compiled?.qubits.length === 4", what="the change made in the other tab")
+    ide.js("other.postMessage({table: 'projects', key: 'shared'})")
+    ide.wait("window.qr2ide.app.project === null && document.getElementById('say').textContent.includes('another tab')", what="the notice of the deletion")
+    check("// there" in ide.js("document.getElementById('src').value"), "the text should stay on the screen")
+    ide.js("other.close(); fetch('/api/store/projects/shared', {method: 'DELETE'}).then(() => 1)")
+
+
+@test
 def surface_code_panel_shows_the_threshold(ide):
     ide.open("14b_surface_code")
     panel = ide.panel()

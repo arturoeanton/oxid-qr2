@@ -33,6 +33,7 @@ function commands() {
     ['New project…', click('btn-new')],
     ['Save a copy as my project…', click('btn-copy')],
     ['Open file from disk…', click('btn-open')],
+    ['Download this file', click('btn-download')],
     ['Export to OpenQASM 3', click('btn-export')],
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
     ['IBM Quantum: run on a real quantum computer', () => window.openIbm('run')],
