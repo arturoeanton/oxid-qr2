@@ -58,7 +58,7 @@
     <button id="lock">Lock the vault</button>
   </div>
   <div class="row">
-    <label style="flex-direction: column">Or any size too large to simulate: <b id="any-bits">RSA-2048</b>
+    <label style="flex-direction: column">Or any size up to 2048 (too large to break here): <b id="any-bits">RSA-2048</b>
       <input id="any" type="range" min="27" max="2048" step="1" value="2048" aria-label="Key size in bits, 27 to 2048">
     </label>
   </div>
@@ -127,6 +127,68 @@ function duration(log10s) {             // log10 of seconds → text
   if (s < 3.15e7) return `${grouped(s / 86400)} days`;
   const logA = log10s - Math.log10(3.156e7);
   return logA < 6 ? `${grouped(10 ** logA)} years` : `${power10(logA)} years`;
+}
+
+// ── Keys too large for the simulator: made here, with BigInt ─────────────
+// A real key of that size, so that you see what would have to be broken. It
+// is textbook RSA (no padding), like the small one: good for learning only.
+const SMALL_PRIMES = [];
+for (let k = 3; SMALL_PRIMES.length < 300; k += 2) if (SMALL_PRIMES.every((p) => k % p)) SMALL_PRIMES.push(k);
+function randomBits(bits) {
+  const bytes = new Uint8Array(Math.ceil(bits / 8));
+  crypto.getRandomValues(bytes);
+  let x = 0n;
+  for (const b of bytes) x = (x << 8n) | BigInt(b);
+  return x & ((1n << BigInt(bits)) - 1n);
+}
+function modPow(b, e, m) {
+  let r = 1n;
+  for (b %= m; e > 0n; e >>= 1n, b = b * b % m) if (e & 1n) r = r * b % m;
+  return r;
+}
+function probablyPrime(n) {
+  for (const p of SMALL_PRIMES) if (n % BigInt(p) === 0n) return n === BigInt(p);
+  let d = n - 1n, s = 0;
+  while (!(d & 1n)) { d >>= 1n; s++; }
+  // Miller–Rabin with 24 random bases: wrong with probability below 4^-24.
+  for (let round = 0; round < 24; round++) {
+    const a = 2n + randomBits(Number(n.toString(2).length)) % (n - 3n);
+    let x = modPow(a, d, n);
+    if (x === 1n || x === n - 1n) continue;
+    let i = 1;
+    for (; i < s; i++) { x = x * x % n; if (x === n - 1n) break; }
+    if (i === s) return false;
+  }
+  return true;
+}
+const pause = () => new Promise((done) => setTimeout(done));
+async function randomPrime(bits) {
+  // The two top bits set: the product of two such primes has all its bits.
+  const top = (1n << BigInt(bits - 1)) | (1n << BigInt(bits - 2)) | 1n;
+  for (let tries = 1; ; tries++) {
+    const x = randomBits(bits) | top;
+    if (probablyPrime(x)) return x;
+    if (tries % 20 === 0) await pause();   // the form stays responsive
+  }
+}
+const gcdBig = (a, b) => (b ? gcdBig(b, a % b) : a);
+async function bigKey(bits) {
+  const e = 65537n;
+  for (;;) {
+    const p = await randomPrime(Math.ceil(bits / 2)), q = await randomPrime(Math.floor(bits / 2));
+    if (p !== q && gcdBig(e, (p - 1n) * (q - 1n)) === 1n) return { n: p * q, e, bits, big: true };   // p and q are dropped here
+  }
+}
+/** The text in blocks of as many bytes as fit below N, each one m^e mod N. */
+function bigEncrypt(key, text) {
+  const bytes = new TextEncoder().encode(text), size = Math.max(1, Math.floor((key.bits - 1) / 8));
+  const out = [];
+  for (let i = 0; i < bytes.length; i += size) {
+    let m = 0n;
+    for (const b of bytes.slice(i, i + size)) m = (m << 8n) | BigInt(b);
+    out.push(modPow(m, key.e, key.n));
+  }
+  return out;
 }
 
 // ── 2 · The cost, for any key size ───────────────────────────────────────
@@ -211,10 +273,11 @@ function startRace() {
   race = setInterval(tick, 100);
   syncButtons();
 }
+let busy = false;           // a key is being made, or a vault broken
 function syncButtons() {
   const big = +$('bits').value > SIMULABLE;
-  $('lock').disabled = big;
-  $('crack').disabled = big ? false : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
+  for (const id of ['lock', 'bits', 'any']) $(id).disabled = busy;
+  $('crack').disabled = busy ? true : big ? false : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
   $('crack').textContent = !big ? '⚛ Break the vault with Shor' : race ? '■ Stop the clocks' : '⏱ Start both clocks: watch the estimate live';
 }
 // Any size from 27 bits: it becomes the selected option, so the rest of the
@@ -246,8 +309,10 @@ $('bits').onchange = () => {
   $('any-bits').textContent = `RSA-${$('any').value}`;
   $('race').hidden = true;
   if (+$('bits').value > SIMULABLE) {
-    $('key').textContent = `RSA-${$('bits').value} cannot be simulated here, so there is no vault to break: the estimate below is what it would take.`;
-    $('ciphertext').textContent = '';
+    if (!vault || vault.bits !== +$('bits').value) {
+      $('key').textContent = `Press “Lock the vault” to make a real RSA-${$('bits').value} key. It is too large to break by simulating: the estimate below says what it would take.`;
+      $('ciphertext').textContent = '';
+    }
   } else if (!vault || vault.bits !== +$('bits').value) {
     $('key').textContent = 'Press “Lock the vault” to make a key of this size.';
     $('ciphertext').textContent = '';
@@ -259,6 +324,14 @@ $('bits').onchange = () => {
 // ── 1 · Lock: new key + encryption ───────────────────────────────────────
 async function encrypt() {
   if (!vault) return;
+  if (vault.big) {
+    vault.ciphertext = bigEncrypt(vault, $('msg').value || ' ');
+    $('ciphertext').textContent = `Ciphertext, ${vault.ciphertext.length} block${vault.ciphertext.length === 1 ? '' : 's'} (the only thing the attacker sees):\n`;
+    const b = document.createElement('b');
+    b.textContent = vault.ciphertext.map((c) => c.toString(16)).join(' ');
+    $('ciphertext').append(b);
+    return syncButtons();
+  }
   try {
     vault.ciphertext = await qr2.call('rsa_encrypt', vault.n, vault.e, $('msg').value);
     $('ciphertext').textContent = 'Ciphertext (the only thing the attacker sees):\n';
@@ -275,9 +348,27 @@ $('lock').onclick = async () => {
   $('crack').disabled = true;          // until the new key is ready
   stopRace();
   $('race').hidden = true;
-  const k = await qr2.call('rsa_keygen', +$('bits').value);
+  const bits = +$('bits').value;
+  let k;
+  if (bits > SIMULABLE) {
+    busy = true;
+    syncButtons();
+    $('key').textContent = `Looking for two primes of ${Math.ceil(bits / 2)} bits…`;
+    $('ciphertext').textContent = '';
+    const t0 = performance.now();
+    k = await bigKey(bits);
+    k.took = (performance.now() - t0) / 1000;
+    busy = false;
+  } else {
+    k = await qr2.call('rsa_keygen', bits);
+  }
   vault = { ...k, ciphertext: null };
-  $('key').innerHTML = `${k.bits}-bit public key:  N = <b>${grouped(k.n)}</b>   e = <b>${k.e}</b>`;
+  const n = k.big ? k.n.toString() : grouped(k.n);
+  $('key').textContent = `${k.bits}-bit public key${k.big ? `, made in ${secs(k.took)}` : ''}:  e = ${k.e}   N = `;
+  const shown = document.createElement('b');
+  shown.textContent = n;
+  $('key').append(shown);
+  if (k.big) $('key').append(` (${k.n.toString().length} digits). The primes were thrown away. Here it cannot be broken: start the clocks below to see what it would take.`);
   for (const id of ['live', 'opened', 'scale']) $(id).hidden = true;
   await encrypt();
 };
@@ -384,7 +475,8 @@ function ladder(broken) {
 $('crack').onclick = async () => {
   if (+$('bits').value > SIMULABLE) return race ? stopRace() : startRace();
   const b = vault;                     // the vault under attack (it does not change halfway through)
-  for (const id of ['crack', 'lock', 'bits', 'any']) $(id).disabled = true;
+  busy = true;
+  syncButtons();
   for (const id of ['opened', 'scale']) $(id).hidden = true;
   $('live').hidden = false;
   $('live').scrollIntoView({ block: 'start' });
@@ -410,7 +502,7 @@ $('crack').onclick = async () => {
     trace('✗ ' + e.message);
   }
   clearInterval(clock);
-  $('bits').disabled = $('any').disabled = false;
+  busy = false;
   syncButtons();
 };
 renderCost();

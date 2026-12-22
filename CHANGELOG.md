@@ -37,7 +37,7 @@ Everything below is what the first release, 0.1.0, will contain.
 
 - Live Bloch spheres, circuit, spectrum, histogram of many runs, breakpoints, projects, and programs with their own form.
 - 25 lessons and 31 exercises with a grader, which also works from the command line.
-- The RSA vault estimates keys of any size up to RSA-2048, with two live clocks: a fault-tolerant quantum computer against this simulator.
+- The RSA vault makes real keys of any size up to RSA-2048 and estimates what breaking them would take, with two live clocks: a fault-tolerant quantum computer against this simulator.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
 - A Stop button ends whatever is running: the program, many runs, or what a form was doing.
