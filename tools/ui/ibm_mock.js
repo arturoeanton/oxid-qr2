@@ -14,11 +14,18 @@
   ];
   const circuit = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[2] c;\nrz(1.570796326795) $0;\nsx $0;\nrz(1.570796326795) $0;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\ncz $0, $1;\nrz(1.570796326795) $1;\nsx $1;\nrz(1.570796326795) $1;\nc[0] = measure $0;\nc[1] = measure $1;\n';
   const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
+  // A program that measures one bit after `ry(theta)` (lesson 8): sin²(θ/2) of ones.
+  const oneBit = (body) => {
+    if (!/creg\s+\w+\[1\]/.test(body.source || '')) return null;
+    const theta = body.params?.theta ?? +(/param\s+theta\s*=\s*([-\d.]+)/.exec(body.source)?.[1] ?? 1), n = body.shots || 1024;
+    const ideal = Math.round(n * Math.sin(theta / 2) ** 2), model = Math.round(n * (0.97 * Math.sin(theta / 2) ** 2 + 0.015));
+    return [row('1', 0, model, ideal), row('0', 0, n - model, n - ideal)];
+  };
   const job = (id, body, local) => ({
     id, title: body.title, backend: body.backend, shots: body.shots, max_seconds: local ? null : body.max_seconds, used_seconds: null, estimated_seconds: local ? null : 2.5, mitigation: local ? [] : [body.mitigation?.twirling && 'twirling of gates and readouts', body.mitigation?.dd && 'dynamical decoupling (XpXm)'].filter(Boolean), created: new Date().toISOString(),
     status: local ? 'Simulated' : 'Queued', final: !!local, local: !!local, error: null,
     has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
-    rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
+    rows: oneBit(body) || [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
     qubits: 2, physical: [24, 23], two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0,
   });
@@ -72,10 +79,11 @@
     if (path === 'devices' && state.noDevices) return ok({ devices: [], usage: { used_seconds: 0, limit_seconds: 600, limit_reached: false } });
     if (path === 'devices') return ok({ devices: [...devices, ...practice], usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
+      state.lastPrepare = body;
       if (!body.estimator && !/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
       if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
       // A controlled rotation (`ctrl(…) ry`) is where `rzz` saves a gate.
-      const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: +m[2] }));
+      const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] }));
       const rotates = /ctrl\([^)]*\)\s*r[xyz]|cphase|crz/.test(body.source), frac = body.fractional && rotates && !/if\s*\(/.test(body.source);
       return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: rotates && !frac ? 2 : 1, fractional_gates: frac ? 1 : 0, fractional_offered: true, params, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
@@ -118,6 +126,9 @@
     const [, id, action] = path.split('/');
     const found = state.jobs.find((j) => j.id === decodeURIComponent(id));
     if (!found) return fail('That job is not in the list any more.');
+    // Every outcome, for the program's form.
+    if (action === 'outcomes') return ok({ id: found.id, backend: found.backend, local: !!found.local, shots: found.shots, has_counts: !found.local && !!found.has_counts,
+      outcomes: (found.rows || []).map((r) => ({ bits: r.bits, cregs: Object.fromEntries(r.cregs.map((c) => [c.name, c.value])), device: r.device, model: r.model, ideal: r.ideal })) });
     if (action === 'forget') { state.jobs = state.jobs.filter((j) => j !== found); return ok(state.jobs); }
     if (action === 'cancel') return ok(Object.assign(found, { status: 'Cancelled', final: true }));
     return ok(found.final ? found : finish(found)); // the first status check completes the job

@@ -360,7 +360,14 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<
         "circuit": shown(&ions),
         "rates": rates_of(machine),
         "has_model": rates_of(machine).is_some(),
+        "params": program.params.iter().map(|p| json!({"name": p.name, "value": p.value})).collect::<Vec<_>>(),
     }))
+}
+
+/// Every outcome of a job, for a program's form (see [`crate::ibm::outcomes_json`]).
+pub fn outcomes(id: &str) -> Result<Value, String> {
+    let job = load_jobs().into_iter().find(|j| j.common.id == id).ok_or("That job is not in the local history.")?;
+    Ok(crate::ibm::outcomes_json(&job.common))
 }
 
 /// Simulates the native circuit here with those rates.

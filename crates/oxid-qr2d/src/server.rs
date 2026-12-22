@@ -39,6 +39,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("runs.js", include_str!("../../../static/js/runs.js")),
     ("session.js", include_str!("../../../static/js/session.js")),
     ("remote.js", include_str!("../../../static/js/remote.js")),
+    ("remote_form.js", include_str!("../../../static/js/remote_form.js")),
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
     ("svg.js", include_str!("../../../static/js/svg.js")),
@@ -93,6 +94,7 @@ pub fn router() -> Router {
         .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/remote/{offset}", get(|h: HeaderMap, Path(offset): Path<u64>| guarded(h, |o| crate::ibm::remote_jobs(o.as_u64().unwrap_or(0)), json!(offset))))
         .route("/api/ibm/jobs/{id}/import", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::import(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/jobs/{id}/outcomes", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::outcomes(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
         .route("/api/ionq/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::status()), Value::Null)))
         .route("/api/ionq/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::connect(text(b, "api_key")), b)))
@@ -105,6 +107,7 @@ pub fn router() -> Router {
         .route("/api/ionq/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::stop(text(b, "ticket")), b)))
         .route("/api/ionq/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::refresh(text(id, "id")), json!({"id": id}))))
         .route("/api/ionq/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::cancel(text(id, "id")), json!({"id": id}))))
+        .route("/api/ionq/jobs/{id}/outcomes", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::outcomes(text(id, "id")), json!({"id": id}))))
         .route("/api/ionq/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ionq::forget(text(id, "id"))), json!({"id": id}))))
         .layer(DefaultBodyLimit::max(16 << 20))
         .layer(from_fn(only_this_computer))

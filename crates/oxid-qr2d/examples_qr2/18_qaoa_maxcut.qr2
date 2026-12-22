@@ -65,6 +65,7 @@ measure node -> color;
 breakpoint "Measured: `color` is one colouring. Each bit is the colour of a node.";
 
 ui knobs = html """
+<meta name="qr2-hardware" content="jobs: Measure with these knobs is one job; Explore tries a whole grid of knobs, one job per square.">
 <h3 style="margin:0 0 6px">The knobs γ and β</h3>
 <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">
   <div>

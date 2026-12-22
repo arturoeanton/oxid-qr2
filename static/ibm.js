@@ -4,6 +4,7 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
+import { RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
 const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
@@ -50,6 +51,14 @@ async function ibmCall(path, body, method) {
   return out.value;
 }
 const ibmEl = (id) => document.getElementById(id);
+// The program's form, filled in here; the device's results go back to it.
+const form = new RemoteForm({
+  box: ibmEl('ibm-form'), provider: 'ibm',
+  prepare: async () => { await prepareIbm(); return ibm.prep; },
+  setShots: (n) => { ibmEl('ibm-shots').value = Math.min(100000, Math.max(n, +ibmEl('ibm-shots').value || 0)); },
+  outcomes: (id) => ibmCall(`jobs/${encodeURIComponent(id)}/outcomes`),
+  changed: () => { if (ibm.tab === 'run' && !ibmEl('ibm').hidden) renderRun(); },
+});
 /** 754 → "12 min 34 s". */
 const clock = (s) => { s = Math.round(s); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
@@ -174,6 +183,9 @@ function renderRun() {
       `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>`;
   }
   renderSweepChoice(p);
+  // Expectation values and sweeps give no counts for a form to read.
+  form.sync(estimating() ? null : p);
+  if (estimating()) ibmEl('ibm-form').hidden = true;
   if (ibmEl('ibm-fractional')) ibmEl('ibm-fractional').onchange = (ev) => {
     ibm.fractional = ev.target.checked;
     localStorage.setItem('qr2.ibm.fractional', ibm.fractional ? 'on' : 'off');
@@ -485,6 +497,7 @@ function pollIbm() {
     if (trouble || ibm.trouble) ibmError(trouble);   // and it goes away when IBM answers again
     ibm.trouble = trouble;
     renderIbm();
+    form.update(ibm.jobs);
     pollIbm();
   }, 4000);
 }
@@ -531,10 +544,13 @@ const sendIbm = async (local) => {
     const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, title: ibmTitle(), local, ticket: ibm.ticket, observables, sweep });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
-    ibm.tab = 'jobs';
+    // A form waiting for this job keeps the Run tab in view: its answer appears there.
+    if (!estimating() && !sweep) form.sent(job, local);
+    ibm.tab = form.guest && !estimating() && !sweep ? 'run' : 'jobs';
   } catch (e) { ibmError(e.message); }
   ibm.busy = false;
   renderIbm();
+  form.update(ibm.jobs);
   pollIbm();
 };
 /** The answer to the job itself says how it ended; here only a refusal matters. */

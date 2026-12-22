@@ -10,7 +10,7 @@ IonQ (see browser.py), so those pictures show example devices and results and
 never an account.
 """
 import json, os, sys, time
-from browser import Ide, ROOT
+from browser import Ide, ROOT, Socket
 
 OUT = os.path.join(ROOT, "docs", "img")
 SHOTS = []
@@ -177,6 +177,30 @@ def post_quantum(ide):
         in_panel(ide, steps, settled)
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
+
+@shot("41-remote-form")
+def remote_form(ide):
+    # Lesson 8's form inside the dialog, simulated on a practice copy.
+    ide.open("08_hello_form")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-form iframe') && !!document.querySelector('.ibm-device.practice')", what="the form in the dialog")
+    ide.click(".ibm-device.practice")
+    ide.wait("!document.getElementById('ibm-local').disabled", what="the practice copy, translated")
+    # The dialog's copy of the form: the frame as wide as the one in the dialog.
+    width = ide.js("document.querySelector('#ibm-form iframe').clientWidth")
+    for target in [t for t in ide._targets() if t["type"] == "iframe"]:
+        frame = Socket(ide.debug, target["webSocketDebuggerUrl"])
+        if frame.js("innerWidth") == width:
+            frame.js("theta.value = 2; theta.oninput(); document.getElementById('measure_btn').click()")
+            frame.close()
+            break
+        frame.close()
+    ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes('asks for')", what="the form's request")
+    ide.click("#ibm-local")
+    ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes('got 50 runs')", what="the answer, back in the form")
+    ide.js("document.getElementById('ibm-form').scrollIntoView({ block: 'start' })")
+    save(ide, "41-remote-form")
+    ide.click("#ibm-close")
 
 @shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values", "39-ibm-sweep", "40-ibm-jobs-elsewhere")
 def ibm(ide):

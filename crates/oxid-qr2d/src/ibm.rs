@@ -1685,6 +1685,31 @@ fn job_json_one(job: &JobRecord) -> Value {
     })
 }
 
+/// Every outcome of a job, with each register's value as the program's form
+/// receives it after a local `shots` (`{"c": 3}`), and how many times the
+/// device, the local model and the ideal simulation gave it. Unlike the rows
+/// of [`job_json`], none is left out.
+pub(crate) fn outcomes_json(job: &JobRecord) -> Value {
+    let mut all: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
+    for (k, series) in [job.counts.as_ref(), Some(&job.model), Some(&job.ideal)].into_iter().enumerate() {
+        for (bits, n) in series.into_iter().flatten() {
+            all.entry(bits).or_default()[k] = *n;
+        }
+    }
+    let outcomes: Vec<Value> = all.iter().map(|(bits, [device, model, ideal])| {
+        let value = u64::from_str_radix(bits, 2).unwrap_or(0);
+        let cregs: serde_json::Map<String, Value> = job.cregs.iter().map(|(name, start, size)| (name.clone(), crate::session::exact((value >> start) & u64::MAX.checked_shr(64 - *size).unwrap_or(0)))).collect();
+        json!({"bits": bits, "cregs": cregs, "device": device, "model": model, "ideal": ideal})
+    }).collect();
+    json!({"id": job.id, "backend": job.backend, "local": job.local, "shots": job.shots, "has_counts": job.counts.is_some(), "outcomes": outcomes})
+}
+
+/// [`outcomes_json`] of a job in the local list.
+pub fn outcomes(id: &str) -> Result<Value, String> {
+    let job = load_jobs().into_iter().find(|j| j.id == id).ok_or("That job is not in the local history.")?;
+    Ok(outcomes_json(&job))
+}
+
 /// Local history, as it was the last time each job was queried.
 pub fn jobs() -> Value {
     json!(load_jobs().iter().map(job_json).collect::<Vec<_>>())
@@ -2373,6 +2398,28 @@ mod tests {
         // Still waiting: no results yet, the registers come from the circuit.
         let waiting = imported_record(&json!({"id": "d3", "program": {"id": "sampler"}, "state": {"status": "Queued"}, "params": {"pubs": [[bell, null, 100]]}}), None, None, &stop).unwrap();
         assert_eq!((waiting.status.as_str(), waiting.counts.is_none(), waiting.n_clbits, waiting.shots), ("Queued", true, 2, 100));
+    }
+
+    /// A program's form gets every outcome, with each register's value as a
+    /// local `shots` gives it, and the three series side by side.
+    #[test]
+    fn every_outcome_for_the_programs_form() {
+        let bits = |pairs: &[(&str, u64)]| pairs.iter().map(|(b, n)| (b.to_string(), *n)).collect::<BTreeMap<_, _>>();
+        let job = JobRecord {
+            id: "j".into(), backend: "ibm_x".into(), shots: 10,
+            cregs: vec![("a".into(), 0, 1), ("b".into(), 1, 2)],
+            counts: Some(bits(&[("101", 6), ("000", 4)])),
+            model: bits(&[("101", 7), ("011", 3)]),
+            ideal: bits(&[("101", 10)]),
+            ..Default::default()
+        };
+        let out = outcomes_json(&job);
+        let all = out["outcomes"].as_array().unwrap();
+        assert_eq!(all.len(), 3, "none left out: {out}");
+        let five = all.iter().find(|o| o["bits"] == "101").unwrap();
+        assert_eq!(five["cregs"], json!({"a": 1, "b": 2}));
+        assert_eq!((five["device"].as_u64(), five["model"].as_u64(), five["ideal"].as_u64()), (Some(6), Some(7), Some(10)));
+        assert_eq!(out["has_counts"], json!(true));
     }
 
     /// A snapshot written and read back gives the same device.

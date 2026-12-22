@@ -53,7 +53,7 @@
     if (path === 'prepare') {
       if (/if\s*\(/.test(body.source)) return fail('Line 3: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Loops with a fixed count (`for`) are fine.');
       if (!/measure/.test(body.source)) return fail('The program measures nothing. Add a `measure` so the device has something to return.');
-      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: /measure[^;]*;\s*(h|x) /.test(body.source), circuit, rates: rates(body.backend), has_model: !!rates(body.backend) });
+      return ok({ backend: body.backend, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: /measure[^;]*;\s*(h|x) /.test(body.source), circuit, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }
@@ -67,6 +67,9 @@
     const [, id, action] = path.split('/');
     const found = state.jobs.find((j) => j.id === decodeURIComponent(id));
     if (!found) return fail('That job is not in the local history.');
+    // Every outcome, for the program's form.
+    if (action === 'outcomes') return ok({ id: found.id, backend: found.backend, local: !!found.local, shots: found.shots, has_counts: !found.local && !!found.has_counts,
+      outcomes: (found.rows || []).map((r) => ({ bits: r.bits, cregs: Object.fromEntries(r.cregs.map((c) => [c.name, c.value])), device: r.device, model: r.model, ideal: r.ideal })) });
     if (action === 'forget') { state.jobs = state.jobs.filter((j) => j !== found); return ok(state.jobs); }
     if (action === 'cancel') return ok(Object.assign(found, { status: 'Cancelled', final: true }));
     return ok(found.final ? found : finish(found)); // the first status check completes the job

@@ -144,6 +144,14 @@ The form compiles the program with the angle you chose, runs it fifty times and 
 
 Lessons 9, 10, 11 and 14 use the same mechanism for larger panels.
 
+The same form also opens in the dialog of remote devices, to send the program to IBM or IonQ with the values chosen in it and to read the device's answer (section 20, *Programs with a form*). A form that knows it needs the simulator itself, or several jobs, can say so in a tag of its own, which the dialog shows before sending:
+
+```html
+<meta name="qr2-hardware" content="jobs: one job for each angle of the curve.">
+```
+
+`yes` means one job is enough, `jobs: …` that each set of data it tries is one more job, and `no: …` that it cannot work with a device; the text after the colon is the reason shown. Without the tag, the dialog judges by what the form's code asks for.
+
 ## 7. Create your own project
 
 Everything about projects and files is in the **Project ▾** menu:
@@ -523,6 +531,37 @@ For each observable the job shows its exact value, what this computer gets with 
 ![A parameter swept in one job: the device, the local model and the ideal along theta](docs/img/39-ibm-sweep.png)
 
 The job shows a curve along the parameter: for counts, the probability of one outcome (pick it in the list; it starts with the most frequent one); for expectation values, one observable. The ideal (or exact) line, the local model with the device's noise and the device's points are drawn together, and the table under the chart gives the numbers, with the agreement of each value's result with the ideal. **Simulate here first** does the same on this computer.
+
+### Programs with a form
+
+When the open program has a form, it appears in the **Run** tab under **Program data**, in the same isolated frame as in its panel, and you fill it in there. Under it, **Sent with** lists the values the job will carry (`theta = 2`). A program without a form but with parameters shows them as boxes to change instead.
+
+![Lesson 8's form inside the dialog: filled in, simulated on a practice copy, and its answer read by the form](docs/img/41-remote-form.png)
+
+Use the form as usual. When it asks for runs, the step says how many and with which values (*The form asks for 50 runs with theta = 2*), and makes the shots at least that many. Press **Run** (or **Simulate here first**, or simulate on a practice copy): the form's runs are served from that one job, and its answer appears in the form as it would after a local run. The dialog stays on **Run**, so the form is in view when the job ends. A form can tell where its results came from (the device, the local model with the device's noise, or the ideal simulation), but forms that do not look keep working as they always have.
+
+A device runs the whole program and returns only the final measurements, so the step says, before sending, what a form cannot do with it:
+
+- **Works on a device**: one job serves all its runs while its data stay the same. Lesson 8 measures fifty times from one job.
+- **Several jobs**: it runs the program again with other data (a curve, a grid). Each set of data is one more job: after the first, the step says that the form changed its data and waits for you to send again. It never sends on its own.
+- **Cannot work with a device**: it runs the program one statement at a time, or reads the qubits' state while it runs. The program can still be sent, but the form will not get what it needs.
+- **Nothing to send from the form**: it never runs the program (its arithmetic is done on this computer).
+
+How the lessons do:
+
+| Lesson | On a device |
+|---|---|
+| 8 · Hello form | One job: its fifty measurements come from it. |
+| 9 · RSA cracker | One job per base it tries; with a small N, usually one. The circuit grows fast with N. |
+| 10 · Post-quantum, 20 · Lattices, 22 · Hash signatures | Nothing to send: they compute on this computer. |
+| 11 · The vault | One job per base; its dial does not move while the job runs. |
+| 14 · Noise and correction | One job. The device's own noise replaces the noise model of the settings. |
+| 14b · Surface code | Two jobs, d = 3 and d = 5. |
+| 15 · Phase estimation, 16 · BB84, 21 · ML-KEM | One job. |
+| 17 · Spin chain | One job per point of its curves. |
+| 18 · QAOA | **Measure with these knobs** is one job; **Explore** is one per square of the grid. |
+| 19 · VQE | Two jobs per energy (one per measured basis); the sweep and the optimiser need many. |
+| 23 · Grover against AES | One job per number of iterations. |
 
 ### IonQ: trapped ions
 

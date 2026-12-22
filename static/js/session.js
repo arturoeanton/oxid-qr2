@@ -3,7 +3,7 @@ import { $, app, fmtBytes, fmtMs, fmtRate, wake } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
 import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
-import { mountPanels, post, stopPanels, toPanels, unmountPanels } from './panel.js';
+import { findPanel, mountPanels, post, stopPanels, toPanels, unmountPanels } from './panel.js';
 import { cregValues, renderCregs } from './spectrum.js';
 import { layoutCircuit } from './circuit.js';
 import { log, logRun, say, showOutput } from './log.js';
@@ -218,7 +218,7 @@ function onEvent(ev) {
       if (batches.delete(JSON.stringify(ev.id))) showBatches();
       // Reply to a panel's `call`: the id is [panel key, panel's own id].
       const [key, id] = Array.isArray(ev.id) ? ev.id : [];
-      const panel = app.panels.find((p) => p.key === key);
+      const panel = findPanel(key);
       if (panel) post(panel, 'result', { id, ok: ev.ok, value: ev.value, error: ev.error });
       return;
     }

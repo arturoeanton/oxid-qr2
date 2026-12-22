@@ -897,6 +897,84 @@ def ibm_jobs_made_elsewhere(ide):
     ide.click("#ibm-close")
 
 
+FORM_PROGRAM = """param theta = 1.0;
+qreg q[1];
+creg c[1];
+ry(theta) q[0];
+measure q -> c;
+ui t = html \"\"\"
+<p>test form</p>
+<script>
+qr2.on('remote_result', (m) => qr2.log('remote_result ' + m.source.kind + ' ' + m.shots));
+qr2.setParams({ theta: 2 });
+qr2.shots(10).then((b) => qr2.log('shots ' + (b.source ? b.source.kind + ' ' + b.source.backend : 'local') + ' ' + b.results.reduce((s, r) => s + r.count, 0)));
+</script>
+\"\"\";
+"""
+
+def remote_log(ide):
+    return ide.js("[...document.querySelectorAll('#log .entry')].filter((e) => e.textContent.includes('(remote)')).map((e) => e.textContent).join(' | ')")
+
+@test
+def remote_dialog_shows_the_programs_form(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, FORM_PROGRAM)
+    ide.wait("document.querySelectorAll('#ui-host iframe').length === 1", what="the program's form in its panel")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-form').hidden && !!document.querySelector('#ibm-form iframe')", what="the form inside the dialog")
+    ide.wait("document.querySelector('#ibm-form .rf-data').textContent.includes('theta = 2')", what="the form's data, as it will be sent")
+    state = ide.text("#ibm-form .rf-state")
+    check("Works on a device" in state, state)
+    ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes('asks for 10 runs with theta = 2')", what="what the form waits for")
+    # Simulated here: the form gets the local model's samples, shaped like a local `shots`.
+    ide.wait("!document.getElementById('ibm-local').disabled", what="the Simulate button")
+    ide.click("#ibm-local")
+    ide.wait("!!document.querySelector('[data-ibm-tab=run].active')", what="the Run tab kept in view")
+    ide.wait("document.querySelector('#log').textContent.includes('shots model ibm_example_a 10')", what="the result back in the form")
+    check("got 10 runs from job" in ide.text("#ibm-form .rf-state"), ide.text("#ibm-form .rf-state"))
+    check("remote_result model 1024" in remote_log(ide), remote_log(ide))
+    # On the device: the job ends at its first check, and the whole result goes to the form.
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('#log').textContent.includes('remote_result device')", timeout=15, what="the device's result in the form")
+    sent = ide.js("window.__ibm.lastBody")
+    check(sent["params"].get("theta") == 2 and not sent["local"], str(sent)[:200])
+    # What cannot go to a device is said before sending.
+    for source, words in [
+        ("qr2.step();", "cannot work with a device"),
+        ("for (const t of [1, 2]) { qr2.setParams({ theta: t }); await qr2.shots(5); }", "Several jobs"),
+        ("qr2.call('gcd', 4, 6);", "Nothing to send from the form"),
+    ]:
+        ide.click("#ibm-close")
+        set_source(ide, FORM_PROGRAM.split("<script>")[0] + "<script>(async () => { " + source + " })();</script>\n\"\"\";\n")
+        ide.wait("!!window.qr2ide.app.panels[0]?.html.includes(%s)" % json.dumps(source[:12]), what="the new form")
+        ide.click("#btn-ibm")
+        ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes(%s)" % json.dumps(words), what=words)
+    # A declaration in the form wins, with its reason.
+    ide.click("#ibm-close")
+    set_source(ide, FORM_PROGRAM.replace("<p>test form</p>", '<meta name="qr2-hardware" content="jobs: one job per angle.">'))
+    ide.wait("!!window.qr2ide.app.panels[0]?.html.includes('qr2-hardware')", what="the declared form")
+    ide.click("#btn-ibm")
+    ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes('one job per angle')", what="the declared reason")
+    # IonQ has the same step.
+    ide.click("#remote-tabs [data-provider=ionq]")
+    ide.wait("!document.getElementById('ionq-form').hidden && !!document.querySelector('#ionq-form iframe')", what="the form in IonQ's side")
+    ide.click("#remote-tabs [data-provider=ibm]")
+    ide.click("#ibm-close")
+
+
+@test
+def remote_dialog_without_a_form_shows_the_parameters(ide):
+    ide.open("08_hello_form")
+    set_source(ide, "param theta = 0.5;\nqreg q[1];\ncreg c[1];\nry(theta) q[0];\nmeasure q -> c;\n")
+    ide.wait("document.querySelectorAll('#ui-host iframe').length === 0", what="no form")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-form [data-param=theta]')", what="the parameter, editable")
+    ide.js("{ const i = document.querySelector('#ibm-form [data-param=theta]'); i.value = '1.25'; i.dispatchEvent(new Event('change')); }")
+    ide.wait("window.__ibm.lastPrepare?.params?.theta === 1.25", what="the translation with the new value")
+    check(not ide.js("document.querySelector('#ibm-form iframe')"), "no frame without a form")
+    ide.click("#ibm-close")
+
+
 @test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")

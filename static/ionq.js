@@ -6,12 +6,21 @@
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
 import { ago, call, histogram, pct, plural, programTitle, setupDialog, wait } from './js/remote.js';
+import { RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
 const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false };
 const el = (id) => document.getElementById('ionq-' + id);
 const ask = (path, body, method) => call('/api/ionq/' + path, body, method);
 const chosen = () => ionq.devices.find((d) => d.name === ionq.device);
+// The program's form, filled in here; the results go back to it.
+const form = new RemoteForm({
+  box: el('form'), provider: 'ionq',
+  prepare: async () => { await prepare(); return ionq.prep; },
+  setShots: (n) => { el('shots').value = Math.min(100000, Math.max(n, +el('shots').value || 0)); },
+  outcomes: (id) => ask(`jobs/${encodeURIComponent(id)}/outcomes`),
+  changed: () => { if (ionq.tab === 'run' && visible()) renderRun(); },
+});
 const visible = () => !document.getElementById('ibm').hidden && document.getElementById('ibm').dataset.provider === 'ionq';
 function fail(text) {
   el('error').hidden = !text;
@@ -135,6 +144,7 @@ function renderRun() {
     : p && !p.error && !p.has_model ? 'IonQ\'s simulators are free. IonQ publishes no rates for this model and this key cannot read the machine\'s characterization, so there is no local model to compare with.'
     : d.name === 'forte-enterprise-1' ? 'IonQ\'s simulators are free. The local model uses the machine\'s current characterization: IonQ publishes no rates for this one.'
     : 'IonQ\'s simulators are free. The local model uses the same rates that IonQ documents.';
+  form.sync(p);
 }
 
 async function prepare() {
@@ -216,6 +226,7 @@ function poll() {
     if (trouble || ionq.trouble) fail(trouble);   // and it goes away when IonQ answers again
     ionq.trouble = trouble;
     render();
+    form.update(ionq.jobs);
     poll();
   }, 3000);
 }
@@ -248,10 +259,13 @@ async function send(local) {
     const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, title: programTitle(), local, ticket: ionq.ticket });
     ionq.jobs = [job, ...ionq.jobs];
     ionq.open = job.id;
-    ionq.tab = 'jobs';
+    // A form waiting for this job keeps the Run tab in view: its answer appears there.
+    form.sent(job, local);
+    ionq.tab = form.guest ? 'run' : 'jobs';
   } catch (e) { fail(e.message); }
   ionq.busy = false;
   render();
+  form.update(ionq.jobs);
   poll();
 }
 /** The answer to the job itself says how it ended; here only a refusal matters. */

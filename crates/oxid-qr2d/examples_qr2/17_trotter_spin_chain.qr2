@@ -70,6 +70,7 @@ measure s -> m;
 breakpoint "Measured. The magnetisation is (spins up − spins down) / n. The panel averages it over thousands of measurements for each instant.";
 
 ui evolution = html """
+<meta name="qr2-hardware" content="jobs: Simulate measures the chain at many times, each with coarse and fine steps: one job for each point of the curves.">
 <h3 style="margin:0 0 6px">Magnetisation over time</h3>
 <div class="row">
   <label>J (neighbours) <input id="J" type="number" value="1" step="0.1"></label>

@@ -101,6 +101,7 @@ measure data -> final;
 breakpoint "Done. The logical 0 is the parity of the first row of `final`. One run says little: press \"Compare\" in the panel.";
 
 ui threshold = html """
+<meta name="qr2-hardware" content="jobs: Compare runs one job for d = 3 and another for d = 5.">
 <h3 style="margin:0 0 6px">Does a bigger code help?</h3>
 <div class="row">
   <label>Runs <input id="n" type="number" value="20000" min="1000" max="200000" step="1000"></label>

@@ -470,6 +470,17 @@ body[data-mode="lab"] .say { display: none; }
 .ibm-program .seg button { height: 24px; }
 #ibm .ibm-prep label.ibm-fractional { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; color: var(--soft); cursor: pointer; text-align: left; }
 #ibm .ibm-prep label.ibm-fractional input { margin: 0; width: auto; }
+.rf-box { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunken); }
+.rf-box h4 { margin: 0 0 6px; }
+/* The form decides its own height inside: the frame can be pulled taller. */
+.rf-frame { height: 300px; min-height: 120px; resize: vertical; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+.rf-frame iframe { width: 100%; height: 100%; border: 0; background: var(--bg); display: block; }
+.rf-data { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 0; font-size: 12px; }
+.rf-data code { color: var(--text); }
+.rf-param { display: inline-flex !important; flex-direction: row !important; align-items: center; gap: 4px; }
+.rf-param input { width: 90px; padding: 3px 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; color: var(--text); font-family: var(--mono); font-size: 12px; }
+.rf-state p { margin: 6px 0 0; font-size: 12px; color: var(--soft); line-height: 1.45; }
+.rf-ok { color: var(--ok, #1d7f34); font-weight: 600; }
 .ibm-jobs-bar { display: flex; justify-content: flex-end; margin: 0 0 8px; }
 .ibm-remote { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--sunken); font-size: 12px; }
 .ibm-remote-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }

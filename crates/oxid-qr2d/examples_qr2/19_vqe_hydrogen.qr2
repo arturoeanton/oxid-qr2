@@ -67,6 +67,7 @@ measure q -> c;
 breakpoint "Measured in the chosen basis. A single measurement tells you nothing: the energy is an average over thousands.";
 
 ui energy = html """
+<meta name="qr2-hardware" content="jobs: each energy needs two jobs (one per measured basis), and Sweep and Optimise measure many angles.">
 <h3 style="margin:0 0 6px">Energy of H₂ as a function of θ</h3>
 <svg id="plot" viewBox="0 0 400 200" style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:6px"></svg>
 <div style="font-size:11px;color:var(--dim)">

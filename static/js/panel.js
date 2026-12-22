@@ -24,6 +24,9 @@ import { colorScheme, onTheme } from './theme.js';
 //   IDE → panel   compiled {ok, ram, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
 //                 result {id, ok, value | error}, stop, theme {scheme}
+//   In the remote devices dialog (js/remote_form.js) the same form also gets
+//   `source` in `finished` and in a `shots` result, and remote_result {source,
+//   shots, results} when a job ends.
 //
 // The iframe also gets the `qr2` object, a wrapper of ~30 lines over this
 // protocol (promises for compile / run / call).
@@ -131,7 +134,31 @@ export function unmountPanels() {
   unmounted = true;
 }
 // Open forms change theme with the IDE.
-onTheme(() => { for (const p of app.panels) post(p, 'theme', { scheme: colorScheme() }); });
+onTheme(() => { for (const p of [...app.panels, ...guests]) post(p, 'theme', { scheme: colorScheme() }); });
+
+// ── Guests: a copy of a form shown elsewhere ─────────────────────────────
+// The remote devices dialog shows the program's form so that it can be filled
+// in before sending, and gives it the device's results (js/remote_form.js).
+// A guest is the same isolated iframe, with the same bridge; only who answers
+// its messages changes: `onMessage(m)` gets each one, already checked.
+const guests = [];
+export function mountGuest(host, panel, onMessage) {
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-scripts');
+  iframe.setAttribute('referrerpolicy', 'no-referrer');
+  iframe.title = `Program form: ${panel.name}`;
+  iframe.srcdoc = panelDoc(panel.html);
+  host.append(iframe);
+  const guest = { name: panel.name, html: panel.html, iframe, key: `g${++panelSeq}`, onMessage };
+  guests.push(guest);
+  return guest;
+}
+export function dropGuest(guest) {
+  guest.iframe.remove();
+  guests.splice(guests.indexOf(guest), 1);
+}
+/** A form by the key its `call`s carry: in the program panel or a guest. */
+export const findPanel = (key) => app.panels.find((p) => p.key === key) || guests.find((g) => g.key === key);
 
 export function mountPanels(list) {
   // If the program declares the same panels, they are kept (with their state).
@@ -180,8 +207,13 @@ export function stopPanels() {
 export function toPanels(type, data) { for (const p of app.panels) post(p, type, data); }
 
 export function onPanelMessage(ev) {
-  const panel = app.panels.find((p) => p.iframe.contentWindow === ev.source);
   const m = ev.data;
+  const guest = guests.find((g) => g.iframe.contentWindow === ev.source);
+  if (guest) {
+    if (m && m.qr2 === 1 && typeof m.type === 'string') guest.onMessage(m);
+    return;
+  }
+  const panel = app.panels.find((p) => p.iframe.contentWindow === ev.source);
   if (!panel || !m || m.qr2 !== 1 || typeof m.type !== 'string') return;
   if (m.type === 'stopped') { panel.stopping = false; return; }
   if (panel.stopping && m.type !== 'log' && m.type !== 'failed') return;

@@ -343,6 +343,7 @@
         <h4>Remote devices</h4>
         <p>The <kbd>Devices</kbd> button connects the IDE to two providers, one tab each. In <b>IBM Quantum</b>, with a free account you can send the open program to an actual device and see its answer next to the ideal simulation. The difference between the two is the noise of today's machines.</p>
         <p>In <b>IonQ</b> you send it to IonQ's simulators, ideal or with the noise of its trapped-ion machines. There every qubit reaches every other, so no swaps are added. IonQ does not run programs that decide while they run (<code>if</code> or <code>while</code> on measured bits), and this version never sends anything to IonQ's quantum computers. Both tabs have practice copies that need no account.</p>
+        <p>A program with a form shows it in the dialog, under <b>Program data</b>: fill it in there and send. The device's answer goes back to the form, and the dialog says first if the form needs several jobs or cannot work with a device.</p>
         <p>A longer walk-through with screenshots is in <code>TUTORIAL.md</code>, in the project repository.</p>
       </section>
 
@@ -410,7 +411,7 @@ measure q -> c;         // measure both qubits</pre>
         <h4>Debugging and forms</h4>
         <table>
           <tr><td><code>breakpoint "message";</code></td><td>Pause here and show the message. <code>\n</code> starts a new line.</td></tr>
-          <tr><td><code>ui panel = html "file.html";</code><br><code>ui panel = html """ … """;</code></td><td>Attach an HTML form to the program. Inside it, the <code>qr2</code> object can set parameters, compile, run, and ask for many runs at once with <code>qr2.shots(n)</code> (Pause stops them). A register or an <code>int</code> past 53 bits arrives as text, because JavaScript would round it.</td></tr>
+          <tr><td><code>ui panel = html "file.html";</code><br><code>ui panel = html """ … """;</code></td><td>Attach an HTML form to the program. Inside it, the <code>qr2</code> object can set parameters, compile, run, and ask for many runs at once with <code>qr2.shots(n)</code> (Pause stops them). The form also opens in the <kbd>Devices</kbd> dialog, where its runs come from the device's job; <code>&lt;meta name="qr2-hardware" content="jobs: why"&gt;</code> tells that dialog it needs one job per set of data (<code>yes</code>, <code>jobs</code> or <code>no</code>). A register or an <code>int</code> past 53 bits arrives as text, because JavaScript would round it.</td></tr>
         </table>
 
         <h4>OpenQASM</h4>
@@ -527,6 +528,12 @@ measure q -> c;         // measure both qubits</pre>
             <p class="ibm-muted">A Pauli label with one letter per qubit and qubit 0 on the right (<code>ZZ</code>, as in Qiskit), or the qubits by number (<code>0.5 X0 X1 - Z1</code>). The program's final measurements are left out: the device measures the observables instead.</p>
           </div>
           <div class="ibm-prep" id="ibm-prep"></div>
+          <section class="rf-box" id="ibm-form" hidden>
+            <h4 class="rf-title">Program data</h4>
+            <div class="rf-frame"></div>
+            <p class="rf-data"></p>
+            <div class="rf-state" aria-live="polite"></div>
+          </section>
           <div class="ibm-sweep" id="ibm-sweep" hidden>
             <label title="Runs the program at several values of one of its parameters, all in one job: one circuit per value, so the queue is waited for only once."><input type="checkbox" id="ibm-sweep-on"> Sweep</label>
             <select id="ibm-sweep-param" aria-label="Parameter to sweep"></select>
@@ -591,6 +598,12 @@ measure q -> c;         // measure both qubits</pre>
           <h4>Program</h4>
           <p class="ibm-program"><b id="ionq-program"></b></p>
           <div class="ibm-prep" id="ionq-prep"></div>
+          <section class="rf-box" id="ionq-form" hidden>
+            <h4 class="rf-title">Program data</h4>
+            <div class="rf-frame"></div>
+            <p class="rf-data"></p>
+            <div class="rf-state" aria-live="polite"></div>
+          </section>
           <div class="ibm-send-row">
             <label>Shots <input id="ionq-shots" type="number" min="1" max="100000" value="1024"></label>
             <button id="ionq-send" class="primary" disabled>Send to IonQ</button>
