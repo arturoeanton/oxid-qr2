@@ -267,6 +267,17 @@ A language model can be wrong, also about quantum mechanics. Run the program and
 
 The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching exercise, not an attack. RSA-2048 is not broken: published estimates put the requirement at roughly one million to twenty million error-corrected physical qubits, far beyond any machine that exists. Lesson 10 explains the numbers.
 
+## Security
+
+The lab runs on your computer and for you alone. What it does about the rest of the world:
+
+- **It only listens on 127.0.0.1**, and it only answers when it is called `localhost`, `127.0.0.1` or `[::1]`. A website that points its own domain at your computer gets an error. To use it from another computer, forward the port: `ssh -L 9000:localhost:9000 that-computer`.
+- **Other websites cannot use it**: requests that change something, and the WebSocket, must come from its own page, and that page cannot be shown inside another one.
+- **A program can come from anybody.** Its HTML form runs in an isolated frame with no network, no access to the page and no way to navigate elsewhere. `ui … = html "file.html"` only reads `.html` files below the folder where you started the lab, never from hidden folders.
+- **Keys** (IBM Quantum, assistant) are stored in files that only your user can read, and never travel back to the browser.
+
+If you find a security problem, please report it privately to the maintainer rather than in a public issue.
+
 ## Project layout
 
 | Path | Contents |

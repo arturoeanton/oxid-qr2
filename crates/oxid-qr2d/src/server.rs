@@ -3,9 +3,10 @@
 use crate::ibm::config_dir;
 use crate::session::{Outgoing, Session};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::extract::{DefaultBodyLimit, Path};
+use axum::extract::{DefaultBodyLimit, Path, Request};
+use axum::middleware::{from_fn, Next};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
@@ -87,6 +88,7 @@ pub fn router() -> Router {
         .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
         .layer(DefaultBodyLimit::max(16 << 20))
+        .layer(from_fn(only_this_computer))
 }
 
 fn text<'a>(body: &'a Value, key: &str) -> &'a str {
@@ -160,6 +162,37 @@ async fn examples() -> Json<Value> {
     Json(json!(list))
 }
 
+/// Refuses any request that does not call this computer by its own name.
+///
+/// The server only listens on 127.0.0.1, but a website can point its own domain
+/// there (DNS rebinding). For the browser that page and this server are then the
+/// same origin, so it could read the stored projects. `Host` gives it away.
+async fn only_this_computer(request: Request, next: Next) -> Response {
+    if !local_host(request.headers()) {
+        return (StatusCode::FORBIDDEN, "open the lab as http://localhost, not by another name").into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    // No other website may show the lab inside its own page and steer the clicks.
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    // The form of a program runs in an isolated frame: it cannot leave for another
+    // address either, which would be a way to send out what it knows.
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    response
+}
+
+/// Is `Host` one of the names of this computer, with or without a port?
+pub fn local_host(headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else { return false };
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|own| name.eq_ignore_ascii_case(own))
+}
+
 /// Does the request come from a page served by this same server?
 ///
 /// Browsers send `Origin` in every WebSocket handshake, and CORS does not
@@ -214,4 +247,21 @@ async fn socket(mut ws: WebSocket) {
         }
     }
     // Dropping `cmd_tx` ends the session thread and frees the state vector.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_names_of_this_computer_are_served() {
+        let ask = |host: &str| local_host(&HeaderMap::from_iter([(header::HOST, HeaderValue::from_str(host).unwrap())]));
+        for own in ["localhost", "localhost:9000", "LOCALHOST:9000", "127.0.0.1:9000", "[::1]:9000", "[::1]"] {
+            assert!(ask(own), "{own}");
+        }
+        for other in ["evil.example", "evil.example:9000", "localhost.evil.example:9000", "127.0.0.1.evil.example", "localhost:9000.evil.example", "localhost:", ""] {
+            assert!(!ask(other), "{other}");
+        }
+        assert!(!local_host(&HeaderMap::new()));
+    }
 }
