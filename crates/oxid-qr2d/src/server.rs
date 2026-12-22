@@ -38,6 +38,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("session.js", include_str!("../../../static/js/session.js")),
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
+    ("svg.js", include_str!("../../../static/js/svg.js")),
     ("typing.js", include_str!("../../../static/js/typing.js")),
     ("store.js", include_str!("../../../static/js/store.js")),
 ];

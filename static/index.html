@@ -167,6 +167,7 @@
     <div class="panel-tools">
       <span class="readout dim" id="circ-info"></span>
       <label class="check" title="Keep the statement being executed in view"><input type="checkbox" id="chk-circ-follow" checked> follow</label>
+      <button id="btn-svg" class="mini" title="Save the whole circuit as a vector drawing (SVG), black on white: for papers and slides">SVG</button>
     </div>
     <div class="panel-body">
       <div class="canvas-wrap">
@@ -202,8 +203,8 @@
             <option value="1000000">1,000,000 runs</option>
           </select>
           <select id="spec-reg" title="Register to draw" aria-label="Register to draw" hidden></select>
-          <button id="btn-csv" class="mini" title="Download the counts as a table (CSV)" disabled>CSV</button>
         </span>
+        <button id="btn-csv" class="mini" title="Download what is drawn as a table (CSV): the counts, or the most likely basis states (up to 64)">CSV</button>
       </span>
       <button id="btn-log-clear" class="mini" title="Clear the log">clear</button>
     </div>

@@ -117,6 +117,7 @@ When the program reaches the end, a line under the banner says what the lesson w
 - Operations that already ran are bright, the ones still to come are dim, and the next one is highlighted.
 - Move the mouse over an element to see what it is. Click it to jump to its line in the editor.
 - With **follow** ticked, the diagram scrolls so that the current position stays visible.
+- **SVG** saves the whole circuit as a vector drawing, black on white, ready for a paper or a slide.
 
 ## 5. Measure a qubit by hand
 
@@ -256,7 +257,7 @@ The **Learn / Lab** switch at the right of the top bar changes how much is on sc
 The tabs of the Output panel:
 
 - **Log** keeps every breakpoint message, result and error of the session. **clear** empties it.
-- **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase. **Measurements** draws a histogram of the results of the runs so far.
+- **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase; **CSV** saves them as a table (the 64 most likely). **Measurements** draws a histogram of the results of the runs so far.
 
 One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and the button turns into **■ Stop** while it works. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
 

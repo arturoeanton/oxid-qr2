@@ -1,8 +1,10 @@
 // The circuit diagram.
-import { $, app } from './state.js';
+import { $, app, saveFile } from './state.js';
 import { showDoc } from './editor.js';
 import { drawQubits, fitCanvas } from './qubits.js';
 import { drawSpectrum } from './spectrum.js';
+import { SvgPen } from './svg.js';
+import { log } from './log.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Circuit diagram
@@ -58,7 +60,7 @@ function drawCircuit() {
     ctx.fillText('Compile a program to see its circuit', w / 2, h / 2);
     return;
   }
-  const sc = $('circ-scroll'), { colW, rowH, gutter, top } = CIRC;
+  const sc = $('circ-scroll'), { colW, gutter } = CIRC;
   const cur = currentGroup();
   // Follow the execution: bring the first box of the current statement into view.
   if (cur !== c.shown) {
@@ -69,7 +71,24 @@ function drawCircuit() {
       if (x < sc.scrollLeft || x + colW > sc.scrollLeft + sc.clientWidth - gutter) sc.scrollLeft = Math.max(0, x - (sc.clientWidth - gutter) / 3);
     }
   }
-  const sx = sc.scrollLeft, sy = sc.scrollTop;
+  paintCircuit(ctx, w, h, sc.scrollLeft, sc.scrollTop, cur);
+}
+/** The whole diagram as an SVG file, in black on white. */
+export function circuitAsSvg() {
+  const c = app.circ, w = CIRC.gutter + c.cols * CIRC.colW + 8, h = CIRC.top + (c.n + 1) * CIRC.rowH + 4;
+  const pen = new SvgPen(w, h);
+  paintCircuit(pen, w, h, 0, 0, -1);
+  return String(pen);
+}
+export function saveCircuit() {
+  const c = app.circ;
+  if (!app.compiled || !c) return log('info', 'circuit', 'There is no circuit to save: the program does not compile.');
+  saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.circuit.svg`, circuitAsSvg(), 'image/svg+xml');
+  if (c.total > c.items.length) log('info', 'circuit', `The drawing has the first ${c.items.length} of ${c.total} operations.`);
+}
+/** Draws on a canvas or on an `SvgPen`; `cur` is the statement about to run (-1: none has run). */
+function paintCircuit(ctx, w, h, sx, sy, cur) {
+  const c = app.circ, { colW, rowH, gutter, top } = CIRC, mono = 'ui-monospace, Menlo, monospace', paper = ctx instanceof SvgPen;
   const X = (col) => gutter + col * colW + colW / 2 - sx, Y = (wire) => top + wire * rowH + rowH / 2 - sy;
   const labels = app.compiled.qubits;
 
@@ -98,7 +117,7 @@ function drawCircuit() {
       ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? '#37e0c8' : done ? '#2a8f82' : '#24504b';
       ctx.beginPath(); ctx.moveTo(x, Y(0) - rowH / 2 + 2); ctx.lineTo(x, Y(c.n) + 6); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = ctx.strokeStyle; ctx.font = `10px ${mono}`; ctx.fillText('⏸', x, Y(0) - rowH / 2 + 6);
+      ctx.fillStyle = ctx.strokeStyle; ctx.font = `10px ${mono}`; if (!paper) ctx.fillText('⏸', x, Y(0) - rowH / 2 + 6);
       continue;
     }
     if (it.k === 'flow' || it.k === 'assign') {

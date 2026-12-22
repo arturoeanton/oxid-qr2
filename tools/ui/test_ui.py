@@ -9,7 +9,7 @@ Needs Chrome, Chromium, Edge or Brave (set CHROME to choose). It starts its
 own server on a free port and never touches a real IBM Quantum account: see
 browser.py.
 """
-import glob, json, os, sys, time, traceback
+import glob, json, os, sys, time, traceback, xml.etree.ElementTree
 from browser import Ide, ROOT
 from fake_model import FakeModel
 
@@ -252,6 +252,23 @@ def two_tabs_show_the_same_project(ide):
     ide.wait("window.qr2ide.app.project === null && document.getElementById('say').textContent.includes('another tab')", what="the notice of the deletion")
     check("// there" in ide.js("document.getElementById('src').value"), "the text should stay on the screen")
     ide.js("other.close(); fetch('/api/store/projects/shared', {method: 'DELETE'}).then(() => 1)")
+
+
+@test
+def figures_and_tables_can_be_taken_to_a_paper(ide):
+    ide.open("03_quantum_teleportation")
+    svg = ide.js("import('/js/circuit.js').then(m => m.circuitAsSvg())")
+    root = xml.etree.ElementTree.fromstring(svg)
+    words = [t.text for t in root.iter("{http://www.w3.org/2000/svg}text")]
+    check(words.count("M") == 2 and "bob[0]" in words and "RY" in words, f"the drawing should have the gates and the names: {words}")
+    check("NaN" not in svg and "undefined" not in svg, "the coordinates should be numbers")
+    set_source(ide, "qreg a[1]; qreg b[2]; x a[0]; h b[1];")
+    compile_now(ide)
+    ide.js("document.getElementById('btn-run').click()")
+    ide.wait("window.qr2ide.app.frame.pc === window.qr2ide.app.frame.total", what="the end of the program")
+    rows = [r.split(",") for r in ide.js("import('/js/runs.js').then(m => m.amplitudesAsCsv())").strip().split("\n")]
+    check(rows[0] == ["a", "b", "bits", "probability", "phase_rad"], f"header: {rows[0]}")
+    check(sorted((r[0], r[1], r[2]) for r in rows[1:]) == [("1", "0", "001"), ("1", "2", "101")] and all(abs(float(r[3]) - 0.5) < 1e-6 for r in rows[1:]), f"rows: {rows}")
 
 
 @test

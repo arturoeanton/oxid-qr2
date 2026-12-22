@@ -11,7 +11,7 @@ import { curDoc, esc, refreshEditor, renderTabs, setSource, setWrap } from './js
 import { onPanelMessage } from './js/panel.js';
 import { qubitAt } from './js/qubits.js';
 import { specHit } from './js/spectrum.js';
-import { circuitItemAt, revealLine, tick } from './js/circuit.js';
+import { circuitItemAt, revealLine, saveCircuit, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, initProjects, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
@@ -82,6 +82,7 @@ function init() {
   Dock.setHidden('ui', true);
   initChrome();
   initRuns();
+  $('btn-svg').onclick = saveCircuit;
   initProjects();
   $('btn-layout-reset').onclick = () => Dock.reset();
   $('btn-reload').onclick = () => openEntry(app.lesson);

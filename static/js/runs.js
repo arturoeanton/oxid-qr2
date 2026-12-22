@@ -57,11 +57,9 @@ export function addRuns(cregs, count = 1) {
   const key = JSON.stringify(cregs), row = app.runs.seen.get(key);
   if (row) row.count += count; else app.runs.seen.set(key, { cregs, count });
   app.runs.total += count;
-  $('btn-csv').disabled = false;
 }
 export function clearRuns() {
   app.runs = { total: 0, seen: new Map() };
-  $('btn-csv').disabled = true;
 }
 
 /** One row per outcome: a column per register, how many runs and what fraction. */
@@ -70,7 +68,18 @@ export function runsAsCsv() {
   const names = inOrder(rows[0]?.cregs || {}).map(([name]) => name);
   return [[...names, 'count', 'fraction'].join(','), ...rows.map((r) => [...names.map((n) => r.cregs[n]), r.count, r.count / app.runs.total].join(','))].join('\n') + '\n';
 }
-const downloadCsv = () => saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.runs.csv`, runsAsCsv(), 'text/csv');
+/** The amplitudes on the screen: a column per register, the bits, the probability and the phase. */
+export function amplitudesAsCsv() {
+  const regs = app.compiled.qregs.filter((r) => !r.ancilla), { top, n } = app.frame;
+  const value = (r, index) => (index >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
+  return [[...regs.map((r) => r.name), 'bits', 'probability', 'phase_rad'].join(','),
+    ...top.map((t) => [...regs.map((r) => value(r, t.index)), t.index.toString(2).padStart(n, '0'), t.prob, t.phase].join(','))].join('\n') + '\n';
+}
+function downloadCsv() {
+  const shots = app.specMode === 'shots';
+  if (shots ? !app.runs.total : !app.compiled || !app.frame) return log('info', 'csv', shots ? 'There are no runs to save yet.' : 'There is no state to save: the program does not compile.');
+  saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.${shots ? 'runs' : 'amplitudes'}.csv`, shots ? runsAsCsv() : amplitudesAsCsv(), 'text/csv');
+}
 
 export function initRuns() {
   $('many-count').value = String(setting('many', 1000));
