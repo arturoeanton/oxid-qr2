@@ -124,9 +124,10 @@ def surface_code_panel_shows_the_threshold(ide):
     note = panel.wait("(t => /threshold|Error/.test(t) && t)(document.getElementById('note').textContent)", timeout=60, what="the comparison")
     rates = [float(panel.js(f"document.getElementById('dec{d}').textContent").split()[0]) for d in (3, 5)]
     panel.close()
-    # Reference values from an independent decoder: 0.56 % and 0.09 % at a noise of 0.2 %.
+    # Averages of 14 batches at a noise of 0.2 %: 0.46 % and 0.12 %. The margins are about
+    # five standard deviations; matching without weights gives 0.54 % and 0.17 %.
     check(note.startswith("Below the threshold"), f"0.2 % of noise is below the threshold: {note}")
-    check(0.4 < rates[0] < 0.75 and 0.04 < rates[1] < 0.18, f"unexpected logical error rates: {rates}")
+    check(0.35 < rates[0] < 0.57 and 0.06 < rates[1] < 0.18, f"unexpected logical error rates: {rates}")
 
 
 @test

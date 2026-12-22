@@ -157,10 +157,11 @@ function circuit(d, R) {
 // from the circuit itself: put one error in every possible place, push it
 // to the end and see which detectors it lights up. It is always one (an
 // edge to the boundary) or two. Every edge remembers whether that error
-// flips the logical value.
+// flips the logical value, and how many places cause it: the more places,
+// the more likely, and the shorter the edge (length = −log probability).
 function decoder(d, R) {
   const { nz, zs, steps } = circuit(d, R);
-  const B = (R + 1) * nz, adj = Array.from({ length: B + 1 }, () => []), seen = new Set();
+  const B = (R + 1) * nz, adj = Array.from({ length: B + 1 }, () => []), causes = new Map();
   const addError = (from, qubit, misread) => {
     const x = new Set(qubit === null ? [] : [qubit]), lit = new Set();
     const toggle = (set, v) => { if (!set.delete(v)) set.add(v); };
@@ -177,21 +178,30 @@ function decoder(d, R) {
     let logical = 0;
     for (let q = 0; q < d; q++) logical ^= x.has(q) ? 1 : 0;
     const [u, v = B] = [...lit], key = Math.min(u, v) + '-' + Math.max(u, v);
-    if (u === undefined || seen.has(key)) return;
-    seen.add(key); adj[u].push([v, logical]); adj[v].push([u, logical]);
+    if (u === undefined) return;
+    if (!causes.has(key)) causes.set(key, { u, v, places: [0, 0] });
+    // A gate error is X, Y or Z with equal chance, and only X and Y flip the bit.
+    causes.get(key).places[logical] += misread !== null ? 1 : 2 / 3;
   };
   steps.forEach(({ op, qubits, out }, i) => {
     if (op === 'measure') addError(i + 1, null, out);
     if (op === 'gate' || op === 'cnot') qubits.forEach((q) => addError(i + 1, q, null));
   });
-  // Length and logical parity of the shortest path between every two nodes.
+  const NOISE = 0.002;    // only sets the scale; what matters is which edges are likelier
+  for (const { u, v, places } of causes.values()) {
+    const length = -Math.log(NOISE * (places[0] + places[1])), logical = places[1] > places[0] ? 1 : 0;
+    adj[u].push([v, logical, length]); adj[v].push([u, logical, length]);
+  }
+  // Length and logical parity of the shortest path between every two nodes (Dijkstra).
   const dist = [], par = [];
   for (let s = 0; s <= B; s++) {
-    const dd = new Array(B + 1).fill(-1), pp = new Array(B + 1).fill(0), queue = [s];
+    const dd = new Array(B + 1).fill(Infinity), pp = new Array(B + 1).fill(0), left = new Set(dd.keys());
     dd[s] = 0;
-    for (let i = 0; i < queue.length; i++) {
-      const u = queue[i];
-      for (const [v, o] of adj[u]) if (dd[v] < 0) { dd[v] = dd[u] + 1; pp[v] = pp[u] ^ o; queue.push(v); }
+    while (left.size) {
+      let u = -1;
+      for (const x of left) if (u < 0 || dd[x] < dd[u]) u = x;
+      left.delete(u);
+      for (const [v, o, length] of adj[u]) if (dd[u] + length < dd[v]) { dd[v] = dd[u] + length; pp[v] = pp[u] ^ o; }
     }
     dist.push(dd); par.push(pp);
   }
