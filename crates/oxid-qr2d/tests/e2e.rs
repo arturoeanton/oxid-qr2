@@ -606,3 +606,58 @@ fn session_delivers_the_diagram_and_travels_backwards() {
     c.send(json!({"cmd": "next_breakpoint"}));
     assert_eq!(c.wait("finished")["cregs"]["c"], end);
 }
+
+/// Two labs open at the same time share one database. Every write they
+/// acknowledge has to be there afterwards.
+#[test]
+fn two_servers_share_the_database() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, Command, Stdio};
+    struct Server(Child, u16);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("oxid-qr2-two-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let start = || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_oxid-qr2d")).args(["--port", "0"]).env("OXID_QR2_CONFIG_DIR", &dir).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let port = loop {
+            let line = lines.next().expect("the server says where it listens").unwrap();
+            if let Some((_, rest)) = line.split_once("localhost:") {
+                break rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap();
+            }
+        };
+        std::thread::spawn(move || lines.for_each(drop));
+        Server(child, port)
+    };
+    let servers = [start(), start()];
+    let request = |port: u16, method: &str, path: &str, body: &str| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "{method} {path} HTTP/1.1\r\nHost: localhost:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let body = format!("{{\"text\": \"{}\"}}", "y".repeat(2000));
+    let stored: Vec<String> = std::thread::scope(|scope| {
+        let (request, body) = (&request, &body);
+        let writers: Vec<_> = (0..8)
+            .map(|w| {
+                let port = servers[w % 2].1;
+                scope.spawn(move || (0..40).map(|i| format!("w{w}_{i}")).filter(|key| request(port, "PUT", &format!("/api/store/projects/{key}"), body).contains("\"ok\":true")).collect::<Vec<_>>())
+            })
+            .collect();
+        writers.into_iter().flat_map(|w| w.join().unwrap()).collect()
+    });
+    assert!(stored.len() > 200, "almost every write should be accepted: {}", stored.len());
+    let page = request(servers[0].1, "GET", "/", "");
+    for key in &stored {
+        assert!(page.contains(&format!("\"{key}\"")), "`{key}` was acknowledged and is not stored");
+    }
+    drop(servers);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

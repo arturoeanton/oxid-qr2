@@ -23,7 +23,13 @@ fn open(dir: &Path) -> Result<Connection, String> {
     {
         // Private from its first byte, and also if an older version created it.
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&file).map_err(|e| fail(e.to_string()))?;
+        // Once it exists it is never opened outside SQLite: closing any descriptor of
+        // a file drops the locks of this process on it, also those of a write that
+        // another thread has halfway, and a second oxid-qr2 would then write on top.
+        match std::fs::OpenOptions::new().create_new(true).append(true).mode(0o600).open(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(fail(e.to_string())),
+            _ => {}
+        }
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).map_err(|e| fail(e.to_string()))?;
     }
     let db = Connection::open(&file).map_err(|e| fail(e.to_string()))?;
