@@ -17,6 +17,7 @@ const STYLE_CSS: &str = include_str!("../../../static/style.css");
 const LAYOUT_JS: &str = include_str!("../../../static/layout.js");
 const APP_JS: &str = include_str!("../../../static/app.js");
 const IBM_JS: &str = include_str!("../../../static/ibm.js");
+const IONQ_JS: &str = include_str!("../../../static/ionq.js");
 const A11Y_JS: &str = include_str!("../../../static/a11y.js");
 /// The modules of `app.js` (`static/js/`), served at `/js/<name>`.
 const JS_MODULES: &[(&str, &str)] = &[
@@ -37,6 +38,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("qubits.js", include_str!("../../../static/js/qubits.js")),
     ("runs.js", include_str!("../../../static/js/runs.js")),
     ("session.js", include_str!("../../../static/js/session.js")),
+    ("remote.js", include_str!("../../../static/js/remote.js")),
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
     ("svg.js", include_str!("../../../static/js/svg.js")),
@@ -52,6 +54,7 @@ pub fn router() -> Router {
         .route("/layout.js", get(|| async { asset("text/javascript; charset=utf-8", LAYOUT_JS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
         .route("/ibm.js", get(|| async { asset("text/javascript; charset=utf-8", IBM_JS) }))
+        .route("/ionq.js", get(|| async { asset("text/javascript; charset=utf-8", IONQ_JS) }))
         .route("/a11y.js", get(|| async { asset("text/javascript; charset=utf-8", A11Y_JS) }))
         .route("/js/{name}", get(|Path(name): Path<String>| async move {
             match JS_MODULES.iter().find(|(file, _)| *file == name) {
@@ -89,6 +92,18 @@ pub fn router() -> Router {
         .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
+        .route("/api/ionq/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::status()), Value::Null)))
+        .route("/api/ionq/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::connect(text(b, "api_key")), b)))
+        .route("/api/ionq/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::disconnect()), Value::Null)))
+        .route("/api/ionq/devices", get(|h: HeaderMap| guarded(h, |_| crate::ionq::devices(), Value::Null)))
+        .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
+        .route("/api/ionq/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
+            guarded(h, |b| crate::ionq::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket")), b)
+        }))
+        .route("/api/ionq/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::stop(text(b, "ticket")), b)))
+        .route("/api/ionq/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::refresh(text(id, "id")), json!({"id": id}))))
+        .route("/api/ionq/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::cancel(text(id, "id")), json!({"id": id}))))
+        .route("/api/ionq/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ionq::forget(text(id, "id"))), json!({"id": id}))))
         .layer(DefaultBodyLimit::max(16 << 20))
         .layer(from_fn(only_this_computer))
 }

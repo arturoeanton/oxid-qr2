@@ -1,0 +1,269 @@
+// IonQ: connect, pick one of its simulators (or a practice copy), send the open
+// program and compare what comes back with the ideal simulation and with the
+// noise model of this computer.
+//
+// The API key is typed here once and sent to this computer's own server, which
+// stores it in a private file and talks to IonQ. It is never kept in the
+// browser and never comes back.
+import { ago, call, histogram, pct, plural, programTitle, setupDialog, wait } from './js/remote.js';
+const { app, esc } = window.qr2ide;
+
+const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false };
+const el = (id) => document.getElementById('ionq-' + id);
+const ask = (path, body, method) => call('/api/ionq/' + path, body, method);
+const chosen = () => ionq.devices.find((d) => d.name === ionq.device);
+const visible = () => !document.getElementById('ibm').hidden && document.getElementById('ibm').dataset.provider === 'ionq';
+function fail(text) {
+  el('error').hidden = !text;
+  el('error').textContent = text || '';
+}
+/** The error of each gate, as IonQ states it. */
+const ratesText = (r) => `one-qubit gates ${pct(r.one, 3)} · two-qubit gates ${pct(r.two)}${r.readout ? ` · readout ${pct(r.readout)}` : ''}`;
+
+// ── Opening ────────────────────────────────────────────────────────────
+async function openIonq(tab) {
+  fail('');
+  if (tab) ionq.tab = tab;
+  ionq.loading = !ionq.devices.length; ionq.loadError = '';
+  render();
+  try {
+    ionq.status = await ask('status');
+    render();
+    if (ionq.status.connected || ionq.practice) await load();
+  } catch (e) { ionq.loading = false; ionq.loadError = e.message; render(); }
+}
+async function load() {
+  ionq.loading = !ionq.devices.length; ionq.loadError = '';
+  render();
+  try {
+    ionq.jobs = await ask('jobs');
+    render();
+    ionq.devices = (await ask('devices')).devices;
+  } catch (e) {
+    ionq.loading = false; ionq.loadError = e.message;
+    render();
+    return;
+  }
+  ionq.loading = false;
+  if (!chosen()?.online) {
+    // A simulator with noise first: it is what this dialog is for.
+    const online = ionq.devices.filter((d) => d.online);
+    ionq.device = (online.find((d) => d.kind === 'simulator' && d.name !== 'ideal') || online[0])?.name || null;
+  }
+  render();
+  prepare();
+  poll();
+}
+
+// ── Rendering ──────────────────────────────────────────────────────────
+function render() {
+  const s = ionq.status || {}, practicing = !s.connected && ionq.practice;
+  el('checking').hidden = !!ionq.status;
+  el('dot').dataset.on = s.connected ? '1' : '';
+  document.getElementById('btn-ibm').dataset.ionq = s.connected ? '1' : '';
+  el('account').textContent = s.connected ? `Connected · key ••••${s.key_hint}${s.key_name ? ` (${s.key_name})` : ''}` : practicing ? 'Not connected · practice copies' : ionq.status ? 'Not connected' : '';
+  el('disconnect').hidden = !s.connected;
+  el('signin').hidden = !ionq.status || !!s.connected || practicing;
+  el('main').hidden = !s.connected && !practicing;
+  el('practice-note').hidden = !practicing;
+  el('where').textContent = s.stored_in || '';
+  if (el('main').hidden) return;
+  for (const b of el('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.ionqTab === ionq.tab);
+  const pending = ionq.jobs.filter((j) => !j.final).length;
+  el('tab-jobs').textContent = ionq.jobs.length ? `Jobs · ${ionq.jobs.length}${pending ? ` (${pending} running)` : ''}` : 'Jobs';
+  el('run').hidden = ionq.tab !== 'run';
+  el('jobs').hidden = ionq.tab !== 'jobs';
+  if (ionq.tab === 'run') renderRun(); else renderJobs();
+}
+
+function card(d) {
+  const state = d.kind === 'practice' ? '<i></i>practice · simulated here'
+    : d.kind === 'qpu' ? `<i></i>${esc(d.status)}${d.degraded ? ', degraded' : ''}${d.queue_seconds ? ` · queue ${wait(d.queue_seconds)}` : ''}`
+    : `<i data-on="${d.online ? '1' : ''}"></i>${d.online ? 'available · free' : esc(d.status)}`;
+  const noise = d.kind === 'qpu' ? 'not used by this version' : d.rates ? `gate errors ${pct(d.rates.one, 3)}, ${pct(d.rates.two)}` : d.name === 'ideal' ? 'no errors' : 'rates not published';
+  return `<button class="ibm-device${d.name === ionq.device ? ' selected' : ''}${d.kind === 'practice' ? ' practice' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
+      <span class="ibm-device-name">${esc(d.name)}</span>
+      <span class="ibm-device-meta">${d.qubits} qubits${d.about ? ` · ${esc(d.about)}` : ''}</span>
+      <span class="ibm-device-state">${state}</span>
+      <span class="ibm-device-meta">${noise}</span>
+    </button>`;
+}
+
+function renderDevices() {
+  const box = el('devices');
+  const group = (title, kind, note = '') => {
+    const cards = ionq.devices.filter((d) => d.kind === kind);
+    return cards.length ? `<h4>${title}</h4>${note && `<p class="ibm-muted">${note}</p>`}<div class="ibm-devices">${cards.map(card).join('')}</div>` : '';
+  };
+  box.innerHTML = ionq.devices.length
+    ? group('IonQ\'s simulators', 'simulator', 'Each one imitates the noise of a machine. The two errors are those of one-qubit and two-qubit gates.') + group('Practice copies', 'practice', ionq.devices.some((d) => d.kind === 'simulator') ? '' : 'The two errors are those of one-qubit and two-qubit gates.')
+    : ionq.loadError ? `<div class="ibm-empty"><b>Could not load the devices</b><span>${esc(ionq.loadError)}</span><button id="ionq-retry">Try again</button></div>`
+    : '<span class="sr-only">Looking for devices…</span><div class="ibm-devices">' + '<div class="ibm-device ibm-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>'.repeat(2) + '</div>';
+  // After the program: they are only to be seen.
+  el('machines').innerHTML = group('Quantum computers', 'qpu', 'Shown with their current state. This version never sends a program to them, and IonQ\'s API does not say which ones your plan includes: check it in IonQ Quantum Cloud.');
+  box.setAttribute('aria-busy', String(ionq.loading));
+  if (el('retry')) el('retry').onclick = load;
+  for (const b of box.querySelectorAll('[data-device]')) b.onclick = () => { ionq.device = b.dataset.device; renderRun(); prepare(); };
+}
+
+function renderRun() {
+  renderDevices();
+  el('program').textContent = programTitle();
+  const p = ionq.prep, d = chosen(), practice = d?.kind === 'practice';
+  el('prep').innerHTML = !d ? '<span class="ibm-muted">Pick a simulator to see how the program translates to it.</span>'
+    : !p ? '<span class="ibm-muted ibm-working">Translating the program…</span>'
+    : p.error ? `<span class="ibm-warn">${esc(p.error)}</span>`
+    : `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} · <b>${p.two_qubit_gates}</b> <code>${p.two_qubit_name}</code> gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'} · ${plural(p.one_qubit_gates, 'one-qubit pulse')} · every qubit reaches every other: no swaps` +
+      `<div class="ibm-muted ibm-quality">${p.mid_measurements
+        ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.'
+        : 'Sent in native gates, which IonQ runs as they are: what is simulated here and there is the same circuit.'}</div>` +
+      `<details><summary>${practice ? 'Circuit for this copy' : 'Circuit sent to IonQ'}</summary><pre>${esc(p.circuit)}</pre></details>`;
+  const ready = d && p && !p.error && !ionq.busy;
+  const send = el('send'), local = el('local');
+  send.hidden = practice;
+  send.disabled = !ready;
+  send.textContent = ionq.busy === 'send' ? 'Sending…' : ionq.busy ? 'Simulating…' : 'Send to IonQ';
+  local.hidden = !ionq.busy && p && !p.error && !p.has_model;
+  local.classList.toggle('primary', practice);
+  local.disabled = ionq.busy ? ionq.stopping : !ready;
+  local.textContent = !ionq.busy ? (practice ? `Simulate on ${ionq.device}` : 'Simulate here first') : ionq.stopping ? 'Stopping…' : '■ Stop';
+  local.title = !ionq.busy ? 'Run the same native circuit on this computer, with these error rates. Nothing is sent.' : 'Stop what is being computed here. A job that has not left yet is not sent.';
+  el('note').textContent = !d ? ''
+    : practice ? 'Uses the rates of the noise model that IonQ documents for this machine. Nothing is sent.'
+    : d.name === 'ideal' ? 'Exact probabilities, scaled to the shots you ask for. IonQ\'s simulators are free.'
+    : d.name === 'forte-1' ? 'IonQ\'s simulators are free. Its Forte model changed in September 2025 and the new one is not documented: the local model uses the rates published before, so the two can differ.'
+    : p && !p.error && !p.has_model ? 'IonQ\'s simulators are free. IonQ publishes no rates for this model and this key cannot read the machine\'s characterization, so there is no local model to compare with.'
+    : d.name === 'forte-enterprise-1' ? 'IonQ\'s simulators are free. The local model uses the machine\'s current characterization: IonQ publishes no rates for this one.'
+    : 'IonQ\'s simulators are free. The local model uses the same rates that IonQ documents.';
+}
+
+async function prepare() {
+  const device = ionq.device;
+  if (!device || !visible()) return;
+  ionq.prep = null;
+  if (ionq.tab === 'run') renderRun();
+  let prep;
+  try { prep = await ask('prepare', { source: app.docs[0].text, params: app.params, backend: device }); } catch (e) { prep = { error: e.message }; }
+  if (device !== ionq.device) return;
+  ionq.prep = prep;
+  if (ionq.tab === 'run') renderRun();
+}
+
+function renderJobs() {
+  const list = el('joblist');
+  if (!ionq.jobs.length) {
+    list.innerHTML = '<div class="ibm-empty"><b>No jobs yet</b><span>What you send to IonQ and what you simulate here is kept in this list with its results.</span></div>';
+    return;
+  }
+  const chip = (j) => (j.local ? '<span class="ibm-chip" data-kind="local">Simulated here</span>'
+    : `<span class="ibm-chip" data-kind="${j.status === 'Completed' ? 'ok' : j.status === 'Failed' ? 'err' : j.final ? 'off' : 'run'}">${esc(j.status)}</span>`);
+  list.innerHTML = ionq.jobs.map((j) => `
+    <div class="ibm-job${j.id === ionq.open ? ' open' : ''}">
+      <button class="ibm-job-head" data-job="${esc(j.id)}" aria-expanded="${j.id === ionq.open}">
+        ${chip(j)}<span class="ibm-job-title">${esc(j.title)}</span>
+        <span class="ibm-muted">${esc(j.backend)} · ${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
+      </button>
+      ${j.id === ionq.open ? detail(j) : ''}
+    </div>`).join('');
+  for (const b of list.querySelectorAll('[data-job]')) b.onclick = () => { ionq.open = ionq.open === b.dataset.job ? null : b.dataset.job; renderJobs(); };
+  for (const b of list.querySelectorAll('[data-act]')) b.onclick = () => act(b.dataset.id, b.dataset.act);
+}
+
+function detail(j) {
+  let body;
+  if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'IonQ is simulating your circuit.' : 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
+  else {
+    const noisy = j.backend !== 'ideal';
+    const head = j.local
+      ? `<b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IonQ: the native circuit ran on this computer (${ratesText(j.rates)}).</span>`
+      : j.fidelity == null ? '' : `<b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
+        (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; IonQ and this computer agree with each other ${pct(j.model_vs_device, 1)}.</span>`
+          : noisy ? ' <span class="ibm-muted">The difference is the noise that IonQ simulated, and chance.</span>' : ' <span class="ibm-muted">Neither has noise: the difference is chance.</span>');
+    const series = [];
+    if (!j.local) series.push(['device', noisy ? `IonQ, with the noise of ${j.backend}` : 'IonQ, ideal']);
+    if (j.has_model) series.push(['model', 'this computer, with noise']);
+    if (j.has_ideal) series.push(['ideal', 'this computer, ideal']);
+    body = `<p class="ibm-fidelity">${head}</p>` + histogram(j, series) +
+      (j.has_model ? '<p class="ibm-muted">The local model puts a random error after each gate, with one rate for one-qubit gates and one for two-qubit gates. It is the model IonQ documents, a simplification: a real machine has other errors too.</p>' : '');
+  }
+  const foot = [plural(j.qubits, 'qubit'), `${plural(j.two_qubit_gates, 'two-qubit gate')} in ${plural(j.two_qubit_depth, 'layer')}`, j.native ? 'native gates' : 'OpenQASM 3', j.local ? '' : `job ${esc(j.id)}`, j.seed == null ? '' : `noise seed ${j.seed}`].filter(Boolean).join(' · ');
+  return `<div class="ibm-job-body">${body}<p class="ibm-muted ibm-job-foot">${foot}
+    <button class="ibm-link" data-id="${esc(j.id)}" data-act="${j.final ? 'forget' : 'cancel'}">${j.final ? 'Remove from this list' : 'Cancel job'}</button></p></div>`;
+}
+
+async function act(id, action) {
+  try {
+    const out = await ask(`jobs/${encodeURIComponent(id)}/${action}`, undefined, 'POST');
+    ionq.jobs = action === 'forget' ? out : ionq.jobs.map((j) => (j.id === id ? out : j));
+    render();
+  } catch (e) { fail(e.message); }
+}
+
+/** Checks unfinished jobs every few seconds while this side of the dialog is open. */
+function poll() {
+  clearTimeout(ionq.timer);
+  if (!visible() || !ionq.jobs.some((j) => !j.final)) return;
+  ionq.timer = setTimeout(async () => {
+    let trouble = '';
+    for (const job of ionq.jobs.filter((j) => !j.final)) {
+      try {
+        const fresh = await ask('jobs/' + encodeURIComponent(job.id));
+        ionq.jobs = ionq.jobs.map((j) => (j.id === fresh.id ? fresh : j));
+      } catch (e) { trouble = e.message; }
+    }
+    if (trouble || ionq.trouble) fail(trouble);   // and it goes away when IonQ answers again
+    ionq.trouble = trouble;
+    render();
+    poll();
+  }, 3000);
+}
+
+// ── Actions ────────────────────────────────────────────────────────────
+for (const b of el('tabs').querySelectorAll('button')) b.onclick = () => { ionq.tab = b.dataset.ionqTab; fail(''); render(); if (ionq.tab === 'run') prepare(); };
+el('signin').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const button = el('connect');
+  button.disabled = true; button.textContent = 'Checking with IonQ…';
+  fail('');
+  try {
+    ionq.status = await ask('connect', { api_key: el('key').value });
+    el('key').value = '';
+    ionq.device = null; ionq.prep = null; ionq.devices = [];
+    await load();
+  } catch (e) { fail(e.message); }
+  button.disabled = false; button.textContent = 'Connect';
+};
+el('practice').onclick = () => { ionq.practice = true; ionq.tab = 'run'; fail(''); load(); };
+el('to-signin').onclick = () => { ionq.practice = false; fail(''); render(); };
+el('disconnect').onclick = async () => {
+  if (!confirm('Forget the IonQ API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IonQ Quantum Cloud.')) return;
+  try { ionq.status = await ask('disconnect', {}); ionq.devices = []; ionq.device = null; ionq.prep = null; ionq.practice = false; render(); } catch (e) { fail(e.message); }
+};
+async function send(local) {
+  ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  fail(''); renderRun();
+  try {
+    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, title: programTitle(), local, ticket: ionq.ticket });
+    ionq.jobs = [job, ...ionq.jobs];
+    ionq.open = job.id;
+    ionq.tab = 'jobs';
+  } catch (e) { fail(e.message); }
+  ionq.busy = false;
+  render();
+  poll();
+}
+/** The answer to the job itself says how it ended; here only a refusal matters. */
+async function stop() {
+  ionq.stopping = true; renderRun();
+  try { await ask('stop', { ticket: ionq.ticket }); } catch (e) { if (ionq.busy) fail(e.message); }
+}
+el('send').onclick = () => send(false);
+el('local').onclick = (ev) => {   // a double click is not start and stop
+  if (ionq.busy) { if (ev.detail < 2) stop(); } else send(true);
+};
+
+setupDialog({ ibm: (tab) => window.openIbm(tab), ionq: openIonq });
+// The dot on the toolbar button also lights up for IonQ, from the start.
+ask('status').then((s) => { ionq.status = s; document.getElementById('btn-ibm').dataset.ionq = s.connected ? '1' : ''; }).catch(() => {});

@@ -11,6 +11,7 @@
 //! * `/api/store/*`      → projects, answers and settings, in SQLite (see [`store`])
 //! * `/api/ai/*`         → the assistant: settings, models and conversation (see [`ai`])
 //! * `/api/ibm/*`        → bridge to IBM Quantum Platform (see [`ibm`])
+//! * `/api/ionq/*`       → bridge to the simulators of IonQ Quantum Cloud (see [`ionq`])
 //!
 //! The same binary also works without the IDE: `oxid-qr2d export` and `oxid-qr2d run` (see [`cli`]).
 //!
@@ -25,6 +26,7 @@ pub mod examples;
 pub mod exercises;
 pub mod estimator;
 pub mod ibm;
+pub mod ionq;
 pub mod server;
 pub mod session;
 pub mod store;

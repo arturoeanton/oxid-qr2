@@ -1,0 +1,67 @@
+// The "Remote devices" dialog: one tab per provider, and what they share.
+//
+// The dialog is the element `#ibm`, which came first. Whatever belongs to one
+// provider has the class `of-ibm` or `of-ionq`, and the style sheet shows the
+// one named in `data-provider`.
+const $ = (id) => document.getElementById(id);
+const { esc } = window.qr2ide;
+const REMEMBERED = 'qr2.remote.provider';
+
+export const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+/** The open program, without the tick of a solved exercise. */
+export const programTitle = () => ($('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
+
+export function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+/** 22033 → "about 6 h". */
+export const wait = (s) => (s < 90 ? 'less than 2 min' : s < 5400 ? `about ${Math.round(s / 60)} min` : s < 172800 ? `about ${Math.round(s / 3600)} h` : `about ${Math.round(s / 86400)} days`);
+
+/** One call to this computer's own server: `{ok, value | error}`. */
+export async function call(path, body, method) {
+  const opts = body === undefined ? { method: method || 'GET' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error(`The local server answered ${r.status}.`);
+  const out = await r.json();
+  if (!out.ok) throw new Error(out.error);
+  return out.value;
+}
+
+/** The outcomes of a job, one row each. `series`: `[kind, legend]`, among device, model and ideal. */
+export function histogram(job, series) {
+  const top = Math.max(1, ...job.rows.flatMap((r) => series.map(([kind]) => r[kind])));
+  const label = (r) => (r.cregs.length > 1 ? r.cregs.map((c) => `${c.name}=${c.value}`).join(' ') : '');
+  return `<div class="ibm-legend">${series.map(([kind, legend]) => `<span><i class="ibm-bar-${kind}"></i>${esc(legend)}</span>`).join('')}</div>` +
+    '<div class="ibm-hist">' + job.rows.map((r) => `
+      <div class="ibm-row" title="${esc(label(r))}">
+        <code>${esc(r.bits)}</code>
+        <div class="ibm-bars">${series.map(([kind]) => `<div class="ibm-bar-${kind}" style="width:${(100 * r[kind] / top).toFixed(2)}%"></div>`).join('')}</div>
+        <span class="ibm-count">${series.map(([kind]) => `<span class="ibm-num-${kind}">${r[kind]}</span>`).join(' ')}</span>
+      </div>`).join('') + '</div>' +
+    (job.hidden_rows ? `<p class="ibm-muted">${job.hidden_rows} less frequent results not shown.</p>` : '');
+}
+
+/** Wires the tabs. `open[provider](tab)` shows that provider's side of the dialog. */
+export function setupDialog(open) {
+  const dialog = $('ibm'), tabs = [...$('remote-tabs').querySelectorAll('button')];
+  const show = (provider, tab) => {
+    dialog.hidden = false;
+    dialog.dataset.provider = provider;
+    localStorage.setItem(REMEMBERED, provider);
+    for (const b of tabs) {
+      b.classList.toggle('active', b.dataset.provider === provider);
+      b.setAttribute('aria-pressed', String(b.dataset.provider === provider));
+    }
+    open[provider](tab);
+  };
+  const last = () => (localStorage.getItem(REMEMBERED) === 'ionq' ? 'ionq' : 'ibm');
+  for (const b of tabs) b.onclick = () => show(b.dataset.provider);
+  window.openRemote = show;   // for the command palette
+  $('btn-ibm').onclick = () => show(last());
+  $('btn-ibm-menu').onclick = () => show(last(), 'run');
+}

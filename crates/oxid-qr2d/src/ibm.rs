@@ -60,7 +60,7 @@ const API_VERSION: &str = "2026-04-15";
 /// Name this client identifies itself with to the API.
 const USER_AGENT: &str = "quantum-rest-client/0.1";
 /// How many jobs the local history remembers.
-const MAX_JOBS: usize = 50;
+pub(crate) const MAX_JOBS: usize = 50;
 /// Longest time limit IBM accepts for one job, in seconds (three hours).
 pub const MAX_SECONDS: u64 = 10_800;
 /// Pulses that fill the idle time of each qubit (dynamical decoupling).
@@ -104,7 +104,7 @@ pub struct Credentials {
 
 /// What is remembered about each submitted job: what is needed to read its
 /// results (which bit belongs to which register) and to compare them with the ideal.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 pub struct JobRecord {
     pub id: String,
     pub backend: String,
@@ -240,7 +240,7 @@ fn update_job(id: &str, change: impl FnOnce(&mut JobRecord)) -> Option<JobRecord
 
 // ─────────────────────────────── HTTP ───────────────────────────────
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(40)).user_agent(USER_AGENT).build()
 }
 
@@ -356,7 +356,7 @@ fn api(creds: &Credentials, method: &str, path: &str, body: Option<&Value>) -> R
 
 // ─────────────────────────── Status and connection ───────────────────────────
 
-fn tail(text: &str, n: usize) -> String {
+pub(crate) fn tail(text: &str, n: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     chars[chars.len().saturating_sub(n)..].iter().collect()
 }
@@ -748,7 +748,7 @@ fn no_panel(_: &str) -> Option<String> {
     Some("<!-- panels are not sent to the device -->".into())
 }
 
-fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
+pub(crate) fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
     let env = CompileEnv { params, assets: Some(&no_panel) };
     let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 127, ..CompileOptions::exact() };
     compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
@@ -802,7 +802,7 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
 }
 
 /// Classical bits as text, with `c[0]` on the right (same as the IDE).
-fn bit_string(value: u64, n: usize) -> String {
+pub(crate) fn bit_string(value: u64, n: usize) -> String {
     (0..n).rev().map(|i| if (value >> i) & 1 == 1 { '1' } else { '0' }).collect()
 }
 
@@ -824,12 +824,12 @@ fn merge(counts: impl Iterator<Item = (String, u64)>) -> BTreeMap<String, u64> {
     out
 }
 
-fn too_much_work(program: &Program, shots: u64) -> bool {
+pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
     (program.ops.len() as f64) * (shots as f64) * (1u64 << program.n_qubits.min(40)) as f64 > 4e10
 }
 
 /// The same, on the ideal simulator: the reference the device is compared against.
-fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
+pub(crate) fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
     let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }) else { return BTreeMap::new() };
     // One simulation is enough if everything is measured at the end.
@@ -960,7 +960,7 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
 }
 
 /// Seconds since 1970 as an ISO-8601 date (UTC), without dependencies.
-fn iso_now() -> String {
+pub(crate) fn iso_now() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let (days, rem) = (secs / 86_400, secs % 86_400);
     // Howard Hinnant's civil algorithm (days → year-month-day).
@@ -977,8 +977,8 @@ fn iso_now() -> String {
 
 /// The part of a submission that happens on this computer, which can be stopped.
 #[derive(Default)]
-struct Work {
-    stop: AtomicBool,
+pub(crate) struct Work {
+    pub(crate) stop: AtomicBool,
     /// From here on the job is on its way to IBM: too late to stop it here.
     sent: Mutex<bool>,
 }
@@ -988,17 +988,17 @@ static WORK: LazyLock<Mutex<HashMap<String, Arc<Work>>>> = LazyLock::new(Default
 const STOPPED: &str = "Stopped. Nothing was sent to IBM.";
 
 impl Work {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) { Err(STOPPED.into()) } else { Ok(()) }
     }
     /// The last moment to stop. After `Ok`, [`Work::halt`] says no.
-    fn commit(&self) -> Result<(), String> {
+    pub(crate) fn commit(&self) -> Result<(), String> {
         let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
         self.check()?;
         *sent = true;
         Ok(())
     }
-    fn halt(&self) -> bool {
+    pub(crate) fn halt(&self) -> bool {
         let sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
         if !*sent {
             self.stop.store(true, Ordering::Relaxed);
@@ -1364,12 +1364,12 @@ fn decode_values(results: &Value) -> Option<(Vec<f64>, Option<Vec<f64>>)> {
 
 // ───────────────────────────── Jobs ─────────────────────────────
 
-fn is_final(status: &str) -> bool {
+pub(crate) fn is_final(status: &str) -> bool {
     matches!(status, "Completed" | "Failed" | "Simulated") || status.starts_with("Cancelled")
 }
 
 /// A job as the IDE sees it: with the histogram rows already built.
-fn job_json(job: &JobRecord) -> Value {
+pub(crate) fn job_json(job: &JobRecord) -> Value {
     // Per outcome: (device, ideal, local model with noise).
     let mut rows: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
     for (bits, n) in job.counts.iter().flatten() {

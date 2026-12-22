@@ -7,7 +7,8 @@ Everything here is isolated from the person running it:
     an empty temporary folder, so a stored IBM Quantum key or a real project
     is never seen or used;
   * the browser uses a temporary profile;
-  * every call to /api/ibm/ is answered inside the page by `ibm_mock.js`, so
+  * every call to /api/ibm/ or /api/ionq/ is answered inside the page by
+    `ibm_mock.js` and `ionq_mock.js`, so
     no job can reach a real device and no network is needed.
 """
 import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
@@ -142,6 +143,8 @@ class Ide(Socket):
         self.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_HOOK)
         if mock_ibm:
             mock = open(os.path.join(HERE, "ibm_mock.js")).read().replace("__MODE__", mock_ibm)
+            self.call("Page.addScriptToEvaluateOnNewDocument", source=mock)
+            mock = open(os.path.join(HERE, "ionq_mock.js")).read().replace("__MODE__", mock_ibm)
             self.call("Page.addScriptToEvaluateOnNewDocument", source=mock)
         self.errors = []
 

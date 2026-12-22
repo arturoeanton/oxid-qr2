@@ -43,6 +43,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
 - Programs that decide at run time run on IBM devices as dynamic circuits (`if` / `else` on measured bits).
+- IonQ, as a second provider in the dialog of remote devices (the `Devices` button, which was `IBM`): programs run on IonQ's simulators, ideal or with the noise of its machines, next to the ideal result and to the same noise model computed here. Practice copies `fake_forte` and `fake_aria` need no account. Nothing is sent to IonQ's quantum computers.
 - Practice copies of real IBM devices (`fake_kingston`, `fake_fez`): translate and simulate with their calibration without an account; `oxid-qr2d ibm-snapshot` refreshes them.
 - `python/`: a Qiskit `BackendV2` and `SamplerV2` that run Qiskit circuits on the oxid-qr2 simulators; `SamplerV2` has the interface of Qiskit Runtime's.
 - IBM: expectation values (the Estimator primitive). Observables are written in the dialog (`ZZ`, `0.5 X0 X1 - Z1`); the device can apply readout correction (TREX) and zero-noise extrapolation (ZNE), and the same corrections are worked out here on the noise model, also on practice devices. The Qiskit package gains `EstimatorV2`.

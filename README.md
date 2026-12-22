@@ -32,7 +32,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Twenty-five guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
 - **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
 - **An AI assistant at your side.** It sees the program, the error, the exercise or the qubits you attach with `@`, answers questions, fixes code, builds the HTML form of a program, runs it to check, and points at the control you are looking for. Every change is shown as a difference you keep or undo. Bring your own model: Ollama on your computer or in its cloud, any OpenAI-compatible service, or the Anthropic API.
-- **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
+- **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation. Or connect IonQ Quantum Cloud and use its simulators, with the noise of its trapped-ion machines.
 - **A Qiskit backend.** `OxidQR2Backend`, `SamplerV2` and `EstimatorV2` (in `python/`) run Qiskit circuits on these simulators: code written for IBM's primitives changes one import.
 - **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation, on every backend but CAMPS. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
@@ -157,7 +157,7 @@ All three give the same statistics as repeating the program one run at a time. T
 
 ## Running on a real quantum computer
 
-The `IBM` button opens a dialog that connects the IDE to [IBM Quantum Platform](https://quantum.cloud.ibm.com). You paste an API key and the CRN of your instance, pick a device, and press **Run**. When the job finishes, the dialog shows the device's results next to the ideal simulation of the same program, with one number for how well they agree.
+The `Devices` button opens a dialog with one tab per provider: IBM Quantum, described here, and [IonQ](#ionqs-simulators). The first connects the IDE to [IBM Quantum Platform](https://quantum.cloud.ibm.com). You paste an API key and the CRN of your instance, pick a device, and press **Run**. When the job finishes, the dialog shows the device's results next to the ideal simulation of the same program, with one number for how well they agree.
 
 Before sending, the program is translated to what the device can actually do: `rz`, `sx`, `x` and `cz` between neighbouring qubits. The translator places the qubits on a row of connected physical qubits and adds swaps when two distant qubits must interact. The row is chosen from the device's latest calibration: among all rows of the right length it takes the one with the lowest total two-qubit and readout error, and never uses a coupling or a qubit that the calibration reports as broken. The dialog shows how the chosen qubits compare with the chip's median. It keeps the count of two-qubit gates down with a few cheap rules: qubits that interact are seated next to each other, a `swap` you write costs nothing (the two qubits just trade names), a swap added to bring two qubits together shares gates with the one before it on the same pair (one more `cz` instead of three), the gates that come next decide which of the two moves, consecutive one-qubit gates become a single pulse sequence, and two identical `cz` in a row cancel. A six-qubit QFT on a row takes 44 `cz`. It is still much simpler than a production transpiler, so deep circuits will come back noisier than with one. The dialog shows the cost (two-qubit gates, layers, swaps) and the native circuit before you confirm. The tests check the translation against the simulator on fixed programs and on 60 random circuits (same final state), and on awkward chip shapes: rings, stars, grids, separate islands, repeated or malformed couplings.
 
@@ -174,6 +174,19 @@ What to know:
 - **Errors are explained.** When IBM refuses or fails a job, the dialog says what happened and what to do (out of device time, device reserved, key revoked, too many requests…) instead of a raw error code. Anything it does not recognise is shown with IBM's own code.
 - **Decisions at run time go as dynamic circuits.** An `if` / `else` on measured bits becomes an OpenQASM 3 `if` block, written the way Qiskit writes it, for devices that list dynamic circuits. Qubits are never moved inside a decision. IBM does not run loops or nested decisions on hardware, so `while`, `int` variables and an `if` inside another are refused with the reason, and twirling and dynamical decoupling are left out for these circuits.
 - **Limits for now:** devices whose native gates include `cz` (the Heron family), and at most 64 classical bits.
+
+### IonQ's simulators
+
+The **IonQ** tab of the same dialog connects to [IonQ Quantum Cloud](https://cloud.ionq.com) with an API key, sends the open program to one of IonQ's simulators (ideal, or with the noise of Forte 1, Forte Enterprise 1, Aria 1 or Aria 2), and shows the answer next to the ideal simulation and to the same noise model computed here. IonQ's simulators are free.
+
+- **Never a quantum computer.** IonQ's machines are listed with their state and queue, but cannot be chosen, and the server writes `simulator` in every job whatever the page asks for. IonQ's API does not say which machines an account's plan includes.
+- **Native gates.** In a trapped-ion computer every qubit reaches every other, so there are no swaps and no placement. The program is translated to `gpi`, `gpi2` and `zz` (Forte) or `ms` (Aria), with one two-qubit gate per controlled gate. IonQ also takes standard gates and then its own compiler rewrites them; native gates run as they are, so the circuit simulated here is the circuit that runs there and the comparison is fair. The price is that IonQ's optimizer does not take part. The native format has no measurements, so a program that measures and goes on is sent as OpenQASM 3 in standard gates.
+- **The local noise model is the one IonQ documents:** a depolarizing error after each gate, with one rate for one-qubit gates and one for two-qubit gates, and no readout error. IonQ replaced its Forte model in September 2025 and has not documented the new one; the rates used here for Forte 1 are the earlier ones. For Forte Enterprise 1 IonQ publishes none: they are worked out from the machine's characterization if the key can read it, and otherwise there is no local model. Up to 24 qubits.
+- **Practice copies need no account.** `fake_forte` and `fake_aria` use those published rates and run on your computer.
+- **What IonQ does not run** is said before sending: decisions and loops on measured bits (`if`, `while`, `int` variables), measuring twice into the same classical bit, and more qubits than the simulator has (29, or 25 for Aria).
+- **No time limit per job:** IonQ's API has none to ask for. The local part can be stopped, and a waiting job cancelled.
+- **The key** is stored in `~/.config/oxid-qr2/ionq.json`, like IBM's. IonQ receives the translated circuit, the noise model and the number of shots; no source, comments or title.
+- **Not tried with a real account yet.** The exchange follows IonQ's documentation (API v0.4) and is tested against a stand-in.
 
 ## Performance
 
@@ -319,7 +332,7 @@ The lab runs on your computer and for you alone. What it does about the rest of 
 - **It only listens on 127.0.0.1**, and it only answers when it is called `localhost`, `127.0.0.1` or `[::1]`. A website that points its own domain at your computer gets an error. To use it from another computer, forward the port: `ssh -L 9000:localhost:9000 that-computer`.
 - **Other websites cannot use it**: requests that change something, and the WebSocket, must come from its own page, and that page cannot be shown inside another one.
 - **A program can come from anybody.** Its HTML form runs in an isolated frame with no network, no access to the page and no way to navigate elsewhere. `ui … = html "file.html"` only reads `.html` files below the folder where you started the lab, never from hidden folders.
-- **Keys** (IBM Quantum, assistant) are stored in files that only your user can read, and never travel back to the browser.
+- **Keys** (IBM Quantum, IonQ, assistant) are stored in files that only your user can read, and never travel back to the browser.
 
 If you find a security problem, please report it privately to the maintainer rather than in a public issue.
 
@@ -373,13 +386,13 @@ FUZZ_ROUNDS=300000 cargo test --release -p qr2-engine --test fuzz
 
 The second one executes the damaged programs that still compile on every engine, with the same random draws: all of them must measure the same bits and leave the same state, and going back and forward must change nothing.
 
-The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device. The assistant is tested against a stand-in for each kind of provider (`tools/ui/fake_model.py`), so no test needs an account or a network.
+The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole dialog of remote devices, with IBM Quantum and IonQ. They start their own server on a free port with an empty settings folder and answer every IBM and IonQ request inside the page, so they never see a stored API key and cannot send a job to a real device. The assistant is tested against a stand-in for each kind of provider (`tools/ui/fake_model.py`), so no test needs an account or a network.
 
 ## Roadmap
 
 **Done.** Run-time control flow (`while`, `if / else`, `switch`, `def`, arrays, assignment), a first noise model, the circuit diagram, the backwards debugger, the resource estimator, cheap multi-shot runs, Pauli frames for noisy Clifford circuits, single-precision kernels with a benchmark against Qiskit Aer, and lessons on algorithms, the surface code and post-quantum cryptography. A bridge to IBM Quantum Platform: a translator to the device's native gates that picks its qubits from the latest calibration, a local prediction with the device's own noise (per-qubit errors, T1 and T2), and errors explained in plain words. An IDE that works from the keyboard and with a screen reader, and a compiler that suggests the closest valid name on a typo. Exercises with a grader, and an AI assistant that works with local and cloud models.
 
-**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick for the engine's own noise model (the IBM dialog already has practice copies of real devices).
+**Next — more realistic noise in the simulator.** The IBM prediction already models per-qubit errors and T1 / T2; the noise model in the engine settings still applies the same rates to every qubit. Still to do there: dephasing, noise per qubit and per gate, and device profiles you can pick for the engine's own noise model (the dialog of remote devices already has practice copies of real devices).
 
 **Then — a richer language.** Subroutines that return values, `break` and `continue`, and run-time `float` variables.
 

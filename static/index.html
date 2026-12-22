@@ -31,7 +31,7 @@
         <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode, the theme and the finished lessons. Your projects stay.">Reset all settings…</button>
         <button id="btn-reset-exercises" role="menuitem" title="Forget your answers and start every exercise again">Reset all exercises…</button>
         <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
-        <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
+        <button id="btn-ibm-menu" role="menuitem" title="Send this program to IBM's quantum computers or IonQ's simulators, and compare the result with the simulation">Run on a remote device…</button>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
       </div>
       <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" aria-label="Open a file from disk" hidden>
@@ -68,7 +68,7 @@
       <button data-mode="learn" class="active">Learn</button>
       <button data-mode="lab">Lab</button>
     </span>
-    <button id="btn-ibm" title="IBM Quantum: run this program on a real quantum computer" aria-label="IBM Quantum"><i></i>IBM</button>
+    <button id="btn-ibm" title="Remote devices: run this program on IBM Quantum or IonQ" aria-label="Remote devices"><i></i>Devices</button>
     <button id="btn-ai" title="AI assistant: ask, fix and change the program (Ctrl I)" aria-expanded="false" aria-controls="ai"><i></i>AI</button>
     <button id="btn-theme" title="Theme" aria-label="Theme">◐</button>
     <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
@@ -340,8 +340,9 @@
         <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model. <kbd>◐</kbd> changes the theme: it follows the system until you pick light or dark.</p>
         <h4>The assistant</h4>
         <p>The <kbd>AI</kbd> button opens a chat at the right. It sees your program, answers questions, fixes errors, changes the code, builds forms and shows you where things are. You keep or undo every change. Type <kbd>@</kbd> to show it something else: the qubits, the circuit, the results. The first time, choose where the model runs: on this computer with Ollama, or at a provider you have a key for.</p>
-        <h4>A real quantum computer</h4>
-        <p>The <kbd>IBM</kbd> button connects the IDE to IBM Quantum Platform. With a free account you can send the open program to an actual device and see its answer next to the ideal simulation. The difference between the two is the noise of today's machines.</p>
+        <h4>Remote devices</h4>
+        <p>The <kbd>Devices</kbd> button connects the IDE to two providers, one tab each. In <b>IBM Quantum</b>, with a free account you can send the open program to an actual device and see its answer next to the ideal simulation. The difference between the two is the noise of today's machines.</p>
+        <p>In <b>IonQ</b> you send it to IonQ's simulators, ideal or with the noise of its trapped-ion machines. There every qubit reaches every other, so no swaps are added. IonQ does not run programs that decide while they run (<code>if</code> or <code>while</code> on measured bits), and this version never sends anything to IonQ's quantum computers. Both tabs have practice copies that need no account.</p>
         <p>A longer walk-through with screenshots is in <code>TUTORIAL.md</code>, in the project repository.</p>
       </section>
 
@@ -435,7 +436,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
           <tr><td><kbd>Ctrl /</kbd></td><td>In the editor: comment or uncomment the lines</td></tr>
           <tr><td><kbd>Tab</kbd> with lines selected</td><td>Indent them; <kbd>Shift Tab</kbd> takes the indentation away</td></tr>
-          <tr><td><kbd>IBM</kbd></td><td>Run the open program on a real quantum computer, and see past jobs</td></tr>
+          <tr><td><kbd>Devices</kbd></td><td>Run the open program on an IBM quantum computer or an IonQ simulator, and see past jobs</td></tr>
           <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
           <tr><td><kbd>Esc</kbd></td><td>Close a dialog, the drawer or a maximized panel</td></tr>
           <tr><td>Double-click a panel title</td><td>Maximize the panel</td></tr>
@@ -460,25 +461,26 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Version</td><td id="about-version-2">–</td></tr>
           <tr><td>This machine</td><td id="about-system">–</td></tr>
           <tr><td>Backends</td><td>Auto (chooses one of these), CPU SoA, Metal (GPU), Block-FP16, Hybrid Oracle, MPS / CAMPS, Clifford tableau</td></tr>
-          <tr><td>Real hardware</td><td>IBM Quantum Platform (devices with native <code>cz</code>)</td></tr>
+          <tr><td>Remote devices</td><td>IBM Quantum Platform (devices with native <code>cz</code>), and the simulators of IonQ Quantum Cloud</td></tr>
           <tr><td>Source code</td><td><a href="https://github.com/arturoeanton/oxid-qr2" target="_blank" rel="noopener noreferrer">github.com/arturoeanton/oxid-qr2</a></td></tr>
           <tr><td>License</td><td>MIT</td></tr>
         </table>
-        <p>Everything runs on a simulator unless you send a program to IBM Quantum yourself. The RSA lessons factor small keys as a teaching exercise; RSA-2048 is not broken, and lesson 10 explains what it would take.</p>
+        <p>Everything runs on this computer unless you send a program to IBM Quantum or IonQ yourself. The RSA lessons factor small keys as a teaching exercise; RSA-2048 is not broken, and lesson 10 explains what it would take.</p>
         <p class="dim">Built with Claude Code.</p>
       </section>
     </div>
   </div>
 </div>
 
-<!-- IBM Quantum: connection, devices and jobs. -->
-<div class="palette help" id="ibm" hidden>
-  <div class="help-box ibm-box" role="dialog" aria-label="IBM Quantum">
+<!-- Remote devices: connection, devices and jobs, with one tab per provider (js/remote.js). -->
+<div class="palette help" id="ibm" data-provider="ibm" hidden>
+  <div class="help-box ibm-box" role="dialog" aria-label="Remote devices">
     <div class="help-head">
-      <div class="ibm-title"><b>IBM Quantum</b><i id="ibm-dot"></i><span id="ibm-account"></span></div>
-      <div><button class="ibm-link" id="ibm-disconnect" hidden>Disconnect</button><button id="ibm-close" title="Close (Esc)" aria-label="Close">✕</button></div>
+      <div class="ibm-title"><span class="seg" id="remote-tabs" role="group" aria-label="Provider"><button data-provider="ibm">IBM Quantum</button><button data-provider="ionq">IonQ</button></span>
+        <i id="ibm-dot" class="of-ibm"></i><span id="ibm-account" class="of-ibm"></span><i id="ionq-dot" class="of-ionq"></i><span id="ionq-account" class="of-ionq"></span></div>
+      <div><button class="ibm-link of-ibm" id="ibm-disconnect" hidden>Disconnect</button><button class="ibm-link of-ionq" id="ionq-disconnect" hidden>Disconnect</button><button id="ibm-close" title="Close (Esc)" aria-label="Close">✕</button></div>
     </div>
-    <div class="help-body ibm-body">
+    <div class="help-body ibm-body of-ibm">
       <p class="ibm-error" id="ibm-error" role="alert" hidden></p>
       <p class="ibm-muted ibm-working" id="ibm-checking" hidden>Checking your IBM Quantum connection…</p>
 
@@ -544,6 +546,52 @@ measure q -> c;         // measure both qubits</pre>
         <div id="ibm-jobs" hidden><div id="ibm-joblist"></div></div>
       </div>
     </div>
+
+    <!-- IonQ's side of the dialog. -->
+    <div class="help-body ibm-body of-ionq">
+      <p class="ibm-error" id="ionq-error" role="alert" hidden></p>
+      <p class="ibm-muted ibm-working" id="ionq-checking" hidden>Checking your IonQ connection…</p>
+
+      <form id="ionq-signin" autocomplete="off" hidden>
+        <div class="ibm-form-wrap">
+          <h3>Try a trapped-ion computer</h3>
+          <p>Connect your IonQ Quantum Cloud account to send the open program to IonQ's simulators, with the noise of its machines, and compare the answer with the simulation on this computer. The simulators are free.</p>
+          <label for="ionq-key">API key</label>
+          <input id="ionq-key" type="password" placeholder="Paste the key" spellcheck="false" autocomplete="off" required>
+          <div class="ibm-form-row"><button id="ionq-connect" class="primary" type="submit">Connect</button></div>
+          <p class="ibm-muted">The key is checked with IonQ and then stored only on this computer, in a file that only your user can read (<code id="ionq-where"></code>). It is sent to IonQ and nowhere else, and it is never shown again.</p>
+          <details><summary>Where do I find it?</summary>
+            <ol>
+              <li>Sign in at <b>cloud.ionq.com</b>.</li>
+              <li>Open <b>API Keys</b>, create one for your project and copy it. IonQ shows it only once.</li>
+            </ol>
+          </details>
+          <div class="ibm-practice-offer">
+            <p><b>No account yet?</b> Practice on copies of Forte 1 and Aria 1, with the error rates of the noise models that IonQ documents, simulated on this computer. It needs no key.</p>
+            <button id="ionq-practice" type="button">Practice without an account</button>
+          </div>
+        </div>
+      </form>
+
+      <div id="ionq-main" hidden>
+        <span class="seg" id="ionq-tabs"><button data-ionq-tab="run">Run</button><button data-ionq-tab="jobs" id="ionq-tab-jobs">Jobs</button></span>
+        <p class="ibm-muted" id="ionq-practice-note" hidden>Practice mode: copies of IonQ's machines, simulated on this computer. <button class="ibm-link" id="ionq-to-signin" type="button">Connect an IonQ account</button> to use IonQ's own simulators.</p>
+        <div id="ionq-run">
+          <div id="ionq-devices"></div>
+          <h4>Program</h4>
+          <p class="ibm-program"><b id="ionq-program"></b></p>
+          <div class="ibm-prep" id="ionq-prep"></div>
+          <div class="ibm-send-row">
+            <label>Shots <input id="ionq-shots" type="number" min="1" max="100000" value="1024"></label>
+            <button id="ionq-send" class="primary" disabled>Send to IonQ</button>
+            <button id="ionq-local" disabled>Simulate here first</button>
+          </div>
+          <p class="ibm-muted" id="ionq-note"></p>
+          <div id="ionq-machines"></div>
+        </div>
+        <div id="ionq-jobs" hidden><div class="ionq-joblist" id="ionq-joblist"></div></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -598,6 +646,7 @@ measure q -> c;         // measure both qubits</pre>
 <script src="/layout.js"></script>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/ibm.js"></script>
+<script type="module" src="/ionq.js"></script>
 <script type="module" src="/a11y.js"></script>
 </body>
 </html>

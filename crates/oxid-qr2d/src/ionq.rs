@@ -1,0 +1,662 @@
+//! Bridge to **IonQ Quantum Cloud**: send a program to IonQ's simulators,
+//! with or without the noise of its machines, and bring back the results.
+//!
+//! ## Where the credential lives
+//! The API key is stored in `~/.config/oxid-qr2/ionq.json` with permissions
+//! `600`, outside any repository, like IBM's (see [`crate::ibm`]). No response
+//! of this module returns it: the IDE only sees its last four characters.
+//!
+//! ## What is sent to IonQ
+//! The translated circuit, the noise model and the number of shots. No source
+//! code, no comments, no titles.
+//!
+//! ## Never a quantum computer
+//! Every job says `"backend": "simulator"`: it is written in [`job_body`] and
+//! does not depend on what the page asks for. The machines are listed to be
+//! seen, and choosing one is refused before anything leaves this computer.
+//!
+//! ## Native gates, and when not
+//! IonQ takes standard gates, which its compiler rewrites and optimizes, or
+//! native ones, which run as they are. This module sends native gates
+//! ([`qr2_lang::ion`]): the noise model here then simulates exactly the circuit
+//! that runs there, and the comparison between the two means something. The
+//! price is that IonQ's optimizer does not take part. The native format can
+//! only measure at the end, so a program that measures and goes on is sent as
+//! OpenQASM 3 with standard gates.
+//!
+//! ## API (v0.4, docs.ionq.com)
+//! `Authorization: apiKey …`; `GET /whoami` checks a key, `GET /backends`
+//! lists, `POST /jobs` sends, `GET /jobs/{id}` asks, `PUT
+//! /jobs/{id}/status/cancel` cancels. Probabilities come from
+//! `/jobs/{id}/results/probabilities` (native) or from the artifact
+//! `ionq.result.probabilities.json.v2` (OpenQASM). There is no time limit per
+//! job to ask for, and the API does not say which machines a plan includes.
+//!
+//! ## The noise model here
+//! The one IonQ documents: a depolarizing channel after each gate, with one
+//! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
+
+use crate::ibm::{agent, bit_string, compile_for_hardware, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, JobRecord, Work, MAX_JOBS};
+use qr2_lang::ion::{to_ions, Entangler, IonCircuit, Native};
+use qr2_lang::{OpKind, Program};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock, Mutex};
+
+const API: &str = "https://api.ionq.co/v0.4";
+const PROBABILITIES: &str = "ionq.result.probabilities.json.v2";
+const STOPPED: &str = "Stopped. Nothing was sent to IonQ.";
+
+/// Rates of the depolarizing channels, as IonQ defines them: after a one-qubit
+/// gate the qubit is replaced by a random one with probability `one`, and after
+/// a two-qubit gate the pair with probability `two`.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rates {
+    pub one: f64,
+    pub two: f64,
+    /// Probability of reading a qubit wrong. IonQ's published model has none.
+    #[serde(default)]
+    pub readout: f64,
+}
+
+/// One of IonQ's simulators, or a practice copy simulated here.
+struct Machine {
+    name: &'static str,
+    about: &'static str,
+    qubits: usize,
+    entangler: Entangler,
+    /// Published in docs.ionq.com, "Simulation with Noise Models".
+    rates: Option<Rates>,
+    practice: bool,
+}
+
+const ARIA_1: Rates = Rates { one: 0.0005, two: 0.0133, readout: 0.0 };
+const ARIA_2: Rates = Rates { one: 0.000_657_333_333_333_333_2, two: 0.018_56, readout: 0.0 };
+/// Since September 2025 IonQ's own Forte model is another, not documented yet.
+const FORTE_1: Rates = Rates { one: 0.000_266_666_666_666_666_7, two: 0.004_949_333_333_333_333, readout: 0.0 };
+
+const MACHINES: [Machine; 7] = [
+    Machine { name: "ideal", about: "exact", qubits: 29, entangler: Entangler::Zz, rates: None, practice: false },
+    Machine { name: "forte-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: Some(FORTE_1), practice: false },
+    Machine { name: "forte-enterprise-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: None, practice: false },
+    Machine { name: "aria-1", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), practice: false },
+    Machine { name: "aria-2", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_2), practice: false },
+    Machine { name: "fake_forte", about: "copy of Forte 1", qubits: 36, entangler: Entangler::Zz, rates: Some(FORTE_1), practice: true },
+    Machine { name: "fake_aria", about: "copy of Aria 1", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), practice: true },
+];
+
+fn machine(backend: &str) -> Result<&'static Machine, String> {
+    if backend.starts_with("qpu.") {
+        return Err(format!("{backend} is a real quantum computer, and this version only sends programs to IonQ's simulators. Pick the noise model of that machine instead."));
+    }
+    MACHINES.iter().find(|m| m.name == backend).ok_or_else(|| format!("`{backend}` is not one of IonQ's simulators."))
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Credentials {
+    api_key: String,
+    #[serde(default)]
+    key_name: String,
+}
+
+/// A job sent to IonQ, or simulated here: what every job keeps, and what is IonQ's.
+#[derive(Clone, Serialize, Deserialize)]
+struct Job {
+    #[serde(flatten)]
+    common: JobRecord,
+    /// `(qubit, classical bit)` of each measurement: what the results are read with.
+    measured: Vec<(u32, u32)>,
+    /// Sent in native gates (otherwise, OpenQASM 3).
+    native: bool,
+    #[serde(default)]
+    rates: Option<Rates>,
+    #[serde(default)]
+    one_qubit_gates: usize,
+    /// The seed of IonQ's noise, to repeat the job exactly.
+    #[serde(default)]
+    seed: Option<i64>,
+}
+
+// ───────────────────────────── On disk ─────────────────────────────
+
+static STORE: Mutex<()> = Mutex::new(());
+
+fn load_credentials() -> Option<Credentials> {
+    let text = std::fs::read_to_string(config_dir().join("ionq.json")).ok()?;
+    serde_json::from_str(&text).ok().filter(|c: &Credentials| !c.api_key.is_empty())
+}
+
+fn credentials() -> Result<Credentials, String> {
+    load_credentials().ok_or_else(|| "Not connected to IonQ. Connect an account, or use a practice copy.".to_string())
+}
+
+fn load_jobs() -> Vec<Job> {
+    let list: Vec<Value> = read_private("ionq_jobs.json");
+    list.into_iter().filter_map(|job| serde_json::from_value(job).ok()).collect()
+}
+
+fn save_jobs(jobs: &[Job]) -> Result<(), String> {
+    write_private("ionq_jobs.json", &serde_json::to_string(jobs).map_err(|e| e.to_string())?)
+}
+
+fn update_job(id: &str, change: impl FnOnce(&mut Job)) -> Result<Value, String> {
+    let _guard = locked(&STORE);
+    let mut jobs = load_jobs();
+    let job = jobs.iter_mut().find(|j| j.common.id == id).ok_or("That job is not in the local history.")?;
+    change(job);
+    let out = job_json(job);
+    let _ = save_jobs(&jobs);
+    Ok(out)
+}
+
+// ─────────────────────────────── HTTP ───────────────────────────────
+
+/// IonQ's address. The tests put a stand-in on this same computer: any other
+/// address is ignored, because the key travels with every request.
+fn base_url() -> String {
+    std::env::var("OXID_QR2_IONQ_URL").ok().filter(|u| u.strip_prefix("http://127.0.0.1:").is_some_and(|port| port.parse::<u16>().is_ok())).unwrap_or_else(|| API.into())
+}
+
+fn api(creds: &Credentials, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    let request = agent().request(method, &format!("{}{path}", base_url())).set("Authorization", &format!("apiKey {}", creds.api_key)).set("Accept", "application/json");
+    let response = match body {
+        Some(b) => request.send_json(b.clone()),
+        None => request.call(),
+    };
+    match response {
+        Ok(r) => {
+            let text = r.into_string().map_err(|e| format!("Unreadable answer from IonQ: {e}"))?;
+            if text.trim().is_empty() { Ok(Value::Null) } else { serde_json::from_str(&text).map_err(|e| format!("Unreadable answer from IonQ: {e}")) }
+        }
+        Err(ureq::Error::Status(code, r)) => Err(explain_http(code, &r.into_string().unwrap_or_default())),
+        Err(e) => Err(format!("Could not reach IonQ: {e}")),
+    }
+}
+
+/// `{"error", "message", "statusCode"}` in plain words.
+fn explain_http(code: u16, body: &str) -> String {
+    let message = serde_json::from_str::<Value>(body).ok().and_then(|v| v["message"].as_str().map(str::to_string)).unwrap_or_default();
+    match code {
+        401 => "IonQ did not accept the API key: it may be mistyped or revoked. Create a new one in IonQ Quantum Cloud, then Disconnect and connect again.".into(),
+        403 => "This API key is not allowed to do that. Check the permissions of its project in IonQ Quantum Cloud.".into(),
+        404 => "IonQ does not have that job any more, or it belongs to another project. Remove it from the list.".into(),
+        429 => "Too many requests in a short time. Wait a minute and try again.".into(),
+        500..=599 => "IonQ is having trouble right now. Nothing was lost: try again in a few minutes.".into(),
+        _ if message.is_empty() => format!("IonQ answered with an error ({code}) and no explanation."),
+        _ => format!("IonQ reported: {message}"),
+    }
+}
+
+/// The `failure` of a job in plain words, with IonQ's code when it is not a known one.
+fn explain_failure(failure: &Value) -> String {
+    let (code, message) = (failure["code"].as_str().unwrap_or(""), failure["message"].as_str().unwrap_or("").trim());
+    let known = match code {
+        "NotEnoughQubits" => "The program needs more qubits than this simulator has.",
+        "TooManyShots" => "Too many shots for this simulator. Use fewer.",
+        "TooManyGates" | "QuantumCircuitComplexityError" => "The circuit is too long for IonQ's limits. Use a shorter program or fewer qubits.",
+        "SimulationTimeout" | "TooLongPredictedExecutionTime" => "The simulation takes longer than IonQ allows. Use fewer qubits or fewer shots.",
+        "QuotaExhaustedError" => "IonQ says the credit of this account or project is used up. Check it in IonQ Quantum Cloud.",
+        "ContractExpiredError" => "IonQ says the contract of this account has expired. Check it in IonQ Quantum Cloud.",
+        "SystemCancel" => "IonQ's staff cancelled the job. Send it again.",
+        "InternalError" | "UnknownBillingError" | "SimulationError" => "Something failed at IonQ, not in your program. Try again in a few minutes.",
+        "" if message.is_empty() => "IonQ reported a failure without an explanation.",
+        _ => return format!("IonQ reported: {message} ({code})"),
+    };
+    known.into()
+}
+
+// ─────────────────────────── Account and devices ───────────────────────────
+
+fn describe(creds: Option<&Credentials>) -> Value {
+    let stored_in = config_dir().join("ionq.json").display().to_string();
+    match creds {
+        Some(c) => json!({"connected": true, "key_hint": tail(&c.api_key, 4), "key_name": c.key_name, "stored_in": stored_in}),
+        None => json!({"connected": false, "stored_in": stored_in}),
+    }
+}
+
+pub fn status() -> Value {
+    describe(load_credentials().as_ref())
+}
+
+/// Tests the key against IonQ and saves it only if it works.
+pub fn connect(api_key: &str) -> Result<Value, String> {
+    let api_key = api_key.trim();
+    if api_key.len() < 16 || !api_key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("That does not look like an IonQ API key: it is longer and has no spaces. Copy it again from IonQ Quantum Cloud.".into());
+    }
+    let mut creds = Credentials { api_key: api_key.into(), key_name: String::new() };
+    let who = api(&creds, "GET", "/whoami", None)?;
+    creds.key_name = who["key_name"].as_str().unwrap_or("").chars().take(60).collect();
+    write_private("ionq.json", &serde_json::to_string_pretty(&creds).map_err(|e| e.to_string())?)?;
+    Ok(describe(Some(&creds)))
+}
+
+/// Forgets the key (the job history stays).
+pub fn disconnect() -> Value {
+    let _ = std::fs::remove_file(config_dir().join("ionq.json"));
+    status()
+}
+
+/// The simulators, the practice copies and, to be seen, the quantum computers.
+pub fn devices() -> Result<Value, String> {
+    let Ok(creds) = credentials() else { return Ok(json!({"devices": listing(&json!([]))})) };
+    Ok(json!({"devices": listing(&api(&creds, "GET", "/backends", None)?)}))
+}
+
+fn listing(backends: &Value) -> Vec<Value> {
+    let empty = Vec::new();
+    let backends = backends.as_array().unwrap_or(&empty);
+    let simulator = backends.iter().find(|b| b["backend"] == "simulator");
+    let offered = |m: &Machine| match simulator {
+        None => m.practice,
+        // Only what IonQ says it has, when it says it.
+        Some(s) => m.practice || s["noise_models"].as_array().is_none_or(|list| list.iter().any(|x| x == m.name)),
+    };
+    let mut out: Vec<Value> = MACHINES.iter().filter(|m| offered(m)).map(|m| {
+        let status = if m.practice { "practice" } else { simulator.and_then(|s| s["status"].as_str()).unwrap_or("unknown") };
+        json!({"name": m.name, "about": m.about, "kind": if m.practice { "practice" } else { "simulator" }, "qubits": m.qubits, "online": m.practice || status == "available", "status": status, "rates": m.rates})
+    }).collect();
+    out.extend(backends.iter().filter(|b| b["backend"].as_str().is_some_and(|n| n.starts_with("qpu.")) && b["status"] != "retired").map(|b| {
+        json!({"name": b["backend"], "kind": "qpu", "qubits": b["qubits"], "online": false, "status": b["status"], "degraded": b["degraded"], "queue_seconds": b["average_queue_time"].as_f64().map(|ms| ms / 1000.0)})
+    }));
+    out
+}
+
+/// Forte Enterprise 1 has no published rates: they are worked out from the
+/// machine's own characterization, when this key may read it.
+static MEASURED: Mutex<Option<Rates>> = Mutex::new(None);
+
+fn rates_of(machine: &Machine) -> Option<Rates> {
+    if machine.rates.is_some() || machine.name == "ideal" {
+        return machine.rates;
+    }
+    if let Some(known) = *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) {
+        return Some(known);
+    }
+    let creds = credentials().ok()?;
+    let qpu = format!("qpu.{}", machine.name);
+    let list = api(&creds, "GET", "/backends", None).ok()?;
+    let id = list.as_array()?.iter().find(|b| b["backend"] == qpu.as_str())?["characterization_id"].as_str().filter(|id| plain_id(id))?.to_string();
+    let rates = rates_from(&api(&creds, "GET", &format!("/backends/{qpu}/characterizations/{id}"), None).ok()?)?;
+    *MEASURED.lock().unwrap_or_else(|e| e.into_inner()) = Some(rates);
+    Some(rates)
+}
+
+/// From median fidelities to the rates of the channels. For a depolarizing
+/// channel with rate r, the average fidelity is 1 - r/2 with one qubit and
+/// 1 - 3r/4 with two.
+fn rates_from(characterization: &Value) -> Option<Rates> {
+    let error = |what: &str| characterization["fidelity"][what]["median"].as_f64().filter(|f| (0.5..=1.0).contains(f)).map(|f| 1.0 - f);
+    Some(Rates { one: 2.0 * error("1q")?, two: error("2q")? * 4.0 / 3.0, readout: error("spam")? })
+}
+
+/// Identifiers go in addresses: only letters, digits and hyphens.
+fn plain_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+// ───────────────────────── Prepare and simulate ─────────────────────────
+
+fn translate(source: &str, params: &[(String, f64)], machine: &Machine) -> Result<(Program, IonCircuit), String> {
+    let program = compile_for_hardware(source, params)?;
+    if program.n_clbits > 64 {
+        return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
+    }
+    if program.n_qubits > machine.qubits {
+        return Err(format!("The program needs {} qubits and {} has {}.", program.n_qubits, machine.name, machine.qubits));
+    }
+    let ions = to_ions(&program, machine.entangler)?;
+    Ok((program, ions))
+}
+
+/// IonQ's circuit in the `native` gateset. It carries no measurements: IonQ
+/// reads every qubit at the end.
+fn native_input(ions: &IonCircuit) -> Value {
+    let turns = |x: f64| (x * 1e12).round() / 1e12 + 0.0;
+    let gates: Vec<Value> = ions.gates.iter().filter_map(|g| Some(match g {
+        Native::Gpi { q, phase } => json!({"gate": "gpi", "target": q, "phase": turns(*phase)}),
+        Native::Gpi2 { q, phase } => json!({"gate": "gpi2", "target": q, "phase": turns(*phase)}),
+        Native::Zz { a, b, angle } => json!({"gate": "zz", "targets": [a, b], "angle": turns(*angle)}),
+        Native::Ms { a, b, phases, angle } => json!({"gate": "ms", "targets": [a, b], "phases": phases.map(turns), "angle": turns(*angle)}),
+        Native::Measure { .. } => return None,
+    })).collect();
+    json!({"gateset": "native", "qubits": ions.n_qubits, "circuit": gates})
+}
+
+/// What is posted to IonQ for one job: always to a simulator.
+fn job_body(noise_model: &str, ions: &IonCircuit, shots: u64) -> Value {
+    let (kind, input) = if ions.mid_measurements { ("ionq.qasm3.v1", json!({"data": ions.qasm3()})) } else { ("ionq.circuit.v1", native_input(ions)) };
+    json!({"type": kind, "backend": "simulator", "noise": {"model": noise_model}, "shots": shots, "input": input})
+}
+
+/// The circuit as the dialog shows it, one gate per line.
+fn shown(ions: &IonCircuit) -> String {
+    if ions.mid_measurements {
+        return ions.qasm3();
+    }
+    let input = native_input(ions);
+    let gates: Vec<String> = input["circuit"].as_array().into_iter().flatten().map(|g| format!("  {g}")).collect();
+    format!("{{\"gateset\": \"native\", \"qubits\": {}, \"circuit\": [\n{}\n]}}", ions.n_qubits, gates.join(",\n"))
+}
+
+/// Translates the program without sending it: what the IDE shows before confirming.
+pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
+    let machine = machine(backend)?;
+    let (program, ions) = translate(source, params, machine)?;
+    Ok(json!({
+        "backend": backend,
+        "qubits": program.n_qubits,
+        "one_qubit_gates": ions.one_qubit_gates,
+        "two_qubit_gates": ions.two_qubit_gates,
+        "two_qubit_depth": ions.two_qubit_depth,
+        "two_qubit_name": if ions.entangler == Entangler::Zz { "zz" } else { "ms" },
+        "mid_measurements": ions.mid_measurements,
+        "circuit": shown(&ions),
+        "rates": rates_of(machine),
+        "has_model": rates_of(machine).is_some(),
+    }))
+}
+
+/// Simulates the native circuit here with those rates.
+fn model_counts(program: &Program, ions: &IonCircuit, rates: Rates, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
+    let native = ions.native_program(program);
+    if native.n_qubits > 24 || too_much_work(&native, shots) {
+        return BTreeMap::new();
+    }
+    let sites: Vec<qr2_engine::SiteNoise> = native.ops.iter().map(|op| {
+        let mut site = qr2_engine::SiteNoise::default();
+        match op.kind {
+            // The random qubit is the right one 1 time in 4 (or the pair, 1 in 16).
+            OpKind::Gate { .. } => site.depolarize = rates.one * 3.0 / 4.0,
+            OpKind::Gate2 { .. } => site.depolarize = rates.two * 15.0 / 16.0,
+            OpKind::Measure { .. } => site.flip = [rates.readout; 2],
+            _ => {}
+        }
+        site
+    }).collect();
+    let n = program.n_clbits;
+    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
+    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+}
+
+// ───────────────────────────── Jobs ─────────────────────────────
+
+static WORK: LazyLock<Mutex<HashMap<String, Arc<Work>>>> = LazyLock::new(Default::default);
+
+/// Stops the local part of the submission with that ticket.
+pub fn stop(ticket: &str) -> Result<Value, String> {
+    let work = WORK.lock().unwrap_or_else(|e| e.into_inner()).get(ticket).cloned();
+    match work {
+        Some(work) if work.halt() => Ok(json!({"stopped": true})),
+        Some(_) => Err("Too late to stop it here: the job is already on its way to IonQ. Cancel it from the list of jobs.".into()),
+        None => Err("There is nothing left to stop: it has just finished.".into()),
+    }
+}
+
+/// Sends the program to one of IonQ's simulators or, with `local`, only
+/// simulates it here. [`stop`] interrupts it with the same `ticket`.
+pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
+    let work = Arc::new(Work::default());
+    WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
+    // Also after a panic: the ticket must not outlive the work.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit_work(source, params, backend, shots, title, local, &work)));
+    WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
+    outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
+}
+
+fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
+    let machine = machine(backend)?;
+    if machine.practice && !local {
+        return Err(format!("{backend} is a practice copy: it can only be simulated here. Connect an IonQ account to use IonQ's simulators."));
+    }
+    let creds = if local { None } else { Some(credentials()?) };
+    if !(1..=100_000).contains(&shots) {
+        return Err("Shots must be between 1 and 100,000.".into());
+    }
+    let (program, ions) = translate(source, params, machine)?;
+    let rates = rates_of(machine);
+    if local && rates.is_none() {
+        return Err(if machine.name == "ideal" { "The ideal simulator has no noise to imitate: Run in the IDE already gives that result.".into() } else { format!("IonQ publishes no noise rates for {backend}, and this account cannot read the machine's characterization. Send it to IonQ, or simulate forte-1 here.") });
+    }
+    let model = rates.map(|r| model_counts(&program, &ions, r, shots, &work.stop)).unwrap_or_default();
+    let stopped = |_| STOPPED.to_string();
+    work.check().map_err(stopped)?;
+    let ideal = ideal_counts(source, params, shots, &work.stop);
+    work.commit().map_err(stopped)?;
+    let id = match &creds {
+        None if model.is_empty() => return Err("This program is too large to simulate here with noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into()),
+        None => format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)),
+        Some(creds) => {
+            let answer = api(creds, "POST", "/jobs", Some(&job_body(machine.name, &ions, shots)))?;
+            answer["id"].as_str().filter(|id| plain_id(id)).ok_or("IonQ accepted the job but returned no identifier.")?.to_string()
+        }
+    };
+    let job = Job {
+        common: JobRecord {
+            id: id.clone(),
+            backend: backend.into(),
+            title: title.chars().take(80).collect(),
+            created: iso_now(),
+            shots,
+            n_clbits: program.n_clbits,
+            cregs: program.cregs.iter().map(|r| (r.name.clone(), r.start, r.size)).collect(),
+            qubits: program.n_qubits,
+            two_qubit_gates: ions.two_qubit_gates,
+            two_qubit_depth: ions.two_qubit_depth,
+            ideal,
+            status: if local { "Simulated".into() } else { "Queued".into() },
+            model,
+            local,
+            // The rest is IBM's: placement, calibration, device time, mitigation.
+            ..JobRecord::default()
+        },
+        measured: ions.measured.clone(),
+        native: !ions.mid_measurements,
+        rates,
+        one_qubit_gates: ions.one_qubit_gates,
+        seed: None,
+    };
+    let _guard = locked(&STORE);
+    let mut jobs = load_jobs();
+    jobs.insert(0, job.clone());
+    jobs.truncate(MAX_JOBS);
+    if let (Err(e), false) = (save_jobs(&jobs), local) {
+        return Err(format!("The job is running at IonQ as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IonQ Quantum Cloud."));
+    }
+    Ok(job_json(&job))
+}
+
+fn job_json(job: &Job) -> Value {
+    let mut out = common_json(&job.common);
+    out["practice"] = json!(MACHINES.iter().any(|m| m.practice && m.name == job.common.backend));
+    out["native"] = json!(job.native);
+    out["rates"] = json!(job.rates);
+    out["one_qubit_gates"] = json!(job.one_qubit_gates);
+    out["seed"] = json!(job.seed);
+    out
+}
+
+/// Local history, as it was the last time each job was queried.
+pub fn jobs() -> Value {
+    json!(load_jobs().iter().map(job_json).collect::<Vec<_>>())
+}
+
+/// IonQ's probabilities as counts of the program's classical bits.
+///
+/// Two shapes: `{"3": 0.5}`, an integer whose bit `i` is qubit `i`, and
+/// `{"probabilities": {"registers": {name: {"01": 0.5}}}}`, where the first
+/// character is bit 0 of the register (`c`, with one bit per measurement) or
+/// qubit 0 (`output_all`).
+fn read_probabilities(results: &Value, measured: &[(u32, u32)], n_clbits: usize, shots: u64) -> Option<BTreeMap<String, u64>> {
+    let registers = &results["probabilities"]["registers"];
+    let mut by_bits: BTreeMap<u64, f64> = BTreeMap::new();
+    let (table, per_measurement) = match registers.as_object() {
+        Some(r) => r.get("c").map(|t| (t, true)).or_else(|| r.get("output_all").map(|t| (t, false)))?,
+        None => (results, false),
+    };
+    for (key, p) in table.as_object().filter(|t| !t.is_empty())? {
+        let read: Box<dyn Fn(usize) -> Option<u64>> = if registers.is_object() {
+            let bits = key.as_bytes();
+            Box::new(move |i| match bits.get(i)? { b'0' => Some(0), b'1' => Some(1), _ => None })
+        } else {
+            let value: u64 = key.parse().ok()?;
+            Box::new(move |i| Some((value >> i) & 1))
+        };
+        let mut bits = 0;
+        for (k, (qubit, clbit)) in measured.iter().enumerate() {
+            bits |= read(if per_measurement { k } else { *qubit as usize })? << clbit;
+        }
+        *by_bits.entry(bits).or_insert(0.0) += p.as_f64()?;
+    }
+    Some(by_bits.into_iter().map(|(bits, p)| (bit_string(bits, n_clbits), (p * shots as f64).round() as u64)).filter(|(_, n)| *n > 0).collect())
+}
+
+fn fetch_results(creds: &Credentials, job: &Job, remote: &Value) -> Result<BTreeMap<String, u64>, String> {
+    let id = &job.common.id;
+    let artifact = remote["results"][PROBABILITIES]["id"].as_str().filter(|a| plain_id(a));
+    let results = if job.native {
+        api(creds, "GET", &format!("/jobs/{id}/results/probabilities"), None)?
+    } else {
+        api(creds, "GET", &format!("/jobs/{id}/artifacts/{}", artifact.ok_or("IonQ finished the job but lists no probabilities for it.")?), None)?
+    };
+    read_probabilities(&results, &job.measured, job.common.n_clbits, job.common.shots).ok_or_else(|| "IonQ returned results in a format this version does not understand.".into())
+}
+
+/// Asks IonQ about a job and, if it has finished, brings its results.
+pub fn refresh(id: &str) -> Result<Value, String> {
+    let known = load_jobs().into_iter().find(|j| j.common.id == id).ok_or("That job is not in the local history.")?;
+    if known.common.local || (is_final(&known.common.status) && (known.common.counts.is_some() || known.common.status != "Completed")) {
+        return Ok(job_json(&known));
+    }
+    let creds = credentials()?;
+    let remote = api(&creds, "GET", &format!("/jobs/{id}"), None)?;
+    let status = match remote["status"].as_str().unwrap_or("") {
+        "completed" => "Completed",
+        "failed" => "Failed",
+        "canceled" => "Cancelled",
+        "started" => "Running",
+        _ => "Queued",
+    };
+    let counts = if status == "Completed" { Some(fetch_results(&creds, &known, &remote)?) } else { None };
+    update_job(id, |job| {
+        job.common.status = status.into();
+        job.common.error = (status == "Failed").then(|| explain_failure(&remote["failure"]));
+        job.common.counts = counts;
+        job.seed = remote["noise"]["seed"].as_i64();
+    })
+}
+
+pub fn cancel(id: &str) -> Result<Value, String> {
+    if id.starts_with("local-") {
+        return Err("A local simulation has nothing to cancel.".into());
+    }
+    if !load_jobs().iter().any(|j| j.common.id == id) {
+        return Err("That job is not in the local history.".into());
+    }
+    api(&credentials()?, "PUT", &format!("/jobs/{id}/status/cancel"), None)?;
+    update_job(id, |job| job.common.status = "Cancelled".into())
+}
+
+/// Removes a job from the local history (does not delete it from IonQ).
+pub fn forget(id: &str) -> Value {
+    let _guard = locked(&STORE);
+    let mut jobs = load_jobs();
+    jobs.retain(|j| j.common.id != id);
+    let _ = save_jobs(&jobs);
+    json!(jobs.iter().map(job_json).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BELL: &str = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
+
+    /// Whatever is asked for, a job goes to a simulator; a machine is refused.
+    #[test]
+    fn no_job_can_reach_a_quantum_computer() {
+        for m in MACHINES.iter() {
+            let (_, ions) = translate(BELL, &[], m).unwrap();
+            let body = job_body(m.name, &ions, 100);
+            assert_eq!((body["backend"].as_str(), body["noise"]["model"].as_str()), (Some("simulator"), Some(m.name)));
+        }
+        for qpu in ["qpu.forte-1", "qpu.forte-enterprise-1", "qpu.aria-1"] {
+            assert!(submit(BELL, &[], qpu, 100, "t", false, "qpu-test").unwrap_err().contains("only sends programs to IonQ's simulators"));
+            assert!(prepare(BELL, &[], qpu).is_err());
+        }
+        assert!(submit(BELL, &[], "fake_forte", 100, "t", false, "fake-test").unwrap_err().contains("practice copy"));
+    }
+
+    #[test]
+    fn each_kind_of_circuit_travels_in_its_format() {
+        let forte = translate(BELL, &[], machine("forte-1").unwrap()).unwrap().1;
+        let body = job_body("forte-1", &forte, 500);
+        assert_eq!((body["type"].as_str(), body["shots"].as_u64()), (Some("ionq.circuit.v1"), Some(500)));
+        assert_eq!((body["input"]["gateset"].as_str(), body["input"]["qubits"].as_u64()), (Some("native"), Some(2)));
+        assert!(body["input"]["circuit"].as_array().unwrap().contains(&json!({"gate": "zz", "targets": [0, 1], "angle": 0.25})), "{body}");
+        assert!(serde_json::from_str::<Value>(&shown(&forte)).is_ok_and(|v| v == body["input"]));
+        let aria = native_input(&translate(BELL, &[], machine("aria-1").unwrap()).unwrap().1);
+        assert!(aria["circuit"].as_array().unwrap().iter().any(|g| g["gate"] == "ms" && g["phases"].as_array().is_some_and(|p| p.len() == 2)), "{aria}");
+        let middle = "qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];";
+        let body = job_body("aria-1", &translate(middle, &[], machine("aria-1").unwrap()).unwrap().1, 10);
+        assert_eq!(body["type"], "ionq.qasm3.v1");
+        assert!(body["input"]["data"].as_str().unwrap().starts_with("OPENQASM 3.0;"));
+    }
+
+    /// Both result formats, as the documentation gives them.
+    #[test]
+    fn results_are_read_with_the_right_bit_order() {
+        let straight = [(0, 0), (1, 1), (2, 2)];
+        // Integer keys: qubit i is worth 2^i.
+        let counts = read_probabilities(&json!({"0": 0.4619140625, "1": 0.017578125, "7": 0.5205078125}), &straight, 3, 1024).unwrap();
+        assert_eq!(counts, [("000".into(), 473), ("001".into(), 18), ("111".into(), 533)].into());
+        // Only qubit 2 is measured, into bit 0: the rest is added up.
+        assert_eq!(read_probabilities(&json!({"4": 0.25, "5": 0.25, "1": 0.5}), &[(2, 0)], 1, 100).unwrap(), [("0".into(), 50), ("1".into(), 50)].into());
+        // Registers: bit 0 on the left. `c` has one bit per measurement.
+        let registers = json!({"probabilities": {"registers": {"c": {"110": 0.52, "111": 0.48}, "output_all": {"10": 0.52, "00": 0.48}}}});
+        assert_eq!(read_probabilities(&registers, &[(0, 2), (0, 0), (1, 1)], 3, 100).unwrap(), [("101".into(), 52), ("111".into(), 48)].into());
+        let all = json!({"probabilities": {"registers": {"output_all": {"100": 1.0}}}});
+        assert_eq!(read_probabilities(&all, &straight, 3, 10).unwrap(), [("001".into(), 10)].into());
+        for bad in [json!({}), json!(null), json!({"x": 1.0}), json!({"probabilities": {"registers": {"output_all": {"2": 1.0}}}})] {
+            assert_eq!(read_probabilities(&bad, &straight, 3, 10), None, "{bad}");
+        }
+    }
+
+    /// The local model against the formula: a Bell pair keeps its parity unless
+    /// one of the errors that break it happens.
+    #[test]
+    fn the_local_model_follows_the_published_rates() {
+        let (program, ions) = translate(BELL, &[], machine("fake_forte").unwrap()).unwrap();
+        let rates = Rates { one: 0.0, two: 0.2, readout: 0.0 };
+        let shots = 40_000;
+        let counts = model_counts(&program, &ions, rates, shots, &AtomicBool::new(false));
+        let odd = (counts.get("01").unwrap_or(&0) + counts.get("10").unwrap_or(&0)) as f64 / shots as f64;
+        // The pair becomes a random one: wrong parity half of the time.
+        assert!((odd - 0.1).abs() < 0.01, "{odd}");
+        let clean = model_counts(&program, &ions, Rates { one: 0.0, two: 0.0, readout: 0.0 }, 500, &AtomicBool::new(false));
+        assert!(clean.keys().all(|k| k == "00" || k == "11"), "{clean:?}");
+        assert!(prepare(BELL, &[], "fake_aria").unwrap()["circuit"].as_str().unwrap().contains("\"ms\""));
+    }
+
+    #[test]
+    fn what_ionq_refuses_is_said_before_sending() {
+        let decides = "qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) x q[1]; measure q[1] -> c[1];";
+        assert!(prepare(decides, &[], "fake_forte").unwrap_err().contains("decides while it runs"));
+        assert!(prepare("qreg q[26]; creg c[26]; h q; measure q -> c;", &[], "fake_aria").unwrap_err().contains("has 25"));
+        assert!(explain_failure(&json!({"code": "SimulationTimeout", "message": "x"})).contains("fewer qubits"));
+        assert_eq!(explain_failure(&json!({"code": "PreflightError", "message": "Unknown gate: ccx"})), "IonQ reported: Unknown gate: ccx (PreflightError)");
+        assert!(explain_http(401, "{\"statusCode\":401}").contains("API key"));
+    }
+
+    /// The fidelity of a depolarizing channel, there and back.
+    #[test]
+    fn rates_come_from_the_characterization() {
+        let rates = rates_from(&json!({"fidelity": {"1q": {"median": 0.9998}, "2q": {"median": 0.994}, "spam": {"median": 0.9962}}})).unwrap();
+        assert!((rates.one - 0.0004).abs() < 1e-12 && (rates.two - 0.008).abs() < 1e-12 && (rates.readout - 0.0038).abs() < 1e-12);
+        // The documentation only promises `spam`.
+        assert_eq!(rates_from(&json!({"fidelity": {"spam": {"median": 0.9962}}})), None);
+    }
+}

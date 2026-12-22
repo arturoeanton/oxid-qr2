@@ -5,8 +5,8 @@
     python3 tools/ui/screenshots.py            # all of them
     python3 tools/ui/screenshots.py ibm help   # only the files whose name contains a word
 
-Like the tests, it uses a private server and a stand-in for IBM Quantum
-(see browser.py), so the IBM pictures show example devices and results and
+Like the tests, it uses a private server and stand-ins for IBM Quantum and
+IonQ (see browser.py), so those pictures show example devices and results and
 never an account.
 """
 import json, os, sys, time
@@ -206,6 +206,20 @@ def ibm(ide):
     save(ide, "38-ibm-expectation-values")
     ide.click("[data-ibm-tab=run]")
     ide.click("[data-kind=sampler]")
+    ide.key("Escape", vk=27)
+
+
+
+@shot("39-ionq-run", "40-ionq-results")
+def ionq(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.openRemote('ionq', 'run')")
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
+    save(ide, "39-ionq-run")
+    ide.click("#ionq-send")
+    ide.wait("document.querySelector('#ionq-joblist .open .ibm-chip')?.textContent === 'Completed'", what="the job completing")
+    save(ide, "40-ionq-results")
+    ide.js("window.openRemote('ibm')")
     ide.key("Escape", vk=27)
 
 

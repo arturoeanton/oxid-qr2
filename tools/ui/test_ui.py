@@ -645,6 +645,98 @@ def ibm_run_local_and_on_device(ide):
     ide.wait("document.getElementById('ibm').hidden", what="Escape closing the dialog")
 
 
+def ionq_tab(ide, connected=True):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js(f"window.__ionq.connected = {json.dumps(connected)}")
+    ide.click("#btn-ibm")
+    ide.click("#remote-tabs [data-provider=ionq]")
+
+
+@test
+def ionq_connection_form(ide):
+    ionq_tab(ide, connected=False)
+    ide.wait("!document.getElementById('ionq-signin').hidden", what="the connection form")
+    check(ide.js("document.getElementById('ibm-main').getClientRects().length") == 0, "IBM's side must not show under IonQ's tab")
+    check(ide.js("document.getElementById('ionq-key').type") == "password", "the API key field must hide what is typed")
+    fill = lambda key: ide.js(f"document.getElementById('ionq-key').value = {json.dumps(key)}; document.getElementById('ionq-connect').click()")
+    fill("short")
+    ide.wait("!document.getElementById('ionq-error').hidden", what="the error for a bad key")
+    check("does not look like" in ide.text("#ionq-error"), ide.text("#ionq-error"))
+    fill("k" * 32)
+    ide.wait("!document.getElementById('ionq-main').hidden", what="the connected view")
+    check(ide.js("document.getElementById('ionq-key').value") == "", "the key must be cleared from the form once sent")
+    check("k" * 8 not in ide.js("document.documentElement.outerHTML"), "the key must not stay anywhere in the page")
+    check(ide.js("document.getElementById('btn-ibm').dataset.ionq") == "1", "the toolbar dot should turn on")
+    # The dialog opens where it was left; the command palette goes to the provider it names.
+    ide.key("Escape", vk=27)
+    ide.click("#btn-ibm")
+    check(ide.js("document.getElementById('ibm').dataset.provider") == "ionq", "the last tab is remembered")
+    ide.js("window.openRemote('ibm', 'jobs')")
+    check(ide.js("document.getElementById('ionq-main').getClientRects().length") == 0, "IonQ's side must not show under IBM's tab")
+    ide.click("#ibm-close")
+
+
+@test
+def ionq_practice_copies_need_no_account(ide):
+    ionq_tab(ide, connected=False)
+    ide.wait("!document.getElementById('ionq-signin').hidden", what="the connection form")
+    ide.click("#ionq-practice")
+    ide.wait("document.querySelectorAll('#ionq-devices .ibm-device').length === 2", what="the two practice copies")
+    ide.wait("!document.getElementById('ionq-local').disabled", what="the Simulate button")
+    check(ide.js("document.getElementById('ionq-send').hidden"), "a copy is never sent")
+    check(ide.text("#ionq-local") == "Simulate on fake_forte", ide.text("#ionq-local"))
+    ide.click("[data-device=fake_aria]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('ms gate')", what="Aria's own two-qubit gate")
+    ide.wait("!document.getElementById('ionq-local').disabled", what="the Simulate button for Aria")
+    ide.click("#ionq-local")
+    ide.wait("!!document.querySelector('#ionq-joblist .open .ibm-hist')", what="the simulation on the copy")
+    check("Nothing was sent to IonQ" in ide.text("#ionq-joblist .open"), ide.text("#ionq-joblist .open"))
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
+@test
+def ionq_send_and_compare(ide):
+    ionq_tab(ide)
+    ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'forte-1'", what="a noisy simulator picked first")
+    check(ide.js("[...document.querySelectorAll('#ionq-machines [data-device^=\"qpu.\"]')].map((b) => b.disabled).join()") == "true,true", "quantum computers are only shown")
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
+    check("no swaps" in ide.text("#ionq-prep"), ide.text("#ionq-prep"))
+    # Without rates there is no local model to offer.
+    ide.click("[data-device=forte-enterprise-1]")
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button for Forte Enterprise 1")
+    check(ide.js("document.getElementById('ionq-local').hidden") and "no local model" in ide.text("#ionq-note"), ide.text("#ionq-note"))
+    ide.click("[data-device=forte-1]")
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button again")
+    # The local work can be stopped, and then nothing leaves.
+    ide.js("window.__ionq.slow = true")
+    ide.click("#ionq-send")
+    ide.wait("document.getElementById('ionq-local').textContent.includes('Stop')", what="the Stop button")
+    ide.click("#ionq-local")
+    ide.wait("document.getElementById('ionq-error').textContent.includes('Nothing was sent')", what="the stopped job")
+    ide.js("window.__ionq.slow = false")
+    ide.click("#ionq-send")
+    ide.wait("document.querySelector('#ionq-joblist .open .ibm-chip')?.textContent === 'Completed'", timeout=15, what="the job completing")
+    check(ide.js("window.__ionq.lastBody.backend") == "forte-1" and ide.js("window.__ionq.lastBody.shots") == 1024, "the simulator and the shots travel with the job")
+    body = ide.text("#ionq-joblist .open")
+    check("99.1" in body and "99.8" in body and "noise seed 481516" in body, body)
+    check(ide.js("document.querySelectorAll('#ionq-joblist .open .ibm-row:first-child .ibm-bars > div').length") == 3, "three series per outcome: IonQ, local with noise, ideal")
+    ide.click("#ionq-joblist [data-act=forget]")
+    ide.wait("document.getElementById('ionq-joblist').textContent.includes('No jobs yet')", what="the job leaving the list")
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
+@test
+def ionq_says_what_it_does_not_run(ide):
+    ide.open("03_quantum_teleportation")
+    ide.js("window.openRemote('ionq', 'run')")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('decides while it runs')", what="the reason")
+    check(ide.js("document.getElementById('ionq-send').disabled && document.getElementById('ionq-local').disabled"), "a refused program cannot be sent")
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
 @test
 def ibm_expectation_values(ide):
     ide.open("02_bell_and_spooky_collapse")

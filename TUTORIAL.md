@@ -30,7 +30,7 @@ The interface, the lessons and the compiler messages are in English.
 
 ---
 
-> The screenshots in this tutorial are generated from the running IDE with `python3 tools/ui/screenshots.py`. The IBM Quantum pictures use example devices and results, not a real account, and the assistant's answers come from a script, not from a model.
+> The screenshots in this tutorial are generated from the running IDE with `python3 tools/ui/screenshots.py`. The IBM Quantum and IonQ pictures use example devices and results, not a real account, and the assistant's answers come from a script, not from a model.
 
 ## 1. Start the IDE
 
@@ -457,28 +457,28 @@ Good to know:
 - What you attach goes to the provider you chose. With Ollama on your computer, nothing leaves it.
 - Small models may answer well but edit badly, or not be able to edit at all; the chat says so. Code in an answer always has a **Copy** button, and **Use this** when it is a whole program or form.
 - It can be wrong. It works in a lab where you can check: run the program and look at the qubits.
-- It can only act on what is open in the lab. It cannot read other files, and it cannot send jobs to IBM.
+- It can only act on what is open in the lab. It cannot read other files, and it cannot send jobs to IBM or IonQ.
 
 ## 20. Run on a real quantum computer
 
-Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform, or, without an account, to a practice copy of one.
+Everything so far ran on a simulator. The `Devices` button at the right of the top bar opens a dialog with one tab per provider. **IBM Quantum** sends the open program to an actual quantum computer or, without an account, to a practice copy of one. **IonQ**, at the end of this section, sends it to IonQ's simulators. The dialog opens on the tab you used last.
 
 **Connect, once.**
 
 1. Create a free account at `quantum.cloud.ibm.com`.
 2. On its dashboard, create an **API key** and copy it. IBM shows it only once.
 3. Open **Instances**, choose your instance and copy its **CRN**.
-4. In the IDE, click `IBM`, paste both values and press **Connect**.
+4. In the IDE, click `Devices`, choose **IBM Quantum**, paste both values and press **Connect**.
 
 ![The connection form](docs/img/26-ibm-connect.png)
 
-The key is checked with IBM and then stored in a file on your computer that only your user can read. It is not kept in the browser and it is not shown again; from then on the dialog shows only its last four characters. The dot on the `IBM` button turns green while a key is stored. **Disconnect** deletes the file.
+The key is checked with IBM and then stored in a file on your computer that only your user can read. It is not kept in the browser and it is not shown again; from then on the dialog shows only its last four characters. The dot on the `Devices` button turns green while a key is stored. **Disconnect** deletes the file.
 
 **No account? Practice first.** Under the form, **Practice without an account** opens the same dialog with practice copies of real devices: `fake_kingston` and `fake_fez` keep the connections of `ibm_kingston` and `ibm_fez` and one day's calibration (the date is on each card). A program is translated for the copy exactly as for the real device, and **Simulate on fake_kingston** runs it on your computer with that device's noise. Copies are never sent anywhere and use no compute time. Once an account is connected they stay in the list, after the real devices. To refresh a copy with today's calibration, run `oxid-qr2d ibm-snapshot ibm_kingston` with an account connected; it prints the file that goes in `crates/oxid-qr2d/src/practice/`.
 
 ![Practice mode: copies of real devices, simulated here](docs/img/37-ibm-practice.png)
 
-**Send a program.** Open lesson 2 (a Bell pair) and click `IBM`.
+**Send a program.** Open lesson 2 (a Bell pair) and click `Devices`.
 
 ![Choosing a device and reviewing what will be sent](docs/img/27-ibm-run.png)
 
@@ -517,6 +517,28 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 
 For each observable the job shows its exact value, what this computer gets with the device's noise, the same with the corrections you chose, and what the device returned with its standard error. The local corrections use the calibration (the readout errors of the chosen qubits, and each `cz` repeated 3 and 5 times), so on a practice copy you can see what TREX and ZNE would do before spending device time.
 
+### IonQ: trapped ions
+
+IonQ's computers hold each qubit in an ion, and any two ions can interact directly. The **IonQ** tab sends the open program to IonQ's simulators, which imitate those machines with their noise and are free. This version never sends anything to IonQ's quantum computers.
+
+**Without an account**, press **Practice without an account** and pick `fake_forte` or `fake_aria`: copies with the error rates of the noise models that IonQ documents, simulated on your computer.
+
+**With an account**, create a key under **API Keys** at `cloud.ionq.com`, paste it and press **Connect**. It is stored like IBM's, in a file that only your user can read.
+
+![IonQ's simulators and the translated program](docs/img/39-ionq-run.png)
+
+- **IonQ's simulators** go from `ideal` (no noise) to the noise of each machine. **Quantum computers** are listed below with their state and queue, only to be seen.
+- **Program** shows the translation: how many two-qubit gates (`zz` for Forte, `ms` for Aria) in how many layers. There are no swaps to add. Compare it with the IBM tab in a program that joins distant qubits.
+- **Simulate here first** runs the same native circuit on your computer with the rates shown on the card. Nothing is sent.
+
+Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, this computer with noise, and the ideal result.
+
+![An IonQ result next to both local simulations](docs/img/40-ionq-results.png)
+
+When both use the same rates, IonQ and your computer should agree except for chance. For `forte-1` they can differ: IonQ changed that model in September 2025 and has not documented the new one. `forte-enterprise-1` has no published rates, so the local series appears only if your key can read the machine's characterization.
+
+IonQ does not run programs that decide while they run: teleportation with its corrections, or any `if` or `while` on measured bits, is refused with the reason before sending. Measuring in the middle of a program is fine.
+
 ## 21. Quick reference
 
 | Control | What it does |
@@ -540,7 +562,7 @@ For each observable the job shows its exact value, what this computer gets with 
 | `?` or `F1` | Help, language reference and About |
 | `AI`, or `Ctrl+I` / `⌘I` | Open or close the assistant |
 | `@` in the message box | Attach the error, the qubits, the circuit, the results… |
-| `IBM` | Run the open program on a real quantum computer |
+| `Devices` | Run the open program on an IBM quantum computer or an IonQ simulator |
 | **Learn / Lab** | Essentials only / everything |
 | `◐` | Theme: follow the system, light or dark |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
