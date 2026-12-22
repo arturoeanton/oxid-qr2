@@ -195,7 +195,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     match args.shots {
         Some(shots) => {
             // Histogram: key = classical bits as an integer (bit 0 = first declared bit).
-            let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, ram_budget)
+            let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, args.threads.unwrap_or(0), ram_budget)
                 .map_err(|e| e.to_string())?;
             let counts = report.counts;
             if args.timing {

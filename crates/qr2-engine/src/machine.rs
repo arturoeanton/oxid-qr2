@@ -239,6 +239,13 @@ impl Machine {
         Machine { program, backend, pc: 0, clbits: 0, vars, last_line: 0, ops_done: 0, ticks: 0, rng0: rng.clone(), noise: None, noise_rng0: Rng64::new(rng.clone().next_u64()), noise_rng: Rng64::new(rng.clone().next_u64()), noise_events: 0, rng, journal: Vec::new(), forced: Default::default() }
     }
 
+    /// The same generators that a new machine with this seed would have.
+    /// Takes effect on the next [`Machine::reset`].
+    pub(crate) fn reseed(&mut self, seed: u64) {
+        self.rng = Rng64::new(seed);
+        self.noise_rng = Rng64::new(self.rng.clone().next_u64());
+    }
+
     /// Returns the whole state (quantum and classical) to the beginning.
     fn clear(&mut self) {
         self.backend.reset();

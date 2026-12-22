@@ -1178,6 +1178,121 @@ fn shots_of(src: &str, kind: BackendKind, noise: Option<NoiseModel>, shots: u64,
     run_shots(&p, kind, &EngineConfig::default(), noise, 7, shots, threads, 1 << 30).unwrap()
 }
 
+/// The same seed must give the same counts on a laptop and on a workstation.
+#[test]
+fn counts_do_not_depend_on_the_number_of_threads() {
+    let src = "qreg q[3]; creg c[3]; h q[0]; cnot q[0], q[1]; measure q[1] -> c[1]; ry(0.7) q[2]; cnot q[1], q[2]; measure q -> c;";
+    let noise = NoiseModel { p1: 0.02, p2: 0.05, readout: 0.01, damping: 0.03 };
+    for (kind, noise) in [(BackendKind::ExactSoa, Some(noise)), (BackendKind::ExactSoa, None), (BackendKind::Mps, Some(noise))] {
+        let reference = shots_of(src, kind, noise, 1000, 1);
+        assert_eq!(reference.strategy, "trajectories");
+        for threads in [2, 3, 7] {
+            let other = shots_of(src, kind, noise, 1000, threads);
+            assert_eq!((&other.counts, other.noise_events), (&reference.counts, reference.noise_events), "{kind:?} with {threads} threads");
+        }
+    }
+    // Batches smaller than the number of blocks, or of threads.
+    for shots in [0, 1, 2, 255, 257] {
+        assert_eq!(shots_of(src, BackendKind::ExactSoa, None, shots, 0).counts.values().sum::<u64>(), shots);
+    }
+}
+
+/// Density matrix of `n` qubits: the exact answer that trajectories sample.
+/// `rho[row + (column << n)]`, so `U ρ U†` is `U` on the rows and `U*` on the columns.
+struct Density {
+    n: usize,
+    rho: Vec<C64>,
+}
+
+impl Density {
+    fn sandwich(&self, m: &Mat2, target: usize, controls: usize) -> Vec<C64> {
+        let mut v = self.rho.clone();
+        for (shift, conjugate) in [(0, false), (self.n, true)] {
+            let (bit, need) = (1usize << (target + shift), controls << shift);
+            let k = m.map(|r| r.map(|z| if conjugate { z.conj() } else { z }));
+            for i in (0..v.len()).filter(|i| i & bit == 0 && i & need == need) {
+                let (a, b) = (v[i], v[i | bit]);
+                v[i] = k[0][0] * a + k[0][1] * b;
+                v[i | bit] = k[1][0] * a + k[1][1] * b;
+            }
+        }
+        v
+    }
+    /// `ρ → Σ w K ρ K†` on one qubit.
+    fn channel(&mut self, q: usize, kraus: &[(f64, Mat2)]) {
+        let mut sum = vec![C64::ZERO; self.rho.len()];
+        for (w, k) in kraus {
+            for (s, v) in sum.iter_mut().zip(self.sandwich(k, q, 0)) {
+                *s = *s + v.scale(*w);
+            }
+        }
+        self.rho = sum;
+    }
+    fn noisy_run(program: &qr2_lang::Program, noise: NoiseModel) -> Vec<f64> {
+        let n = program.n_qubits;
+        let mut d = Density { n, rho: vec![C64::ZERO; 1 << (2 * n)] };
+        d.rho[0] = C64::ONE;
+        let real = |a: f64, b: f64, c: f64, e: f64| [[C64::new(a, 0.0), C64::new(b, 0.0)], [C64::new(c, 0.0), C64::new(e, 0.0)]];
+        for op in &program.ops {
+            let OpKind::Gate { m, target, controls, .. } = &op.kind else { continue };
+            d.rho = d.sandwich(m, *target as usize, controls.iter().map(|c| 1usize << c).sum());
+            let p = if controls.is_empty() { noise.p1 } else { noise.p2 };
+            for q in op.qubits() {
+                d.channel(q as usize, &[(1.0 - p, mat2_identity()), (p / 3.0, gate_x()), (p / 3.0, gate_y()), (p / 3.0, gate_z())]);
+            }
+            let g = noise.damping;
+            for q in op.qubits() {
+                d.channel(q as usize, &[(1.0, real(1.0, 0.0, 0.0, (1.0 - g).sqrt())), (1.0, real(0.0, g.sqrt(), 0.0, 0.0))]);
+            }
+        }
+        // Readout: each bit is recorded wrong with the same probability.
+        let ideal: Vec<f64> = (0..1usize << n).map(|i| d.rho[i | (i << n)].re).collect();
+        (0..1usize << n).map(|seen| ideal.iter().enumerate().map(|(i, p)| {
+            let wrong = (seen ^ i).count_ones() as i32;
+            p * noise.readout.powi(wrong) * (1.0 - noise.readout).powi(n as i32 - wrong)
+        }).sum()).collect()
+    }
+}
+
+#[test]
+fn trajectories_reproduce_the_density_matrix() {
+    let mut rng = Rng64::new(2024);
+    let shots = 20_000;
+    for case in 0..12 {
+        let clifford = case % 3 == 2;
+        let mut src = String::from("qreg q[3]; creg c[3]; ");
+        for _ in 0..14 {
+            let a = rng.next_u64() % 3;
+            let b = (a + 1 + rng.next_u64() % 2) % 3;
+            let angle = rng.next_f64() * 6.0 - 3.0;
+            src += &match rng.next_u64() % if clifford { 4 } else { 7 } {
+                0 => format!("h q[{a}]; "),
+                1 => format!("s q[{a}]; "),
+                2 => format!("cnot q[{a}], q[{b}]; "),
+                3 => format!("cz q[{a}], q[{b}]; "),
+                4 => format!("ry({angle}) q[{a}]; "),
+                5 => format!("ctrl(q[{a}]) rx({angle}) q[{b}]; "),
+                _ => format!("t q[{a}]; "),
+            };
+        }
+        src += "measure q -> c;";
+        let noise = NoiseModel { p1: 0.03, p2: 0.06, readout: 0.02, damping: if clifford { 0.0 } else { 0.08 } };
+        let program = compile(&src, &CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
+        let exact = Density::noisy_run(&program, noise);
+        assert!((exact.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        let kinds = if clifford { [BackendKind::ExactSoa, BackendKind::Clifford] } else { [BackendKind::ExactSoa, BackendKind::Mps] };
+        for kind in kinds {
+            let report = shots_of(&src, kind, Some(noise), shots, 0);
+            // Pearson's statistic with 7 degrees of freedom: over 40 once in a million.
+            let chi2: f64 = exact.iter().enumerate().map(|(i, p)| {
+                let (want, got) = (p * shots as f64, *report.counts.get(&(i as u64)).unwrap_or(&0) as f64);
+                (got - want).powi(2) / want
+            }).sum();
+            assert!(chi2 < 40.0, "{kind:?}: χ² = {chi2:.1} in {src}\n{exact:.4?}\n{:?}", report.counts);
+        }
+    }
+}
+
 #[test]
 fn sampling_the_final_state_gives_the_same_statistics_as_repeating() {
     // ry(1.0) → P(1) = sin²(0.5) ≈ 0.2298, entangled with a second qubit, and a third at 50/50.

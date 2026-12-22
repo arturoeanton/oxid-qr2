@@ -24,7 +24,7 @@ use crate::rng::Rng64;
 use crate::{BackendKind, EngineError};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// Result of a batch of shots.
@@ -87,26 +87,56 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
     if bytes > (8 << 20) || kind == BackendKind::Metal {
         threads = 1;
     }
-    let mut seeds = Rng64::new(seed);
-    let plan: Vec<(u64, u64)> = (0..threads as u64).map(|t| (shots / threads as u64 + u64::from(t < shots % threads as u64), seeds.next_u64())).collect();
-    let run = |(count, seed): (u64, u64)| -> Result<(BTreeMap<u64, u64>, u64), EngineError> {
-        let backend = create_backend(kind, program.n_qubits, cfg)?;
-        let mut m = Machine::new(Arc::clone(program), backend, Some(seed));
+    let prepare = || {
+        let mut m = Machine::new(Arc::clone(program), create_backend(kind, program.n_qubits, cfg)?, Some(seed));
         m.set_noise(noise);
+        Ok(m)
+    };
+    trajectories(shots, seed, threads, prepare, |m, _| {
+        m.run_unless(stop)?;
+        Ok(m.noise_events)
+    })
+}
+
+/// Blocks a batch of trajectories is divided into.
+const BLOCKS: u64 = 256;
+
+/// Spreads `shots` runs over `threads`. The runs are divided into blocks and the
+/// seed belongs to the block, not to the thread: the same seed gives the same
+/// counts on a computer with any number of cores.
+///
+/// `one` makes a run on a machine already at the start, with an extra generator
+/// for its own draws, and returns the errors it injected.
+fn trajectories(
+    shots: u64,
+    seed: u64,
+    threads: usize,
+    prepare: impl Fn() -> Result<Machine, EngineError> + Sync,
+    one: impl Fn(&mut Machine, &mut Rng64) -> Result<u64, EngineError> + Sync,
+) -> Result<ShotsReport, EngineError> {
+    let blocks = shots.min(BLOCKS);
+    let mut seeds = Rng64::new(seed);
+    let plan: Vec<(u64, u64, u64)> = (0..blocks).map(|b| (shots / blocks + u64::from(b < shots % blocks), seeds.next_u64(), seeds.next_u64())).collect();
+    let next = AtomicUsize::new(0);
+    let work = || -> Result<(BTreeMap<u64, u64>, u64), EngineError> {
+        let mut m = prepare()?;
         let (mut counts, mut events) = (BTreeMap::new(), 0);
-        for _ in 0..count {
-            m.reset();
-            m.run_unless(stop)?;
-            *counts.entry(m.clbits).or_default() += 1;
-            events += m.noise_events;
+        while let Some(&(count, seed, extra)) = plan.get(next.fetch_add(1, Ordering::Relaxed)) {
+            m.reseed(seed);
+            let mut rng = Rng64::new(extra);
+            for _ in 0..count {
+                m.reset();
+                events += one(&mut m, &mut rng)?;
+                *counts.entry(m.clbits).or_default() += 1;
+            }
         }
         Ok((counts, events))
     };
     let parts: Vec<_> = if threads == 1 {
-        vec![run(plan[0])]
+        vec![work()]
     } else {
         std::thread::scope(|scope| {
-            let handles: Vec<_> = plan.iter().map(|&p| scope.spawn(move || run(p))).collect();
+            let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
             handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
         })
     };
@@ -174,8 +204,6 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
     if bytes > (8 << 20) {
         threads = 1;
     }
-    let mut seeds = Rng64::new(seed);
-    let plan: Vec<(u64, u64, u64)> = (0..threads as u64).map(|t| (shots / threads as u64 + u64::from(t < shots % threads as u64), seeds.next_u64(), seeds.next_u64())).collect();
     let pauli = |m: &mut Machine, q: u32, which: u64| -> Result<(), EngineError> {
         let (name, mat) = match which {
             0 => ("x", qr2_lang::math::gate_x()),
@@ -184,70 +212,47 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
         };
         m.backend.apply(&OpKind::Gate { name, m: mat, target: q, controls: vec![] })
     };
-    let run = |(count, seed, noise_seed): (u64, u64, u64)| -> Result<(BTreeMap<u64, u64>, u64), EngineError> {
-        let backend = create_backend(kind, program.n_qubits, cfg)?;
-        let mut m = Machine::new(Arc::clone(program), backend, Some(seed));
-        let mut rng = Rng64::new(noise_seed);
-        let (mut counts, mut events) = (BTreeMap::new(), 0u64);
-        for _ in 0..count {
-            m.reset();
-            while !m.finished() {
-                let at = m.pc;
-                let site = &sites[at];
-                let op = &program.ops[at];
-                let runs = op.cond.is_none() && !op.is_classical();
-                if runs {
-                    for &(q, [px, py, pz]) in &site.idle {
-                        let r = rng.next_f64();
-                        if r < px + py + pz {
-                            pauli(&mut m, q, if r < px { 0 } else if r < px + py { 1 } else { 2 })?;
-                            events += 1;
-                        }
+    let prepare = || Ok(Machine::new(Arc::clone(program), create_backend(kind, program.n_qubits, cfg)?, Some(seed)));
+    trajectories(shots, seed, threads, prepare, |m, rng| {
+        let mut events = 0;
+        while !m.finished() {
+            let at = m.pc;
+            let site = &sites[at];
+            let op = &program.ops[at];
+            let runs = op.cond.is_none() && !op.is_classical();
+            if runs {
+                for &(q, [px, py, pz]) in &site.idle {
+                    let r = rng.next_f64();
+                    if r < px + py + pz {
+                        pauli(m, q, if r < px { 0 } else if r < px + py { 1 } else { 2 })?;
+                        events += 1;
                     }
-                }
-                match m.exec_next()? {
-                    crate::Event::Measured { clbit, outcome, .. } => {
-                        if rng.next_f64() < site.flip[outcome as usize & 1] {
-                            m.clbits ^= 1u64 << clbit;
-                            events += 1;
-                        }
-                    }
-                    crate::Event::Advanced if runs && site.depolarize > 0.0 && op.is_unitary() => {
-                        if rng.next_f64() < site.depolarize {
-                            // A random Pauli on the gate's qubits, never the identity.
-                            let qubits = op.qubits();
-                            let code = 1 + rng.next_u64() % ((1u64 << (2 * qubits.len().min(31))) - 1);
-                            for (k, q) in qubits.iter().enumerate() {
-                                match (code >> (2 * k)) & 3 {
-                                    0 => {}
-                                    p => pauli(&mut m, *q, p - 1)?,
-                                }
-                            }
-                            events += 1;
-                        }
-                    }
-                    _ => {}
                 }
             }
-            *counts.entry(m.clbits).or_default() += 1;
+            match m.exec_next()? {
+                crate::Event::Measured { clbit, outcome, .. } => {
+                    if rng.next_f64() < site.flip[outcome as usize & 1] {
+                        m.clbits ^= 1u64 << clbit;
+                        events += 1;
+                    }
+                }
+                crate::Event::Advanced if runs && site.depolarize > 0.0 && op.is_unitary() => {
+                    if rng.next_f64() < site.depolarize {
+                        // A random Pauli on the gate's qubits, never the identity.
+                        let qubits = op.qubits();
+                        let code = 1 + rng.next_u64() % ((1u64 << (2 * qubits.len().min(31))) - 1);
+                        for (k, q) in qubits.iter().enumerate() {
+                            match (code >> (2 * k)) & 3 {
+                                0 => {}
+                                p => pauli(m, *q, p - 1)?,
+                            }
+                        }
+                        events += 1;
+                    }
+                }
+                _ => {}
+            }
         }
-        Ok((counts, events))
-    };
-    let parts: Vec<_> = if threads == 1 {
-        vec![run(plan[0])]
-    } else {
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = plan.iter().map(|&p| scope.spawn(move || run(p))).collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
-        })
-    };
-    let (mut counts, mut noise_events) = (BTreeMap::new(), 0);
-    for part in parts {
-        let (c, e) = part?;
-        noise_events += e;
-        for (k, v) in c {
-            *counts.entry(k).or_default() += v;
-        }
-    }
-    Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events })
+        Ok(events)
+    })
 }
