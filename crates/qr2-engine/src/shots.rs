@@ -205,7 +205,9 @@ pub struct SiteNoise {
 
 /// Like [`run_shots`], with different noise on each operation
 /// (`sites[i]` corresponds to `program.ops[i]`). Always uses trajectories.
-pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64) -> Result<ShotsReport, EngineError> {
+/// Another thread can end it with `stop`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
     if sites.len() != program.ops.len() {
         return Err(EngineError(format!("the noise model describes {} operations and the program has {}", sites.len(), program.ops.len())));
     }
@@ -227,6 +229,9 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
     trajectories(shots, seed, threads, prepare, |m, rng| {
         let mut events = 0;
         while !m.finished() {
+            if stop.load(Ordering::Relaxed) {
+                return Err(EngineError("stopped".into()));
+            }
             let at = m.pc;
             let site = &sites[at];
             let op = &program.ops[at];

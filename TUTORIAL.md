@@ -477,7 +477,7 @@ For every result there are three bars and three numbers:
 
 A perfect Bell pair gives only `00` and `11`. The device also returned some `01` and `10`: that is its noise, and the local noisy run predicts the same kind of leak. The percentage at the top says how close the device is to the ideal result; the sentence next to it says what the local model predicted and how well device and model agree with each other.
 
-**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its state while it waits). It ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
+**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. While it runs, the same button says **■ Stop** and ends it. It also stops a job for the device while its local prediction is being computed, and then nothing is sent to IBM. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its state while it waits). It ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
 
 Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
 

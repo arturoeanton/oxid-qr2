@@ -128,9 +128,13 @@ function renderRun() {
   }
   const ready = p && !p.error && ibm.device && !ibm.busy;
   ibmEl('ibm-send').disabled = !ready;
-  ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
-  ibmEl('ibm-local').disabled = !ready;
-  ibmEl('ibm-local').textContent = ibm.busy === 'local' ? 'Simulating…' : 'Simulate here first';
+  ibmEl('ibm-send').textContent = ibm.busy === 'send' ? 'Sending…' : ibm.busy ? 'Simulating…' : ibm.device ? `Run on ${ibm.device}` : 'Run';
+  // While something is computed here, this button stops it.
+  const local = ibmEl('ibm-local');
+  local.disabled = ibm.busy ? ibm.stopping : !ready;
+  local.textContent = !ibm.busy ? 'Simulate here first' : ibm.stopping ? 'Stopping…' : '■ Stop';
+  local.title = !ibm.busy ? 'Run the same native circuit on this computer, with the error rates the device publishes. Uses no IBM time.'
+    : ibm.busy === 'local' ? 'Stop the simulation' : 'Stop before the job is sent to IBM: first its local prediction is computed here';
   const u = ibm.usage;
   ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached
     ? 'This instance has used all its compute time for this period.'
@@ -266,10 +270,11 @@ ibmEl('ibm-disconnect').onclick = async () => {
   if (!confirm('Forget the IBM Quantum API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.')) return;
   try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.device = null; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
 };
-const sendIbm = (local) => async () => {
-  ibm.busy = local ? 'local' : 'send'; ibmError(''); renderRun();
+const sendIbm = async (local) => {
+  ibm.busy = local ? 'local' : 'send'; ibm.stopping = false; ibm.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  ibmError(''); renderRun();
   try {
-    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, title: ibmTitle(), local });
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, title: ibmTitle(), local, ticket: ibm.ticket });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     ibm.tab = 'jobs';
@@ -278,8 +283,15 @@ const sendIbm = (local) => async () => {
   renderIbm();
   pollIbm();
 };
-ibmEl('ibm-send').onclick = sendIbm(false);
-ibmEl('ibm-local').onclick = sendIbm(true);
+/** The answer to the job itself says how it ended; here only a refusal matters. */
+async function stopIbm() {
+  ibm.stopping = true; renderRun();
+  try { await ibmCall('stop', { ticket: ibm.ticket }); } catch (e) { if (ibm.busy) ibmError(e.message); }
+}
+ibmEl('ibm-send').onclick = () => sendIbm(false);
+ibmEl('ibm-local').onclick = (ev) => {   // a double click is not start and stop
+  if (ibm.busy) { if (ev.detail < 2) stopIbm(); } else sendIbm(true);
+};
 window.openIbm = openIbm;
 window.closeIbm = closeIbm;
 // The dot on the toolbar button reflects the stored connection from the start.

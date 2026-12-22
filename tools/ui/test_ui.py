@@ -485,6 +485,25 @@ def ibm_run_local_and_on_device(ide):
 
 
 @test
+def ibm_local_work_can_be_stopped(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    before = ide.js("window.__ibm.jobs.length")
+    ide.js("window.__ibm.slow = true")
+    for button in ("#ibm-local", "#ibm-send"):   # also a job for the device, while its prediction is computed
+        ide.click(button)
+        ide.wait("document.getElementById('ibm-local').textContent === '■ Stop'", what="the Stop button")
+        check(ide.js("document.getElementById('ibm-send').disabled"), "a second job must wait")
+        ide.click("#ibm-local")
+        ide.wait("document.getElementById('ibm-local').textContent === 'Simulate here first' && !document.getElementById('ibm-send').disabled", what="the buttons as they were")
+        check("Nothing was sent to IBM" in ide.text("#ibm-error"), "it should say that nothing was sent")
+    check(ide.js("window.__ibm.jobs.length") == before, "a stopped job must not be in the list")
+    ide.js("window.__ibm.slow = false")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")

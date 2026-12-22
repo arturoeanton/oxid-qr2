@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const IAM_URL: &str = "https://iam.cloud.ibm.com/identity/token";
@@ -553,7 +554,7 @@ fn too_much_work(program: &Program, shots: u64) -> bool {
 }
 
 /// The same, on the ideal simulator: the reference the device is compared against.
-fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<String, u64> {
+fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let assets = |_: &str| Some(String::new());
     let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
     let Ok(program) = compile_with(source, &options, CompileEnv { params, assets: Some(&assets) }) else { return BTreeMap::new() };
@@ -562,7 +563,7 @@ fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64) -> BTreeMap<
         return BTreeMap::new();
     }
     let n = program.n_clbits;
-    let report = qr2_engine::run_shots(&Arc::new(program), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), None, 7, shots, 0, crate::system::default_guard_bytes());
+    let report = qr2_engine::run_shots_unless(&Arc::new(program), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), None, 7, shots, 0, crate::system::default_guard_bytes(), stop);
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
@@ -586,7 +587,7 @@ fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
 /// The `rz` are virtual on the hardware (they do not fail) but here they count
 /// as gates; that is why the error of a qubit is spread out: a real `sx` pulse
 /// comes with, on average, two `rz`.
-fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64) -> BTreeMap<String, u64> {
+fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let (two_qubit, readout) = rates;
     let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout, damping: 0.0 };
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
@@ -595,7 +596,7 @@ fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: 
         return BTreeMap::new();
     }
     let n = program.n_clbits;
-    let report = qr2_engine::run_shots(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes());
+    let report = qr2_engine::run_shots_unless(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes(), stop);
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
@@ -669,7 +670,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
 }
 
 /// Simulates the native circuit here with the calibrated noise of its qubits.
-fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCal, shots: u64) -> BTreeMap<String, u64> {
+fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCal, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
     // Each shot is a full simulation: if it is too much work, there is no model.
@@ -678,7 +679,7 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
     }
     let sites = model_sites(&native, &isa_virtual.physical, cal);
     let n = program.n_clbits;
-    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes());
+    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
@@ -698,9 +699,61 @@ fn iso_now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// The part of a submission that happens on this computer, which can be stopped.
+#[derive(Default)]
+struct Work {
+    stop: AtomicBool,
+    /// From here on the job is on its way to IBM: too late to stop it here.
+    sent: Mutex<bool>,
+}
+
+/// Submissions under way, by the ticket the page gave them.
+static WORK: LazyLock<Mutex<HashMap<String, Arc<Work>>>> = LazyLock::new(Default::default);
+const STOPPED: &str = "Stopped. Nothing was sent to IBM.";
+
+impl Work {
+    fn check(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Relaxed) { Err(STOPPED.into()) } else { Ok(()) }
+    }
+    /// The last moment to stop. After `Ok`, [`Work::halt`] says no.
+    fn commit(&self) -> Result<(), String> {
+        let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        self.check()?;
+        *sent = true;
+        Ok(())
+    }
+    fn halt(&self) -> bool {
+        let sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
+        if !*sent {
+            self.stop.store(true, Ordering::Relaxed);
+        }
+        !*sent
+    }
+}
+
+/// Stops the local part of the submission with that ticket.
+pub fn stop(ticket: &str) -> Result<Value, String> {
+    let work = WORK.lock().unwrap_or_else(|e| e.into_inner()).get(ticket).cloned();
+    match work {
+        Some(work) if work.halt() => Ok(json!({"stopped": true})),
+        Some(_) => Err("Too late to stop it here: the job is already on its way to IBM. Cancel it from the list of jobs.".into()),
+        None => Err("There is nothing left to stop: it has just finished.".into()),
+    }
+}
+
+/// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
+    let work = Arc::new(Work::default());
+    WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
+    // Also after a panic: the ticket must not outlive the work.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit(source, params, backend, shots, title, local, &work)));
+    WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
+    outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
+}
+
 /// Submits the program to `backend` (uses up the instance's compute time)
 /// or, with `local`, only simulates it here with that device's noise.
-pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool) -> Result<Value, String> {
+fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
     let creds = credentials()?;
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
@@ -722,17 +775,19 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
         (Some(v), Some(cal)) => {
             let two = mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect());
             let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
-            (calibrated_counts(&program, v, cal, shots), read.map(|r| (two.unwrap_or(0.0), r)), true)
+            (calibrated_counts(&program, v, cal, shots, &work.stop), read.map(|r| (two.unwrap_or(0.0), r)), true)
         }
         (Some(v), None) => {
             let rates = device_rates(&creds, backend);
-            (rates.map(|r| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(), rates, false)
+            (rates.map(|r| model_counts(&program, &v.qasm, r, shots, &work.stop)).unwrap_or_default(), rates, false)
         }
         _ => (BTreeMap::new(), None, false),
     };
     // Everything that takes time comes before the job is sent: from then on it
     // costs money, and it has to be written down at once.
-    let ideal = ideal_counts(source, params, shots);
+    work.check()?;
+    let ideal = ideal_counts(source, params, shots, &work.stop);
+    work.commit()?;
     let id = if local {
         if model.is_empty() {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
@@ -896,6 +951,31 @@ pub fn forget(id: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stop ends the simulation at once, and after the last moment it says so
+    /// instead of pretending that nothing was sent.
+    #[test]
+    fn local_work_can_be_stopped_until_it_is_sent() {
+        let source = "qreg q[12]; creg c[12]; for r in 0..40 { h q; for i in 0..11 { cnot q[i], q[i + 1]; } measure q[0] -> c[0]; } measure q -> c;";
+        let work = Arc::new(Work::default());
+        WORK.lock().unwrap().insert("test-ticket".into(), Arc::clone(&work));
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                assert!(stop("test-ticket").is_ok());
+            });
+            assert!(ideal_counts(source, &[], 9000, &work.stop).is_empty());
+        });
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert_eq!(work.commit().unwrap_err(), STOPPED);
+        let sent = Arc::new(Work::default());
+        WORK.lock().unwrap().insert("test-sent".into(), Arc::clone(&sent));
+        sent.commit().unwrap();
+        assert!(stop("test-sent").unwrap_err().contains("already on its way"));
+        assert!(stop("test-unknown").is_err());
+        WORK.lock().unwrap().retain(|ticket, _| !ticket.starts_with("test-"));
+    }
 
     #[test]
     fn a_register_of_64_bits_is_shown_whole() {

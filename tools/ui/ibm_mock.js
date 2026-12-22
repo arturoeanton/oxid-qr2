@@ -47,6 +47,7 @@
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
+    if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }
     if (path === 'jobs') {
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body, body.local);
       state.jobs.unshift(made);
@@ -66,6 +67,11 @@
     const url = String(input.url || input);
     const at = url.indexOf('/api/ibm/');
     if (at < 0) return real(input, init);
+    // `__ibm.slow`: a job takes forever, until it is stopped.
+    if (state.slow && url.endsWith('/api/ibm/jobs') && init.body) {
+      const { ticket } = JSON.parse(init.body);
+      return new Promise((done) => { state.stop = (which) => { if (which === ticket) done(new Response(JSON.stringify(fail('Stopped. Nothing was sent to IBM.')), { status: 200 })); }; });
+    }
     const reply = answer(url.slice(at + 9), (init.method || 'GET').toUpperCase(), init.body ? JSON.parse(init.body) : {});
     // `__ibm.delay` (ms) holds every answer back, so loading states can be seen.
     const response = () => new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });

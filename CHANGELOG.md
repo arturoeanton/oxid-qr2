@@ -37,5 +37,5 @@ Everything below is what the first release, 0.1.0, will contain.
 - Live Bloch spheres, circuit, spectrum, histogram of many runs, breakpoints, projects, and programs with their own form.
 - 25 lessons and 31 exercises with a grader, which also works from the command line.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
-- Programs on IBM Quantum devices, next to a local prediction with the device's noise.
+- Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
 - Works from the keyboard, with a screen reader, and on a narrow screen.
