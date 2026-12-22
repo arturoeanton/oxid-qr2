@@ -193,7 +193,7 @@ Then experiment:
 - Set the 1-qubit error to 1 % and compare again. The advantage of the code grows.
 - Set it to 20 %. The code stops helping: error correction only works when the physical error rate is low enough.
 
-Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The banner shows how many errors were injected in the last run. Second, while noise is on, gate fusion is switched off, so the simulation is slower.
+Two things to keep in mind. First, the errors are sampled, a different set on every run, so a single run tells you little: look at averages. The banner shows how many errors were injected in the last run. Second, while noise is on the compiler does not fuse gates (each one must remain a place where an error can happen), so the simulation is somewhat slower.
 
 ## 10. Estimate the machine a program would need
 

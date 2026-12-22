@@ -235,9 +235,10 @@ impl Machine {
         self.noise_events = 0;
     }
 
-    /// Activa (o apaga, con `None`) el modelo de ruido. Con ruido las
-    /// compuertas se ejecutan de a una: cada una es un lugar donde puede
-    /// ocurrir un error.
+    /// Activa (o apaga, con `None`) el modelo de ruido. Cada compuerta es un
+    /// lugar donde puede ocurrir un error; mientras el sorteo no saque
+    /// ninguno, las compuertas se siguen ejecutando por lotes (ver
+    /// [`Machine::exec_batch`]).
     pub fn set_noise(&mut self, noise: Option<NoiseModel>) {
         self.noise = noise.filter(|n| !n.is_ideal());
     }
@@ -246,25 +247,41 @@ impl Machine {
         self.noise
     }
 
-    /// Sortea un error de despolarización sobre cada qubit que tocó la compuerta.
-    fn inject(&mut self, qubits: &[u32]) -> Result<(), EngineError> {
-        let Some(noise) = self.noise else { return Ok(()) };
+    /// Sortea un error de despolarización sobre cada qubit que tocó la
+    /// compuerta. Devuelve los que salieron: (qubit, 0 = X · 1 = Y · 2 = Z).
+    /// El orden de los sorteos es siempre el mismo, se ejecute de a una
+    /// compuerta o por lotes: misma semilla, mismos errores.
+    fn draw_errors(&mut self, qubits: &[u32]) -> Vec<(u32, u8)> {
+        let Some(noise) = self.noise else { return Vec::new() };
         let p = if qubits.len() == 1 { noise.p1 } else { noise.p2 };
+        let mut out = Vec::new();
         if p <= 0.0 {
-            return Ok(());
+            return out;
         }
         for &q in qubits {
             if self.noise_rng.next_f64() < p {
-                let (name, m) = match self.noise_rng.next_u64() % 3 {
-                    0 => ("x", gate_x()),
-                    1 => ("y", qr2_lang::math::gate_y()),
-                    _ => ("z", qr2_lang::math::gate_z()),
-                };
-                self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
-                self.noise_events += 1;
+                out.push((q, (self.noise_rng.next_u64() % 3) as u8));
             }
         }
+        out
+    }
+
+    fn apply_errors(&mut self, errors: &[(u32, u8)]) -> Result<(), EngineError> {
+        for &(q, pauli) in errors {
+            let (name, m) = match pauli {
+                0 => ("x", gate_x()),
+                1 => ("y", qr2_lang::math::gate_y()),
+                _ => ("z", qr2_lang::math::gate_z()),
+            };
+            self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
+            self.noise_events += 1;
+        }
         Ok(())
+    }
+
+    fn inject(&mut self, qubits: &[u32]) -> Result<(), EngineError> {
+        let errors = self.draw_errors(qubits);
+        self.apply_errors(&errors)
     }
 
     pub fn reset(&mut self) {
@@ -470,10 +487,14 @@ impl Machine {
     /// consecutivas sobre el mismo qubit se multiplican en una sola 2×2. En la
     /// QFT semiclásica eso convierte las k correcciones de fase del bit k
     /// (k barridas del estado completo) en UNA barrida.
+    ///
+    /// Con ruido: tras cada compuerta del lote se sortean sus errores, igual
+    /// que al ejecutar de a una. El lote se corta en la primera compuerta a
+    /// la que le tocó un error, que se aplica enseguida. Como casi todas las
+    /// compuertas salen limpias, casi todo corre por lotes.
     pub(crate) fn exec_batch(&mut self, max: usize, group: Option<u32>) -> Result<usize, EngineError> {
-        if self.noise.is_some() {
-            return Ok(0); // con ruido, de a una compuerta (ver `set_noise`)
-        }
+        let noisy = self.noise.is_some();
+        let mut errors: Vec<(u32, u8)> = Vec::new();
         let program = Arc::clone(&self.program);
         let ops = &program.ops;
         let mut end = self.pc;
@@ -486,6 +507,9 @@ impl Machine {
             end += 1;
             if !self.cond_holds(&op.cond) {
                 continue;
+            }
+            if noisy {
+                errors = self.draw_errors(&op.qubits());
             }
             let free_1q = |kind: &OpKind| match kind {
                 OpKind::Gate { m, target, controls, .. } if controls.is_empty() => Some((*m, *target)),
@@ -507,10 +531,16 @@ impl Machine {
                         }
                         None => unreachable!("`previous` sale de la última entrada"),
                     }
+                    if !errors.is_empty() {
+                        break;
+                    }
                     continue;
                 }
             }
             order.push(Ok(end - 1));
+            if !errors.is_empty() {
+                break;
+            }
         }
         let count = end - self.pc;
         if count > 0 {
@@ -523,6 +553,7 @@ impl Machine {
             self.ticks += count as u64;
             self.last_line = ops[end - 1].line;
             self.pc = end;
+            self.apply_errors(&errors)?;
         }
         Ok(count)
     }

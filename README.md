@@ -131,7 +131,7 @@ A condition known at compile time is resolved at compile time. A condition that 
 
 ## Noise
 
-The `Noise model` box in the engine settings (the `⚙` button) has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Gate fusion is turned off while noise is on, so that every gate you wrote is a place where an error can happen. Amplitude damping is not modelled yet.
+The `Noise model` box in the engine settings (the `⚙` button) has three numbers: the error probability after a one-qubit gate, after a gate on two or more qubits, and when reading a measurement. A gate error applies a random X, Y or Z to the qubit (depolarizing noise). The simulator does not store a density matrix: it samples the errors, a different set on every run, so results are meaningful as averages over many runs. Every gate you wrote stays a place where an error can happen, so the compiler does not fuse gates while noise is on. The engine still runs them in batches: it draws the errors gate by gate and only stops a batch at a gate that got one, which gives exactly the same run as going one gate at a time (a test checks it over 200 seeds). On a 20-qubit circuit that made noisy runs about 1.5× faster; fusing into two-qubit matrices under noise is not done yet. Amplitude damping is not modelled yet.
 
 ## Many runs
 

@@ -1321,3 +1321,34 @@ fn el_circuito_nativo_da_el_mismo_estado() {
     let silent = compile("qreg q[1]; h q[0];", &opts).unwrap();
     assert!(to_isa(&silent, &Target::line(4), true, true).unwrap_err().contains("measure"));
 }
+
+/// Con ruido, ejecutar por lotes da exactamente la misma corrida que ejecutar
+/// de a una compuerta: mismos errores sorteados, mismos bits medidos, mismo
+/// estado. (El lote se corta donde cae un error; ver `Machine::exec_batch`.)
+#[test]
+fn con_ruido_el_lote_equivale_a_ir_de_a_una_compuerta() {
+    let src = "qreg q[6]; creg c[6]; h q; \
+        cnot q[0], q[1]; t q[1]; ry(0.3) q[2]; cz q[2], q[3]; rx(1.1) q[3]; rz(0.4) q[3]; ccx q[0], q[1], q[4]; \
+        measure q[0] -> c[0]; if (c == 1) { x q[5]; } h q[5]; s q[5]; cnot q[5], q[2]; qft q; \
+        swap q[1], q[4]; h q; measure q -> c;";
+    let noise = Some(qr2_engine::NoiseModel { p1: 0.03, p2: 0.06, readout: 0.02 });
+    let mut total_events = 0;
+    for seed in 1..=200u64 {
+        let mut one = machine(src, BackendKind::ExactSoa, seed);
+        one.set_noise(noise);
+        while !one.finished() {
+            one.exec_next().unwrap();
+        }
+        let mut batch = machine(src, BackendKind::ExactSoa, seed);
+        batch.set_noise(noise);
+        batch.run_to_end().unwrap();
+        assert_eq!(one.clbits, batch.clbits, "semilla {seed}: bits distintos");
+        assert_eq!(one.noise_events, batch.noise_events, "semilla {seed}: cantidad de errores distinta");
+        for x in 0..64u64 {
+            let d = (one.backend.amplitude(x) - batch.backend.amplitude(x)).abs();
+            assert!(d < 1e-4, "semilla {seed}: amplitud {x} difiere en {d}");
+        }
+        total_events += batch.noise_events;
+    }
+    assert!(total_events > 200, "el test tiene que ejercitar errores de verdad (hubo {total_events})");
+}
