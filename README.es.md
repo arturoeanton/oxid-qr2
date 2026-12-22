@@ -29,7 +29,7 @@ Este proyecto fue hecho con [Claude Code](https://claude.com/claude-code).
 - **Tus propios proyectos** — crear, copiar, archivar y eliminar proyectos (un programa más sus formularios) desde el IDE. Se guardan en el navegador.
 - **Veinticuatro lecciones guiadas**, desde un solo qubit hasta el algoritmo de Shor, corrección de errores, química (VQE), optimización (QAOA), distribución cuántica de claves y criptografía post-cuántica (LWE, ML-KEM, firmas con hash).
 - **Hardware real.** Conectá una cuenta de IBM Quantum Platform desde el IDE, enviá el programa abierto a una computadora cuántica de verdad y compará su respuesta con la simulación ideal.
-- **Muchas corridas al precio de una.** Si todas las mediciones están al final, miles de corridas se muestrean de una sola simulación; si no, se reparten entre todos los núcleos.
+- **Muchas corridas al precio de una.** Si todas las mediciones están al final, miles de corridas se muestrean de una sola simulación. Los circuitos de Clifford con ruido, como los códigos de corrección de errores, corren un millón de veces en unas decenas de milisegundos con marcos de Pauli. El resto se reparte entre todos los núcleos.
 
 ## Inicio rápido
 
@@ -140,7 +140,13 @@ El recuadro `Noise model` de los ajustes del motor (el botón `⚙`) tiene tres 
 
 ## Muchas corridas
 
-Un formulario puede pedir miles de corridas con `qr2.shots(n)`, y la línea de comandos con `--shots n`. Hay dos estrategias, que se eligen solas. Si el programa no tiene ruido y todas sus mediciones están al final, se simula una vez y los resultados se sortean del estado final. Si no, cada corrida es distinta de verdad (ruido, mediciones intermedias, decisiones en ejecución), y las corridas se reparten entre todos los núcleos del procesador. Las dos dan la misma estadística que repetir el programa de a una corrida.
+Un formulario puede pedir miles de corridas con `qr2.shots(n)`, y la línea de comandos con `--shots n`. Hay tres estrategias, que se eligen solas:
+
+- **Muestreo.** Si el programa no tiene ruido y todas sus mediciones están al final, se simula una vez y los resultados se sortean del estado final.
+- **Marcos de Pauli.** Con el backend `clifford`, si el programa no toma decisiones en ejecución, se simula una vez sobre el tableau como referencia. Con ruido de Pauli, cualquier otra corrida difiere de ésa en un operador de Pauli, que necesita sólo dos bits por qubit. Así entran 64 corridas en una palabra de máquina y cada compuerta cuesta un XOR por palabra. Se permiten mediciones intermedias, `measure_reset` y correcciones de Pauli como `if (c == 1) x q;`; `while`, `switch` y asignaciones, no.
+- **Trayectorias.** Si no, cada corrida es distinta de verdad (ruido, mediciones intermedias, decisiones en ejecución), y las corridas se reparten entre todos los núcleos del procesador.
+
+Las tres dan la misma estadística que repetir el programa de a una corrida. Los tests comparan los marcos de Pauli con el simulador de vector de estado en 24 circuitos al azar con ruido, mediciones intermedias y correcciones, y con la fórmula exacta de errores de despolarización repetidos. En un Apple M4, un código de repetición de distancia 9 (17 qubits, tres rondas de medición del síndrome, ruido en cada compuerta y en la lectura) corrió 100.000 veces en 3 ms con marcos de Pauli, contra 672 ms con un tableau por corrida y unos ocho minutos sobre el vector de estado. Un millón de corridas tardó 21 ms.
 
 ## Correr en una computadora cuántica de verdad
 
@@ -187,6 +193,8 @@ No soportado: subrutinas que devuelven un valor (`def … -> tipo`, `return`, `e
 La interoperabilidad se comprueba contra Qiskit para los circuitos sin control de flujo en ejecución: los programas exportados dan el mismo estado en Qiskit, y los circuitos generados por Qiskit dan el mismo estado acá. El script es `tools/validar_con_qiskit.py` y necesita `qiskit`, `qiskit-aer` y `qiskit-qasm3-import`.
 
 ## Lecciones
+
+Las lecciones son un recorrido, no una lista. Cuando una lección termina, una línea dice qué acabás de aprender y por qué sigue la próxima, con un botón para ir; las lecciones terminadas quedan tildadas en el selector.
 
 1. Superposición y fase
 2. Pares de Bell y colapso
@@ -256,9 +264,9 @@ Los tests del IDE abren cada lección, corren, avanzan y retroceden paso a paso,
 
 ## Hoja de ruta
 
-**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás, el estimador de recursos, muchas corridas baratas, kernels en precisión simple con un benchmark contra Qiskit Aer, y lecciones de algoritmos y criptografía post-cuántica. Un puente con IBM Quantum Platform: un traductor a las compuertas nativas del dispositivo que elige sus qubits según la última calibración, una predicción local con el ruido propio del dispositivo (errores por qubit, T1 y T2) y errores explicados en palabras simples. Un IDE que se usa con el teclado y con lector de pantalla, y un compilador que sugiere el nombre válido más parecido ante un error de tipeo.
+**Hecho.** Control de flujo en ejecución (`while`, `if / else`, `switch`, `def`, arreglos, asignación), un primer modelo de ruido, el diagrama del circuito, el depurador hacia atrás, el estimador de recursos, muchas corridas baratas, marcos de Pauli para circuitos de Clifford con ruido, kernels en precisión simple con un benchmark contra Qiskit Aer, y lecciones de algoritmos y criptografía post-cuántica. Un puente con IBM Quantum Platform: un traductor a las compuertas nativas del dispositivo que elige sus qubits según la última calibración, una predicción local con el ruido propio del dispositivo (errores por qubit, T1 y T2) y errores explicados en palabras simples. Un IDE que se usa con el teclado y con lector de pantalla, y un compilador que sugiere el nombre válido más parecido ante un error de tipeo.
 
-**Próximo — velocidad para corrección de errores.** Un simulador Clifford basado en marcos de Pauli, para muestrear códigos de corrección grandes millones de veces, y una lección de código de superficie encima.
+**Próximo — una lección de código de superficie.** Los marcos de Pauli ya muestrean circuitos de Clifford con ruido un millón de veces en milisegundos; la lección los va a usar para mostrar el umbral de un código de superficie.
 
 **Luego — ruido más realista en el simulador.** La predicción de IBM ya modela errores por qubit y T1 / T2; el modelo de ruido de la configuración del motor todavía aplica el mismo error aleatorio a todos los qubits. Falta ahí: amortiguamiento de amplitud y desfasaje, ruido por qubit y por compuerta, y perfiles de dispositivos que se puedan elegir sin cuenta de IBM.
 
