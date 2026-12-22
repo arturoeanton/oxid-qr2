@@ -29,7 +29,7 @@ pub const CATALOG: &[(&str, &str, &str)] = &[
     ("convergents", "(num, den, max_den)", "convergents [s, r] of num/den with r <= max_den"),
     ("period_from_phase", "(y, bits, a, n)", "period r of a mod n from the measured phase y/2^bits"),
     ("factors_from_period", "(a, r, n)", "factors of n using gcd(a^(r/2) ± 1, n), or the reason for the failure"),
-    ("rsa_keygen", "(bits)", "toy RSA public key {n, e}"),
+    ("rsa_keygen", "(bits)", "toy RSA public key {n, e}, 6 to 26 bits"),
     ("rsa_encrypt", "(n, e, text)", "encrypts byte by byte: list of integers"),
     ("rsa_private_key", "(p, q, e)", "rebuilds {d, lambda} from the factors"),
     ("rsa_decrypt", "(n, d, ciphertext)", "decrypts a list of integers to text"),

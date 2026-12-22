@@ -316,7 +316,7 @@ function onCompiled(ev) {
   syncDocs(ev.ui);
   mountPanels(ev.ui);
   markLines(false);
-  toPanels('compiled', { ok: true, n_qubits: ev.qubits.length, ops: s.final_ops, qregs: ev.qregs, cregs: ev.cregs, params: ev.params, stats: s, backend: ev.backend });
+  toPanels('compiled', { ok: true, ram: ev.ram, n_qubits: ev.qubits.length, ops: s.final_ops, qregs: ev.qregs, cregs: ev.cregs, params: ev.params, stats: s, backend: ev.backend });
   if (last) app.pending.splice(0).forEach(send);
 }
 

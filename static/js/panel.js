@@ -1,6 +1,6 @@
 // The program's `ui` panel: isolated iframe and postMessage bridge.
 import { $, app } from './state.js';
-import { compileCmd, exec, send } from './session.js';
+import { compileCmd, exec, send, stopAll } from './session.js';
 import { log } from './log.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -18,9 +18,9 @@ import { log } from './log.js';
 //     every message. The server also rejects WebSockets from another origin.
 //
 // Protocol (every message carries `qr2: 1`):
-//   panel → IDE   set_params {params}, compile, run, step, reset,
+//   panel → IDE   set_params {params}, compile, run, step, reset, stop,
 //                 call {id, fn, args}, log {text}, failed {text}, stopped
-//   IDE → panel   compiled {ok, …stats | error}, measurement {cregs, pc, total},
+//   IDE → panel   compiled {ok, ram, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
 //                 result {id, ok, value | error}, stop
 //
@@ -175,6 +175,7 @@ export function onPanelMessage(ev) {
       app.dirty = true;
       return;
     }
+    case 'stop': return stopAll();
     case 'compile': return send(compileCmd());
     case 'run': return exec({ cmd: 'run', delay_ms: 0 });
     case 'shots':

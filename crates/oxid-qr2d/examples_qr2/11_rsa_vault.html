@@ -191,8 +191,22 @@ function bigEncrypt(key, text) {
   return out;
 }
 
+// ── What this machine can hold ───────────────────────────────────────────
+// Two limits, and the lower one wins. Memory: every compilation reports the
+// RAM guard, and the hybrid backend keeps 2^(n+1) amplitudes of 16 B.
+// Arithmetic: the phase needs 2^(2n) exact, and the numbers of the language
+// (and of JavaScript) are f64, so 2n must stay under 53 bits.
+const ARITH_MAX = 26;
+let guardBytes = 0;
+const ramCeiling = () => (guardBytes ? Math.max(16, Math.floor(Math.log2(guardBytes / 16)) - 1) : ARITH_MAX);
+const ceiling = () => Math.min(ARITH_MAX, ramCeiling());
+qr2.on('compiled', (m) => {
+  if (!m.ram || m.ram.guard_bytes === guardBytes) return;
+  guardBytes = m.ram.guard_bytes;
+  refreshSize();              // learning the limit changes the texts, nothing else
+});
+
 // ── 2 · The cost, for any key size ───────────────────────────────────────
-const SIMULABLE = 26;
 // Reference when nothing has been measured here yet: RSA-22 took about one
 // second per measurement on the computer this lesson was written on.
 const REFERENCE = { bits: 22, seconds: 1 };
@@ -253,32 +267,100 @@ function share(elapsed, log10total) {   // percentage done, readable even when t
 function stopRace() {
   clearInterval(race);
   race = 0;
-  syncButtons();
 }
 function startRace() {
   const n = +$('bits').value, t0 = performance.now();
-  const q = Math.log10(quantumSeconds(n)), s = log10SimSeconds(n);
+  const q = Math.log10(quantumSeconds(n));
   $('race').hidden = false;
-  $('race-note').textContent = `If both started now, the quantum computer would finish ${sinceNow(q)}, and this simulator ${sinceNow(s)}${n + 1 + 4 > 40 ? ', if a memory that large existed' : ''}.`;
+  $('race-note').textContent = `If both started now, the quantum computer would finish ${sinceNow(q)}, and this simulator ${sinceNow(log10SimSeconds(n))}${n + 1 + 4 > 40 ? ', if a memory that large existed' : ''}.`;
   const tick = () => {
     const t = (performance.now() - t0) / 1000;
-    for (const [bar, num, total] of [['q-bar', 'q-num', q], ['s-bar', 's-num', s]]) {
+    // The simulator's estimate is recomputed: each key broken below refines it.
+    for (const [bar, num, total] of [['q-bar', 'q-num', q], ['s-bar', 's-num', log10SimSeconds(n)]]) {
       const done = Math.min(1, t / 10 ** total);
       $(bar).style.width = `${done * 100}%`;
       $(num).textContent = `${secs(t)} of ${duration(total)} · ${share(t, total)}`;
     }
-    if (t >= 10 ** q && t >= 10 ** s) stopRace();
+    if (t >= 10 ** q && t >= 10 ** log10SimSeconds(n)) { stopRace(); syncButtons(); }
   };
   tick();
   race = setInterval(tick, 100);
   syncButtons();
 }
+// ── The attempt at a key too large: climb until the machine says no ──────
+// Nothing here is simulated out of thin air: it breaks REAL keys of growing
+// size with the same circuit, so you watch the qubits work, and each one
+// measures this computer and refines the estimate above. The climb stops
+// where the RAM does — which is the whole point of the lesson.
+let climbing = false;
+const STEP_BUDGET = 120;      // a step that would take longer than this is not started
+
+async function attempt() {
+  const target = +$('bits').value, top = ceiling();
+  $('live').hidden = false;
+  $('trace').textContent = '';
+  $('dial').textContent = '';
+  trace(`Target: RSA-${target}. That circuit needs ${grouped(target + 1)} qubits, ${bytes(target + 1 + 4)} of state.`);
+  trace(`This computer allows ${bytes(Math.log2(guardBytes || 2 ** 31))} of state, and the exact arithmetic ends at RSA-${ARITH_MAX}: the largest key that can be broken here is RSA-${top}. Climbing towards the target with real keys, to see how far it gets.`);
+  let n = Math.min(16, top), stuck = '';
+  while (climbing) {
+    try {
+      const k = await qr2.call('rsa_keygen', n);
+      const t0 = performance.now();
+      trace(`Attacking a real RSA-${n} key: N = ${grouped(k.n)}`);
+      const s = await shor(k.n);
+      timings[n] = s.perMeasurement;
+      renderCost();                       // the clocks above follow this measurement
+      trace(`RSA-${n} broken in ${secs((performance.now() - t0) / 1000)}: ${grouped(k.n)} = ${grouped(s.p)} × ${grouped(s.q)} · ${s.qubits} qubits`, 'ok');
+    } catch (e) {
+      current = null;
+      if (!climbing || e.message === 'stopped') break;
+      trace('✗ ' + e.message);
+      // The ceiling can be lower than the memory suggests: step down and go on.
+      if (n > 16) { n -= 2; continue; }
+      break;
+    }
+    // One step up, unless the memory or the clock says no. Then it stays at
+    // this size: new keys, each one a better measurement of this computer.
+    const next = n + 2, reason = next > ARITH_MAX && next > ramCeiling()
+      ? `RSA-${next} would need ${bytes(next + 1 + 4)} of state, more than this computer allows, and 2^${2 * next} no longer fits in the exact numbers of the language.`
+      : next > ARITH_MAX
+      ? `RSA-${next} needs the phase 2^${2 * next}, past the ${53}-bit exact integers of the language: this toolbox cannot go further.`
+      : next > ramCeiling()
+      ? `RSA-${next} would need ${bytes(next + 1 + 4)} of state: it does not fit in this computer.`
+      : 10 ** log10SimSeconds(next) > STEP_BUDGET
+        ? `RSA-${next} fits, but by what was just measured it would take about ${duration(log10SimSeconds(next))} per key.`
+        : '';
+    if (!reason) { n = next; continue; }
+    if (reason !== stuck) {
+      stuck = reason;
+      trace(`${reason} The climb stops at RSA-${n}, ${grouped(target - n)} bits below the target.`);
+      trace('Going on with new keys of that size: each one measures this computer and sharpens the estimate above.');
+    }
+  }
+  climbing = false;
+  syncButtons();
+}
+function startAttempt() {
+  startRace();
+  if (!climbing) {
+    climbing = true;
+    attempt();
+  }
+}
+function stopAttempt() {
+  climbing = false;
+  stopRace();
+  qr2.post('stop');          // ends the run in progress, as the Stop button does
+  syncButtons();
+}
+
 let busy = false;           // a key is being made, or a vault broken
 function syncButtons() {
-  const big = +$('bits').value > SIMULABLE;
+  const big = +$('bits').value > ceiling();
   for (const id of ['lock', 'bits', 'any']) $(id).disabled = busy;
   $('crack').disabled = busy ? true : big ? false : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
-  $('crack').textContent = !big ? '⚛ Break the vault with Shor' : race ? '■ Stop the clocks' : '⏱ Start both clocks: watch the estimate live';
+  $('crack').textContent = !big ? '⚛ Break the vault with Shor' : climbing || race ? '■ Stop the attempt' : '⚛ Try to break it: watch how far this machine gets';
 }
 // Any size from 27 bits: it becomes the selected option, so the rest of the
 // form reads the size from the same place.
@@ -299,16 +381,20 @@ $('any').oninput = () => {
     after ? after.before(own) : $('bits').querySelector('optgroup').append(own);
   }
   $('bits').value = String(n);
-  const running = race !== 0;
-  $('bits').onchange();
-  if (running) startRace();          // the clocks follow the slider
+  const running = climbing || race !== 0;
+  sizeChanged();
+  if (running && +$('bits').value > ceiling()) startAttempt();   // it follows the slider
 };
-$('bits').onchange = () => {
-  stopRace();
-  if (+$('bits').value > SIMULABLE) { $('any').value = $('bits').value; }
-  $('any-bits').textContent = `RSA-${$('any').value}`;
+function sizeChanged() {
+  if (climbing && +$('bits').value <= ceiling()) stopAttempt(); else stopRace();
   $('race').hidden = true;
-  if (+$('bits').value > SIMULABLE) {
+  refreshSize();
+  syncButtons();
+}
+function refreshSize() {
+  if (+$('bits').value > ceiling()) { $('any').value = $('bits').value; }
+  $('any-bits').textContent = `RSA-${$('any').value}`;
+  if (+$('bits').value > ceiling()) {
     if (!vault || vault.bits !== +$('bits').value) {
       $('key').textContent = `Press “Lock the vault” to make a real RSA-${$('bits').value} key. It is too large to break by simulating: the estimate below says what it would take.`;
       $('ciphertext').textContent = '';
@@ -318,8 +404,8 @@ $('bits').onchange = () => {
     $('ciphertext').textContent = '';
   }
   renderCost();
-  syncButtons();
-};
+}
+$('bits').onchange = sizeChanged;
 
 // ── 1 · Lock: new key + encryption ───────────────────────────────────────
 async function encrypt() {
@@ -350,7 +436,7 @@ $('lock').onclick = async () => {
   $('race').hidden = true;
   const bits = +$('bits').value;
   let k;
-  if (bits > SIMULABLE) {
+  if (bits > ceiling()) {
     busy = true;
     syncButtons();
     $('key').textContent = `Looking for two primes of ${Math.ceil(bits / 2)} bits…`;
@@ -473,7 +559,7 @@ function ladder(broken) {
 }
 
 $('crack').onclick = async () => {
-  if (+$('bits').value > SIMULABLE) return race ? stopRace() : startRace();
+  if (+$('bits').value > ceiling()) return climbing || race ? stopAttempt() : startAttempt();
   const b = vault;                     // the vault under attack (it does not change halfway through)
   busy = true;
   syncButtons();
