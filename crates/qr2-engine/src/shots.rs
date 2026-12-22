@@ -124,3 +124,108 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
     }
     Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0 }))
 }
+
+/// Ruido propio de UNA operación del programa: lo que hace falta para
+/// imitar un dispositivo concreto, donde cada qubit y cada acoplamiento
+/// tienen su propia tasa de error.
+#[derive(Clone, Debug, Default)]
+pub struct SiteNoise {
+    /// Antes de la operación: por cada qubit que estuvo esperando, la
+    /// probabilidad de que reciba un X, un Y o un Z (pérdida de estado).
+    pub idle: Vec<(u32, [f64; 3])>,
+    /// Después de la operación: probabilidad de que sus qubits reciban un
+    /// Pauli al azar distinto de la identidad (3 opciones con un qubit, 15 con dos).
+    pub depolarize: f64,
+    /// En una medición: P(anotar 1 | salió 0) y P(anotar 0 | salió 1).
+    pub flip: [f64; 2],
+}
+
+/// Como [`run_shots`], con un ruido distinto en cada operación
+/// (`sites[i]` corresponde a `program.ops[i]`). Siempre por trayectorias.
+pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64) -> Result<ShotsReport, EngineError> {
+    if sites.len() != program.ops.len() {
+        return Err(EngineError(format!("el modelo de ruido describe {} operaciones y el programa tiene {}", sites.len(), program.ops.len())));
+    }
+    let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let mut threads = cores.min((ram_budget / bytes).max(1) as usize).min(shots.max(1) as usize);
+    if bytes > (8 << 20) {
+        threads = 1;
+    }
+    let mut seeds = Rng64::new(seed);
+    let plan: Vec<(u64, u64, u64)> = (0..threads as u64).map(|t| (shots / threads as u64 + u64::from(t < shots % threads as u64), seeds.next_u64(), seeds.next_u64())).collect();
+    let pauli = |m: &mut Machine, q: u32, which: u64| -> Result<(), EngineError> {
+        let (name, mat) = match which {
+            0 => ("x", qr2_lang::math::gate_x()),
+            1 => ("y", qr2_lang::math::gate_y()),
+            _ => ("z", qr2_lang::math::gate_z()),
+        };
+        m.backend.apply(&OpKind::Gate { name, m: mat, target: q, controls: vec![] })
+    };
+    let run = |(count, seed, noise_seed): (u64, u64, u64)| -> Result<(BTreeMap<u64, u64>, u64), EngineError> {
+        let backend = create_backend(kind, program.n_qubits, cfg)?;
+        let mut m = Machine::new(Arc::clone(program), backend, Some(seed));
+        let mut rng = Rng64::new(noise_seed);
+        let (mut counts, mut events) = (BTreeMap::new(), 0u64);
+        for _ in 0..count {
+            m.reset();
+            while !m.finished() {
+                let at = m.pc;
+                let site = &sites[at];
+                let op = &program.ops[at];
+                let runs = op.cond.is_none() && !op.is_classical();
+                if runs {
+                    for &(q, [px, py, pz]) in &site.idle {
+                        let r = rng.next_f64();
+                        if r < px + py + pz {
+                            pauli(&mut m, q, if r < px { 0 } else if r < px + py { 1 } else { 2 })?;
+                            events += 1;
+                        }
+                    }
+                }
+                match m.exec_next()? {
+                    crate::Event::Measured { clbit, outcome, .. } => {
+                        if rng.next_f64() < site.flip[outcome as usize & 1] {
+                            m.clbits ^= 1u64 << clbit;
+                            events += 1;
+                        }
+                    }
+                    crate::Event::Advanced if runs && site.depolarize > 0.0 && op.is_unitary() => {
+                        if rng.next_f64() < site.depolarize {
+                            // Un Pauli al azar sobre los qubits de la compuerta, nunca la identidad.
+                            let qubits = op.qubits();
+                            let code = 1 + rng.next_u64() % ((1u64 << (2 * qubits.len().min(31))) - 1);
+                            for (k, q) in qubits.iter().enumerate() {
+                                match (code >> (2 * k)) & 3 {
+                                    0 => {}
+                                    p => pauli(&mut m, *q, p - 1)?,
+                                }
+                            }
+                            events += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            *counts.entry(m.clbits).or_default() += 1;
+        }
+        Ok((counts, events))
+    };
+    let parts: Vec<_> = if threads == 1 {
+        vec![run(plan[0])]
+    } else {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = plan.iter().map(|&p| scope.spawn(move || run(p))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("una trayectoria terminó con pánico".into())))).collect()
+        })
+    };
+    let (mut counts, mut noise_events) = (BTreeMap::new(), 0);
+    for part in parts {
+        let (c, e) = part?;
+        noise_events += e;
+        for (k, v) in c {
+            *counts.entry(k).or_default() += v;
+        }
+    }
+    Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events })
+}

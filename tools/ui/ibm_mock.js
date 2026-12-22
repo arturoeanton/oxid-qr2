@@ -14,7 +14,7 @@
   const job = (id, body, local) => ({
     id, title: body.title, backend: body.backend, shots: body.shots, created: new Date().toISOString(),
     status: local ? 'Simulated' : 'Queued', final: !!local, local: !!local, error: null,
-    has_counts: false, has_ideal: true, has_model: true, hidden_rows: 0,
+    has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
     qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,

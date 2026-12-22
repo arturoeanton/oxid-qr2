@@ -1352,3 +1352,45 @@ fn con_ruido_el_lote_equivale_a_ir_de_a_una_compuerta() {
     }
     assert!(total_events > 200, "el test tiene que ejercitar errores de verdad (hubo {total_events})");
 }
+
+/// El ruido por operación hace lo que dice: sin ruido reproduce el caso
+/// ideal, la lectura asimétrica sesga en el sentido correcto, y un error
+/// seguro tras una compuerta siempre deja huella.
+#[test]
+fn ruido_por_operacion() {
+    use qr2_engine::{run_shots_sites, SiteNoise};
+    let cfg = EngineConfig::default();
+    let compile_plain = |src: &str| Arc::new(compile(src, &CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() }).unwrap());
+    // 1. Sin ruido: un par de Bell da sólo 00 y 11.
+    let bell = compile_plain("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;");
+    let quiet = vec![SiteNoise::default(); bell.ops.len()];
+    let r = run_shots_sites(&bell, BackendKind::ExactSoa, &cfg, &quiet, 3, 4000, 1 << 30).unwrap();
+    assert_eq!(r.noise_events, 0);
+    assert_eq!(r.counts.keys().copied().collect::<Vec<_>>(), vec![0b00, 0b11]);
+    assert!((r.counts[&0] as f64 / 4000.0 - 0.5).abs() < 0.04);
+    // 2. Lectura asimétrica: |1> se lee 0 el 30 % de las veces; |0> nunca se lee mal.
+    let one = compile_plain("qreg q[2]; creg c[2]; x q[0]; measure q -> c;");
+    let mut sites = vec![SiteNoise::default(); one.ops.len()];
+    for (site, op) in sites.iter_mut().zip(&one.ops) {
+        if matches!(op.kind, OpKind::Measure { .. }) {
+            site.flip = [0.0, 0.3];
+        }
+    }
+    let r = run_shots_sites(&one, BackendKind::ExactSoa, &cfg, &sites, 5, 20_000, 1 << 30).unwrap();
+    assert!(r.counts.keys().all(|k| k & 0b10 == 0), "el qubit en |0> nunca debería leerse 1");
+    assert!((*r.counts.get(&0).unwrap_or(&0) as f64 / 20_000.0 - 0.3).abs() < 0.02);
+    // 3. Un Pauli seguro tras la única compuerta: X o Y (2 de 3) deshacen el `x`.
+    let mut sites = vec![SiteNoise::default(); one.ops.len()];
+    sites[0].depolarize = 1.0;
+    let r = run_shots_sites(&one, BackendKind::ExactSoa, &cfg, &sites, 9, 12_000, 1 << 30).unwrap();
+    assert_eq!(r.noise_events, 12_000);
+    assert!((*r.counts.get(&0).unwrap_or(&0) as f64 / 12_000.0 - 2.0 / 3.0).abs() < 0.03);
+    // 4. Espera con pérdida de fase antes de la segunda `h`: h·Z·h = X.
+    let wait = compile_plain("qreg q[1]; creg c[1]; h q[0]; h q[0]; measure q -> c;");
+    let mut sites = vec![SiteNoise::default(); wait.ops.len()];
+    sites[1].idle = vec![(0, [0.0, 0.0, 0.25])];
+    let r = run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &sites, 2, 20_000, 1 << 30).unwrap();
+    assert!((*r.counts.get(&1).unwrap_or(&0) as f64 / 20_000.0 - 0.25).abs() < 0.02);
+    // 5. Un modelo de otro tamaño se rechaza.
+    assert!(run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &[], 1, 10, 1 << 30).is_err());
+}

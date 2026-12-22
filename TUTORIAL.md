@@ -368,12 +368,12 @@ Press **Run on …**. The dialog switches to **Jobs**. A job waits in the queue 
 For every result there are three bars and three numbers:
 
 - what the **real device** returned;
-- what **this computer** gets running the same native circuit **with the device's noise** (the error rates IBM publishes for that chip);
+- what **this computer** gets running the same native circuit **with the device's noise** (the calibration IBM publishes for the exact qubits used);
 - what this computer gets with **no noise at all**.
 
 A perfect Bell pair gives only `00` and `11`. The device also returned some `01` and `10`: that is its noise, and the local noisy run predicts the same kind of leak. The percentage at the top says how close the device is to the ideal result; the sentence next to it says what the local model predicted and how well device and model agree with each other.
 
-**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. The model is rough (median errors of the chip, nothing about qubits decaying while they wait), so the real device usually does a little worse than predicted.
+**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its state while it waits). It ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
 
 Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
 

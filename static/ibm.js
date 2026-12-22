@@ -166,9 +166,9 @@ function jobDetail(j) {
   else {
     const top = Math.max(1, ...j.rows.map((r) => Math.max(r.device, r.ideal, r.model)));
     const label = (r) => r.cregs.length > 1 ? r.cregs.map((c) => `${esc(c.name)}=${c.value}`).join(' ') : '';
-    const rates = j.model_rates ? `two-qubit error ${pct(j.model_rates.two_qubit)}, readout ${pct(j.model_rates.readout)}` : '';
+    const rates = j.model_rates ? `${j.model_calibrated ? 'on the chosen qubits, ' : 'chip medians: '}two-qubit error ${pct(j.model_rates.two_qubit)}, readout ${pct(j.model_rates.readout)}` : '';
     const head = j.local
-      ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with the device's published error rates (${rates}).</span></p>`
+      ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with the device's latest calibration (${rates}).</span></p>`
       : (j.fidelity != null ? `<p class="ibm-fidelity"><b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
           (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; device and model agree with each other ${pct(j.model_vs_device, 1)}.</span>` : ' <span class="ibm-muted">The difference is the noise of the real machine.</span>') + '</p>' : '');
     const bar = (kind, value) => `<div class="ibm-bar-${kind}" style="width:${(100 * value / top).toFixed(2)}%"></div>`;
@@ -184,7 +184,9 @@ function jobDetail(j) {
           <span class="ibm-count">${[j.local ? '' : num('device', r.device), j.has_model ? num('model', r.model) : '', j.has_ideal ? num('ideal', r.ideal) : ''].filter(Boolean).join(' ')}</span>
         </div>`).join('') + '</div>' +
       (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
-      (j.has_model ? '<p class="ibm-muted">The noise model is rough: it uses the median error of the chip, not each qubit\'s calibration, and ignores qubits losing their state while they wait.</p>' : '');
+      (j.has_model ? `<p class="ibm-muted">${j.model_calibrated
+        ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.'
+        : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
   }
   return `<div class="ibm-job-body">${body}
     <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}

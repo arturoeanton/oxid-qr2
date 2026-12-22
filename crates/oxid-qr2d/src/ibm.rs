@@ -74,6 +74,9 @@ pub struct JobRecord {
     /// El trabajo corrió sólo en esta computadora (no se envió a IBM).
     #[serde(default)]
     pub local: bool,
+    /// El modelo usó la calibración de cada qubit (no las medianas del chip).
+    #[serde(default)]
+    pub model_calibrated: bool,
     /// Resultado del dispositivo, una vez que terminó (bits → veces).
     #[serde(default)]
     pub counts: Option<BTreeMap<String, u64>>,
@@ -519,6 +522,89 @@ fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: 
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
 }
 
+/// El ruido de cada operación del circuito nativo, según la calibración de
+/// los qubits físicos que le tocaron (`physical[i]` es el qubit `q[i]`).
+///
+/// Qué modela: el error de cada `cz` y de cada pulso `sx`/`x` como un Pauli
+/// al azar (las `rz` son virtuales y no fallan), la lectura con sus dos
+/// probabilidades distintas, y la pérdida de estado (T1, T2) de un qubit
+/// mientras espera a que su compañero termine otra compuerta o a que llegue
+/// la medición. Qué NO modela: interferencia entre vecinos, fugas fuera de
+/// |0>/|1>, errores coherentes (todo error es un Pauli al azar), ni el
+/// tiempo que dura la propia lectura.
+fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_engine::SiteNoise> {
+    use qr2_lang::OpKind;
+    let phys = |q: u32| physical.get(q as usize).copied().unwrap_or(q);
+    let n = native.n_qubits;
+    let mut clock = vec![0.0f64; n];
+    let mut started = vec![false; n];
+    // Probabilidades de X, Y, Z tras esperar `gap` segundos (canal de relajación «twirleado»).
+    let idle = |q: u32, gap: f64| -> [f64; 3] {
+        let (t1, t2) = (cal.t1.get(phys(q) as usize).copied().unwrap_or(100e-6), cal.t2.get(phys(q) as usize).copied().unwrap_or(100e-6));
+        let px = (1.0 - (-gap / t1.max(1e-9)).exp()) / 4.0;
+        let pz = ((1.0 - (-gap / t2.max(1e-9)).exp()) / 2.0 - px).max(0.0);
+        [px, px, pz]
+    };
+    // Sincroniza los qubits de una operación: los que llegan antes esperan.
+    let meet = |qubits: &[u32], duration: f64, site: &mut qr2_engine::SiteNoise, clock: &mut Vec<f64>, started: &mut Vec<bool>| {
+        let start = qubits.iter().filter(|q| started[**q as usize]).map(|q| clock[*q as usize]).fold(0.0, f64::max);
+        for &q in qubits {
+            let gap = start - clock[q as usize];
+            // Un qubit que todavía no hizo nada está en |0>: esperar no lo daña.
+            if started[q as usize] && gap > 0.0 {
+                site.idle.push((q, idle(q, gap)));
+            }
+            started[q as usize] = true;
+            clock[q as usize] = start + duration;
+        }
+    };
+    native.ops.iter().map(|op| {
+        let mut site = qr2_engine::SiteNoise::default();
+        match &op.kind {
+            OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
+                [] if m[0][1].norm_sqr() < 1e-18 && m[1][0].norm_sqr() < 1e-18 => {} // `rz`: virtual
+                [] => {
+                    // Error promedio de la compuerta → probabilidad de un Pauli: × (d+1)/d con d = 2.
+                    site.depolarize = (cal.sx_error.get(phys(*target) as usize).copied().unwrap_or(3e-4) * 1.5).min(1.0);
+                    meet(&[*target], cal.sx_seconds, &mut site, &mut clock, &mut started);
+                }
+                [c] => {
+                    let (a, b) = (phys(*c), phys(*target));
+                    site.depolarize = (cal.quality.cz(a, b).unwrap_or(0.003) * 1.25).min(1.0);
+                    meet(&[*c, *target], cal.cz_seconds.get(&(a.min(b), a.max(b))).copied().unwrap_or(84e-9), &mut site, &mut clock, &mut started);
+                }
+                _ => {}
+            },
+            OpKind::Measure { q, .. } => {
+                // Las lecturas se hacen juntas: cada qubit espera hasta el final de la última compuerta.
+                let end = clock.iter().copied().fold(0.0, f64::max);
+                if started[*q as usize] && end > clock[*q as usize] {
+                    site.idle.push((*q, idle(*q, end - clock[*q as usize])));
+                    clock[*q as usize] = end;
+                }
+                let p = phys(*q) as usize;
+                site.flip = [cal.read1_given0.get(p).copied().unwrap_or(0.01), cal.read0_given1.get(p).copied().unwrap_or(0.01)];
+            }
+            _ => {}
+        }
+        site
+    }).collect()
+}
+
+/// Simula acá el circuito nativo con el ruido calibrado de sus qubits.
+fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCal, shots: u64) -> BTreeMap<String, u64> {
+    let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
+    // Cada corrida es una simulación completa: si es demasiado trabajo, no hay modelo.
+    if (native.ops.len() as f64) * (shots as f64) * (1u64 << native.n_qubits.min(40)) as f64 > 4e10 {
+        return BTreeMap::new();
+    }
+    let sites = model_sites(&native, &isa_virtual.physical, cal);
+    let n = program.n_clbits;
+    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes());
+    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+}
+
 /// Segundos desde 1970 como fecha ISO-8601 (UTC), sin dependencias.
 fn iso_now() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -551,14 +637,25 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
     let quality = cal.as_deref().map(|c| &c.quality);
     let isa = to_isa_with(&program, &target, quality, true, true)?;
     // El mismo circuito con nombres `q[i]`, para simularlo acá con ruido.
-    let rates = device_rates(&creds, backend);
-    let model = match (rates, program.n_qubits <= 24) {
-        (Some(r), true) => to_isa_with(&program, &target, quality, false, true).map(|v| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(),
-        _ => BTreeMap::new(),
+    // Con calibración por qubit, el modelo usa las tasas de los qubits
+    // elegidos; si IBM no la entregó, las medianas del chip.
+    let virtual_isa = if program.n_qubits <= 24 { to_isa_with(&program, &target, quality, false, true).ok() } else { None };
+    let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
+    let (model, rates, calibrated) = match (&virtual_isa, cal.as_deref()) {
+        (Some(v), Some(cal)) => {
+            let two = mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect());
+            let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
+            (calibrated_counts(&program, v, cal, shots), read.map(|r| (two.unwrap_or(0.0), r)), true)
+        }
+        (Some(v), None) => {
+            let rates = device_rates(&creds, backend);
+            (rates.map(|r| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(), rates, false)
+        }
+        _ => (BTreeMap::new(), None, false),
     };
     let id = if local {
         if model.is_empty() {
-            return Err("This program cannot be simulated here with the device's noise (more than 24 qubits, or the device publishes no error rates).".into());
+            return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
         }
         format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
     } else {
@@ -570,6 +667,7 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
         id: id.clone(),
         model,
         model_rates: rates,
+        model_calibrated: calibrated,
         local,
         backend: backend.to_string(),
         title: title.chars().take(80).collect(),
@@ -643,7 +741,7 @@ fn job_json(job: &JobRecord) -> Value {
         "two_qubit_depth": job.two_qubit_depth, "swaps": job.swaps,
         "has_ideal": !job.ideal.is_empty(), "has_counts": job.counts.is_some(),
         "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
-        "local": job.local, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
+        "local": job.local, "model_calibrated": job.model_calibrated, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
         "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
     })
 }
@@ -722,7 +820,7 @@ mod tests {
         let job = JobRecord {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 4, n_clbits: 3,
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
-            two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false,
+            two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
             status: "Completed".into(), counts: Some(counts), error: None,
         };
