@@ -178,7 +178,7 @@ def post_quantum(ide):
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
 
-@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values")
+@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values", "39-ibm-sweep")
 def ibm(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")
@@ -206,19 +206,32 @@ def ibm(ide):
     save(ide, "38-ibm-expectation-values")
     ide.click("[data-ibm-tab=run]")
     ide.click("[data-kind=sampler]")
+    # A parameter swept in one job: a rotation followed by a cnot.
+    ide.key("Escape", vk=27)
+    ide.js("(() => { const s = document.getElementById('src'); s.value = 'param theta = 0.5;\\nqreg q[2];\\ncreg c[2];\\nry(theta) q[0];\\ncnot q[0], q[1];\\nmeasure q -> c;\\n'; s.dispatchEvent(new Event('input')); })()")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row")
+    ide.js("{ document.getElementById('ibm-sweep-on').checked = true; const v = document.getElementById('ibm-sweep-values'); v.value = '0:pi:9'; v.dispatchEvent(new Event('input')) }")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button for the sweep")
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-chip')?.textContent === 'Completed' && !!document.querySelector('.ibm-job.open .ibm-chart circle')", what="the swept job")
+    ide.js("{ const s = document.querySelector('.ibm-job.open [data-pick]'); s.value = '11'; s.dispatchEvent(new Event('change')) }")
+    save(ide, "39-ibm-sweep")
+    ide.click("[data-ibm-tab=run]")
+    ide.js("{ document.getElementById('ibm-sweep-on').checked = false; document.getElementById('ibm-sweep-on').dispatchEvent(new Event('change')) }")
     ide.key("Escape", vk=27)
 
 
 
-@shot("39-ionq-run", "40-ionq-results")
+@shot("40-ionq-run", "41-ionq-results")
 def ionq(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("window.openRemote('ionq', 'run')")
     ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
-    save(ide, "39-ionq-run")
+    save(ide, "40-ionq-run")
     ide.click("#ionq-send")
     ide.wait("document.querySelector('#ionq-joblist .open .ibm-chip')?.textContent === 'Completed'", what="the job completing")
-    save(ide, "40-ionq-results")
+    save(ide, "41-ionq-results")
     ide.js("window.openRemote('ibm')")
     ide.key("Escape", vk=27)
 

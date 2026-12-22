@@ -20,7 +20,7 @@
     has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
-    qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
+    qubits: 2, physical: [24, 23], two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0,
   });
   // Expectation values: the exact value, the local model, and (once finished) the device.
   const values = (body) => {
@@ -29,7 +29,20 @@
     return { corrections: [m.trex && 'readout correction from the calibration', m.zne && 'zero-noise extrapolation (each cz ×1, ×3, ×5, straight line)'].filter(Boolean),
       rows: lines.map((observable, k) => ({ observable, exact: k % 2 ? 0 : 1, model: k % 2 ? 0.004 : 0.962, corrected: m.trex || m.zne ? (k % 2 ? 0.002 : 0.996) : null, device: null, std: null })) };
   };
-  const finish = (j) => j.estimator ? Object.assign(j, {
+  // A sweep: per value, the share of `11` follows sin²(θ/2), as for `ry(θ)` and a cnot.
+  const sweepPoints = (body) => body.sweep.values.map((v) => {
+    const p11 = Math.sin(v / 2) ** 2, n = body.shots, ideal11 = Math.round(n * p11), model11 = Math.round(n * (0.97 * p11 + 0.015));
+    const point = { value: v, rows: [row('00', 0, n - model11 - 10, n - ideal11), row('11', 0, model11, ideal11), row('01', 0, 10, 0)], has_counts: false, has_model: true, fidelity: null };
+    if (body.observables) point.estimator = { corrections: [], rows: values(body).rows.map((r, k) => ({ ...r, exact: k ? Math.cos(v) : 1, model: k ? 0.96 * Math.cos(v) : 0.97, corrected: body.mitigation?.trex ? (k ? 0.99 * Math.cos(v) : 0.995) : null })) };
+    return point;
+  });
+  const finishSweep = (j) => Object.assign(j, {
+    status: 'Completed', final: true, used_seconds: 5, has_counts: !j.estimator,
+    sweep: { ...j.sweep, points: j.sweep.points.map((p) => p.estimator
+      ? { ...p, estimator: { ...p.estimator, rows: p.estimator.rows.map((r) => ({ ...r, device: 0.93 * r.exact, std: 0.02 })) } }
+      : { ...p, has_counts: true, fidelity: 0.95, rows: p.rows.map((r) => ({ ...r, device: Math.round(r.model * 0.97 + (r.bits === '01' ? 12 : 0)) })) }) },
+  });
+  const finish = (j) => j.sweep ? finishSweep(j) : j.estimator ? Object.assign(j, {
     status: 'Completed', final: true, used_seconds: 4,
     estimator: { ...j.estimator, rows: j.estimator.rows.map((r) => ({ ...r, device: r.exact ? 0.951 : -0.012, std: 0.011 })) },
   }) : Object.assign(j, {
@@ -61,7 +74,10 @@
     if (path === 'prepare') {
       if (!body.estimator && !/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
       if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
-      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
+      // A controlled rotation (`ctrl(…) ry`) is where `rzz` saves a gate.
+      const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: +m[2] }));
+      const rotates = /ctrl\([^)]*\)\s*r[xyz]|cphase|crz/.test(body.source), frac = body.fractional && rotates && !/if\s*\(/.test(body.source);
+      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: rotates && !frac ? 2 : 1, fractional_gates: frac ? 1 : 0, fractional_offered: true, params, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
@@ -72,6 +88,12 @@
       if (body.observables && !body.observables.trim().split('\n').every((l) => /^[\s\dIXYZ.*+-]*$/.test(l))) return fail('Observable on line 1: use the letters I, X, Y and Z');
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body, body.local);
       if (body.observables) made.estimator = values(body);
+      if (body.sweep) {
+        if (!(body.sweep.values.length >= 2 && body.sweep.values.length <= 25)) return fail('A sweep takes between 2 and 25 values.');
+        made.sweep = { name: body.sweep.name, points: sweepPoints(body) };
+        if (made.estimator) made.estimator.rows = [];
+        made.has_counts = false;
+      }
       state.jobs.unshift(made);
       return ok(made);
     }

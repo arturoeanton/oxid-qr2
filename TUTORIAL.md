@@ -484,6 +484,7 @@ The key is checked with IBM and then stored in a file on your computer that only
 
 - **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
 - **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
+- **Fractional gates** appears when the device can run `rzz(θ)` and `rx(θ)` directly, and is ticked by default. A controlled rotation then takes one `rzz` instead of two `cz` (the summary says how many of the two-qubit gates are `rzz`), and a one-qubit rotation one pulse instead of two. Try it with `ctrl(q[0]) ry(0.7) q[1];`: two `cz` become one `rzz`. Circuits that decide while they run, and expectation values with zero-noise extrapolation, keep `cz`; gates are not twirled in a circuit with `rzz`.
 - **Shots** is how many times the device runs the circuit.
 - **Time limit** is the most device time the job may use, in seconds. If the device works on it for longer, IBM cancels it, so a mistake cannot use up your month. A small program like a Bell pair uses a few seconds; the dialog remembers the last limit you chose.
 - **Error mitigation** asks the device to reduce its own errors, at no extra device time worth mentioning. **Twirling** runs many randomized versions of the circuit that are equivalent to it, so that systematic errors average out into random ones; readouts in the middle of a circuit are left as they are. **Dynamical decoupling** fills the time a qubit waits with pairs of pulses that cancel each other, so that it loses less of its state while idle. Both are on by default, and each job's results say which ones it ran with.
@@ -517,6 +518,12 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 
 For each observable the job shows its exact value, what this computer gets with the device's noise, the same with the corrections you chose, and what the device returned with its standard error. The local corrections use the calibration (the readout errors of the chosen qubits, and each `cz` repeated 3 and 5 times), so on a practice copy you can see what TREX and ZNE would do before spending device time.
 
+**Sweep a parameter.** A program with a `param` (lesson 8 has one, `param theta = 1.0;`) can be run at several values of it in one job. Under the program summary, tick **Sweep**, pick the parameter and write the values: separated by commas (`0, pi/2, pi`), or as `start:stop:count` (`0:pi:9` gives nine evenly spaced values). The line next to it says how it reads them. Every value becomes one circuit of the same job, so the device's queue is waited for only once (up to 25 values).
+
+![A parameter swept in one job: the device, the local model and the ideal along theta](docs/img/39-ibm-sweep.png)
+
+The job shows a curve along the parameter: for counts, the probability of one outcome (pick it in the list; it starts with the most frequent one); for expectation values, one observable. The ideal (or exact) line, the local model with the device's noise and the device's points are drawn together, and the table under the chart gives the numbers, with the agreement of each value's result with the ideal. **Simulate here first** does the same on this computer.
+
 ### IonQ: trapped ions
 
 IonQ's computers hold each qubit in an ion, and any two ions can interact directly. The **IonQ** tab sends the open program to IonQ's simulators, which imitate those machines with their noise and are free. This version never sends anything to IonQ's quantum computers.
@@ -525,7 +532,7 @@ IonQ's computers hold each qubit in an ion, and any two ions can interact direct
 
 **With an account**, create a key under **API Keys** at `cloud.ionq.com`, paste it and press **Connect**. It is stored like IBM's, in a file that only your user can read.
 
-![IonQ's simulators and the translated program](docs/img/39-ionq-run.png)
+![IonQ's simulators and the translated program](docs/img/40-ionq-run.png)
 
 - **IonQ's simulators** go from `ideal` (no noise) to the noise of each machine. **Quantum computers** are listed below with their state and queue, only to be seen.
 - **Program** shows the translation: how many two-qubit gates (`zz` for Forte, `ms` for Aria) in how many layers. There are no swaps to add. Compare it with the IBM tab in a program that joins distant qubits.
@@ -533,7 +540,7 @@ IonQ's computers hold each qubit in an ion, and any two ions can interact direct
 
 Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, this computer with noise, and the ideal result.
 
-![An IonQ result next to both local simulations](docs/img/40-ionq-results.png)
+![An IonQ result next to both local simulations](docs/img/41-ionq-results.png)
 
 When both use the same rates, IonQ and your computer should agree except for chance. For `forte-1` they can differ: IonQ changed that model in September 2025 and has not documented the new one. `forte-enterprise-1` has no published rates, so the local series appears only if your key can read the machine's characterization.
 

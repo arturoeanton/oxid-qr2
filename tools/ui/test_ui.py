@@ -811,6 +811,68 @@ def ibm_says_when_a_program_decides_while_it_runs(ide):
 
 
 @test
+def ibm_fractional_gates(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, "qreg q[2];\ncreg c[2];\nh q[0];\nctrl(q[0]) ry(0.7) q[1];\nmeasure q -> c;\n")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.getElementById('ibm-fractional')", what="the fractional gates choice")
+    check(ide.js("document.getElementById('ibm-fractional').checked"), "on by default where the device offers them")
+    check("1 of them rzz" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    ide.click("#ibm-send")
+    ide.wait("!!document.querySelector('.ibm-job.open')", what="the job")
+    check(ide.js("window.__ibm.lastBody.mitigation.fractional") is True, "the choice travels with the job")
+    ide.click("[data-ibm-tab=run]")
+    ide.wait("!!document.getElementById('ibm-fractional')", what="the choice again")
+    ide.click("#ibm-fractional")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('2 two-qubit gates')", what="the translation with cz only")
+    check(ide.js("localStorage.getItem('qr2.ibm.fractional')") == "off", "the choice is remembered")
+    ide.click("#ibm-fractional")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('rzz')", what="rzz again")
+    ide.click("#ibm-close")
+
+
+@test
+def ibm_sweep_in_one_job(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, "param theta = 0.5;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row for a program with a param")
+    check("now theta = 0.5" in ide.text("#ibm-sweep-note"), ide.text("#ibm-sweep-note"))
+    ide.click("#ibm-sweep-on")
+    ide.js("{ const v = document.getElementById('ibm-sweep-values'); v.value = '0:pi:5'; v.dispatchEvent(new Event('input')) }")
+    check("5 values in one job: 0, 0.7854, 1.571" in ide.text("#ibm-sweep-note"), ide.text("#ibm-sweep-note"))
+    ide.js("{ const v = document.getElementById('ibm-sweep-values'); v.value = '0, x'; v.dispatchEvent(new Event('input')) }")
+    check("numbers separated by commas" in ide.text("#ibm-sweep-note"), ide.text("#ibm-sweep-note"))
+    ide.js("{ const v = document.getElementById('ibm-sweep-values'); v.value = '0, pi/2, pi'; v.dispatchEvent(new Event('input')) }")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    ide.click("#ibm-send")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-chip')?.textContent === 'Completed' && !!document.querySelector('.ibm-job.open .ibm-chart circle')", timeout=15, what="the swept job with device points")
+    sent = ide.js("window.__ibm.lastBody.sweep")
+    check(sent["name"] == "theta" and len(sent["values"]) == 3 and abs(sent["values"][2] - 3.14159265) < 1e-6, str(sent))
+    body = ide.text(".ibm-job.open")
+    check("theta at 3 values" in body and "3 values in one job" in body, body[:300])
+    check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-values tbody tr').length") == 3, "one row per value")
+    check(ide.js("document.querySelectorAll('.ibm-job.open .ibm-chart circle.device').length") == 3, "one device point per value")
+    # Another outcome to follow.
+    ide.js("{ const s = document.querySelector('.ibm-job.open [data-pick]'); s.value = '11'; s.dispatchEvent(new Event('change')) }")
+    check(ide.js("document.querySelector('.ibm-job.open [data-pick]').value") == "11", "the chart follows the chosen outcome")
+    check("100.0" in ide.text(".ibm-job.open .ibm-values"), ide.text(".ibm-job.open .ibm-values"))
+    # Expectation values along the sweep.
+    ide.click("[data-ibm-tab=run]")
+    ide.click("[data-kind=estimator]")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button for values")
+    ide.js("document.getElementById('ibm-observables').value = 'ZZ\\nIZ'")
+    ide.click("#ibm-local")
+    ide.wait("!!document.querySelector('.ibm-job.open .ibm-chart')", what="the curve of values")
+    check("Observable" in ide.text(".ibm-job.open .ibm-sweep-head"), ide.text(".ibm-job.open .ibm-sweep-head"))
+    ide.click("[data-ibm-tab=run]")
+    ide.click("[data-kind=sampler]")
+    ide.click("#ibm-sweep-on")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")
