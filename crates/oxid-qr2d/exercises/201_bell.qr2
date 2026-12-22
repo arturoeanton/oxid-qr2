@@ -1,0 +1,15 @@
+//! topic: Several qubits
+//! title: A Bell pair
+//! task: Entangle two qubits: prepare (|00> + |11>)/√2.
+//! hint: Put one qubit in superposition and let the other one follow it.
+//! hint: `h` on one qubit, then `cnot` from that one to the other.
+//! check: state
+//! why: Neither qubit has a state of its own any more: each one alone is pure noise, and together they always agree.
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+h q[0];
+cnot q[0], q[1];

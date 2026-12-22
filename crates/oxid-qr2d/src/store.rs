@@ -1,8 +1,9 @@
 //! What the IDE remembers, in one SQLite file on this computer:
 //! `~/.config/oxid-qr2/oxid-qr2.db`.
 //!
-//! Two tables of JSON documents: `projects` (the user's programs with their
-//! forms) and `settings` (panel layout, view mode, finished lessons…). The
+//! Three tables of JSON documents: `projects` (the user's programs with their
+//! forms), `exercises` (the answers) and `settings` (panel layout, view mode,
+//! finished lessons…). The
 //! server does not interpret them. The page receives everything embedded in
 //! its own HTML, so it starts with the right state, and then writes back one
 //! document at a time: two tabs never overwrite each other's projects.
@@ -28,6 +29,7 @@ fn open(dir: &Path) -> Result<Connection, String> {
     db.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| fail(e.to_string()))?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS projects (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS exercises (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) WITHOUT ROWID;
          CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL) WITHOUT ROWID;",
     )
     .map_err(|e| fail(e.to_string()))?;
@@ -39,11 +41,12 @@ fn table(name: &str) -> Result<&'static str, String> {
     match name {
         "projects" => Ok("projects"),
         "settings" => Ok("settings"),
+        "exercises" => Ok("exercises"),
         _ => Err(format!("unknown table `{name}`")),
     }
 }
 
-/// `{"projects": {name: …}, "settings": {key: …}}`
+/// `{"projects": {name: …}, "settings": {key: …}, "exercises": {id: …}}`
 pub fn load(dir: &Path) -> Result<Value, String> {
     let db = open(dir)?;
     let read = |table: &str| -> Result<Value, String> {
@@ -56,7 +59,7 @@ pub fn load(dir: &Path) -> Result<Value, String> {
         }
         Ok(all.into())
     };
-    Ok(json!({"projects": read("projects")?, "settings": read("settings")?}))
+    Ok(json!({"projects": read("projects")?, "settings": read("settings")?, "exercises": read("exercises")?}))
 }
 
 pub fn put(dir: &Path, name: &str, key: &str, value: &Value) -> Result<(), String> {
@@ -98,7 +101,7 @@ mod tests {
         assert_eq!(all["projects"].as_object().unwrap().len(), 2);
         clear(&dir, "settings").unwrap();
         delete(&dir, "projects", "x'; DROP TABLE projects; --").unwrap();
-        assert_eq!(load(&dir).unwrap(), json!({"projects": {"bell": bell}, "settings": {}}));
+        assert_eq!(load(&dir).unwrap(), json!({"projects": {"bell": bell}, "settings": {}, "exercises": {}}));
         assert!(put(&dir, "sqlite_master", "a", &json!(1)).is_err());
         assert!(put(&dir, "projects", "", &json!(1)).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

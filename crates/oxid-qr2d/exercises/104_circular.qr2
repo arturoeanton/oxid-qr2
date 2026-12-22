@@ -1,0 +1,15 @@
+//! topic: One qubit
+//! title: An imaginary amplitude
+//! task: Prepare (|0> + i|1>)/√2.
+//! hint: Start from |+> and multiply the amplitude of |1> by i.
+//! hint: `s` is a quarter turn around the z axis: it multiplies |1> by i.
+//! check: state
+//! why: Amplitudes are complex numbers. |+>, this state, |−> and (|0> − i|1>)/√2 are four points of the equator, a quarter turn apart.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+h q[0];
+s q[0];

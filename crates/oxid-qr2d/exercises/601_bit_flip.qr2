@@ -1,0 +1,39 @@
+//! topic: Error correction
+//! title: Survive a bit flip
+//! task: One of the three qubits, or none, suffers an `x`. Protect the state that arrives in q[0] so that it is intact in q[0] at the end. Do not use `error` in your code.
+//! hint: Cloning is impossible, but |0> → |000> and |1> → |111> is allowed: two `cnot`s.
+//! hint: Undo the spreading. Now q[1] and q[2] say whether they differ from q[0].
+//! hint: If q[0] was the one that failed, both q[1] and q[2] are 1: a `ccx` fixes exactly that case.
+//! check: outputs
+//! forbid: reset, measure_reset
+//! given: error
+//! case: no error | param error=0 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[0] | param error=1 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[1] | param error=2 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[2] | param error=3 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! why: The repetition code. The three qubits hold one state between them, and the correction finds out where the error was without finding out anything about the state.
+param error = 0;        // 0 = none; 1, 2, 3 = the qubit that fails
+qreg q[3];
+
+// q[0] arrives with the state to protect; q[1] and q[2] are in |0>.
+// Your code here: spread the state over the three qubits.
+
+
+// The error.
+for i in 0..3 {
+  if (error == i + 1) { x q[i]; }
+}
+
+// Your code here: recover the state in q[0].
+
+//! solution
+param error = 0;
+qreg q[3];
+cnot q[0], q[1];
+cnot q[0], q[2];
+for i in 0..3 {
+  if (error == i + 1) { x q[i]; }
+}
+cnot q[0], q[1];
+cnot q[0], q[2];
+ccx q[1], q[2], q[0];

@@ -318,9 +318,10 @@ def loading_empty_and_offline_states(ide):
     ide.js("window.__ibm.noDevices = false")
     ide.key("Escape", vk=27)
     # The simulator goes away: a notice appears and the run controls switch off; both recover.
-    ide.js("window.qr2ide.app.ws.close()")
+    ide.js("window.__first = window.qr2ide.app.ws; window.__first.close()")
     check(ide.js("document.getElementById('offline').hidden"), "a short cut should not flash a notice")
-    ide.wait("document.getElementById('st-state').dataset.state !== 'off' && document.getElementById('offline').hidden && !document.getElementById('btn-run').disabled", what="the reconnection")
+    # `close` takes a moment: only a different socket means that it reconnected.
+    ide.wait("window.qr2ide.app.ws && window.qr2ide.app.ws !== window.__first && document.getElementById('st-state').dataset.state !== 'off' && document.getElementById('offline').hidden && !document.getElementById('btn-run').disabled", what="the reconnection")
     ide.js("window.__realWS = window.WebSocket; window.WebSocket = function () { const w = { close() {} }; setTimeout(() => w.onclose && w.onclose(), 30); return w; }; window.qr2ide.app.ws.close()")
     ide.wait("!document.getElementById('offline').hidden", what="the lost-connection notice")
     check("Trying again" in ide.text("#offline-text"), "the notice should say it keeps trying")
@@ -434,6 +435,37 @@ def unsaved_changes_are_retried(ide):
     ide.js("window.fetch = window.__fetch")
     ide.wait(f"{STORED}.then(d => !!d.projects.retried)", what="the retry")
     ide.js("fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
+
+
+@test
+def exercises_are_graded_and_remembered(ide):
+    verdict = lambda: ide.text("#ex-verdict")
+    ide.open("e:102_plus")
+    ids = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => v.startsWith('e:'))")
+    check(len(ids) == len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "exercises", "*.qr2"))), f"{len(ids)} exercises in the selector")
+    check("same probability" in ide.text("#ex-task"), "the task should be on screen")
+    ide.click("#btn-ex-hint")
+    check(ide.js("document.querySelectorAll('#ex-hints li').length") == 1, "one hint at a time")
+    set_source(ide, "qreg q[1];\nx q[0];\nh q[0];")
+    ide.click("#btn-ex-check")
+    ide.wait("document.getElementById('ex-verdict').textContent.includes('Not yet')", what="the verdict")
+    check("0.707|0> − 0.707|1>" in verdict(), verdict())
+    set_source(ide, "qreg q[1];\nhh q[0];")
+    ide.click("#btn-ex-check")
+    ide.wait("document.getElementById('ex-verdict').textContent.includes('compile')", what="the compile error")
+    check(ide.js("!!document.querySelector('#hl .ln.error')"), "the wrong line should be marked")
+    set_source(ide, "qreg q[1];\nh q[0];")
+    ide.click("#btn-ex-check")
+    ide.wait("document.getElementById('ex-verdict').classList.contains('ok')", what="the right answer")
+    ide.click("#btn-ex-next")
+    ide.wait("window.qr2ide.app.exercise === '103_minus'", what="the next exercise")
+    # The answer is stored on the server, and a lesson closes the exercise.
+    ide.wait(f"{STORED}.then(d => d.exercises['102_plus'].done && d.exercises['102_plus'].source.includes('h q[0]'))", what="the stored answer")
+    ide.open("01_superposition_and_phase")
+    check(ide.js("document.getElementById('exercise').hidden && window.qr2ide.app.exercise === null"), "a lesson should close the exercise")
+    ide.open("e:102_plus")
+    check(ide.js("document.getElementById('src').value") == "qreg q[1];\nh q[0];", "the answer should come back")
+    check("✓" in ide.text("#ex-title"), "it should be marked as solved")
 
 
 def main():

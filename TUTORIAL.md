@@ -23,8 +23,9 @@ The interface, the lessons and the compiler messages are in English.
 15. [Help inside the IDE](#15-help-inside-the-ide)
 16. [A tour of the algorithm lessons](#16-a-tour-of-the-algorithm-lessons)
 17. [A tour of the post-quantum lessons](#17-a-tour-of-the-post-quantum-lessons)
-18. [Run on a real quantum computer](#18-run-on-a-real-quantum-computer)
-19. [Quick reference](#19-quick-reference)
+18. [Practise with the exercises](#18-practise-with-the-exercises)
+19. [Run on a real quantum computer](#19-run-on-a-real-quantum-computer)
+20. [Quick reference](#20-quick-reference)
 
 ---
 
@@ -356,7 +357,34 @@ Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work 
 
 ![Grover: success probability against iterations, and the cost for real key sizes](docs/img/25-grover-aes.png)
 
-## 18. Run on a real quantum computer
+## 18. Practise with the exercises
+
+The lessons explain; the exercises ask. The selector at the top left has 31 of them after the lessons, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
+
+![The exercise “An even superposition” after a wrong answer: the state expected and the state obtained](docs/img/31-exercise.png)
+
+1. Read the task above the qubits and write your answer in the editor. You can run it and step through it like any other program.
+2. Press **Check**. If it is not right yet, the verdict says what is wrong: which input fails, and the state you should have next to the one you have. A forbidden gate or a compile error marks its line.
+3. Stuck? **Hint** gives one hint at a time, from vague to concrete. **Show a solution** shows one below the task and leaves your code alone.
+4. When it is correct, you get a short explanation of what you just did and a button to go to the next one. The selector ticks it off.
+
+There is usually more than one right answer, and the grader accepts them all. It does not compare your code with the solution. It runs both, and compares what they do on every basis state and on entangled inputs, or what they measure in every case. A global phase makes no difference, because nothing can observe it.
+
+Your answers are saved as you type. **Start over** goes back to the starting code of one exercise, and **Project ▾ → Reset all exercises…** forgets them all.
+
+### In a course
+
+The same grader works from the command line, without the IDE:
+
+```bash
+oxid-qr2d exercises                          # the list
+oxid-qr2d exercises 201_bell > bell.qr2      # the starting code, with the task as a comment
+oxid-qr2d check 201_bell bell.qr2            # the verdict
+```
+
+`check` ends with exit code 0 only if the answer is correct, so a script or a CI job can grade a whole class. To add an exercise of your own, see [`crates/oxid-qr2d/exercises/README.md`](crates/oxid-qr2d/exercises/README.md).
+
+## 19. Run on a real quantum computer
 
 Everything so far ran on a simulator. The `IBM` button at the right of the top bar sends the open program to an actual quantum computer through IBM Quantum Platform.
 
@@ -399,7 +427,7 @@ If something goes wrong (no device time left, the device is reserved, the key wa
 
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
 
-## 19. Quick reference
+## 20. Quick reference
 
 | Control | What it does |
 |---|---|
@@ -424,6 +452,6 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | **Project ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |
 
-A link of the form `http://localhost:9000/#03_quantum_teleportation` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension.
+A link of the form `http://localhost:9000/#03_quantum_teleportation` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension. For an exercise it is `#e:201_bell`.
 
 For the language itself, see the one-page reference in the [README](README.md#language-reference-in-one-page).

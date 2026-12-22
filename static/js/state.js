@@ -9,6 +9,8 @@ export const TAU = Math.PI * 2;
 export const app = {
   ws: null,
   examples: [],
+  exercises: [],         // /api/exercises: task, hints and starting code
+  exercise: null,        // id of the open exercise
   system: null,          // /api/system: RAM, cores, GPU
   compiled: null,        // metadata of the last successful `compiled`
   project: null,         // name of the open user project (null = lesson or loose file)

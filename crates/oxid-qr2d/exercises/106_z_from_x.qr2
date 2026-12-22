@@ -1,0 +1,17 @@
+//! topic: One qubit
+//! title: Z without Z
+//! task: Write an operation that changes the sign of |1> and leaves |0> alone, for any input state. The gates that turn around the z axis are not allowed.
+//! hint: `x` swaps |0> and |1>. In which basis does that look like a change of sign?
+//! hint: x|+> = |+> and x|−> = −|−>. So first change the basis, then apply `x`, then change it back.
+//! check: unitary
+//! forbid: z, s, sdg, t, tdg, rz, phase, p, u1, u, U, u2, u3, y, cz, cphase, cp, crz, cu, ctrl, gphase
+//! why: H X H = Z. Surrounding a gate with a change of basis turns it into a different gate. The same trick converts a CNOT into a CZ.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+h q[0];
+x q[0];
+h q[0];

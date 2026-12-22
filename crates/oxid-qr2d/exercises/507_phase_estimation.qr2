@@ -1,0 +1,35 @@
+//! topic: Algorithms
+//! title: Measure a phase
+//! task: The gate `phase(2*pi*k/8)` multiplies |1> by e^(2πi·k/8), with k from 0 to 7. Leave k in `c`. The qubit `one` is there to receive the gate.
+//! hint: Put `one` in |1> and the three qubits of q in superposition.
+//! hint: Qubit q[j] must control the gate 2^j times: `cphase(2^j · angle) q[j], one[0];`, where 2^j is `pow(2, j)`.
+//! hint: The phases now form a Fourier transform of |k>. `iqft q;` undoes it.
+//! check: outputs
+//! given: k
+//! case: k = 0 | param k=0 | expect c=0
+//! case: k = 1 | param k=1 | expect c=1
+//! case: k = 3 | param k=3 | expect c=3
+//! case: k = 6 | param k=6 | expect c=6
+//! case: k = 7 | param k=7 | expect c=7
+//! why: Quantum phase estimation. Change the gate for a multiplication modulo N and you have Shor’s algorithm; change it for the evolution of a molecule and you get its energy.
+param k = 3;            // the grader changes it
+let angle = 2 * pi * k / 8;   // use this angle, and not k itself
+qreg q[3];
+qreg one[1];
+creg c[3];
+
+// Your code here.
+
+//! solution
+param k = 3;
+let angle = 2 * pi * k / 8;
+qreg q[3];
+qreg one[1];
+creg c[3];
+x one[0];
+h q;
+for j in 0..3 {
+  cphase(pow(2, j) * angle) q[j], one[0];
+}
+iqft q;
+measure q -> c;

@@ -1,0 +1,18 @@
+//! topic: Several qubits
+//! title: Three out of four
+//! task: Prepare (|00> + |01> + |10>)/√3: the same amplitude for every value except 3. In the kets, q[0] is the digit on the right.
+//! hint: First decide q[1]: how likely is it to be 1? Use `ry` for that.
+//! hint: q[1] is 1 with probability 1/3, so its angle is `2 * asin(sqrt(1/3))`.
+//! hint: When q[1] is 0, q[0] must be in |+>; when it is 1, q[0] stays at 0. `ctrl(q[1]) h q[0];` acts when q[1] is 1: how do you make it act when it is 0?
+//! check: state
+//! why: Any state can be prepared like this, one qubit at a time: first its probability of being 1, then the next qubit controlled by the ones already decided.
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+ry(2 * asin(sqrt(1/3))) q[1];
+x q[1];
+ctrl(q[1]) h q[0];
+x q[1];

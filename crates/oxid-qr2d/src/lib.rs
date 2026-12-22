@@ -5,9 +5,10 @@
 //!
 //! * `GET /`             → the IDE, with what the user has stored
 //! * `GET /api/examples` → the `.qr2` lessons (each one may bring its `ui` panel)
+//! * `/api/exercises`    → the exercises and their grader (see [`exercises`])
 //! * `GET /api/system`   → RAM, cores and GPU of this computer (for the RAM Guard)
 //! * `GET /ws`           → debugging session (JSON control messages + binary frames)
-//! * `/api/store/*`      → projects and settings, in SQLite (see [`store`])
+//! * `/api/store/*`      → projects, answers and settings, in SQLite (see [`store`])
 //! * `/api/ibm/*`        → bridge to IBM Quantum Platform (see [`ibm`])
 //!
 //! The same binary also works without the IDE: `oxid-qr2d export` and `oxid-qr2d run` (see [`cli`]).
@@ -18,6 +19,7 @@
 
 pub mod cli;
 pub mod examples;
+pub mod exercises;
 pub mod ibm;
 pub mod server;
 pub mod session;

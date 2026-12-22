@@ -1,0 +1,14 @@
+//! topic: One qubit
+//! title: Flip the qubit
+//! task: The qubit starts in |0>. Take it to |1>.
+//! hint: One gate is enough: the quantum NOT.
+//! hint: Its name in .qr2 is `x`.
+//! check: state
+//! why: X swaps the amplitudes of |0> and |1>. On the Bloch sphere it is half a turn around the x axis, so the needle goes from the north pole to the south pole.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+x q[0];

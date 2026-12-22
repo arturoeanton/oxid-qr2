@@ -12,7 +12,7 @@
 <header class="topbar">
   <div class="bar-group">
     <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
-    <select id="sel-example" title="Project or lesson" aria-label="Project or lesson"><option>Loading lessons…</option></select>
+    <select id="sel-example" title="Project, lesson or exercise" aria-label="Project, lesson or exercise"><option>Loading lessons…</option></select>
     <div class="menu" id="menu-project">
       <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
       <div class="menu-list" role="menu" hidden>
@@ -28,6 +28,7 @@
         <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
         <button id="btn-reload" role="menuitem" title="Undo your changes to this lesson: back to the version that comes with oxid-qr2">Restore the original lesson</button>
         <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode and the finished lessons. Your projects stay.">Reset all settings…</button>
+        <button id="btn-reset-exercises" role="menuitem" title="Forget your answers and start every exercise again">Reset all exercises…</button>
         <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
         <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
@@ -105,6 +106,21 @@
       </span>
     </div>
     <div class="panel-body">
+      <div class="exercise" id="exercise" hidden>
+        <small id="ex-topic"></small>
+        <h4 id="ex-title"></h4>
+        <p id="ex-task"></p>
+        <div class="ex-actions">
+          <button id="btn-ex-check" class="primary" title="Grade what is in the editor">Check</button>
+          <button id="btn-ex-hint">Hint</button>
+          <button id="btn-ex-solution">Show a solution</button>
+          <button id="btn-ex-restart" title="Back to the starting code">Start over</button>
+        </div>
+        <ol id="ex-hints"></ol>
+        <pre id="ex-solution" hidden></pre>
+        <div id="ex-verdict" role="status" hidden></div>
+        <button id="btn-ex-next" class="primary" hidden>Next exercise</button>
+      </div>
       <div class="say" id="say" role="status" hidden></div>
       <div class="next-lesson" id="next-lesson" hidden><span id="next-why"></span><button id="btn-next-lesson" class="primary">Next lesson</button></div>
       <div class="canvas-wrap"><canvas id="cv-qubits"></canvas><div class="tooltip" id="tip" hidden></div></div>
@@ -262,6 +278,8 @@
           <li><b>Click a qubit</b> to measure it by hand and see what it does to the qubits entangled with it.</li>
           <li><b>Change the program</b> in the editor. It compiles as you type; an error shows the line and the reason, and a mistyped name comes with a suggestion (<code>cnto</code> → <code>cnot</code>).</li>
         </ol>
+        <h4>Exercises</h4>
+        <p>After the lessons, the selector has exercises with a grader. Write your answer in the editor and press <b>Check</b>: it tells you which input fails and what state you got. Any program that does the job is accepted. <b>Hint</b> helps a little at a time.</p>
         <h4>Reading a qubit</h4>
         <p>Each sphere is one qubit. The needle points up for <code>|0⟩</code> and down for <code>|1⟩</code>; on the equator it is an equal mix. The colour of the needle is the phase: red <code>+1</code>, green <code>+i</code>, cyan <code>−1</code>, violet <code>−i</code>. <code>P₁</code> is the probability of measuring 1. An orange ring means the qubit is entangled: its needle shrinks because the information is shared with other qubits.</p>
         <h4>Reading the circuit</h4>

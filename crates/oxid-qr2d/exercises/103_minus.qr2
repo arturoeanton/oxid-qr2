@@ -1,0 +1,15 @@
+//! topic: One qubit
+//! title: The same odds, the opposite sign
+//! task: Prepare (|0> − |1>)/√2. Measured directly it looks exactly like the previous state, but it is a different one.
+//! hint: The only thing that changes is the sign of |1>.
+//! hint: `z` changes the sign of |1>. Another way: what does `h` do to a qubit that is already in |1>?
+//! check: state
+//! why: This is |−>. The sign cannot be seen by measuring here, yet another H turns |+> into |0> and |−> into |1>: relative phase is real, and algorithms are built on it.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+x q[0];
+h q[0];

@@ -1,0 +1,16 @@
+//! topic: Algorithms
+//! title: Mark one state
+//! task: Write an operation that changes the sign of |101> and leaves the other seven states alone. In the kets, q[0] is the digit on the right.
+//! hint: `ctrl(q[0], q[1]) z q[2];` changes the sign of |111>.
+//! hint: To mark a state with a 0 in it, flip that qubit before, and flip it back after.
+//! check: unitary
+//! why: This is a phase oracle. Measured right after it, nothing seems to have changed: the mark is only a sign, and it takes interference to bring it out.
+qreg q[3];
+
+// Your code here.
+
+//! solution
+qreg q[3];
+x q[1];
+ctrl(q[0], q[1]) z q[2];
+x q[1];

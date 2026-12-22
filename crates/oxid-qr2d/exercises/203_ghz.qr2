@@ -1,0 +1,17 @@
+//! topic: Several qubits
+//! title: All or nothing
+//! task: Entangle four qubits: prepare (|0000> + |1111>)/√2.
+//! hint: It is the Bell pair with more followers.
+//! hint: A `for` loop saves typing: `for i in 0..3 { … }` gives i = 0, 1, 2.
+//! check: state
+//! why: This is a GHZ state. Losing a single qubit destroys all its entanglement, which is why large GHZ states are used to test how good a quantum computer is.
+qreg q[4];
+
+// Your code here.
+
+//! solution
+qreg q[4];
+h q[0];
+for i in 0..3 {
+  cnot q[i], q[i + 1];
+}

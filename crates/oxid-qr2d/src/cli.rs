@@ -21,6 +21,8 @@ usage:
   oxid-qr2d export <file> [options]          writes the program as OpenQASM 3
   oxid-qr2d run <file> [options]             runs it and prints the result as JSON
   oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
+  oxid-qr2d exercises [id]                   lists the exercises, or writes the starting code of one
+  oxid-qr2d check <id> <file>                grades an answer; the exit code is 0 only if it is correct
 
 <file> can be .qr2 or OpenQASM (2.0 / 3.x).
 
@@ -88,8 +90,41 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-/// Runs `export`, `estimate` or `run`. Returns what goes to standard output.
+/// `exercises [id]`: the list by topic, or one exercise ready to be edited.
+fn exercises(args: &[String]) -> Result<String, String> {
+    if let Some(id) = args.first() {
+        let e = crate::exercises::find(id)?;
+        return Ok(format!("// {}\n// {}\n\n{}", e.title, e.task, e.starter.trim_end()));
+    }
+    let mut out = String::new();
+    let mut topic = String::new();
+    for e in crate::exercises::all() {
+        if e.topic != topic {
+            out += &format!("{}{}\n", if topic.is_empty() { "" } else { "\n" }, e.topic);
+            topic = e.topic;
+        }
+        out += &format!("  {:22} {}\n", e.id, e.title);
+    }
+    Ok(out.trim_end().into())
+}
+
+/// `check <id> <file>`: an answer that does not pass is an error, so that a
+/// script (or the CI of a course) can use the exit code.
+fn check(args: &[String]) -> Result<String, String> {
+    let [id, file] = args else { return Err("usage: oxid-qr2d check <exercise id> <file>".into()) };
+    let source = std::fs::read_to_string(file).map_err(|e| format!("could not read `{file}`: {e}"))?;
+    let v = crate::exercises::check(id, &source)?;
+    let text = std::iter::once(v.message.clone()).chain(v.details.iter().map(|d| format!("  {d}"))).collect::<Vec<_>>().join("\n");
+    if v.passed { Ok(text) } else { Err(text) }
+}
+
+/// Runs a subcommand. Returns what goes to standard output.
 pub fn run(command: &str, args: &[String]) -> Result<String, String> {
+    match command {
+        "exercises" => return exercises(args),
+        "check" => return check(args),
+        _ => {}
+    }
     let args = parse(args)?;
     let source = std::fs::read_to_string(&args.file).map_err(|e| format!("could not read `{}`: {e}", args.file))?;
     // The `ui` panels are looked up next to the program.

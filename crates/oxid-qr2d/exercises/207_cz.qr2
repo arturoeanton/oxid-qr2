@@ -1,0 +1,17 @@
+//! topic: Several qubits
+//! title: CZ from CNOT
+//! task: Write the CZ operation: it changes the sign of |11> and leaves the rest alone. The only two-qubit gate allowed is `cnot`.
+//! hint: You already know how to make Z out of X on one qubit.
+//! hint: Surround the target of the `cnot` with a change of basis.
+//! check: unitary
+//! forbid: cz, cphase, cp, crz, cu, ctrl, rzz
+//! why: CZ and CNOT are the same gate seen in different bases. And CZ has no real control or target: it is symmetric.
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+h q[1];
+cnot q[0], q[1];
+h q[1];

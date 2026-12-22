@@ -1,0 +1,19 @@
+//! topic: Algorithms
+//! title: Mirror around the average
+//! task: Write Grover’s diffuser on three qubits: it leaves the even superposition |+++> alone and changes the sign of every state orthogonal to it.
+//! hint: A global sign does not matter, so you can also change the sign of |+++> and leave the rest alone.
+//! hint: You know how to mark |111>, and |000> with some `x`. Which gates take |+++> to |000>?
+//! hint: `h` on all, `x` on all, a `z` with two controls, `x` on all, `h` on all.
+//! check: unitary
+//! why: It reflects every amplitude around the average. A marked state, which is below the average because of its sign, ends up well above it.
+qreg q[3];
+
+// Your code here.
+
+//! solution
+qreg q[3];
+h q;
+x q;
+ctrl(q[0], q[1]) z q[2];
+x q;
+h q;

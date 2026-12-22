@@ -3,6 +3,7 @@ import { $, app } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
 import { lessonThread, openEntry } from './projects.js';
+import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -23,6 +24,7 @@ function commands() {
     ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
     // The same as clicking a qubit in the viewer.
     ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
+    ...(app.exercise ? [['Exercise: check my answer', checkExercise], ['Exercise: next hint', click('btn-ex-hint')], ['Exercise: start over', click('btn-ex-restart')]] : []),
     ['New project…', click('btn-new')],
     ['Save a copy as my project…', click('btn-copy')],
     ['Open file from disk…', click('btn-open')],
@@ -48,6 +50,7 @@ function commands() {
     ...(lessonThread().current ? [['Restore the original lesson', click('btn-reload')]] : []),
     ['Reset all settings…', click('btn-reset-settings')],
     ['Delete all projects…', click('btn-delete-all')],
+    ['Reset all exercises…', click('btn-reset-exercises')],
   ];
   if (!$('btn-archive').hidden) list.push([`${$('btn-archive').textContent} this project`, click('btn-archive')], ['Delete this project', click('btn-delete')]);
   for (const o of $('sel-backend').options) if (!o.disabled) list.push([`Backend: ${o.textContent}`, () => { $('sel-backend').value = o.value; $('sel-backend').dispatchEvent(new Event('change')); }]);

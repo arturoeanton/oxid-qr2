@@ -1,0 +1,15 @@
+//! topic: One qubit
+//! title: One time out of four
+//! task: Prepare a qubit with real, positive amplitudes that gives 1 with probability 1/4: (√3/2)|0> + (1/2)|1>.
+//! hint: `ry(angle)` turns |0> into cos(angle/2)|0> + sin(angle/2)|1>.
+//! hint: You need sin(angle/2) = 1/2. Which angle has a sine of one half?
+//! hint: `asin(0.5)` works in .qr2, and it equals pi/6.
+//! check: state
+//! why: Probabilities are squared amplitudes, so 1/4 needs an amplitude of 1/2. The angle of a rotation gate is twice the angle in the formula: that factor of two is behind many mistakes.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+ry(2 * asin(0.5)) q[0];

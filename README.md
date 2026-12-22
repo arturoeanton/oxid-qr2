@@ -28,6 +28,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Forms declared by the program** — a `.qr2` can bring its own HTML panel, which runs isolated in a sandboxed iframe and talks to the IDE through a small message bridge.
 - **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored on your computer, in a SQLite file (`~/.config/oxid-qr2/oxid-qr2.db`), so they are the same from any browser. The same menu restores a lesson to its original text, resets the settings or deletes every project.
 - **Twenty-five guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
+- **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
 - **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
 - **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
@@ -226,6 +227,18 @@ The IDE, the lessons, the compiler messages and the comments in the source code 
 
 **Where the numbers come from.** The figures the lessons quote were checked against their sources: the H₂ coefficients of lesson 19 against table I of O'Malley et al., *Phys. Rev. X* 6, 031007 (2016); the key sizes and the failure rate of ML-KEM (lessons 10 and 21) against tables 1 and 3 of FIPS 203; the cost of breaking RSA-2048 and P-256 (lesson 10) against the abstracts of Gidney & Ekerå (2019), Gidney (2025) and Roetteler et al. (2017).
 
+## Exercises
+
+The selector also has 31 exercises, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction. Each one has a task, hints, a solution and a grader that accepts any program that does the job. Section 18 of the [tutorial](TUTORIAL.md#18-practise-with-the-exercises) shows them.
+
+```bash
+oxid-qr2d exercises                          # the list
+oxid-qr2d exercises 201_bell > bell.qr2      # the starting code of one
+oxid-qr2d check 201_bell bell.qr2            # exit code 0 only if it is correct
+```
+
+They follow the idea of Microsoft's [Quantum Katas](https://github.com/microsoft/QuantumKatas) (MIT). The texts, the solutions and the grader were written for this project; the credit and the format of the files are in [`crates/oxid-qr2d/exercises/README.md`](crates/oxid-qr2d/exercises/README.md).
+
 ## About breaking RSA
 
 The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching exercise, not an attack. RSA-2048 is not broken: published estimates put the requirement at roughly one million to twenty million error-corrected physical qubits, far beyond any machine that exists. Lesson 10 explains the numbers.
@@ -237,7 +250,7 @@ The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching 
 | `crates/qr2-lang` | Lexer, parser, elaboration, lowering, gate fusion, resource census, OpenQASM import and export |
 | `crates/qr2-engine` | The simulation backends and the virtual machine (control flow, noise, time travel) |
 | `crates/qr2-crypto` | Shor post-processing, RSA helpers and resource estimates |
-| `crates/oxid-qr2d` | The server, the command line and the lessons |
+| `crates/oxid-qr2d` | The server, the command line, the lessons and the exercises |
 | `static/` | The web IDE: `app.js` wires it up, `js/` has one module per part (session, editor, qubit viewer, circuit, spectrum, panels, projects…) |
 | `tools/` | Cross-validation against Qiskit, the benchmark script, and the IDE tests (`tools/ui/`) |
 | `docs/img/` | Screenshots used by the tutorial |

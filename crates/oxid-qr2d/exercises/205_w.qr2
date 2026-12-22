@@ -1,0 +1,21 @@
+//! topic: Several qubits
+//! title: Exactly one
+//! task: Prepare (|001> + |010> + |100>)/√3: exactly one of the three qubits is 1, and nobody knows which.
+//! hint: Solve “Three out of four” first: it leaves 00, 01 and 10 with the same amplitude.
+//! hint: The third qubit must be 1 only when the other two are 0.
+//! hint: Flip q[2], and flip it again for each of the other qubits that is 1.
+//! check: state
+//! why: This is the W state. Unlike GHZ, if one qubit is lost the other two are still entangled.
+qreg q[3];
+
+// Your code here.
+
+//! solution
+qreg q[3];
+ry(2 * asin(sqrt(1/3))) q[1];
+x q[1];
+ctrl(q[1]) h q[0];
+x q[1];
+x q[2];
+cnot q[0], q[2];
+cnot q[1], q[2];

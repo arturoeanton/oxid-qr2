@@ -1,0 +1,20 @@
+//! topic: Measurement
+//! title: Plus or minus?
+//! task: The qubit arrives in |+> or in |−>. Find out which: leave 0 in `c` for |+> and 1 for |−>.
+//! hint: Measuring right away gives a coin toss in both cases.
+//! hint: Turn the question into one that a measurement can answer: which gate takes |+> to |0> and |−> to |1>?
+//! check: outputs
+//! case: the qubit arrives in |+> | start h q[0]; | expect c=0
+//! case: the qubit arrives in |−> | start x q[0]; h q[0]; | expect c=1
+//! why: A measurement always asks “0 or 1?”. To ask something else, rotate the state first. This is called measuring in another basis.
+// The qubit arrives already prepared: do not prepare it yourself.
+qreg q[1];
+creg c[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+creg c[1];
+h q[0];
+measure q[0] -> c[0];

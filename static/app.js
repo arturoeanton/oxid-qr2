@@ -14,7 +14,8 @@ import { specHit } from './js/spectrum.js';
 import { circuitItemAt, revealLine, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
-import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { deleteAllProjects, deleteProject, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -61,6 +62,8 @@ function init() {
   $('btn-reload').onclick = () => openEntry(app.lesson);
   $('btn-reset-settings').onclick = resetSettings;
   $('btn-delete-all').onclick = deleteAllProjects;
+  $('btn-reset-exercises').onclick = resetExercises;
+  initExercises();
 
   const src = $('src');
   src.addEventListener('input', () => {
@@ -106,6 +109,7 @@ function init() {
     if (!file) return;
     if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
     saveProject();
+    closeExercise();
     app.project = null;
     app.lesson = null;                // a file from disk is not part of the lesson path
     showNextLesson(false);
@@ -154,13 +158,14 @@ function init() {
     if (!sys.metal) metal.textContent += ' — not available';
   }).catch(() => {});
 
-  Promise.all([fetch('/api/examples').then((r) => r.json()), system]).then(([list]) => {
+  Promise.all([fetch('/api/examples').then((r) => r.json()), fetch('/api/exercises').then((r) => r.json()), system]).then(([list, exercises]) => {
     app.examples = list;
-    // Deep link: `#<lesson-id>[:run]` or `#p:<project>` (so it survives a reload).
+    app.exercises = exercises;
+    // Deep link: `#<lesson-id>[:run]`, `#e:<exercise>` or `#p:<project>` (so it survives a reload).
     const hash = decodeURIComponent(location.hash.slice(1));
     const run = hash.endsWith(':run');
     const target = run ? hash.slice(0, -4) : hash;
-    const known = (target.startsWith('p:') && target.slice(2) in loadProjects()) || list.some((e) => e.id === target);
+    const known = (target.startsWith('p:') && target.slice(2) in loadProjects()) || list.some((e) => e.id === target) || exercises.some((e) => `e:${e.id}` === target);
     const start = () => {
       if (!app.ws) return setTimeout(start, 60);
       openEntry(known ? target : list[0].id);

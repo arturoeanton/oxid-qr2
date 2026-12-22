@@ -1,0 +1,22 @@
+//! topic: Algorithms
+//! title: The Fourier transform by hand
+//! task: Write the quantum Fourier transform of three qubits: |x> → (1/√8) Σ e^(2πi·x·y/8) |y>, for any input. The built-in `qft` is not allowed. q[0] is the least significant digit.
+//! hint: Start with the most significant qubit: `h q[2];`, and then turns controlled by the less significant ones.
+//! hint: `cphase(pi/2) q[1], q[2];` and `cphase(pi/4) q[0], q[2];` complete the first qubit. Repeat with one qubit less.
+//! hint: The digits come out in reverse order: finish with a `swap` of q[0] and q[2].
+//! check: unitary
+//! forbid: qft, iqft, aqft
+//! why: Six gates and a swap do what the classical transform needs 8 × 3 operations for. With n qubits it is about n²/2 gates for 2ⁿ amplitudes, though you cannot read them all: Shor’s algorithm lives with that.
+qreg q[3];
+
+// Your code here.
+
+//! solution
+qreg q[3];
+h q[2];
+cphase(pi/2) q[1], q[2];
+cphase(pi/4) q[0], q[2];
+h q[1];
+cphase(pi/2) q[0], q[1];
+h q[0];
+swap q[0], q[2];

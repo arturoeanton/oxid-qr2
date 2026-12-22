@@ -1,0 +1,18 @@
+//! topic: Several qubits
+//! title: Always opposite
+//! task: Prepare (|01> − |10>)/√2, the pair that always disagrees. In the kets, q[0] is the digit on the right.
+//! hint: Start from a Bell pair and look at what is different: the digits do not match, and there is a minus sign.
+//! hint: `x` on one qubit makes the digits differ; `z` on one qubit adds a minus sign.
+//! hint: A global sign does not matter: −|ψ> is the same state as |ψ>.
+//! check: state
+//! why: This is the singlet. It is the only one of the four Bell states that looks the same in every basis: the two qubits disagree however you measure them, as long as you measure both in the same way.
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+h q[0];
+cnot q[0], q[1];
+x q[1];
+z q[0];

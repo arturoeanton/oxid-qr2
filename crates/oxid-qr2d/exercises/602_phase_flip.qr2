@@ -1,0 +1,40 @@
+//! topic: Error correction
+//! title: Survive a phase flip
+//! task: Now the error is a `z`, which has no classical equivalent. Protect the state that arrives in q[0] so that it is intact in q[0] at the end. Do not use `error` in your code.
+//! hint: Which gates turn a `z` into an `x`?
+//! hint: Take the previous solution and add a Hadamard on each qubit right before the error, and another one right after.
+//! check: outputs
+//! forbid: reset, measure_reset
+//! given: error
+//! case: no error | param error=0 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[0] | param error=1 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[1] | param error=2 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! case: error on q[2] | param error=3 | start ry(1.2) q[0]; rz(0.7) q[0]; | moved q[0] -> q[0]
+//! why: In the other basis a phase flip is a bit flip. Putting this code inside the previous one gives Shor’s 9-qubit code, which corrects any error on one qubit.
+param error = 0;        // 0 = none; 1, 2, 3 = the qubit that fails
+qreg q[3];
+
+// q[0] arrives with the state to protect; q[1] and q[2] are in |0>.
+// Your code here: spread the state over the three qubits.
+
+
+// The error.
+for i in 0..3 {
+  if (error == i + 1) { z q[i]; }
+}
+
+// Your code here: recover the state in q[0].
+
+//! solution
+param error = 0;
+qreg q[3];
+cnot q[0], q[1];
+cnot q[0], q[2];
+h q;
+for i in 0..3 {
+  if (error == i + 1) { z q[i]; }
+}
+h q;
+cnot q[0], q[1];
+cnot q[0], q[2];
+ccx q[1], q[2], q[0];

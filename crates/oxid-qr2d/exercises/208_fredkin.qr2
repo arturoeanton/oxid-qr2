@@ -1,0 +1,18 @@
+//! topic: Several qubits
+//! title: A controlled exchange
+//! task: Exchange q[1] and q[2] only when q[0] is 1, for any input state. `swap` and `cswap` are not allowed.
+//! hint: A swap is three `cnot`s. Do all three need the extra control?
+//! hint: If the one in the middle does not act, the other two cancel out.
+//! hint: `ccx a, b, c;` flips c when a and b are both 1.
+//! check: unitary
+//! forbid: swap, cswap
+//! why: This is the Fredkin gate. Only the middle CNOT needed the extra control, which leaves a single Toffoli instead of three.
+qreg q[3];
+
+// Your code here.
+
+//! solution
+qreg q[3];
+cnot q[2], q[1];
+ccx q[0], q[1], q[2];
+cnot q[2], q[1];

@@ -1,0 +1,17 @@
+//! topic: Several qubits
+//! title: Swap by hand
+//! task: Exchange the states of the two qubits, whatever they are, without the `swap` gate.
+//! hint: Classical programmers exchange two numbers without a temporary variable using XOR.
+//! hint: `cnot a, b` is b = b XOR a. Three of them, alternating direction.
+//! check: unitary
+//! forbid: swap, cswap
+//! why: A swap costs three two-qubit gates, the most expensive ones. On chips where not every pair is connected, avoiding swaps is a good part of the compiler’s work.
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+cnot q[0], q[1];
+cnot q[1], q[0];
+cnot q[0], q[1];

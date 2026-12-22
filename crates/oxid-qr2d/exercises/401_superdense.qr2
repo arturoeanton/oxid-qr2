@@ -1,0 +1,45 @@
+//! topic: Protocols
+//! title: Two bits in one qubit
+//! task: Alice and Bob share a Bell pair. Alice wants to send two bits, `high` and `low`, by handing over only her qubit. Write what she does to it; the rest is already written.
+//! hint: Alice has four different messages, so she needs four different operations on a single qubit.
+//! hint: Bob reads `low` from the sign of the pair and `high` from whether the digits differ.
+//! hint: `if (high == 1) { … }` works with a `param`. Which gate changes the sign, and which one the digit?
+//! check: outputs
+//! case: the message 00 | param high=0 low=0 | expect c=0
+//! case: the message 01 | param high=0 low=1 | expect c=1
+//! case: the message 10 | param high=1 low=0 | expect c=2
+//! case: the message 11 | param high=1 low=1 | expect c=3
+//! why: With one gate on her half, Alice moves the pair between the four Bell states. The two bits are not in her qubit: they are in the pair.
+param high = 0;
+param low = 0;
+qreg alice[1];
+qreg bob[1];
+creg c[2];
+
+// The shared pair.
+h alice[0];
+cnot alice[0], bob[0];
+
+// Your code here: Alice’s message. Touch only alice[0].
+
+
+// Bob receives Alice’s qubit and reads both bits.
+cnot alice[0], bob[0];
+h alice[0];
+measure alice[0] -> c[0];
+measure bob[0] -> c[1];
+
+//! solution
+param high = 0;
+param low = 0;
+qreg alice[1];
+qreg bob[1];
+creg c[2];
+h alice[0];
+cnot alice[0], bob[0];
+if (low == 1) { z alice[0]; }
+if (high == 1) { x alice[0]; }
+cnot alice[0], bob[0];
+h alice[0];
+measure alice[0] -> c[0];
+measure bob[0] -> c[1];

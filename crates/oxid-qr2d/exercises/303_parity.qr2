@@ -1,0 +1,26 @@
+//! topic: Measurement
+//! title: Look without touching
+//! task: Leave in `c` the parity of q: 0 if both digits are equal, 1 if they differ. The state of q must survive, superpositions included.
+//! hint: If you measure q itself, the superposition is gone.
+//! hint: Use the qubit `helper`, which starts in |0>: copy the parity there and measure only that qubit.
+//! hint: One `cnot` from each qubit of q to the helper.
+//! check: outputs
+//! case: q arrives in |00> | expect c=0 | moved q -> q
+//! case: q arrives in |01> | start x q[0]; | expect c=1 | moved q -> q
+//! case: q arrives in a superposition of |00> and |11> | start ry(1.1) q[0]; cnot q[0], q[1]; | expect c=0 | moved q -> q
+//! case: q arrives in a superposition of |01> and |10> | start ry(0.8) q[0]; s q[0]; cnot q[0], q[1]; x q[1]; | expect c=1 | moved q -> q
+//! why: The measurement asked only one thing (“equal or different?”) and learnt nothing else, so the rest of the superposition is intact. Error correction works by asking exactly this kind of question.
+// q arrives already prepared: do not prepare it yourself.
+qreg q[2];
+qreg helper[1];
+creg c[1];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+qreg helper[1];
+creg c[1];
+cnot q[0], helper[0];
+cnot q[1], helper[0];
+measure helper[0] -> c[0];

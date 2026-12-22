@@ -1,0 +1,16 @@
+//! topic: One qubit
+//! title: Undo it
+//! task: Someone applies `h`, then `t`, then `s`. Write the operation that undoes the three of them, whatever the initial state was. Write only the undoing.
+//! hint: To take off your shoes and socks you do not start with the socks.
+//! hint: The inverse of `s` is `sdg`, the inverse of `t` is `tdg`, and `h` is its own inverse.
+//! check: unitary
+//! why: Every quantum gate can be undone: (ABC)† = C†B†A†. In .qr2, `inv { … }` writes this for you.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+sdg q[0];
+tdg q[0];
+h q[0];

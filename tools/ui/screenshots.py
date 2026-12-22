@@ -197,6 +197,18 @@ def next_lesson(ide):
     ide.js("fetch('/api/store/settings/lessonsDone', { method: 'DELETE' }).then(r => r.json())")
 
 
+@shot("31-exercise")
+def exercise(ide):
+    ide.open("e:102_plus")
+    ide.js("(() => { const s = document.getElementById('src'); s.value = 'qreg q[1];\\n\\nx q[0];\\nh q[0];\\n'; s.dispatchEvent(new Event('input')); })()")
+    ide.click("#btn-ex-hint")
+    ide.click("#btn-run")
+    ide.wait(f"{STATE} === 'finished'", what="the run")
+    ide.click("#btn-ex-check")
+    ide.wait("!document.getElementById('ex-verdict').hidden", what="the verdict")
+    save(ide, "31-exercise")
+
+
 @shot("29-phone")
 def phone(ide):
     try:

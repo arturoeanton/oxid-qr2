@@ -1,4 +1,4 @@
-// What the IDE remembers (projects, layout, view mode, finished lessons).
+// What the IDE remembers (projects, exercises, layout, view mode, finished lessons).
 //
 // It lives in a SQLite file on the server's side (see store.rs). The page
 // arrives with a copy embedded, so reading is immediate; every change goes
@@ -6,7 +6,7 @@
 // queued and is retried until it does.
 import { log } from './log.js';
 
-const data = { projects: {}, settings: {} };
+const data = { projects: {}, settings: {}, exercises: {} };
 const unsaved = new Map();   // "table/key" → { table, key, value } (value undefined = delete)
 let sending = false, failed = false, leaving = false, timer = 0;
 
@@ -58,10 +58,12 @@ function change(table, key, value) {
 export const allProjects = () => structuredClone(data.projects);
 export const saveProjectData = (name, project) => change('projects', name, structuredClone(project));
 export const removeProjectData = (name) => change('projects', name, undefined);
+export const allExercises = () => data.exercises;
+export const saveExerciseData = (id, answer) => change('exercises', id, structuredClone(answer));
 export const setting = (key, fallback) => (key in data.settings ? structuredClone(data.settings[key]) : fallback);
 export const saveSetting = (key, value) => change('settings', key, structuredClone(value));
 
-/** Empties `projects` or `settings` on the server and starts the page again. */
+/** Empties one table (`projects`, `settings` or `exercises`) on the server and starts the page again. */
 export async function clearTable(table) {
   for (const [id, item] of unsaved) if (item.table === table) unsaved.delete(id);
   while (sending) await new Promise((r) => setTimeout(r, 50));   // nothing may land after the reset
@@ -107,6 +109,7 @@ export function initStore() {
   const embedded = JSON.parse(document.getElementById('store-data').textContent || '{}');
   Object.assign(data.projects, embedded.projects);
   Object.assign(data.settings, embedded.settings);
+  Object.assign(data.exercises, embedded.exercises);
   if (embedded.error) log('err', 'storage', `Your projects could not be read: ${embedded.error}`);
   else adoptBrowserStorage();
 }

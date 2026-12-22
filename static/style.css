@@ -256,6 +256,24 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 /* The program's message: lesson card or last breakpoint. */
 .say { flex: 0 0 auto; max-height: 34%; overflow: auto; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--soft); white-space: pre-wrap; background: rgba(55, 224, 200, .045); }
 .say b { color: var(--accent); margin-right: 4px; }
+/* The open exercise: task, hints, solution and verdict. */
+.exercise { flex: 0 0 auto; max-height: 62%; overflow: auto; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--soft); background: rgba(55, 224, 200, .045); }
+.exercise[hidden], .exercise [hidden] { display: none; }
+.exercise small { color: var(--dim); font-size: 12px; }
+.exercise h4 { margin: 2px 0 4px; font-size: 15px; color: var(--accent); }
+.exercise p { margin: 0 0 10px; max-width: 78ch; }
+.ex-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.exercise ol { margin: 10px 0 0; padding-left: 20px; max-width: 78ch; }
+.exercise ol:empty { display: none; }
+.exercise pre { margin: 10px 0 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.5 var(--mono); }
+.ex-verdict { display: grid; gap: 4px; margin-top: 10px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line); max-width: 78ch; }
+.ex-verdict code { font: 12.5px/1.5 var(--mono); white-space: pre-wrap; }
+.ex-verdict.ok { border-color: var(--accent); }
+.ex-verdict.ok b { color: var(--accent); }
+.ex-verdict.no { border-color: var(--warn); }
+.ex-verdict.no b { color: var(--warn); }
+#btn-ex-next { margin-top: 10px; }
+
 /* When a lesson ends: why the next one follows, and the button to go there. */
 .next-lesson { flex: 0 0 auto; display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.5; color: var(--soft); }
 .next-lesson[hidden] { display: none; }

@@ -4,6 +4,7 @@ import { recompile } from './engine.js';
 import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
 import { setSpecMode } from './chrome.js';
+import { closeExercise, exerciseDone, openExercise, saveDraft } from './exercises.js';
 import { allProjects, clearTable, isLeaving, removeProjectData, saveProjectData, saveSetting, setting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -18,14 +19,16 @@ const NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/;
 export const loadProjects = allProjects;
 /** Stores what is in the tabs of the open project. */
 export function saveProject() {
-  if (!app.project || isLeaving()) return;
+  if (isLeaving()) return;
+  if (app.exercise) return saveDraft();
+  if (!app.project) return;
   const files = {};
   for (const d of app.docs) if (d.kind === 'qr2' || (d.kind === 'html' && d.local)) files[d.name] = d.text;
   saveProjectData(app.project, { ...loadProjects()[app.project], main: app.docs[0].name, backend: $('sel-backend').value, files });
 }
 let saveTimer = 0;
 export function scheduleSave() {
-  if (!app.project) return;
+  if (!app.project && !app.exercise) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveProject, 400);
 }
@@ -57,6 +60,9 @@ export function refreshSelector(selected) {
   group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
   const done = lessonsDone();
   group('Lessons', app.examples.map((e) => [e.id, done.has(e.id) ? `${e.title}  ✓` : e.title]));
+  for (const topic of new Set(app.exercises.map((e) => e.topic))) {
+    group(`Exercises · ${topic}`, app.exercises.filter((e) => e.topic === topic).map((e) => [`e:${e.id}`, exerciseDone(e.id) ? `${e.title}  ✓` : e.title]));
+  }
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
   if (selected) sel.value = selected;
   const p = app.project && all[app.project];
@@ -65,11 +71,14 @@ export function refreshSelector(selected) {
   if (p) $('btn-archive').textContent = p.archived ? 'Restore' : 'Archive';
 }
 
-/** Opens what was chosen in the selector: `p:<name>` is a project, the rest are lessons. */
+/** Opens what was chosen in the selector: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
 export function openEntry(value) {
   clearTimeout(saveTimer);
   saveProject();
-  if (value.startsWith('p:')) openProject(value.slice(2)); else loadExample(value);
+  closeExercise();
+  if (value.startsWith('p:')) openProject(value.slice(2));
+  else if (value.startsWith('e:')) openExercise(value.slice(2));
+  else loadExample(value);
   history.replaceState(null, '', `#${encodeURIComponent(value)}`);
 }
 
@@ -160,7 +169,7 @@ document.getElementById('go').onclick = async () => {
 function createProject(name, main, files) {
   saveProject();
   saveProjectData(name, { main, backend: $('sel-backend').value, archived: false, files });
-  app.project = null;               // what was open must not overwrite the new one
+  app.project = app.exercise = null; // what was open must not overwrite the new one
   openEntry(`p:${name}`);
 }
 export function newProject() {
@@ -231,6 +240,9 @@ export function deleteAllProjects() {
   const n = Object.keys(loadProjects()).length;
   if (!n) return log('info', 'projects', 'There are no projects to delete.');
   if (confirm(`Delete your ${n} project(s), archived ones included, and their forms? This cannot be undone.`)) reset('projects');
+}
+export function resetExercises() {
+  if (confirm('Forget your answers to every exercise and start them again? This cannot be undone.')) reset('exercises');
 }
 
 // ── The thread between lessons ───────────────────────────────────────────

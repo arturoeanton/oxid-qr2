@@ -1,0 +1,14 @@
+//! topic: One qubit
+//! title: An even superposition
+//! task: Prepare (|0> + |1>)/√2: a qubit that gives 0 or 1 with the same probability.
+//! hint: You need the gate that takes a pole of the Bloch sphere to the equator.
+//! hint: It is the Hadamard gate, `h`.
+//! check: state
+//! why: This state is called |+>. It is not a qubit that “is secretly 0 or 1”: the two amplitudes are there at once and can interfere later.
+qreg q[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+h q[0];

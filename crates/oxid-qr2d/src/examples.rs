@@ -34,7 +34,7 @@ pub struct Example {
 }
 
 /// Reads `//! key: value` from a lesson's header.
-fn header(source: &str, key: &str) -> Option<String> {
+pub(crate) fn header(source: &str, key: &str) -> Option<String> {
     source
         .lines()
         .take_while(|l| l.starts_with("//!"))

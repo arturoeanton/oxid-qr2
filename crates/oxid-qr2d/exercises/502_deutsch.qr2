@@ -1,0 +1,41 @@
+//! topic: Algorithms
+//! title: One question is enough
+//! task: A function f takes one bit and returns one bit. Leave in `c` 0 if f is constant and 1 if f(0) and f(1) differ, using the given oracle once. Classically you would need to ask twice.
+//! hint: Ask about 0 and 1 at once: put `q[0]` in superposition before the oracle.
+//! hint: If `out` is in |−>, the oracle does not change it. It puts the sign (−1)^f(x) on `q[0]` instead.
+//! hint: After the oracle q[0] is in |+> if f is constant and in |−> if it is not. You already know how to tell them apart.
+//! check: outputs
+//! given: f
+//! case: f(x) = 0 | param f=0 | expect c=0
+//! case: f(x) = x | param f=1 | expect c=1
+//! case: f(x) = NOT x | param f=2 | expect c=1
+//! case: f(x) = 1 | param f=3 | expect c=0
+//! why: Deutsch’s algorithm (1985), the first one to beat a classical computer. The trick, called phase kickback, is behind almost every quantum algorithm that came later.
+param f = 0;            // which function: the grader tries the four of them
+qreg q[1];
+qreg out[1];
+creg c[1];
+
+// Your code here: before the oracle.
+
+
+// The oracle: out = out XOR f(q).
+if (f == 1) { cnot q[0], out[0]; }                // f(x) = x
+if (f == 2) { cnot q[0], out[0]; x out[0]; }      // f(x) = NOT x
+if (f == 3) { x out[0]; }                         // f(x) = 1, and f = 0 is f(x) = 0
+
+// Your code here: after the oracle.
+
+//! solution
+param f = 0;
+qreg q[1];
+qreg out[1];
+creg c[1];
+h q[0];
+x out[0];
+h out[0];
+if (f == 1) { cnot q[0], out[0]; }
+if (f == 2) { cnot q[0], out[0]; x out[0]; }
+if (f == 3) { x out[0]; }
+h q[0];
+measure q[0] -> c[0];

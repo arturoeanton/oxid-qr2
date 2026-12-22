@@ -1,0 +1,24 @@
+//! topic: Measurement
+//! title: Leave it as new
+//! task: The qubit arrives in an unknown state. Leave it in |0>. `reset` and `measure_reset` are not allowed.
+//! hint: No gate can do it: gates can be undone, and this must forget the initial state.
+//! hint: Measure it. Now you know what it is.
+//! hint: `if (c[0] == 1) { … }` runs its body only when the measurement gave 1.
+//! check: outputs
+//! forbid: reset, measure_reset
+//! case: the qubit arrives in |0> | zero q[0]
+//! case: the qubit arrives in |1> | start x q[0]; | zero q[0]
+//! case: the qubit arrives in |+> | start h q[0]; | zero q[0]
+//! case: the qubit arrives tilted | start ry(2.1) q[0]; t q[0]; | zero q[0]
+//! why: Measure and correct: the first example of a program that decides what to do while it runs. `measure_reset` does these two steps for you.
+// The qubit arrives already prepared: do not prepare it yourself.
+qreg q[1];
+creg c[1];
+
+// Your code here.
+
+//! solution
+qreg q[1];
+creg c[1];
+measure q[0] -> c[0];
+if (c[0] == 1) { x q[0]; }

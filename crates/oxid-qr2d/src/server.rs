@@ -21,6 +21,7 @@ const A11Y_JS: &str = include_str!("../../../static/a11y.js");
 const JS_MODULES: &[(&str, &str)] = &[
     ("chrome.js", include_str!("../../../static/js/chrome.js")),
     ("circuit.js", include_str!("../../../static/js/circuit.js")),
+    ("exercises.js", include_str!("../../../static/js/exercises.js")),
     ("editor.js", include_str!("../../../static/js/editor.js")),
     ("engine.js", include_str!("../../../static/js/engine.js")),
     ("log.js", include_str!("../../../static/js/log.js")),
@@ -49,6 +50,10 @@ pub fn router() -> Router {
             }
         }))
         .route("/api/examples", get(examples))
+        .route("/api/exercises", get(|| async { Json(crate::exercises::list()) }))
+        .route("/api/exercises/{id}/check", post(|h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>| {
+            guarded(h, |b| crate::exercises::check(text(b, "id"), text(b, "source")).map(|v| v.json()), json!({"id": id, "source": b["source"]}))
+        }))
         .route("/api/system", get(|| async { Json(crate::system::info()) }))
         .route("/ws", get(upgrade))
         .route("/api/store/{table}", delete(|h: HeaderMap, Path(t): Path<String>| guarded(h, |t| saved(crate::store::clear(&config_dir(), text(t, "table"))), json!({"table": t}))))
