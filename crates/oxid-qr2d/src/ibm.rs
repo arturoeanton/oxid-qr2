@@ -865,9 +865,14 @@ fn no_panel(_: &str) -> Option<String> {
     Some("<!-- panels are not sent to the device -->".into())
 }
 
+/// The results of a run are kept in 64 bits.
+pub(crate) const TOO_MANY_BITS: &str = "Programs with more than 64 classical bits cannot be sent yet: measure fewer qubits.";
+
+/// Compiled as a device needs it. How many qubits fit is not decided here: each
+/// device says so when the program is translated for it.
 pub(crate) fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
     let env = CompileEnv { params, assets: Some(&no_panel) };
-    let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 127, ..CompileOptions::exact() };
+    let options = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 4096, ..CompileOptions::exact() };
     compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
 }
 
@@ -917,6 +922,9 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
         to_isa_with(&program, &device.target, quality, true, false)?
     } else {
         notes.extend(measure_everything(&mut program));
+        if program.n_clbits > 64 {
+            return Err(TOO_MANY_BITS.into());
+        }
         let (sent, isa, r) = for_device(&program, backend, &device, quality)?;
         rewrite = r;
         program.n_qubits = sent.n_qubits;
@@ -1281,7 +1289,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         let mut program = compile_for_hardware(source, at)?;
         measure_everything(&mut program);
         if program.n_clbits > 64 {
-            return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
+            return Err(TOO_MANY_BITS.into());
         }
         let (sent, isa, rewrite) = for_device(&program, backend, &device, quality)?;
         let readout = rewrite.map(|r| r.readout);
@@ -2138,6 +2146,18 @@ pub fn forget(id: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// How many qubits fit is the device's to say, not a number of ours.
+    #[test]
+    fn the_size_limit_is_the_device() {
+        let ghz = |n: usize| format!("qreg q[{n}]; creg c[2]; h q[0]; for i in 0..{0} {{ cnot q[i], q[i+1]; }} measure q[0] -> c[0]; measure q[{0}] -> c[1];", n - 1);
+        let on = |source: &str| super::prepare(source, &[], "fake_kingston", false, true);
+        assert_eq!(on(&ghz(100)).unwrap()["two_qubit_gates"], 99);
+        assert!(on(&ghz(150)).unwrap_err().contains("one row of neighbouring qubits"));
+        assert!(on(&ghz(157)).unwrap_err().contains("needs 157 qubits and this device has 156"));
+        // Measuring them all by default does not fit the 64 bits of a result: said here, not after pressing Run.
+        assert!(on("qreg q[65]; h q;").unwrap_err().contains("64 classical bits"));
+    }
+
     use super::*;
 
     /// Stop ends the simulation at once, and after the last moment it says so

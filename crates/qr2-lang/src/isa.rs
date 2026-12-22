@@ -742,8 +742,8 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
     let line = match calibration {
         Some(cal) => find_best_line(target, n, cal)
             .or_else(|| find_line(&healthy(target, cal), n))
-            .ok_or_else(|| format!("The last calibration of this device leaves no row of {n} connected qubits that work. Pick another device, or use fewer qubits."))?,
-        None => find_line(target, n).ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?,
+            .ok_or_else(|| format!("The translator seats a program on one row of neighbouring qubits, and found none of {n} on this device without its broken parts. Use fewer qubits, or try another device."))?,
+        None => find_line(target, n).ok_or_else(|| format!("The translator seats a program on one row of neighbouring qubits, and found none of {n} on this device. Use fewer qubits, or try another device."))?,
     };
     // Where to seat each logical qubit in the row: we try the order in which
     // they were declared and one that brings together those that interact most, each
@@ -1167,7 +1167,7 @@ mod tests {
         let two = to_isa_with(&program(2), &target, Some(&cal), true, true).unwrap();
         assert!(!two.qasm.contains("$0"), "{}", two.qasm);
         let e = to_isa_with(&program(3), &target, Some(&cal), true, true).err().expect("there is no healthy row of three");
-        assert!(e.contains("calibration"), "{e}");
+        assert!(e.contains("without its broken parts"), "{e}");
     }
 
     #[test]

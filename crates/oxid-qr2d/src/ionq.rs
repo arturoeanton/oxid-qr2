@@ -36,7 +36,7 @@
 //! The one IonQ documents: a depolarizing channel after each gate, with one
 //! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
 
-use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, JobRecord, Work, MAX_JOBS};
+use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, TOO_MANY_BITS, JobRecord, Work, MAX_JOBS};
 use qr2_lang::device::{decides, defer, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
 use qr2_lang::ion::{to_ions, Entangler, IonCircuit, Native};
 use qr2_lang::{OpKind, Program};
@@ -326,7 +326,7 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine) -> Resul
     let mut program = compile_for_hardware(source, params)?;
     let notes: Vec<String> = measure_everything(&mut program).into_iter().collect();
     if program.n_clbits > 64 {
-        return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
+        return Err(TOO_MANY_BITS.into());
     }
     if program.n_qubits > machine.qubits {
         return Err(format!("The program needs {} qubits and {} has {}.", program.n_qubits, machine.name, machine.qubits));
