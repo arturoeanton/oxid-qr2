@@ -38,6 +38,8 @@ pub struct ShotsReport {
     pub threads: usize,
     /// Injected noise errors, summed over all the shots.
     pub noise_events: u64,
+    /// The lowest fidelity of the runs (1 = exact; MPS and CAMPS can truncate).
+    pub fidelity: f64,
 }
 
 /// Index of the first measurement if the program can be sampled: no classical
@@ -122,19 +124,20 @@ fn trajectories(
     let mut seeds = Rng64::new(seed);
     let plan: Vec<(u64, u64, u64)> = (0..blocks).map(|b| (shots / blocks + u64::from(b < shots % blocks), seeds.next_u64(), seeds.next_u64())).collect();
     let next = AtomicUsize::new(0);
-    let work = || -> Result<(BTreeMap<u64, u64>, u64), EngineError> {
+    let work = || -> Result<(BTreeMap<u64, u64>, u64, f64), EngineError> {
         let mut m = prepare()?;
-        let (mut counts, mut events) = (BTreeMap::new(), 0);
+        let (mut counts, mut events, mut fidelity) = (BTreeMap::new(), 0, 1f64);
         while let Some(&(count, seed, extra)) = plan.get(next.fetch_add(1, Ordering::Relaxed)) {
             m.reseed(seed);
             let mut rng = Rng64::new(extra);
             for _ in 0..count {
                 m.reset();
                 events += one(&mut m, &mut rng)?;
+                fidelity = fidelity.min(m.backend.fidelity());
                 *counts.entry(m.clbits).or_default() += 1;
             }
         }
-        Ok((counts, events))
+        Ok((counts, events, fidelity))
     };
     let parts: Vec<_> = if threads == 1 {
         vec![work()]
@@ -144,15 +147,16 @@ fn trajectories(
             handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
         })
     };
-    let (mut counts, mut noise_events) = (BTreeMap::new(), 0);
+    let (mut counts, mut noise_events, mut fidelity) = (BTreeMap::new(), 0, 1f64);
     for part in parts {
-        let (c, e) = part?;
+        let (c, e, f) = part?;
         noise_events += e;
+        fidelity = fidelity.min(f);
         for (k, v) in c {
             *counts.entry(k).or_default() += v;
         }
     }
-    Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events })
+    Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events, fidelity })
 }
 
 /// One simulation + K draws. `None` if the backend cannot sample.
@@ -178,7 +182,7 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
         let bits = wiring.iter().fold(0u64, |acc, &(q, c)| (acc & !(1u64 << c)) | (((basis >> q) & 1) << c));
         *counts.entry(bits).or_default() += 1;
     }
-    Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0 }))
+    Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0, fidelity: m.backend.fidelity() }))
 }
 
 /// Noise specific to ONE program operation: what is needed to mimic a

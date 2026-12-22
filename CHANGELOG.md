@@ -20,6 +20,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Seven backends: state vector (CPU and Metal), compressed state vector, hybrid oracle, MPS, CAMPS and Clifford tableau.
 - Noise: depolarizing errors, amplitude damping and readout errors.
 - Many runs in one go: sampling, Pauli frames or parallel trajectories, chosen automatically.
+- MPS and CAMPS say how much of the state survived, also in many runs and on the command line.
 - Exact step back on every backend.
 - Vector kernels for every pair of qubits, and many gates in each trip through memory.
 - Many runs from a single simulation on every backend but CAMPS.

@@ -935,6 +935,9 @@ impl StateBackend for MpsSvdBackend {
         }
         C64::new(v[0].re, v[0].im)
     }
+    fn fidelity(&self) -> f64 {
+        self.fidelity
+    }
     fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
         if self.n > 64 || draws.is_empty() {
             return (self.n <= 64).then(Vec::new);

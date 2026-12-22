@@ -40,7 +40,7 @@ export async function runMany() {
     setSpecMode('shots');
     showOutput('spectrum', true);
     log('ok', `${count.toLocaleString('en')} runs in ${fmtMs(value.elapsed_ms)}`,
-      `${HOW[value.strategy] || value.strategy}${value.noise_events ? ` · ${value.noise_events.toLocaleString('en')} noise errors` : ''}\n${describeCounts(value.results, value.shots)}`);
+      `${HOW[value.strategy] || value.strategy}${value.noise_events ? ` · ${value.noise_events.toLocaleString('en')} noise errors` : ''}${value.fidelity < 0.9999 ? ` · approximate, fidelity ${value.fidelity.toFixed(4)}: raise max χ in the engine settings` : ''}\n${describeCounts(value.results, value.shots)}`);
   } catch (e) {
     if (e.message === 'stopped') log('info', 'many runs', 'Stopped: nothing was counted.');
     else log('err', 'many runs', e.message);

@@ -360,6 +360,31 @@ fn measurements_in_a_row_match_the_reference() {
     }
 }
 
+#[test]
+fn an_impossible_collapse_does_not_bring_back_a_discarded_branch() {
+    let mut b = CpuSoaBackend::new(2, 0).unwrap();
+    for q in 0..2 {
+        b.apply(&OpKind::Gate { name: "h", m: qr2_lang::math::gate_h(), target: q, controls: vec![] }).unwrap();
+    }
+    b.collapse(0, 0);
+    b.collapse(0, 1);
+    assert_eq!(b.prob_one(1), 0.0);
+    b.collapse(1, 0);
+    assert!((0..4).all(|i| b.amplitude(i).abs() == 0.0));
+}
+
+/// A state that does not fit in the bond is approximate, and says so.
+#[test]
+fn many_runs_report_the_fidelity() {
+    let src = "qreg q[8]; creg c[8]; for r in 0..6 { for i in 0..8 { ry(0.7 * i + r + 0.3) q[i]; } for i in 0..7 { cnot q[i], q[i + 1]; } } measure q -> c;";
+    let program = Arc::new(compile(src, &CompileOptions::mps()).unwrap());
+    let run = |kind, chi_max| qr2_engine::run_shots(&program, kind, &EngineConfig { chi_max, ..EngineConfig::default() }, None, 1, 20, 2, 1 << 30).unwrap().fidelity;
+    for kind in [BackendKind::Mps, BackendKind::Camps] {
+        assert!(run(kind, 16) > 0.999_999, "{kind:?}");
+        assert!(run(kind, 2) < 0.99, "{kind:?}");
+    }
+}
+
 /// The GPU applies many gates per dispatch, on pieces of 2^12 amplitudes: states
 /// below, equal to and above that size, with blocks of up to 4 qubits.
 #[test]

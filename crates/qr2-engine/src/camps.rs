@@ -211,6 +211,9 @@ impl StateBackend for CampsBackend {
     fn kind(&self) -> BackendKind {
         BackendKind::Camps
     }
+    fn fidelity(&self) -> f64 {
+        self.mps.fidelity()
+    }
     fn num_qubits(&self) -> usize {
         self.n
     }

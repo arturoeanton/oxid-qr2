@@ -35,6 +35,8 @@ options:
   --shots K               repeats K times (up to 100 million) and counts the classical results
   --amplitudes            includes the final state vector (up to 20 qubits; not with --shots)
   --fusion LEVEL          run: gate fusion: off, 1q, 2q, 4q (default: the backend's)
+  --chi N                 run: largest bond of mps and camps, 1 to 512 (default 64). Their result includes
+                          `fidelity`: the share of the state that survived the truncations (1 = exact)
   --threads N             run: number of compute threads (default: all cores)
   --timing                run: adds compile_ms and run_ms (simulation time) to the result
   --noise P1,P2,PR[,G]    run: noise per 1-qubit gate, per 2+ qubit gate and per readout (e.g. 0.01,0.02,0),
@@ -56,12 +58,13 @@ struct Args {
     noise: Option<[f64; 4]>,
     timing: bool,
     fusion: Option<String>,
+    chi: Option<usize>,
     threads: Option<usize>,
     budget: Option<f64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: None, seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, threads: None };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: None, seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, chi: None, threads: None };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` expects a value"));
@@ -77,6 +80,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--amplitudes" => out.amplitudes = true,
             "--timing" => out.timing = true,
             "--fusion" => out.fusion = Some(value("--fusion")?),
+            "--chi" => out.chi = Some(value("--chi")?.parse().map_err(|_| "`--chi` expects an integer".to_string())?),
             "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` expects an integer".to_string())?),
             "--noise" => {
                 let text = value("--noise")?;
@@ -97,6 +101,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if out.threads.is_some_and(|n| !(1..=256).contains(&n)) {
         return Err("`--threads` must be between 1 and 256".into());
+    }
+    if out.chi.is_some_and(|n| !(1..=512).contains(&n)) {
+        return Err("`--chi` must be between 1 and 512".into());
     }
     if out.shots.is_some() && out.amplitudes {
         return Err("`--amplitudes` shows the state after one run: it cannot be combined with `--shots`".into());
@@ -171,6 +178,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
         settings.fusion = level.clone();
         settings.fusion_global = true;
     }
+    settings.chi_max = args.chi.unwrap_or(0);
     if let Some(n) = args.threads {
         qr2_engine::set_threads(n);
     }
@@ -199,6 +207,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     if args.amplitudes && program.n_qubits > 20 {
         return Err(format!("`--amplitudes` supports up to 20 qubits (the program has {})", program.n_qubits));
     }
+    let approximate = matches!(kind, qr2_engine::BackendKind::Mps | qr2_engine::BackendKind::Camps);
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
     let t_run = std::time::Instant::now();
     match args.shots {
@@ -206,6 +215,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             // Histogram: key = classical bits as an integer (bit 0 = first declared bit).
             let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, args.threads.unwrap_or(0), ram_budget)
                 .map_err(|e| e.to_string())?;
+            if approximate {
+                result["fidelity"] = json!(report.fidelity);
+            }
             let counts = report.counts;
             if args.timing {
                 result["run_ms"] = json!(t_run.elapsed().as_secs_f64() * 1e3);
@@ -223,6 +235,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             let t_run = std::time::Instant::now();
             qr2_engine::sized_for(program.n_qubits, || machine.run_to_end()).map_err(|e| e.to_string())?;
             result["cregs"] = cregs(machine.clbits);
+            if approximate {
+                result["fidelity"] = json!(machine.backend.fidelity());
+            }
             if !program.vars.is_empty() {
                 result["vars"] = program.vars.iter().map(|v| (v.name.clone(), if v.array { json!(machine.vars[v.slot as usize..(v.slot + v.len) as usize]) } else { json!(machine.vars[v.slot as usize]) })).collect::<Map<_, _>>().into();
             }

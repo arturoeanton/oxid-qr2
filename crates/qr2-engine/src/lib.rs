@@ -105,6 +105,10 @@ pub trait StateBackend: Send {
     fn sample_basis(&mut self, _draws: &[f64]) -> Option<Vec<u64>> {
         None
     }
+    /// Share of the state that survived the truncations: 1 = exact.
+    fn fidelity(&self) -> f64 {
+        1.0
+    }
     fn memory_bytes(&self) -> usize;
 }
 

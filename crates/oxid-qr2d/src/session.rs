@@ -572,7 +572,7 @@ impl Session {
                     json!({"cregs": cregs, "count": n})
                 }).collect();
                 self.send(json!({"type": "result", "id": id, "ok": true, "value": {
-                    "shots": count, "strategy": r.strategy, "threads": r.threads, "noise_events": r.noise_events,
+                    "shots": count, "strategy": r.strategy, "threads": r.threads, "noise_events": r.noise_events, "fidelity": r.fidelity,
                     "elapsed_ms": t0.elapsed().as_secs_f64() * 1e3, "results": results,
                 }}));
             }

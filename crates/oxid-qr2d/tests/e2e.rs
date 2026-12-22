@@ -290,6 +290,9 @@ fn command_line_follows_the_header_of_the_file() {
         let c = serde_json::from_str::<Value>(&run(header, &[]).unwrap()).unwrap()["cregs"]["c"].as_u64().unwrap();
         assert!(c == 0 || c == (1 << 60) - 1, "{c}");
     }
+    let mps = run("//! backend: mps\n", &["--chi", "2"]).unwrap();
+    assert!(serde_json::from_str::<Value>(&mps).unwrap()["fidelity"].as_f64().unwrap() > 0.999_999);
+    assert!(run("//! backend: mps\n", &["--chi", "0"]).is_err());
     // 60 qubits do not fit in a full state vector: that is what the others have used.
     assert!(run("//! backend: mps\n", &["--backend", "exact"]).is_err());
     assert!(run("", &[]).is_err());

@@ -107,7 +107,7 @@ pub fn run_frames(program: &Program, noise: Option<NoiseModel>, seed: u64, shots
             *counts.entry(k).or_default() += v;
         }
     }
-    Some(ShotsReport { counts, strategy: "frames", threads, noise_events })
+    Some(ShotsReport { counts, strategy: "frames", threads, noise_events, fidelity: 1.0 })
 }
 
 /// The reference run, without noise, on the tableau.

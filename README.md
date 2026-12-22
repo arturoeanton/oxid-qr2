@@ -112,7 +112,7 @@ oxid-qr2d export program.qr2 > program.qasm
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
 
-All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT[,DECAY]`, `--timing`, `--fusion off|1q|2q|4q`, `--threads N`, `--error-rate P`, `--budget E`. Without `--backend`, `run` uses the simulator that the file asks for in its header (`//! backend: mps`), and `exact` if it asks for none.
+All commands accept `.qr2` and OpenQASM files. Options: `--param name=value`, `--backend name`, `--seed N`, `--shots K`, `--amplitudes`, `--noise P1,P2,READOUT[,DECAY]`, `--timing`, `--fusion off|1q|2q|4q`, `--chi N`, `--threads N`, `--error-rate P`, `--budget E`. Without `--backend`, `run` uses the simulator that the file asks for in its header (`//! backend: mps`), and `exact` if it asks for none. With `mps` and `camps` the result includes `fidelity`: 1 means exact, and less means that the state did not fit in the largest bond (`--chi`, 64 by default).
 
 ## Language reference in one page
 
