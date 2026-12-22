@@ -509,6 +509,10 @@ mod tests {
         }
         assert!(qasm::is_qasm("// hello\n/* block */\nOPENQASM 3.0;\nqubit q;"));
         assert!(!qasm::is_qasm("qreg q[1]; // OPENQASM"));
+        // Without the optional version line.
+        assert!(qasm::is_qasm("// QFT\ninclude \"stdgates.inc\";\nqubit[4] q;"));
+        assert!(qasm::is_qasm("/* t1 */ qubit q;") && qasm::is_qasm("bit[2] c;") && qasm::is_qasm("defcalgrammar \"openpulse\";"));
+        assert!(!qasm::is_qasm("qubits_used = 3;") && !qasm::is_qasm("qreg bits[2];"));
     }
 
     #[test]

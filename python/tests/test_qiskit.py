@@ -58,6 +58,16 @@ class Backend(unittest.TestCase):
         counts = self.backend.run(qc, shots=50).result().get_counts()
         self.assertEqual(counts, {"1 10": 50})
 
+    def test_reset_does_not_move_the_bits(self):
+        # oxid-qr2 measures `reset` into a bit of its own, which must not show.
+        qc = QuantumCircuit(3, 3)
+        qc.x(0)
+        qc.reset(1)
+        qc.x(2)
+        qc.reset(2)
+        qc.measure(range(3), range(3))
+        self.assertEqual(self.backend.run(qc, shots=20).result().get_counts(), {"001": 20})
+
     def test_transpile_keeps_the_width_and_the_gates(self):
         qc = QuantumCircuit(4, 4)
         qc.h(0)

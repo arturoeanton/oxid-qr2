@@ -14,8 +14,11 @@
 //!
 //! | Construct | Notes |
 //! |---|---|
-//! | `OPENQASM 2.0;` / `OPENQASM 3.0;`, `include "…";` | `include`s are accepted: the standard gates are already built in |
+//! | `OPENQASM 2.0;` / `OPENQASM 3.0;`, `include "…";` | the version line is optional (then it is 3); `include`s are accepted: the standard gates are already built in |
 //! | `qreg`/`creg`, `qubit[n] q;`, `bit[n] c;` | |
+//! | `$0`, `$1`… | physical qubits, as Qiskit writes a transpiled circuit: one register as wide as the largest index |
+//! | `let x = q[1:3];`, `let r = {c[0], c[2]};` | aliases (Qiskit writes them for registers that share bits), replaced where they are used |
+//! | `def f(qubit q) -> bit { …; return e; }` | copied in at each call `x = f(q);`, its `return` (only at the end) becoming `x = e;` |
 //! | `const`/`int`/`uint`/`float`/`angle`/`bool` with an initial value | compile-time constants |
 //! | `input float theta;` | equivalent to `param` (a form can inject it) |
 //! | `gate name(params) qubits { … }` | expanded at the point of use |
@@ -29,12 +32,14 @@
 //! | `// @qr2 breakpoint "…"`, `// @qr2 ui name "x.html"`, `// @qr2 default theta 1.5` | IDE extensions written as comments: any other tool skips them. Also accepted as `pragma qr2 …` |
 //!
 //! Also accepted: `while`, `switch`, `def` without a return value, `box`,
-//! `delay` / `duration`, and `int` variables and one-dimensional `int` arrays
-//! that change at run time. `defcal` and `cal` blocks are skipped.
+//! `delay` / `duration` / `durationof`, `int` variables and one-dimensional
+//! `int` arrays that change at run time, bits of an integer (`n[i]`) and `~`.
+//! `defcal` and `cal` blocks are skipped.
 //!
-//! **Outside the subset** (they give a clear error): `break` / `continue`, `def`
-//! with a return value, `extern`, aliases (`let`), physical qubits (`$0`),
-//! arrays of more than one dimension and run-time variables that are not integers.
+//! **Outside the subset** (they give a clear error): `break` / `continue`, a
+//! `return` before the end of a `def`, `extern`, joining registers (`++`),
+//! giving an alias a new meaning, arrays of more than one dimension,
+//! initializing bits to non-zero values and run-time variables that are not integers.
 
 use crate::ir::{Cond, Op, OpKind, Program};
 use crate::lexer::Pos;
@@ -44,7 +49,10 @@ use crate::Diag;
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-/// Is the source OpenQASM? (Its first statement, skipping comments, is `OPENQASM …;`.)
+/// Is the source OpenQASM? Its first statement, skipping comments, is
+/// `OPENQASM …;`, or (the version line is optional in OpenQASM 3) one that
+/// `.qr2` does not have: `include "…"`, `defcalgrammar`, or a `qubit` / `bit`
+/// declaration.
 pub fn is_qasm(src: &str) -> bool {
     let mut s = src.trim_start();
     loop {
@@ -53,7 +61,8 @@ pub fn is_qasm(src: &str) -> bool {
         } else if let Some(rest) = s.strip_prefix("/*") {
             s = rest.split_once("*/").map_or("", |(_, r)| r).trim_start();
         } else {
-            return s.starts_with("OPENQASM");
+            let word = s.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("");
+            return s.starts_with("OPENQASM") || matches!(word, "include" | "defcalgrammar" | "qubit" | "bit");
         }
     }
 }
@@ -271,6 +280,12 @@ struct Importer {
     renamed: HashMap<String, String>,
     /// `def` subroutines: for each argument, whether it is a qubit.
     defs: HashMap<String, Vec<bool>>,
+    /// Physical qubits (`$0`, `$1`…, as Qiskit writes a transpiled circuit):
+    /// the register that holds them, and how many there are.
+    physical: Option<(String, usize)>,
+    /// `bool` variables (`~` on them is `!`) and arrays (`a[i]` is an element, not a bit).
+    bools: HashSet<String>,
+    arrays: HashSet<String>,
 }
 
 /// Throwaway classical bit that absorbs the measurements of `reset`.
@@ -288,8 +303,474 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), arrays: HashSet::new() }
     }
+}
+
+// ═════════════════════════════════════════════════════════════════════════
+// Aliases and subroutines that return a value
+// ═════════════════════════════════════════════════════════════════════════
+//
+// Neither has a `.qr2` counterpart, so both are rewritten on the tokens
+// before the program is read: an alias (`let x = …;`) is replaced by what it
+// names wherever it is used, and a `def … -> type` is copied in place of each
+// call (`x = f(…);`), its `return e;` becoming `x = e;`.
+
+type Toks = Vec<(T, Pos)>;
+
+/// What a `let` names.
+enum Alias {
+    /// `let x = q;` or `let x = q[i];`: the same tokens.
+    Same(Toks),
+    /// `let x = q[a:b];`: `x[k]` is `q[a + k]`.
+    Slice { reg: Toks, lo: Toks, hi: Toks },
+    /// `let x = {a, b[1], …};` (as Qiskit writes registers that share bits).
+    Set { items: Vec<Toks>, classical: bool },
+}
+
+struct Returning {
+    /// Each argument: its name, and whether it is a qubit.
+    params: Vec<(String, bool)>,
+    /// The body without its final `return e;`, and `e`.
+    body: Toks,
+    value: Toks,
+    /// Names the body declares, renamed at each call.
+    locals: Vec<String>,
+}
+
+const TYPES: &[&str] = &["bit", "bool", "int", "uint", "float", "angle", "qubit", "const", "array", "creg", "qreg"];
+
+fn sym(t: &T, s: &str) -> bool {
+    matches!(t, T::Sym(x) if *x == s)
+}
+fn id_is(t: &T, s: &str) -> bool {
+    matches!(t, T::Id(x) if x == s)
+}
+
+/// Index of the bracket that closes the one at `open`.
+fn closing(toks: &[(T, Pos)], open: usize) -> Result<usize, Diag> {
+    let mut depth = 0i32;
+    for (k, (t, _)) in toks.iter().enumerate().skip(open) {
+        match t {
+            T::Sym("(" | "[" | "{") => depth += 1,
+            T::Sym(")" | "]" | "}") => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(k);
+                }
+            }
+            T::Eof => break,
+            _ => {}
+        }
+    }
+    Err(Diag::new(toks[open].1, "this bracket is never closed"))
+}
+
+/// The `;` that ends the statement starting at `from` (outside brackets).
+fn statement_end(toks: &[(T, Pos)], from: usize) -> Result<usize, Diag> {
+    let mut depth = 0i32;
+    for (k, (t, _)) in toks.iter().enumerate().skip(from) {
+        match t {
+            T::Sym("(" | "[" | "{") => depth += 1,
+            T::Sym(")" | "]" | "}") => depth -= 1,
+            T::Sym(";") if depth == 0 => return Ok(k),
+            T::Eof => break,
+            _ => {}
+        }
+    }
+    Err(Diag::new(toks[from].1, "missing `;` at the end of this statement"))
+}
+
+/// Splits on the commas that are not inside brackets.
+fn split_commas(toks: &[(T, Pos)]) -> Vec<Toks> {
+    let (mut parts, mut cur, mut depth) = (Vec::new(), Vec::new(), 0i32);
+    for (t, p) in toks {
+        match t {
+            T::Sym("(" | "[" | "{") => depth += 1,
+            T::Sym(")" | "]" | "}") => depth -= 1,
+            T::Sym(",") if depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push((t.clone(), *p));
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    parts
+}
+
+/// Splits on the colons that are not inside brackets.
+fn split_on_colons(toks: &[(T, Pos)]) -> Vec<Toks> {
+    let (mut parts, mut cur, mut depth) = (Vec::new(), Vec::new(), 0i32);
+    for (t, p) in toks {
+        match t {
+            T::Sym("(" | "[" | "{") => depth += 1,
+            T::Sym(")" | "]" | "}") => depth -= 1,
+            T::Sym(":") if depth == 0 => {
+                parts.push(std::mem::take(&mut cur));
+                continue;
+            }
+            _ => {}
+        }
+        cur.push((t.clone(), *p));
+    }
+    parts.push(cur);
+    parts
+}
+
+fn paren(inner: &[(T, Pos)], pos: Pos) -> Toks {
+    let mut v = vec![(T::Sym("("), pos)];
+    v.extend(inner.iter().cloned());
+    v.push((T::Sym(")"), pos));
+    v
+}
+
+fn rewrite(mut toks: Toks) -> Result<Toks, Diag> {
+    // Which names are classical bits (for an alias used as a number).
+    let mut classical: HashSet<String> = HashSet::new();
+    for w in toks.windows(2) {
+        if let (T::Id(kw), T::Id(name)) = (&w[0].0, &w[1].0) {
+            if kw == "bit" || kw == "creg" {
+                classical.insert(name.clone());
+            }
+        }
+    }
+    // `bit[n] name`: the name comes after the brackets.
+    for k in 0..toks.len() {
+        if id_is(&toks[k].0, "bit") && k + 1 < toks.len() && sym(&toks[k + 1].0, "[") {
+            if let Ok(close) = closing(&toks, k + 1) {
+                if let Some((T::Id(name), _)) = toks.get(close + 1) {
+                    classical.insert(name.clone());
+                }
+            }
+        }
+    }
+    let mut aliases: Vec<(String, Alias, usize)> = Vec::new();
+    let mut returning: HashMap<String, Returning> = HashMap::new();
+    let (mut depth, mut i, mut inlined) = (0usize, 0usize, 0usize);
+    while i < toks.len() {
+        let pos = toks[i].1;
+        match toks[i].0.clone() {
+            T::Sym("{") => depth += 1,
+            T::Sym("}") => {
+                depth = depth.saturating_sub(1);
+                aliases.retain(|(_, _, d)| *d <= depth);
+            }
+            // Gate and calibration bodies only see their own names: no aliases there.
+            T::Id(w) if (w == "gate" || w == "defcal" || w == "cal") => {
+                let open = (i..toks.len()).find(|&k| sym(&toks[k].0, "{") || toks[k].0 == T::Eof).unwrap_or(i);
+                if sym(&toks[open].0, "{") {
+                    i = closing(&toks, open)? + 1;
+                    continue;
+                }
+            }
+            T::Id(w) if w == "def" => {
+                let Some((T::Id(name), _)) = toks.get(i + 1).cloned() else { i += 1; continue };
+                if !toks.get(i + 2).is_some_and(|t| sym(&t.0, "(")) {
+                    i += 1;
+                    continue;
+                }
+                let close = closing(&toks, i + 2)?;
+                let open = (close..toks.len()).find(|&k| sym(&toks[k].0, "{") || toks[k].0 == T::Eof).unwrap_or(close);
+                if !sym(&toks[open].0, "{") {
+                    return Err(Diag::new(pos, format!("the body of `{name}` is missing")));
+                }
+                let end = closing(&toks, open)?;
+                if !toks.get(close + 1).is_some_and(|t| sym(&t.0, "->")) {
+                    // An ordinary `def`: its body is read like any block (it may have aliases).
+                    i = open;
+                    continue;
+                }
+                let params = split_commas(&toks[i + 3..close])
+                    .into_iter()
+                    .filter_map(|p| match p.last() {
+                        Some((T::Id(n), _)) => Some((n.clone(), id_is(&p[0].0, "qubit"))),
+                        _ => None,
+                    })
+                    .collect();
+                let mut body: Toks = toks[open + 1..end].to_vec();
+                // Exactly one `return`, and it is the last statement.
+                let returns: Vec<usize> = {
+                    let mut d = 0i32;
+                    let mut v = Vec::new();
+                    for (k, (t, _)) in body.iter().enumerate() {
+                        match t {
+                            T::Sym("(" | "[" | "{") => d += 1,
+                            T::Sym(")" | "]" | "}") => d -= 1,
+                            T::Id(x) if x == "return" => v.push((k, d)),
+                            _ => {}
+                        }
+                    }
+                    if v.iter().any(|&(_, d)| d != 0) {
+                        return Err(Diag::new(pos, format!("`{name}` returns from inside a block: only a `return` at the end of a `def` is supported")));
+                    }
+                    v.into_iter().map(|(k, _)| k).collect()
+                };
+                let [at] = returns[..] else {
+                    return Err(Diag::new(pos, format!("`{name}` returns a value, so it must end with a single `return …;`")));
+                };
+                let semi = statement_end(&body, at)?;
+                if semi + 1 != body.len() {
+                    return Err(Diag::new(body[at].1, format!("`return` must be the last statement of `{name}`")));
+                }
+                let value = body[at + 1..semi].to_vec();
+                body.truncate(at);
+                let mut locals = Vec::new();
+                for k in 0..body.len() {
+                    let starts = k == 0 || matches!(body[k - 1].0, T::Sym(";" | "{" | "}")) || id_is(&body[k - 1].0, "for");
+                    if !starts || !matches!(&body[k].0, T::Id(x) if TYPES.contains(&x.as_str())) {
+                        continue;
+                    }
+                    let mut n = k + 1;
+                    if body.get(n).is_some_and(|t| sym(&t.0, "[")) {
+                        n = closing(&body, n)? + 1;
+                    }
+                    if let Some((T::Id(x), _)) = body.get(n) {
+                        locals.push(x.clone());
+                    }
+                }
+                returning.insert(name, Returning { params, body, value, locals });
+                toks.drain(i..=end);
+                continue;
+            }
+            T::Id(w) if w == "let" => {
+                let (Some((T::Id(name), _)), Some(true)) = (toks.get(i + 1).cloned(), toks.get(i + 2).map(|t| sym(&t.0, "="))) else {
+                    return Err(Diag::new(pos, "expected `let name = …;`"));
+                };
+                if aliases.iter().any(|(n, _, _)| *n == name) {
+                    return Err(Diag::new(pos, format!("`{name}` is an alias already; giving it a new meaning is outside the supported OpenQASM subset")));
+                }
+                let end = statement_end(&toks, i + 3)?;
+                let rhs = unalias(&toks[i + 3..end], &aliases, &classical)?;
+                if rhs.iter().any(|(t, _)| sym(t, "++")) {
+                    return Err(Diag::new(pos, "joining registers with `++` is outside the supported OpenQASM subset"));
+                }
+                let alias = if rhs.first().is_some_and(|t| sym(&t.0, "{")) && closing(&rhs, 0)? + 1 == rhs.len() {
+                    let items = split_commas(&rhs[1..rhs.len() - 1]);
+                    let is_classical = items.iter().all(|it| matches!(it.first(), Some((T::Id(n), _)) if classical.contains(n)));
+                    Alias::Set { items, classical: is_classical }
+                } else if let (Some((T::Id(_), _)), Some(true)) = (rhs.first(), rhs.get(1).map(|t| sym(&t.0, "["))) {
+                    let close = closing(&rhs, 1)?;
+                    let inside = &rhs[2..close];
+                    let colon = {
+                        let mut d = 0i32;
+                        inside.iter().position(|(t, _)| {
+                            match t {
+                                T::Sym("(" | "[" | "{") => d += 1,
+                                T::Sym(")" | "]" | "}") => d -= 1,
+                                _ => {}
+                            }
+                            d == 0 && sym(t, ":")
+                        })
+                    };
+                    match colon {
+                        _ if close + 1 != rhs.len() => Alias::Same(rhs.clone()),
+                        Some(c) => Alias::Slice { reg: rhs[..1].to_vec(), lo: inside[..c].to_vec(), hi: inside[c + 1..].to_vec() },
+                        None if inside.len() >= 2 && sym(&inside[0].0, "{") => {
+                            let items = split_commas(&inside[1..inside.len() - 1]).into_iter().map(|e| {
+                                let mut v = rhs[..1].to_vec();
+                                v.push((T::Sym("["), pos));
+                                v.extend(e);
+                                v.push((T::Sym("]"), pos));
+                                v
+                            });
+                            let is_classical = matches!(&rhs[0].0, T::Id(n) if classical.contains(n));
+                            Alias::Set { items: items.collect(), classical: is_classical }
+                        }
+                        None => Alias::Same(rhs.clone()),
+                    }
+                } else {
+                    Alias::Same(rhs.clone())
+                };
+                if matches!(&alias, Alias::Set { classical: true, .. }) {
+                    classical.insert(name.clone());
+                }
+                aliases.push((name, alias, depth));
+                toks.drain(i..=end);
+                continue;
+            }
+            T::Id(name) if returning.contains_key(&name) && toks.get(i + 1).is_some_and(|t| sym(&t.0, "(")) => {
+                inlined += 1;
+                if inlined > 10_000 || toks.len() > 4_000_000 {
+                    return Err(Diag::new(pos, format!("`{name}` is copied in too many times (does it call itself?)")));
+                }
+                let start = (0..i).rev().find(|&k| matches!(toks[k].0, T::Sym(";" | "{" | "}"))).map_or(0, |k| k + 1);
+                let close = closing(&toks, i + 1)?;
+                if !toks.get(close + 1).is_some_and(|t| sym(&t.0, ";")) {
+                    return Err(Diag::new(pos, format!("`{name}` returns a value: call it as a statement of its own, `x = {name}(…);`")));
+                }
+                let prefix = toks[start..i].to_vec();
+                let assign = match prefix.last() {
+                    None => None,
+                    Some((T::Sym("="), _)) => Some(prefix[..prefix.len() - 1].to_vec()),
+                    _ => return Err(Diag::new(pos, format!("`{name}` returns a value: call it as a statement of its own, `x = {name}(…);`"))),
+                };
+                let def = &returning[&name];
+                let args = split_commas(&toks[i + 2..close]);
+                if args.len() != def.params.len() {
+                    return Err(Diag::new(pos, format!("`{name}` takes {} argument(s), not {}", def.params.len(), args.len())));
+                }
+                let mut map: HashMap<String, Toks> = HashMap::new();
+                for ((param, quantum), arg) in def.params.iter().zip(&args) {
+                    let indexed_arg = arg.iter().any(|(t, _)| sym(t, "["));
+                    let indexed_in_body = def.body.windows(2).chain(def.value.windows(2)).any(|w| id_is(&w[0].0, param) && sym(&w[1].0, "["));
+                    if *quantum && indexed_arg && indexed_in_body {
+                        return Err(Diag::new(arg[0].1, format!("`{name}` indexes `{param}`: pass it a whole register")));
+                    }
+                    map.insert(param.clone(), if *quantum { arg.clone() } else { paren(arg, pos) });
+                }
+                for local in &def.locals {
+                    map.insert(local.clone(), vec![(T::Id(format!("{local}__{name}{inlined}")), pos)]);
+                }
+                let put = |src: &[(T, Pos)]| -> Toks {
+                    src.iter().flat_map(|(t, p)| match t {
+                        T::Id(x) if map.contains_key(x) => map[x].clone(),
+                        _ => vec![(t.clone(), *p)],
+                    }).collect()
+                };
+                let mut new: Toks = Vec::new();
+                let mut target = assign.clone();
+                if let Some(lhs) = &assign {
+                    if matches!(lhs.first(), Some((T::Id(x), _)) if TYPES.contains(&x.as_str())) {
+                        // `bit b = f(q);`: declare first, assign at the end.
+                        new.extend(lhs.iter().cloned());
+                        new.push((T::Sym(";"), pos));
+                        target = lhs.last().map(|t| vec![t.clone()]);
+                    }
+                }
+                new.extend(put(&def.body));
+                let value = put(&def.value);
+                match target {
+                    Some(lhs) => {
+                        new.extend(lhs);
+                        new.push((T::Sym("="), pos));
+                        new.extend(value);
+                        new.push((T::Sym(";"), pos));
+                    }
+                    // A bare call keeps the measurement it returns, if any.
+                    None if value.first().is_some_and(|t| id_is(&t.0, "measure")) => {
+                        new.extend(value);
+                        new.push((T::Sym(";"), pos));
+                    }
+                    None => {}
+                }
+                // The copy's own declarations were renamed, so they cannot clash with the caller's.
+                toks.splice(start..=close + 1, new);
+                i = start;
+                // Re-read from the start of the statement: the copy may use aliases or other calls.
+                depth = toks[..start].iter().fold(0i64, |d, (t, _)| match t {
+                    T::Sym("{") => d + 1,
+                    T::Sym("}") => d - 1,
+                    _ => d,
+                }).max(0) as usize;
+                continue;
+            }
+            T::Id(_) if !aliases.is_empty() => {
+                if let Some((used, with)) = substitute_at(&toks, i, &aliases, &classical)? {
+                    toks.splice(i..i + used, with.iter().cloned());
+                    i += with.len();
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(toks)
+}
+
+/// The tokens with every alias replaced.
+fn unalias(src: &[(T, Pos)], aliases: &[(String, Alias, usize)], classical: &HashSet<String>) -> Result<Toks, Diag> {
+    let mut v = src.to_vec();
+    let mut i = 0;
+    while i < v.len() {
+        if let Some((used, with)) = substitute_at(&v, i, aliases, classical)? {
+            v.splice(i..i + used, with.iter().cloned());
+            i += with.len();
+        } else {
+            i += 1;
+        }
+    }
+    Ok(v)
+}
+
+/// If the token at `i` is an alias: how many tokens it takes (with its `[k]`) and what replaces them.
+fn substitute_at(v: &[(T, Pos)], i: usize, aliases: &[(String, Alias, usize)], _classical: &HashSet<String>) -> Result<Option<(usize, Toks)>, Diag> {
+    let T::Id(name) = &v[i].0 else { return Ok(None) };
+    let Some((_, alias, _)) = aliases.iter().rev().find(|(n, _, _)| n == name) else { return Ok(None) };
+    let pos = v[i].1;
+    let indexed = v.get(i + 1).is_some_and(|t| sym(&t.0, "["));
+    let (index, used) = if indexed {
+        let close = closing(v, i + 1)?;
+        (Some(v[i + 2..close].to_vec()), close - i + 1)
+    } else {
+        (None, 1)
+    };
+    let out = match (alias, index) {
+        (Alias::Same(t), None) => t.clone(),
+        (Alias::Same(t), Some(ix)) => {
+            let mut w = t.clone();
+            w.push((T::Sym("["), pos));
+            w.extend(ix);
+            w.push((T::Sym("]"), pos));
+            w
+        }
+        (Alias::Slice { reg, lo, hi }, None) => {
+            let mut w = reg.clone();
+            w.push((T::Sym("["), pos));
+            w.extend(lo.iter().cloned());
+            w.push((T::Sym(":"), pos));
+            w.extend(hi.iter().cloned());
+            w.push((T::Sym("]"), pos));
+            w
+        }
+        (Alias::Slice { reg, lo, .. }, Some(ix)) => {
+            // `x[k]` is `q[lo + k]`, and `x[a:b]` is `q[lo + a : lo + b]`.
+            let parts = split_on_colons(&ix);
+            if parts.len() > 2 {
+                return Err(Diag::new(pos, format!("a range with a step on the alias `{name}` is outside the supported OpenQASM subset")));
+            }
+            let mut w = reg.clone();
+            w.push((T::Sym("["), pos));
+            for (k, part) in parts.iter().enumerate() {
+                if k > 0 {
+                    w.push((T::Sym(":"), pos));
+                }
+                w.extend(paren(lo, pos));
+                w.push((T::Sym("+"), pos));
+                w.extend(paren(part, pos));
+            }
+            w.push((T::Sym("]"), pos));
+            w
+        }
+        (Alias::Set { items, .. }, Some(ix)) => match ix.as_slice() {
+            [(T::Num(k, true), _)] if (*k as usize) < items.len() => items[*k as usize].clone(),
+            [(T::Num(_, true), _)] => return Err(Diag::new(pos, format!("index out of range: `{name}` has {} element(s)", items.len()))),
+            _ => return Err(Diag::new(pos, format!("an element of the alias `{name}` must be chosen with a whole number, as in `{name}[0]`"))),
+        },
+        (Alias::Set { items, classical: true }, None) => {
+            // As a number: the first element is the least significant bit.
+            let mut w = vec![(T::Sym("("), pos)];
+            for (k, item) in items.iter().enumerate() {
+                if k > 0 {
+                    w.push((T::Sym("+"), pos));
+                    w.push((T::Num((1u64 << k.min(62)) as f64, true), pos));
+                    w.push((T::Sym("*"), pos));
+                }
+                w.extend(paren(item, pos));
+            }
+            w.push((T::Sym(")"), pos));
+            w
+        }
+        (Alias::Set { .. }, None) => {
+            return Err(Diag::new(pos, format!("the alias `{name}` joins separate qubits: use them one at a time, as in `{name}[0]`")));
+        }
+    };
+    // Errors in what the alias stands for are reported where it is used.
+    Ok(Some((used, out.into_iter().map(|(t, _)| (t, pos)).collect())))
 }
 
 /// Translates an OpenQASM program to the `.qr2` AST.
@@ -298,7 +779,7 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     while *prelude.peek() != T::Eof {
         prelude.gate_definition()?;
     }
-    let mut p = Importer::new(lex(src)?);
+    let mut p = Importer::new(rewrite(lex(src)?)?);
     p.gates = prelude.gates;
     // Preliminary pass: which names are assigned to at the start of a statement?
     for w in p.toks.windows(3) {
@@ -307,15 +788,44 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
         }
     }
     let start = p.pos();
-    p.expect_id("OPENQASM")?;
-    match p.bump() {
-        T::Num(v, _) if (2.0..4.0).contains(&v) => (p.whole_division, p.caret_power) = (v >= 3.0, v < 3.0),
-        _ => return Err(Diag::new(start, "expected the version: `OPENQASM 2.0;` or `OPENQASM 3.0;`")),
+    // Physical qubits `$n` become one register as wide as the largest index
+    // (those that `defcal` and `cal` blocks name are skipped with the blocks).
+    let mut highest = None;
+    let mut k = 0;
+    while k + 1 < p.toks.len() {
+        match (&p.toks[k].0, &p.toks[k + 1].0) {
+            (T::Id(w), _) if w == "defcal" || w == "cal" => {
+                let open = (k..p.toks.len()).find(|&j| sym(&p.toks[j].0, "{") || p.toks[j].0 == T::Eof).unwrap_or(k);
+                k = if sym(&p.toks[open].0, "{") { closing(&p.toks, open)? } else { open };
+            }
+            (T::Sym("$"), T::Num(v, true)) => highest = highest.max(Some(*v as usize)),
+            _ => {}
+        }
+        k += 1;
     }
-    p.expect(";")?;
+    if let Some(top) = highest {
+        let taken = |n: &str| p.toks.iter().any(|(t, _)| matches!(t, T::Id(x) if x == n));
+        let name = ["q", "phys", "physical_qubits"].into_iter().find(|n| !taken(n)).unwrap_or("physical_qubits");
+        p.physical = Some((name.to_string(), top + 1));
+    }
+    // The version line is optional: without it the program is OpenQASM 3.
+    if p.is_id("OPENQASM") {
+        p.bump();
+        match p.bump() {
+            T::Num(v, _) if (2.0..4.0).contains(&v) => (p.whole_division, p.caret_power) = (v >= 3.0, v < 3.0),
+            _ => return Err(Diag::new(start, "expected the version: `OPENQASM 2.0;` or `OPENQASM 3.0;`")),
+        }
+        p.expect(";")?;
+    } else {
+        (p.whole_division, p.caret_power) = (true, false);
+    }
     let mut out = Vec::new();
     while *p.peek() != T::Eof {
         p.stmt(&mut out)?;
+    }
+    if let Some((name, n)) = p.physical.clone() {
+        p.qregs.insert(name.clone(), Some(num(n as f64)));
+        out.insert(0, Stmt { kind: StmtKind::QReg { name, size: num(n as f64) }, pos: start });
     }
     if p.needs_reset_bit {
         out.insert(0, Stmt { kind: StmtKind::CReg { name: RESET_BIT.into(), size: Expr::Num(1.0) }, pos: start });
@@ -453,6 +963,16 @@ impl Importer {
         if self.eat("!") {
             return Ok((Expr::Not(Box::new(self.unary()?.0)), true));
         }
+        if self.eat("~") {
+            // On a bit or a `bool` it is `!`; on an integer, two's complement: `-n - 1`.
+            let (e, _) = self.unary()?;
+            let bitlike = match &e {
+                Expr::Index(n, _, _) => self.cregs.contains_key(n),
+                Expr::Ident(n, _) => self.bools.contains(n) || matches!(self.cregs.get(n), Some(None)),
+                _ => false,
+            };
+            return Ok(if bitlike { (Expr::Not(Box::new(e)), true) } else { (bin(Expr::Neg(Box::new(e)), "-", num(1.0), pos), true) });
+        }
         let (base, whole) = self.primary()?;
         if self.is("**") || (self.caret_power && self.is("^")) {
             let pos = self.pos();
@@ -528,6 +1048,11 @@ impl Importer {
                 if self.eat("[") {
                     let index = self.expr()?;
                     self.expect("]")?;
+                    if self.ints.contains(&name) && !self.arrays.contains(&name) && !self.cregs.contains_key(&name) {
+                        // A bit of an integer: `n[i]` is `(n >> i) & 1`.
+                        let name = self.renamed.get(&name).cloned().unwrap_or(name);
+                        return Ok((bin(bin(Expr::Ident(name, pos), ">>", index, pos), "&", num(1.0), pos), true));
+                    }
                     let whole = self.is_int(&name);
                     let index = self.from_the_end(&name, index, pos);
                     return Ok((Expr::Index(name, Box::new(index), pos), whole));
@@ -557,8 +1082,16 @@ impl Importer {
     /// `q`, `q[i]` or `q[a:b]` (**inclusive** range, as in OpenQASM).
     fn qarg(&mut self) -> PResult<QArg> {
         let pos = self.pos();
-        if self.is("$") {
-            return self.unsupported(pos, "a physical qubit (`$n`)");
+        if self.eat("$") {
+            let index = match self.bump() {
+                T::Num(v, true) => v,
+                _ => return Err(Diag::new(pos, "a physical qubit is written `$` and a whole number, as in `$0`")),
+            };
+            if self.formals.is_some() {
+                return Err(Diag::new(pos, "inside a `gate` only its own qubits can be used, not a physical qubit"));
+            }
+            let name = self.physical.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
+            return Ok(QArg { name, sel: Sel::Index(num(index)), pos });
         }
         let name = self.ident("a qubit or register")?;
         let sel = if self.eat("[") {
@@ -656,7 +1189,7 @@ impl Importer {
                 let size = self.expr()?;
                 self.expect("]")?;
                 self.expect(";")?;
-                self.declare(out, pos, word == "qreg", name, Some(size));
+                self.declare(out, pos, word == "qreg", name, Some(size))?;
             }
             "qubit" | "bit" | "output" => {
                 self.bump();
@@ -677,7 +1210,7 @@ impl Importer {
                     None
                 };
                 let name = self.ident("the variable name")?;
-                self.declare(out, pos, quantum, name.clone(), size);
+                self.declare(out, pos, quantum, name.clone(), size)?;
                 if !quantum && self.eat("=") {
                     if self.is_id("measure") {
                         self.bump();
@@ -708,6 +1241,8 @@ impl Importer {
                 let name = self.ident("the variable name")?;
                 let init = if self.eat("=") { Some(self.expr()?) } else { None };
                 self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
+                if kind == "bool" { self.bools.insert(name.clone()); } else { self.bools.remove(&name); }
+                self.arrays.remove(&name);
                 self.expect(";")?;
                 // Is it assigned to later on? Then it lives at run time.
                 let runtime = word != "const" && (init.is_none() || self.mutable.contains(&name));
@@ -737,6 +1272,7 @@ impl Importer {
                 self.expect("]")?;
                 let name = self.ident("the array name")?;
                 self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
+                self.arrays.insert(name.clone());
                 push(out, StmtKind::Int { name: name.clone(), size: Some(size), init: None });
                 if self.eat("=") {
                     self.expect("{")?;
@@ -848,8 +1384,14 @@ impl Importer {
             // WHAT the circuit does. In a noiseless simulation they do not change the
             // state, so they are accepted and skipped.
             "delay" | "duration" | "stretch" | "defcalgrammar" => {
-                while !self.is(";") && *self.peek() != T::Eof {
-                    self.bump();
+                // Up to the `;` that ends it, not one inside `durationof({ x $0; })`.
+                let mut depth = 0i32;
+                while (depth > 0 || !self.is(";")) && *self.peek() != T::Eof {
+                    match self.bump() {
+                        T::Sym("{" | "(") => depth += 1,
+                        T::Sym("}" | ")") => depth -= 1,
+                        _ => {}
+                    }
                 }
                 self.expect(";")?;
             }
@@ -878,7 +1420,8 @@ impl Importer {
                 let body = self.body()?;
                 out.extend(body);
             }
-            "extern" | "return" => return self.unsupported(pos, &format!("`{word}` (subroutines do not return values)")),
+            "extern" => return self.unsupported(pos, "`extern` (a function that runs outside the program)"),
+            "return" => return self.unsupported(pos, "`return` outside the end of a `def … -> type`"),
             "break" | "continue" | "end" | "let" | "opaque" | "complex" => return self.unsupported(pos, &format!("`{word}`")),
             _ if self.defs.contains_key(&word) => {
                 // Subroutine call: `name(arg, arg, …);`, classical arguments and qubits mixed.
@@ -952,7 +1495,10 @@ impl Importer {
         Ok(())
     }
 
-    fn declare(&mut self, out: &mut Vec<Stmt>, pos: Pos, quantum: bool, name: String, size: Option<Expr>) {
+    fn declare(&mut self, out: &mut Vec<Stmt>, pos: Pos, quantum: bool, name: String, size: Option<Expr>) -> PResult<()> {
+        if quantum && self.physical.is_some() {
+            return Err(Diag::new(pos, "a program that uses physical qubits (`$0`, `$1`…) cannot also declare qubits"));
+        }
         let one = size.clone().unwrap_or(num(1.0));
         let kind = if quantum {
             self.qregs.insert(name.clone(), size);
@@ -962,6 +1508,7 @@ impl Importer {
             StmtKind::CReg { name, size: one }
         };
         out.push(Stmt { kind, pos });
+        Ok(())
     }
 
     /// Reference to a classical bit or register (same form as a quantum operand).

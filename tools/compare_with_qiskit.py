@@ -239,5 +239,102 @@ report(not errors and total > LANGUAGE // 2, "language features", f"{total} rand
 for e in errors[:6]:
     print("      ", e)
 
+# ── 3. What Qiskit itself writes: decisions, loops, aliases, devices ─────
+# Each circuit runs in Aer and, exported with `qasm3.dumps`, in oxid-qr2 (through
+# the Qiskit package in python/). The histograms over all classical bits must agree.
+sys.path.insert(0, os.path.join(ROOT, "python"))
+os.environ.setdefault("OXID_QR2D", BIN)
+from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister  # noqa: E402
+from qiskit.circuit import Clbit, Qubit  # noqa: E402
+from qiskit.providers.fake_provider import GenericBackendV2  # noqa: E402
+from oxid_qr2 import OxidQR2Backend  # noqa: E402
+
+
+def exported_circuits():
+    qc = QuantumCircuit(3, 3, name="teleportation")
+    qc.ry(1.1, 0); qc.h(1); qc.cx(1, 2); qc.cx(0, 1); qc.h(0)
+    qc.measure([0, 1], [0, 1])
+    with qc.if_test((qc.clbits[1], 1)):
+        qc.x(2)
+    with qc.if_test((qc.clbits[0], 1)):
+        qc.z(2)
+    qc.measure(2, 2)
+    yield qc
+
+    qc = QuantumCircuit(2, 2, name="if / else")
+    qc.h(0); qc.measure(0, 0)
+    with qc.if_test((qc.clbits[0], 0)) as other:
+        qc.ry(0.7, 1)
+    with other:
+        qc.rx(2.1, 1)
+    qc.measure(1, 1)
+    yield qc
+
+    qc = QuantumCircuit(2, 2, name="while, repeat until 0")
+    qc.h(0); qc.measure(0, 0)
+    with qc.while_loop((qc.clbits[0], 1)):
+        qc.reset(0); qc.h(0); qc.cx(0, 1); qc.measure(0, 0)
+    qc.measure(1, 1)
+    yield qc
+
+    qc = QuantumCircuit(3, 3, name="for and switch")
+    with qc.for_loop(range(3)) as i:
+        qc.rx(0.4, 0)
+    qc.h(1); qc.h(2)
+    qc.measure([1, 2], [1, 2])
+    creg = ClassicalRegister(bits=qc.clbits[1:3], name="pair")
+    qc.add_register(creg)
+    with qc.switch(creg) as case:
+        with case(0):
+            qc.x(0)
+        with case(1, 2):
+            qc.h(0)
+        with case(case.DEFAULT):
+            qc.z(0)
+    qc.measure(0, 0)
+    yield qc
+
+    q, c = QuantumRegister(3, "q"), ClassicalRegister(3, "c")
+    qc = QuantumCircuit(q, c, ClassicalRegister(bits=[c[0], c[2]], name="ends"), QuantumRegister(bits=[q[2], q[0]], name="rev"), name="registers that share bits")
+    qc.h(q[2]); qc.cx(q[2], q[0]); qc.measure(q, c)
+    with qc.if_test((qc.cregs[1], 3)):
+        qc.x(q[1])
+    qc.measure(q[1], c[1])
+    yield qc
+
+    qc = QuantumCircuit([Qubit(), Qubit(), Clbit(), Clbit()], name="bits outside registers")
+    qc.h(0); qc.cx(0, 1); qc.measure([0, 1], [0, 1])
+    yield qc
+
+    device = GenericBackendV2(6, seed=11, control_flow=True)
+    qc = QuantumCircuit(4, 4, name="transpiled for a device, with timing")
+    qc.h(0); qc.cx(0, 3); qc.ry(0.9, 2); qc.cz(2, 1); qc.measure(range(4), range(4))
+    yield transpile(qc, GenericBackendV2(6, seed=11), seed_transpiler=3, scheduling_method="alap")
+
+    qc = QuantumCircuit(3, 3, name="transpiled for a device, with decisions")
+    qc.h(0); qc.measure(0, 0)
+    with qc.if_test((qc.clbits[0], 1)):
+        qc.cx(1, 2); qc.x(1)
+    qc.ry(0.5, 2); qc.measure([1, 2], [1, 2])
+    yield transpile(qc, device, seed_transpiler=3)
+
+
+def raw_counts(result):
+    # Aer and the backend both give hexadecimal keys over all classical bits.
+    return {int(k, 16): n for k, n in result.results[0].data.counts.items()}
+
+
+aer, ours = AerSimulator(), OxidQR2Backend()
+SHOTS = 6000
+for circuit in exported_circuits():
+    try:
+        hq = raw_counts(aer.run(transpile(circuit, aer), shots=SHOTS, seed_simulator=5).result())
+        ho = raw_counts(ours.run(circuit, shots=SHOTS, seed_simulator=5).result())
+        distance = 0.5 * sum(abs(hq.get(k, 0) - ho.get(k, 0)) for k in set(hq) | set(ho)) / SHOTS
+        tolerance = 2.5 * math.sqrt(max(len(hq), len(ho)) / SHOTS)
+        report(distance < tolerance, f"Qiskit export, {circuit.name}", f"{len(ho)} outcomes, total variation distance {distance:.3f} (tolerance {tolerance:.3f})")
+    except Exception as e:
+        report(False, f"Qiskit export, {circuit.name}", f"{type(e).__name__}: {str(e).splitlines()[0][:200]}")
+
 print("\nEverything matches Qiskit." if not failures else f"\n{failures} check(s) failed.")
 sys.exit(1 if failures else 0)

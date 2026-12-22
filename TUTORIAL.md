@@ -245,7 +245,7 @@ The same report is available from the command line:
 
 A new tab opens with the program translated to standard OpenQASM 3, lowered to elementary gates. Use **download** to save it and open it in Qiskit, Cirq or Braket. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore.
 
-The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
+The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
 ## 12. Learn view, Lab view, themes and the command palette
 

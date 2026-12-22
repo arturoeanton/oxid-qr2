@@ -67,6 +67,25 @@ def _target() -> Target:
     return target
 
 
+def _program_bits(value: int, layout: list, circuit: QuantumCircuit) -> int:
+    """The circuit's own classical bits, clbit i at bit i.
+
+    oxid-qr2 adds bits of its own: ``_reset`` (where ``reset`` measures) and
+    the variables of subroutines copied in at each call (``name__…``). Those
+    are left out, and the rest keep the order in which the circuit declares
+    them, which is Qiskit's."""
+    out, width = 0, 0
+    for register in layout:
+        if register["name"] == "_reset" or "__" in register["name"]:
+            continue
+        size = register["size"]
+        out |= ((value >> register["start"]) & ((1 << size) - 1)) << width
+        width += size
+    if width != circuit.num_clbits:
+        raise RuntimeError(f"oxid-qr2 returned {width} classical bits for {circuit.name!r}, which has {circuit.num_clbits}.")
+    return out
+
+
 class OxidQR2Job(JobV1):
     """A finished run: oxid-qr2 runs synchronously, so the result is already there."""
 
@@ -145,15 +164,17 @@ class OxidQR2Backend(BackendV2):
         with tempfile.TemporaryDirectory(prefix="oxid-qr2-") as folder:
             path = os.path.join(folder, "circuit.qasm")
             with open(path, "w") as f:
-                f.write(qasm3.dumps(circuit))
+                f.write(qasm3.dumps(circuit, allow_aliasing=True))
             done = subprocess.run([self._binary, "run", path, "--shots", str(shots), "--seed", str(seed), "--backend", self._simulator],
                                   capture_output=True, text=True)
         if done.returncode:
             message = done.stderr.strip().removeprefix("error: ")
             raise RuntimeError(f"oxid-qr2 could not run {circuit.name!r}: {message}")
         report = json.loads(done.stdout)
-        # oxid-qr2 numbers the classical bits as Qiskit does (clbit i is bit i).
-        counts = {hex(int(value)): n for value, n in report["counts"].items()}
+        counts = {}
+        for value, n in report["counts"].items():
+            key = hex(_program_bits(int(value), report["layout"], circuit))
+            counts[key] = counts.get(key, 0) + n
         data = {"counts": counts}
         if memory:
             # One outcome per shot, in a random order: the counts say how many of each.

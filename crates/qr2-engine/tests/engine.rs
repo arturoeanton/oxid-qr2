@@ -2101,3 +2101,43 @@ fn mps_entropy_follows_the_damping() {
         assert!((true_entropy - shown).abs() < 1e-3, "{true_entropy} and {shown}");
     }
 }
+
+/// OpenQASM 3 as Qiskit and the standard's own examples write it: no version
+/// line, physical qubits, aliases, subroutines that return a value, bits of
+/// an integer and timing expressions. Each program measures a known answer.
+#[test]
+fn openqasm_3_as_others_write_it() {
+    let cases: &[(&str, u64)] = &[
+        // No `OPENQASM 3.0;`: it is optional.
+        ("include \"stdgates.inc\";\nqubit[2] q;\nbit[2] c;\nx q[1];\nc = measure q;", 0b10),
+        // Physical qubits and timing, as in a circuit Qiskit transpiled for a device.
+        ("OPENQASM 3.0;\nbit[3] c;\ndelay[160dt] $0;\nx $4;\ncx $4, $2;\nc[0] = measure $0;\nc[1] = measure $2;\nc[2] = measure $4;", 0b110),
+        // Registers that share bits, written with `let` as Qiskit's exporter does.
+        ("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nbit _bit0;\nbit _bit1;\nbit _bit2;\nlet c = {_bit0, _bit1, _bit2};\nlet ends = {c[0], c[2]};\nqubit[3] q;\nlet rev = {q[2], q[0]};\nx rev[0];\nends[1] = measure rev[0];\nif (ends == 2) { x q[1]; }\nc[1] = measure q[1];", 0b110),
+        // A slice alias, indexed and as a range.
+        ("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[5] work;\nbit[5] c;\nlet tail = work[2:4];\nx tail[1];\nx tail[0:0];\nc = measure work;", 0b01100),
+        // A subroutine that returns a measured value, called as an assignment and as a declaration.
+        ("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[3] q;\nbit[2] c;\ndef syndrome(qubit[3] d) -> bit {\n  bit b;\n  cx d[0], d[1];\n  b = measure d[1];\n  return b;\n}\ndef flip(qubit a) -> bit {\n  x a;\n  return measure a;\n}\nx q[0];\nc[0] = syndrome(q);\nbit last = flip(q[2]);\nif (last) { x q[1]; }\nc[1] = measure q[1];", 0b01),
+        // Bits of an integer, and `~` on a bit.
+        ("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[4] q;\nbit[4] c;\nuint[4] n = 10;\nfor uint i in [0:3] { if (bool(n[i])) x q[i]; }\nc = measure q;\nif (~c[0]) { x q[0]; }\nc[0] = measure q[0];", 0b1011),
+        // A duration that measures a block.
+        ("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit q;\nbit c;\nduration d = 2 * durationof({ x q; });\nx q;\nc = measure q;", 1),
+    ];
+    for (k, (src, want)) in cases.iter().enumerate() {
+        let program = qr2_lang::compile(src, &CompileOptions::exact()).unwrap_or_else(|e| panic!("case {k}: {e}\n{src}"));
+        let counts = counts_of(&program, 50);
+        assert_eq!(counts.keys().copied().collect::<Vec<_>>(), vec![*want], "case {k}: {counts:?}\n{src}");
+    }
+    // What stays outside is explained.
+    for (src, words) in [
+        ("OPENQASM 3.0;\nqubit q;\nx $0;", "cannot also declare qubits"),
+        ("OPENQASM 3.0;\nqubit[2] q;\nlet a = q;\nlet a = q[0];", "alias already"),
+        ("OPENQASM 3.0;\nqubit[2] q;\nlet a = q[0] ++ q[1];", "`++`"),
+        ("OPENQASM 3.0;\nqubit q;\ndef f(qubit a) -> bit { if (true) { return measure a; } bit b; return b; }\nbit r = f(q);", "only a `return` at the end"),
+        ("OPENQASM 3.0;\nqubit q;\nbit r;\ndef f(qubit a) -> bit { return measure a; }\nif (f(q)) { x q; }", "call it as a statement of its own"),
+        ("OPENQASM 3.0;\nqubit q;\nbit r;\ndef f(qubit a) -> bit { bit b = f(a); return b; }\nr = f(q);", "does it call itself"),
+    ] {
+        let e = qr2_lang::compile(src, &CompileOptions::exact()).unwrap_err().to_string();
+        assert!(e.contains(words), "{src}\n→ {e}");
+    }
+}
