@@ -117,6 +117,42 @@ def lesson_panel_runs_many_shots(ide):
 
 
 @test
+def edits_made_while_compiling_are_not_lost(ide):
+    ide.open("01_superposition_and_phase")
+    # Both happen before the first answer can arrive.
+    ide.js("""(() => {
+      const s = document.getElementById('src'), type = (t) => { s.value = t; s.dispatchEvent(new Event('input')); };
+      type('qreg q[1];\\ncreg c[2];\\nmeasure q[0] -> c[0];\\n');
+      document.getElementById('btn-run').click();
+      type('qreg q[1];\\ncreg c[2];\\nx q[0];\\nmeasure q[0] -> c[1];\\n');
+    })()""")
+    ide.wait("window.qr2ide.app.dirty === false || window.qr2ide.app.shots.length > 0", what="the first answer")
+    ide.click("#btn-run")
+    ide.wait("window.qr2ide.app.shots.some(s => s.c === 2)", what="a run of the text on the screen")
+
+
+@test
+def a_form_always_gets_an_answer(ide):
+    ide.open("01_superposition_and_phase")
+    form = "<p id=out></p><script>const say = (p) => p.then(v => v.shots ?? v.type, e => 'no: ' + e.message);</script>"
+    program = lambda gate: f'param n = 1;\nqreg q[1];\ncreg c[1];\n{gate} q[0];\nmeasure q -> c;\nui f = html """{form}""";\n'
+    set_source(ide, program("x"))
+    compile_now(ide)
+    ide.wait("window.qr2ide.app.panels.length === 1 && window.qr2ide.app.compiled?.ui.length === 1", what="the form")
+    panel = ide.panel()
+    panel.wait("typeof say === 'function'", what="the script of the form")
+    # Several requests while the new parameter compiles: each one is answered.
+    panel.js("qr2.setParams({n: 2}); Promise.all([say(qr2.shots(10)), say(qr2.shots(20)), say(qr2.shots(0)), say(qr2.run())]).then(r => { out.textContent = r.join('|'); })")
+    answers = panel.wait("document.getElementById('out').textContent", what="the four answers")
+    check(answers.startswith("10|20|no: ") and answers.endswith("|finished"), f"answers: {answers}")
+    # A program that does not compile answers too.
+    panel.js("qr2.setParams({other: 2}); Promise.all([say(qr2.shots(10)), say(qr2.run())]).then(r => { out.textContent = r.join('|'); })")
+    answers = panel.wait("(t => t.includes('other') && t)(document.getElementById('out').textContent)", what="the two errors")
+    panel.close()
+    check(answers.count("no: ") == 2, f"answers: {answers}")
+
+
+@test
 def surface_code_panel_shows_the_threshold(ide):
     ide.open("14b_surface_code")
     panel = ide.panel()

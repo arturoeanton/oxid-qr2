@@ -17,7 +17,7 @@ export const app = {
   docs: [],              // editor tabs: the .qr2 and the HTML of every `ui` panel that comes from a file
   doc: 0,                // visible tab
   dirty: true,           // the source, the parameters or the engine changed since the last compilation
-  pending: null,         // command to send as soon as it compiles
+  pending: [],           // commands to send as soon as it compiles
   params: {},            // values injected by the panel (`set_params`)
   frame: null,           // last decoded frame
   disp: [],              // interpolated values that are actually drawn

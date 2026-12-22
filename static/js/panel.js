@@ -64,6 +64,12 @@ function panelBridge() {
       if (c) m.ok ? c.resolve(m.value) : c.reject(new Error(m.error));
       return;
     }
+    if (m.type === 'lost') {
+      const lost = new Error('the connection to the simulator was lost');
+      calls.forEach((c) => c.reject(lost)); calls.clear();
+      waiters.splice(0).forEach((w) => w.resolve({ type: 'error', msg: lost.message }));
+      return;
+    }
     (handlers[m.type] || []).forEach((h) => h(m));
     const hit = waiters.filter((w) => w.types.includes(m.type));
     waiters = waiters.filter((w) => !hit.includes(w));
@@ -71,10 +77,12 @@ function panelBridge() {
   });
   const next = (...types) => new Promise((resolve) => waiters.push({ types, resolve }));
   const expect = async (type) => {
-    const m = await next(type, 'error');
-    if (m.type === 'error') throw new Error(m.msg);
-    if (m.ok === false) throw new Error(`line ${m.error.line}: ${m.error.msg}`);
-    return m;
+    for (;;) {
+      const m = await next(type, 'error', 'compiled');
+      if (m.type === 'error') throw new Error(m.msg);
+      if (m.ok === false) throw new Error(`line ${m.error.line}: ${m.error.msg}`);
+      if (m.type === type) return m;   // a run may have to compile first
+    }
   };
   window.qr2 = {
     post, next,
@@ -151,12 +159,12 @@ export function onPanelMessage(ev) {
     case 'compile': return send(compileCmd());
     case 'run': return exec({ cmd: 'run', delay_ms: 0 });
     case 'shots':
-      if (!Number.isInteger(m.count) || m.count < 1) return;
+      if (!Number.isInteger(m.count) || m.count < 1) return post(panel, 'result', { id: m.id, ok: false, error: '`shots` needs a whole number of runs, 1 or more' });
       return exec({ cmd: 'shots', id: [panel.key, m.id], count: m.count });
     case 'step': return exec({ cmd: 'step' });
     case 'reset': return exec({ cmd: 'reset' });
     case 'call':
-      if (typeof m.fn !== 'string' || m.fn.length > 64) return;
+      if (typeof m.fn !== 'string' || m.fn.length > 64) return post(panel, 'result', { id: m.id, ok: false, error: '`call` needs the name of a function' });
       return send({ cmd: 'call', id: [panel.key, m.id], fn: m.fn, args: Array.isArray(m.args) ? m.args.slice(0, 16) : [] });
     case 'failed': {
       const text = String(m.text).slice(0, 500);

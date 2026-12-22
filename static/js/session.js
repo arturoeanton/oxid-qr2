@@ -48,15 +48,19 @@ function setOffline(off) {
 }
 export function send(obj) {
   if (!app.ws || app.ws.readyState !== 1) return;
-  if (obj.cmd === 'compile') compilesSent++;
-  app.ws.send(JSON.stringify(obj));
+  const text = JSON.stringify(obj);
+  if (obj.cmd === 'compile') { compilesSent++; compileSent = text; }
+  app.ws.send(text);
 }
 
 // ── Commands whose answer is awaited (the assistant's tools) ──
 let compilesSent = 0, compilesDone = 0, askSeq = 0;
+let compileSent = '';            // the last compilation asked for, to notice later changes
 const waiting = new Set();       // { done(event), fail(error), wants(event) }
 function dropWaiting() {
   compilesSent = compilesDone = 0;
+  app.pending = [];
+  toPanels('lost', {});
   for (const w of [...waiting]) w.fail(new Error('the connection to the simulator was lost'));
 }
 function answerTo(wants, act, seconds) {
@@ -79,7 +83,8 @@ export function compileNow() {
 /** Sends a command that answers with a `result` (shots, call) and returns its value. */
 export async function ask(cmd) {
   const id = ['ask', ++askSeq];
-  const ev = await answerTo((e) => (e.type === 'result' && e.id?.[0] === 'ask' && e.id[1] === id[1]) || e.type === 'error', () => send({ ...cmd, id }), 120);
+  const ev = await answerTo((e) => (e.type === 'result' && e.id?.[0] === 'ask' && e.id[1] === id[1]) || e.type === 'error', () => send({ ...cmd, id }), 120)
+    .catch((e) => { send({ cmd: 'pause' }); throw e; });   // nobody waits for those runs any more
   if (ev.type === 'error') throw new Error(ev.msg);
   if (!ev.ok) throw new Error(ev.error);
   return ev.value;
@@ -121,7 +126,11 @@ export function compileCmd() {
 }
 /** Sends a run command, compiling first if something changed. */
 export function exec(cmd) {
-  if (app.dirty || !app.compiled) { app.pending = cmd; send(compileCmd()); } else send(cmd);
+  const compile = compileCmd(), waiting = compilesSent > compilesDone;
+  if (!waiting && !app.dirty && app.compiled) return send(cmd);
+  app.pending.push(cmd);
+  // The program on its way may already be this one.
+  if (!waiting || JSON.stringify(compile) !== compileSent) send(compile);
 }
 
 function onEvent(ev) {
@@ -192,16 +201,21 @@ function onCompiled(ev) {
   const info = $('compile-info');
   renderRam(ev.ram);
   if (!ev.ok) {
-    app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.pending = null; app.errorLine = ev.error.line; app.activeLine = 0;
+    app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.errorLine = ev.error.line; app.activeLine = 0;
     info.className = 'compile-info err';
     info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
     markLines(true);
     toPanels('compiled', { ok: false, error: ev.error });
+    if (compilesDone < compilesSent) return;
+    for (const c of app.pending.splice(0)) if (c.id) onEvent({ type: 'result', id: c.id, ok: false, error: `line ${ev.error.line}: ${ev.error.msg}` });
     return;
   }
   layoutCircuit(ev);
   app.vars = [];
-  app.compiled = ev; app.dirty = false; app.errorLine = 0; app.activeLine = 0; app.disp = []; app.shots = []; app.lastClbits = null;
+  // What was written while it compiled still has to be compiled.
+  const last = compilesDone >= compilesSent;
+  app.dirty = !last || JSON.stringify(compileCmd()) !== compileSent;
+  app.compiled = ev; app.errorLine = 0; app.activeLine = 0; app.disp = []; app.shots = []; app.lastClbits = null;
   const s = ev.stats;
   const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
   info.className = 'compile-info';
@@ -228,7 +242,7 @@ function onCompiled(ev) {
   mountPanels(ev.ui);
   markLines(false);
   toPanels('compiled', { ok: true, n_qubits: ev.qubits.length, ops: s.final_ops, qregs: ev.qregs, cregs: ev.cregs, params: ev.params, stats: s, backend: ev.backend });
-  if (app.pending) { const c = app.pending; app.pending = null; send(c); }
+  if (last) app.pending.splice(0).forEach(send);
 }
 
 function onFrame(f) {
