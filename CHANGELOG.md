@@ -21,6 +21,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Many runs in one go: sampling, Pauli frames or parallel trajectories, chosen automatically.
 - Exact step back on every backend.
 - Vector kernels for every pair of qubits, and many gates in each trip through memory.
+- Many runs from a single simulation on every backend but CAMPS.
 
 ### The IDE
 

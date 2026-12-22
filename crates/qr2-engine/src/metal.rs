@@ -370,6 +370,9 @@ impl StateBackend for MetalZeroCopyBackend {
     fn amplitude(&mut self, basis: u64) -> C64 {
         C64::new(self.re.slice()[basis as usize] as f64, self.im.slice()[basis as usize] as f64)
     }
+    fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        Some(sample_sorted(self.re.slice(), self.im.slice(), draws))
+    }
     fn memory_bytes(&self) -> usize {
         self.re.layout.size() + self.im.layout.size()
     }

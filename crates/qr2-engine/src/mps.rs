@@ -41,6 +41,7 @@ use crate::{BackendKind, EngineError, StateBackend};
 use nalgebra::{Complex, DMatrix, DVector};
 use qr2_lang::math::{mat4_controlled, mat4_swap, mat4_swap_qubits, Mat2, Mat4, C64};
 use crate::pauli::{literal_matrix, PauliString};
+use crate::rng::Rng64;
 use qr2_lang::OpKind;
 
 type C = Complex<f64>;
@@ -185,6 +186,8 @@ pub struct MpsSvdBackend {
     fidelity: f64,
     /// The `lambdas` are out of date (see `apply_1q`).
     stale: bool,
+    /// The bonds may be wider than needed (see `collapse`).
+    loose: bool,
     /// Largest χ the state ever needed (for the report).
     pub peak_chi: usize,
 }
@@ -203,6 +206,7 @@ impl MpsSvdBackend {
             eps: svd_cutoff.clamp(1e-16, 1e-2),
             fidelity: 1.0,
             stale: false,
+            loose: false,
             peak_chi: 1,
         };
         s.reset();
@@ -376,6 +380,9 @@ impl MpsSvdBackend {
     /// An MPS can only act on neighbors: for distant qubits, one is brought next to
     /// the other with a chain of SWAPs, the gate is applied and the chain is undone.
     fn apply_2q(&mut self, a: usize, b: usize, m: &Mat4) {
+        if self.loose {
+            self.refresh();
+        }
         let (lo, hi) = (a.min(b), a.max(b));
         let m = if a < b { *m } else { mat4_swap_qubits(m) };
         let sw = mat4_swap();
@@ -406,10 +413,52 @@ impl MpsSvdBackend {
         [p0, p1, re10, im10]
     }
 
+    /// Samples the qubits from `k` on for the runs in `draws` (sorted, in [0, 1)),
+    /// which agree on the ones before (`basis`). `left` is the contraction of those.
+    ///
+    /// With the center at site 0 everything to the right contracts to the
+    /// identity, so the probability of each value is the norm of a vector. Runs
+    /// with the same beginning share that work: it is done once per branch.
+    fn descend(&self, k: usize, left: Vec<C>, mut draws: Vec<f64>, basis: u64, rng: &mut Rng64, out: &mut Vec<u64>) {
+        if k == self.n {
+            out.resize(out.len() + draws.len(), basis);
+            return;
+        }
+        if k % 24 == 23 {
+            // Each level uses up some bits of the draws: new ones before they run out.
+            draws.iter_mut().for_each(|u| *u = rng.next_f64());
+            draws.sort_unstable_by(f64::total_cmp);
+        }
+        let site = &self.sites[k];
+        let next = |s: usize| {
+            let mut v = vec![C::new(0.0, 0.0); site.dr];
+            for (l, x) in left.iter().enumerate() {
+                for (o, a) in v.iter_mut().zip(&site.a[(l * 2 + s) * site.dr..][..site.dr]) {
+                    *o += x * a;
+                }
+            }
+            v
+        };
+        let weight = |v: &[C]| v.iter().map(|c| c.norm_sqr()).sum::<f64>();
+        let (zero, one) = (next(0), next(1));
+        let (w0, w1) = (weight(&zero), weight(&one));
+        let p0 = w0 / (w0 + w1).max(1e-300);
+        let cut = if w1 == 0.0 { draws.len() } else { draws.partition_point(|u| *u < p0) };
+        let ones: Vec<f64> = draws[cut..].iter().map(|u| ((u - p0) / (1.0 - p0)).clamp(0.0, 1.0)).collect();
+        draws.truncate(cut);
+        draws.iter_mut().for_each(|u| *u /= p0);
+        for (v, w, some, bit) in [(zero, w0, draws, 0), (one, w1, ones, 1u64)] {
+            if !some.is_empty() {
+                let scale = 1.0 / w.sqrt();
+                self.descend(k + 1, v.into_iter().map(|c| c * scale).collect(), some, basis | bit << k, rng, out);
+            }
+        }
+    }
+
     /// Full sweep that recomputes all the `λ` (needed after a collapse, which can
     /// destroy entanglement far from the measured qubit).
     pub(crate) fn refresh(&mut self) {
-        self.stale = false;
+        (self.stale, self.loose) = (false, false);
         while self.center < self.n - 1 {
             self.shift_right();
         }
@@ -635,6 +684,7 @@ impl StateBackend for MpsSvdBackend {
         self.center = 0;
         self.fidelity = 1.0;
         self.stale = false;
+        self.loose = false;
         self.peak_chi = 1;
     }
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError> {
@@ -673,11 +723,12 @@ impl StateBackend for MpsSvdBackend {
                 }
             }
         }
-        // The projector killed entire branches: the bonds may have excess χ.
-        self.refresh();
+        // The projector killed entire branches: the bonds may have excess χ. It is
+        // removed before the next gate, once for all the measurements in a row.
+        self.loose = true;
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
-        if self.stale {
+        if self.stale || self.loose {
             self.refresh();
         }
         // Right → left sweep reading ρ_k at each center; it ends at 0.
@@ -735,6 +786,16 @@ impl StateBackend for MpsSvdBackend {
             v = next;
         }
         C64::new(v[0].re, v[0].im)
+    }
+    fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        if self.n > 64 || draws.is_empty() {
+            return (self.n <= 64).then(Vec::new);
+        }
+        self.move_center(0);
+        let mut out = Vec::with_capacity(draws.len());
+        let mut rng = Rng64::new(draws[0].to_bits() ^ draws.len() as u64);
+        self.descend(0, vec![C::new(1.0, 0.0)], draws.to_vec(), 0, &mut rng, &mut out);
+        Some(out)
     }
     fn memory_bytes(&self) -> usize {
         self.sites.iter().map(|s| s.a.len() * 16).sum()

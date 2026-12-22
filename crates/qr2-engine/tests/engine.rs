@@ -1299,7 +1299,7 @@ fn repetition_code_protects_below_the_threshold() {
 // ---------------------------------------------------------------------------
 
 fn shots_of(src: &str, kind: BackendKind, noise: Option<NoiseModel>, shots: u64, threads: usize) -> ShotsReport {
-    let options = if kind == BackendKind::Clifford { CompileOptions::clifford() } else if noise.is_some() { CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() } } else { CompileOptions::exact() };
+    let options = if kind == BackendKind::Clifford { CompileOptions::clifford() } else if kind == BackendKind::Mps && noise.is_none() { CompileOptions::mps() } else if noise.is_some() { CompileOptions { fusion: Fusion::Off, ..CompileOptions::exact() } } else { CompileOptions::exact() };
     let p = Arc::new(compile(src, &options).unwrap());
     run_shots(&p, kind, &EngineConfig::default(), noise, 7, shots, threads, 1 << 30).unwrap()
 }
@@ -1426,8 +1426,8 @@ fn sampling_the_final_state_gives_the_same_statistics_as_repeating() {
     let n = 40_000;
     let fast = shots_of(src, BackendKind::ExactSoa, None, n, 0);
     assert_eq!(fast.strategy, "sampled");
-    // The Clifford backend cannot sample: same program (without the rotation) by trajectories.
-    let slow = shots_of(src, BackendKind::Mps, None, n, 0);
+    // CAMPS cannot sample: same program by trajectories.
+    let slow = shots_of(src, BackendKind::Camps, None, n, 0);
     assert_eq!(slow.strategy, "trajectories");
     let p1 = 0.5f64.sin().powi(2);
     // c[2] = q0, c[0] = q1 = q0, c[1] = q2.
@@ -1442,6 +1442,45 @@ fn sampling_the_final_state_gives_the_same_statistics_as_repeating() {
     // A mid-circuit measurement, an `if` or a `while` force simulating every shot.
     for src in ["qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[1]; measure q[1] -> c[1];", "qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) x q[0];", "qreg q[1]; creg c[1]; h q[0]; measure_reset q[0] -> c[0];"] {
         assert_eq!(shots_of(src, BackendKind::ExactSoa, None, 50, 0).strategy, "trajectories", "{src}");
+    }
+}
+
+/// Every backend that samples, against the probabilities of its own final state.
+#[test]
+fn sampling_follows_the_probabilities_on_every_backend() {
+    // 10 qubits: four blocks of the compressed state vector.
+    let mut src = String::from("qreg q[10]; creg c[10]; for i in 0..10 { ry(0.3 + 0.25 * i) q[i]; }\n");
+    (0..9).for_each(|i| src += &format!("cnot q[{i}], q[{}]; ry(0.7) q[{}]; ", i + 1, i));
+    let measured = format!("{src}\nmeasure q -> c;");
+    let shots = 200_000u64;
+    let mut state = machine(&src, BackendKind::ExactSoa, 1);
+    state.run_to_end().unwrap();
+    let exact: Vec<f64> = (0..1024).map(|i| state.backend.amplitude(i).norm_sqr()).collect();
+    let mut kinds = vec![BackendKind::ExactSoa, BackendKind::HybridOracle, BackendKind::BlockFp16, BackendKind::Mps];
+    if qr2_engine::metal_available() {
+        kinds.push(BackendKind::Metal);
+    }
+    for kind in kinds {
+        let report = shots_of(&measured, kind, None, shots, 0);
+        assert_eq!((report.strategy, report.counts.values().sum::<u64>()), ("sampled", shots), "{kind:?}");
+        // Pearson's statistic over the outcomes expected at least 10 times.
+        let (mut chi2, mut cells) = (0.0, 0.0);
+        for (i, p) in exact.iter().enumerate().filter(|(_, p)| *p * shots as f64 >= 10.0) {
+            let (want, got) = (p * shots as f64, *report.counts.get(&(i as u64)).unwrap_or(&0) as f64);
+            chi2 += (got - want).powi(2) / want;
+            cells += 1.0;
+        }
+        assert!(cells > 100.0 && chi2 < cells + 6.0 * f64::sqrt(2.0 * cells), "{kind:?}: χ² = {chi2:.1} with {cells} cells");
+    }
+    // 60 qubits in a tensor network: correlations from end to end, and an even split.
+    let ghz = shots_of("qreg q[60]; creg c[60]; h q[0]; for i in 0..59 { cnot q[i], q[i + 1]; } measure q -> c;", BackendKind::Mps, None, 10_000, 0);
+    assert_eq!(ghz.counts.keys().copied().collect::<Vec<_>>(), [0, (1 << 60) - 1]);
+    assert!((ghz.counts[&0] as f64 - 5000.0).abs() < 300.0);
+    let even = shots_of("qreg q[60]; creg c[60]; h q; measure q -> c;", BackendKind::Mps, None, 4000, 0);
+    assert_eq!(even.counts.len(), 4000, "2^60 outcomes: no repetitions");
+    for q in 0..60 {
+        let ones = even.counts.keys().filter(|k| *k >> q & 1 == 1).count() as f64;
+        assert!((ones - 2000.0).abs() < 200.0, "qubit {q}: {ones} ones in 4000");
     }
 }
 

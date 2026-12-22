@@ -343,6 +343,36 @@ impl StateBackend for BlockFp16Backend {
         let s = self.scale[i / self.block] as f64;
         C64::new(self.re[i].to_f64() * s, self.im[i].to_f64() * s)
     }
+    fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        // As `sample_sorted`: first the weight of each block, then the draws, which
+        // come in order, only look inside the blocks they fall in.
+        let block = self.block;
+        let mut sums = vec![0f64; self.scale.len()];
+        sums.par_iter_mut().enumerate().for_each_init(
+            || (vec![0f32; block], vec![0f32; block]),
+            |(r, i), (b, sum)| {
+                decode(&self.re[b * block..][..block], &self.im[b * block..][..block], self.scale[b], r, i);
+                *sum = r.iter().zip(i.iter()).map(|(x, y)| (*x as f64).powi(2) + (*y as f64).powi(2)).sum();
+            },
+        );
+        let total: f64 = sums.iter().sum();
+        let (mut b, mut before, mut out) = (0, 0.0, Vec::with_capacity(draws.len()));
+        let (mut r, mut i) = (vec![0f32; block], vec![0f32; block]);
+        let mut rest = draws;
+        while !rest.is_empty() {
+            while b + 1 < sums.len() && before + sums[b] <= rest[0] * total {
+                before += sums[b];
+                b += 1;
+            }
+            let last = b + 1 == sums.len();
+            let here = if last { rest.len() } else { rest.partition_point(|u| u * total < before + sums[b]) }.max(1);
+            decode(&self.re[b * block..][..block], &self.im[b * block..][..block], self.scale[b], &mut r, &mut i);
+            let inside: Vec<f64> = rest[..here].iter().map(|u| ((u * total - before) / sums[b].max(1e-300)).clamp(0.0, 1.0)).collect();
+            out.extend(sample_sorted(&r, &i, &inside).into_iter().map(|j| (b * block) as u64 + j));
+            rest = &rest[here..];
+        }
+        Some(out)
+    }
     fn memory_bytes(&self) -> usize {
         (self.re.len() + self.im.len()) * 2 + self.scale.len() * 4
     }

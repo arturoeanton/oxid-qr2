@@ -33,7 +33,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
 - **An AI assistant at your side.** It sees the program, the error, the exercise or the qubits you attach with `@`, answers questions, fixes code, builds the HTML form of a program, runs it to check, and points at the control you are looking for. Every change is shown as a difference you keep or undo. Bring your own model: Ollama on your computer or in its cloud, any OpenAI-compatible service, or the Anthropic API.
 - **Real hardware.** Connect an IBM Quantum Platform account from the IDE, send the open program to an actual quantum computer and compare its answer with the ideal simulation.
-- **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
+- **Many runs for the price of one.** When all measurements are at the end, thousands of shots are sampled from a single simulation, on every backend but CAMPS. Noisy Clifford circuits, such as error-correcting codes, run a million shots in a few tens of milliseconds with Pauli frames. Anything else is spread over all cores.
 
 ## Quick start
 
@@ -146,7 +146,7 @@ The `Noise model` box in the engine settings (the `⚙` button) has four numbers
 
 A form can ask for thousands of runs with `qr2.shots(n)`, and the command line with `--shots n`. There are three strategies, chosen automatically:
 
-- **Sampling.** If the program has no noise and all its measurements are at the end, it is simulated once and the results are drawn from the final state.
+- **Sampling.** If the program has no noise and all its measurements are at the end, it is simulated once and the results are drawn from the final state. CAMPS cannot do it and uses trajectories.
 - **Pauli frames.** On the `clifford` backend, if the program takes no run-time decisions, it is simulated once on the tableau as a reference. With Pauli noise, any other run differs from that one by a Pauli operator, which needs only two bits per qubit. So 64 runs fit in one machine word and every gate costs one XOR per word. Mid-circuit measurements, `measure_reset` and Pauli corrections such as `if (c == 1) x q;` are allowed; `while`, `switch` and assignments are not.
 - **Trajectories.** Otherwise every run is really different (noise, mid-circuit measurements, run-time decisions), and the runs are spread over all processor cores.
 
