@@ -214,11 +214,15 @@ async fn upgrade(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(socket)
 }
 
+/// Messages that may wait for a slow browser. When they are this many the
+/// simulation waits too, instead of filling the memory.
+const OUTGOING: usize = 256;
+
 /// One OS thread per connection does the simulation; this async task only
 /// carries messages both ways.
 async fn socket(mut ws: WebSocket) {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<String>();
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Outgoing>();
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Outgoing>(OUTGOING);
     std::thread::Builder::new()
         .name("qr2-session".into())
         .spawn(move || Session::new(out_tx).run(cmd_rx))

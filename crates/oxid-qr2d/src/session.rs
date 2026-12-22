@@ -20,7 +20,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 pub enum Outgoing {
     Json(String),
@@ -232,7 +232,7 @@ pub fn engine_config(settings: &EngineSettings) -> EngineConfig {
 }
 
 pub struct Session {
-    tx: UnboundedSender<Outgoing>,
+    tx: Sender<Outgoing>,
     machine: Option<Machine>,
     /// What the current machine was created with: `shots` needs it to create more like it.
     shots_ctx: Option<(BackendKind, EngineConfig, Option<qr2_engine::NoiseModel>, u64)>,
@@ -258,7 +258,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(tx: UnboundedSender<Outgoing>) -> Self {
+    pub fn new(tx: Sender<Outgoing>) -> Self {
         // Phase 2: if OXID_UDP_SINK=ip:port is set, every frame is duplicated
         // over raw UDP (ESP32 + LEDs) without touching anything else.
         let udp = std::env::var("OXID_UDP_SINK").ok().and_then(|addr| UdpSink::connect(&addr).ok());
@@ -285,7 +285,7 @@ impl Session {
     }
 
     fn send(&self, v: Value) {
-        let _ = self.tx.send(Outgoing::Json(v.to_string()));
+        let _ = self.tx.blocking_send(Outgoing::Json(v.to_string()));
     }
     fn error(&self, msg: impl Into<String>) {
         self.send(json!({"type": "error", "msg": msg.into()}));
@@ -672,7 +672,7 @@ impl Session {
         if let Some(udp) = self.udp.as_mut() {
             udp.send_frame(&bytes);
         }
-        let _ = self.tx.send(Outgoing::Frame(bytes));
+        let _ = self.tx.blocking_send(Outgoing::Frame(bytes));
         self.last_frame = Instant::now();
         // `int` variables do not travel in the binary frame: they go separately, and only if there are any.
         if let Some(m) = self.machine.as_ref().filter(|m| !m.program.vars.is_empty()) {

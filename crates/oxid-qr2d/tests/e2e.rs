@@ -354,14 +354,14 @@ fn cracker_reports_failed_attempts_with_their_reason() {
 
 struct Client {
     tx: std::sync::mpsc::Sender<String>,
-    rx: tokio::sync::mpsc::UnboundedReceiver<Outgoing>,
+    rx: tokio::sync::mpsc::Receiver<Outgoing>,
     frames: usize,
 }
 
 impl Client {
     fn new() -> Self {
         let (tx, cmd_rx) = std::sync::mpsc::channel::<String>();
-        let (out_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (out_tx, rx) = tokio::sync::mpsc::channel(256);
         std::thread::spawn(move || Session::new(out_tx).run(cmd_rx));
         Client { tx, rx, frames: 0 }
     }
@@ -441,11 +441,28 @@ fn many_runs_can_be_stopped() {
     assert_eq!(c.wait("result")["id"], json!(2));
     // Closing the page stops the computation too: the thread ends.
     let (tx, cmd_rx) = std::sync::mpsc::channel::<String>();
-    let (out_tx, _out) = tokio::sync::mpsc::unbounded_channel();
+    let (out_tx, _out) = tokio::sync::mpsc::channel(256);
     let session = std::thread::spawn(move || Session::new(out_tx).run(cmd_rx));
     tx.send(json!({"cmd": "compile", "backend": "exact", "source": "qreg q[1]; int n = 0;\nwhile (n < 1) { n = 0; }"}).to_string()).unwrap();
     tx.send(json!({"cmd": "shots", "count": 10}).to_string()).unwrap();
     drop(tx);
+    session.join().unwrap();
+}
+
+/// A browser that does not read must slow the simulation down, not fill the memory.
+#[test]
+fn a_slow_client_makes_the_session_wait() {
+    let (tx, cmd_rx) = std::sync::mpsc::channel::<String>();
+    let (out_tx, mut out) = tokio::sync::mpsc::channel(4);
+    let session = std::thread::spawn(move || Session::new(out_tx).run(cmd_rx));
+    tx.send(json!({"cmd": "compile", "backend": "exact", "source": "qreg q[1]; int n = 0;\nwhile (n < 1) { breakpoint \"again\"; n = 0; }"}).to_string()).unwrap();
+    tx.send(json!({"cmd": "run"}).to_string()).unwrap();
+    while out.len() < 4 { std::thread::yield_now(); }
+    // It goes on as soon as somebody reads…
+    for _ in 0..50 { out.blocking_recv().expect("the session goes on"); }
+    // …and ends when the page is closed, even while it waits.
+    while out.len() < 4 { std::thread::yield_now(); }
+    drop((tx, out));
     session.join().unwrap();
 }
 
