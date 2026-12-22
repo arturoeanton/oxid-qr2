@@ -14,16 +14,17 @@
 // LA TRADUCCIÓN. Con la base más chica posible y aprovechando simetrías,
 // los electrones de H₂ entran en DOS qubits, y la energía es esta suma
 // (los números dependen de la distancia entre los núcleos; éstos son para
-// 0,75 Å, publicados por O'Malley y otros, Phys. Rev. X 6, 031007, 2016):
+// 0,75 Å, tabla I de O'Malley y otros, Phys. Rev. X 6, 031007, 2016):
 //
 //   H = g0  +  g1·Z0  +  g2·Z1  +  g3·Z0·Z1  +  g4·X0·X1  +  g5·Y0·Y1
 //
-//   g0 = −0.4804   g1 = +0.3435   g2 = −0.4347
+//   g0 = +0.2252   g1 = +0.3435   g2 = −0.4347
 //   g3 = +0.5716   g4 = +0.0910   g5 = +0.0910      (en hartree)
 //
-// Es la energía de los electrones; la repulsión entre los dos núcleos es
-// un número fijo que se suma aparte. Si vas a usar estos coeficientes
-// fuera de esta lección, verificalos contra el artículo.
+// g0 ya incluye la repulsión entre los dos núcleos (0.7056 hartree a esa
+// distancia), así que la suma es la energía total de la molécula. En
+// muchos tutoriales vas a ver g0 = −0.4804: es el mismo hamiltoniano sin
+// ese término fijo. Coeficientes verificados contra la tabla del artículo.
 //
 // EL MÉTODO (variacional). No sabemos cuál es el estado de menor energía,
 // pero hay un principio: NINGÚN estado tiene menos energía que el
@@ -81,12 +82,12 @@ ui energia = html """
 <p id="nota" style="color:var(--soft)">Cada punto son 3 circuitos (bases Z, X, Y). Bajá las mediciones a 200 y mirá cómo tiembla la curva: ése es el costo real de un algoritmo variacional. Con ⚙ → «Noise model» además se corre hacia arriba.</p>
 <script>
 const $ = (id) => document.getElementById(id);
-const g = [-0.4804, 0.3435, -0.4347, 0.5716, 0.0910, 0.0910];
+const g = [0.2252, 0.3435, -0.4347, 0.5716, 0.0910, 0.0910];
 // Para este candidato la energía tiene fórmula cerrada: sirve de referencia.
 const exacta = (t) => g[0] - g[3] + (g[2] - g[1]) * Math.cos(2 * t) + (g[4] + g[5]) * Math.sin(2 * t);
 const tMin = Math.atan2(g[4] + g[5], g[2] - g[1]) / 2 + Math.PI / 2;
 const eMin = g[0] - g[3] - Math.hypot(g[2] - g[1], g[4] + g[5]);
-const T0 = -Math.PI / 2, T1 = Math.PI / 2, E0 = -1.95, E1 = -0.15;
+const T0 = -Math.PI / 2, T1 = Math.PI / 2, E0 = -1.25, E1 = 0.55;
 const X = (t) => 36 + 354 * (t - T0) / (T1 - T0), Y = (e) => 12 + 170 * (E1 - e) / (E1 - E0);
 let puntos = [], camino = [];
 
@@ -110,7 +111,7 @@ async function energia(theta) {
 }
 function dibujar() {
   let out = '';
-  for (let e = -1.8; e <= -0.2; e += 0.4) out += `<line x1="36" y1="${Y(e)}" x2="390" y2="${Y(e)}" stroke="#1a2230"/><text x="4" y="${Y(e) + 3}" fill="#7b8794" font-size="9">${e.toFixed(1)}</text>`;
+  for (let e = -1.1; e <= 0.5; e += 0.4) out += `<line x1="36" y1="${Y(e)}" x2="390" y2="${Y(e)}" stroke="#1a2230"/><text x="4" y="${Y(e) + 3}" fill="#7b8794" font-size="9">${e.toFixed(1)}</text>`;
   out += `<text x="36" y="196" fill="#7b8794" font-size="9">θ = −π/2</text><text x="205" y="196" fill="#7b8794" font-size="9">0</text><text x="352" y="196" fill="#7b8794" font-size="9">+π/2</text>`;
   const curva = [];
   for (let i = 0; i <= 120; i++) { const t = T0 + (T1 - T0) * i / 120; curva.push(X(t).toFixed(1) + ',' + Y(exacta(t)).toFixed(1)); }

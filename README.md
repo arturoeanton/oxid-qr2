@@ -208,6 +208,8 @@ The cryptography in lessons 20 to 22 uses toy parameters so that every number fi
 
 The lesson texts and the comments in the source code are in Spanish. The IDE is in English.
 
+**Where the numbers come from.** The figures the lessons quote were checked against their sources: the H₂ coefficients of lesson 19 against table I of O'Malley et al., *Phys. Rev. X* 6, 031007 (2016); the key sizes and the failure rate of ML-KEM (lessons 10 and 21) against tables 1 and 3 of FIPS 203; the cost of breaking RSA-2048 and P-256 (lesson 10) against the abstracts of Gidney & Ekerå (2019), Gidney (2025) and Roetteler et al. (2017).
+
 ## About breaking RSA
 
 The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching exercise, not an attack. RSA-2048 is not broken: published estimates put the requirement at roughly one million to twenty million error-corrected physical qubits, far beyond any machine that exists. Lesson 10 explains the numbers.

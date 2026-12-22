@@ -73,7 +73,7 @@ $('b3').onclick = async () => {
     });
     $('barras').innerHTML = out;
     const peor = Math.max(...r.noise.map(Math.abs));
-    $('nota').innerHTML = `Los dos tienen <b>${r.bits.join('')}</b> sin haberlo mandado nunca. Las barras son el ruido que quedó en cada coeficiente (el peor: ${peor}) dibujado a escala contra el umbral ${U}: hay margen de sobra, por eso ML-KEM casi nunca falla (menos de 1 vez en 2¹³⁹ con los parámetros reales).`;
+    $('nota').innerHTML = `Los dos tienen <b>${r.bits.join('')}</b> sin haberlo mandado nunca. Las barras son el ruido que quedó en cada coeficiente (el peor: ${peor}) dibujado a escala contra el umbral ${U}: hay margen de sobra, por eso ML-KEM casi nunca falla (alrededor de 1 vez en 2¹³⁹ para ML-KEM-512, según la tabla 1 de FIPS 203, con los parámetros reales).`;
   } catch (e) { error(e); }
 };
 </script>

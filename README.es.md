@@ -208,6 +208,8 @@ La criptografía de las lecciones 20 a 22 usa parámetros de juguete para que to
 
 Los textos de las lecciones y los comentarios del código fuente están en español. El IDE está en inglés.
 
+**De dónde salen los números.** Las cifras que citan las lecciones se verificaron contra sus fuentes: los coeficientes de H₂ de la lección 19 contra la tabla I de O'Malley y otros, *Phys. Rev. X* 6, 031007 (2016); los tamaños de clave y la tasa de fallo de ML-KEM (lecciones 10 y 21) contra las tablas 1 y 3 de FIPS 203; el costo de romper RSA-2048 y P-256 (lección 10) contra los resúmenes de Gidney y Ekerå (2019), Gidney (2025) y Roetteler y otros (2017).
+
 ## Sobre romper RSA
 
 Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejercicio didáctico, no un ataque. RSA-2048 no está roto: las estimaciones publicadas piden aproximadamente entre un millón y veinte millones de qubits físicos con corrección de errores, muy lejos de cualquier máquina que exista. La lección 10 explica los números.
