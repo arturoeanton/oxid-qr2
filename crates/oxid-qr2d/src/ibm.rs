@@ -44,10 +44,12 @@
 //! translation uses them where they save gates (see [`qr2_lang::isa`]). IBM
 //! does not combine them with dynamic circuits; the circuit carries the
 //! definition of `rzz` that Qiskit writes, since IBM reads it with Qiskit and
-//! `rzz` is not in `stdgates.inc`. An `rzz` with any angle cannot
+//! `rzz` is not in `stdgates.inc`. A circuit with any fractional gate cannot
 //! be twirled, and zero-noise extrapolation repeats `cz`: in those cases the
 //! circuit keeps `cz`, or the gates are not twirled, and the job says so. The
-//! local model uses each coupling's calibrated `rzz` error.
+//! local model uses each coupling's calibrated `rzz` error. IBM twirls no
+//! gate of a circuit with any fractional gate, so they are used only where
+//! they save two-qubit gates or layers.
 //!
 //! ## Sweeps
 //! A `param` run at several values travels as one job with one pub per value
@@ -1255,7 +1257,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     let (program, isa) = first.ok_or("Nothing to send.")?;
     work.commit()?;
     // What the circuits cannot take is left out of them all.
-    let worst = circuits.iter().max_by_key(|c| (c.conditionals, c.fractional_gates, c.mid_measurements)).unwrap_or(&isa).clone();
+    let worst = circuits.iter().max_by_key(|c| (c.conditionals, c.fractional_gates + c.fractional_pulses, c.mid_measurements)).unwrap_or(&isa).clone();
     let (options, applied) = sampler_options(if local { Mitigation::default() } else { mitigation }, &IsaCircuit { mid_measurements: circuits.iter().any(|c| c.mid_measurements), ..worst });
     let id = if local {
         if points.iter().any(|p| p.model.is_empty()) {
@@ -1344,14 +1346,14 @@ fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) 
     }
     if asked.twirling {
         let measure = !isa.mid_measurements;
-        // An `rzz` with any angle is not a Clifford gate: twirling it would change it.
-        let gates = isa.fractional_gates == 0;
+        // IBM does not twirl the gates of a circuit with fractional gates (`rzz`, `rx`).
+        let gates = isa.fractional_gates + isa.fractional_pulses == 0;
         options.insert("twirling".into(), json!({"enable_gates": gates, "enable_measure": measure}));
         applied.push(match (gates, measure) {
             (true, true) => "twirling of gates and readouts".into(),
             (true, false) => "twirling of gates (readouts in the middle of the circuit are not twirled)".into(),
-            (false, true) => "twirling of readouts (gates are not twirled in a circuit with fractional rzz)".into(),
-            (false, false) => "none of the twirling (fractional rzz gates and readouts in the middle cannot be twirled)".into(),
+            (false, true) => "twirling of readouts (gates are not twirled in a circuit with fractional gates)".into(),
+            (false, false) => "none of the twirling (fractional gates and readouts in the middle cannot be twirled)".into(),
         });
     }
     if asked.dd {
@@ -1439,8 +1441,8 @@ fn estimator_options(asked: Mitigation, shots: u64, isa: &IsaCircuit) -> (Value,
     }
     options.insert("resilience".into(), resilience);
     // TREX learns the readout errors by twirling the readouts.
-    // An `rzz` with any angle is not a Clifford gate: it is not twirled.
-    let gates = asked.twirling && isa.fractional_gates == 0;
+    // IBM does not twirl the gates of a circuit with fractional gates (`rzz`, `rx`).
+    let gates = asked.twirling && isa.fractional_gates + isa.fractional_pulses == 0;
     options.insert("twirling".into(), json!({"enable_gates": gates, "enable_measure": asked.trex}));
     if asked.trex {
         applied.push("readout correction (TREX)".into());
@@ -1451,7 +1453,7 @@ fn estimator_options(asked: Mitigation, shots: u64, isa: &IsaCircuit) -> (Value,
     if gates {
         applied.push("twirling of gates".into());
     } else if asked.twirling {
-        applied.push("no twirling of gates (the circuit has fractional rzz gates)".into());
+        applied.push("no twirling of gates (the circuit has fractional gates)".into());
     }
     if asked.dd {
         options.insert("dynamical_decoupling".into(), json!({"enable": true, "sequence_type": DD_SEQUENCE}));
@@ -1504,7 +1506,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
     }
     work.commit()?;
     let (isa, n_qubits) = circuits[0].clone();
-    let worst = circuits.iter().map(|(c, _)| c).max_by_key(|c| c.fractional_gates).unwrap_or(&isa);
+    let worst = circuits.iter().map(|(c, _)| c).max_by_key(|c| c.fractional_gates + c.fractional_pulses).unwrap_or(&isa);
     let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots, worst);
     let id = if local {
         if points.iter().any(|p| p.model_values.is_empty()) {
