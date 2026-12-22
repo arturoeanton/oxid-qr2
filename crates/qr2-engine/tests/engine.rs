@@ -1048,7 +1048,9 @@ fn qasm_gates_do_not_capture_the_variables_of_the_caller() {
 /// Short programs that need more gates than fit in memory end in a message.
 #[test]
 fn programs_that_explode_are_stopped() {
+    let nested = format!("qreg q[1]; {}x q[0];{}", "compute { ".repeat(40), " } action { x q[0]; } uncompute;".repeat(40));
     for (src, options) in [
+        (nested.as_str(), CompileOptions::exact()),
         ("qreg q[30]; for i in 0..20000 { qft q; }", CompileOptions::exact()),
         ("qreg q[28]; ctrl(q[0..27]) x q[27];", CompileOptions::mps()),
     ] {
@@ -1704,4 +1706,107 @@ fn run_time_fusion_keeps_the_state() {
     }
     println!("{before} gates became {after} blocks");
     assert!(after * 10 < before * 7, "fusion should save a good part of the sweeps: {before} → {after}");
+}
+
+// ---------------------------------------------------------------------------
+// Corners
+// ---------------------------------------------------------------------------
+
+/// Blocks whose amplitudes are almost zero must not turn into NaN.
+#[test]
+fn fp16_survives_tiny_amplitudes() {
+    for src in [
+        "qreg q[12]; creg c[2]; rx(pi) q[8]; rx(pi) q[9]; rx(0.000001) q[10]; x q[1]; h q[0]; measure q[1] -> c[0]; measure q[8] -> c[1];",
+        "qreg q[12]; creg c[2]; for i in 8..12 { ry(1e-10) q[i]; } x q[1]; x q[2]; measure q[1] -> c[0]; measure q[2] -> c[1];",
+    ] {
+        let m = run(src, BackendKind::BlockFp16);
+        assert_eq!(m.clbits, 3, "{src}");
+    }
+}
+
+/// Controls above the block size choose blocks instead of growing the buffers.
+#[test]
+fn fp16_with_many_high_controls_matches_the_exact_state() {
+    let body: String = (0..16).map(|i| format!("ry(0.{}) q[{i}];\n", 3 + i)).collect();
+    let src = format!("qreg q[16]; {body} ctrl(q[7..16]) x q[2]; ctrl(q[0], q[8..15]) ry(1.1) q[15]; ctrl(q[1], q[7..14]) swap q[14], q[3]; cnot q[15], q[0];");
+    let (mut a, mut b) = (run(&src, BackendKind::ExactSoa), run(&src, BackendKind::BlockFp16));
+    for basis in 0..1u64 << 16 {
+        let (x, y) = (a.backend.amplitude(basis), b.backend.amplitude(basis));
+        assert!((x - y).abs() < 2e-3, "amplitude {basis}: {x:?} and {y:?}");
+    }
+}
+
+/// A gate split for a backend is still one gate for the noise.
+#[test]
+fn noise_does_not_depend_on_how_a_gate_is_split() {
+    let noise = NoiseModel { p1: 0.0, p2: 0.03, readout: 0.0, damping: 0.02 };
+    let src = "qreg q[4]; creg c[4]; x q[0]; x q[1]; x q[3]; ctrl(q[0], q[1]) x q[2]; ctrl(q[2]) swap q[1], q[3]; measure q -> c;";
+    let shots = 20_000;
+    let counts = |options: CompileOptions, kind| {
+        let p = Arc::new(compile(src, &CompileOptions { fusion: Fusion::Off, ..options }).unwrap());
+        run_shots(&p, kind, &EngineConfig::default(), Some(noise), 3, shots, 0, 1 << 30).unwrap().counts
+    };
+    let exact = counts(CompileOptions::exact(), BackendKind::ExactSoa);
+    let mps = counts(CompileOptions::mps(), BackendKind::Mps);
+    let distance = (0..16).map(|k| (*exact.get(&k).unwrap_or(&0) as f64 - *mps.get(&k).unwrap_or(&0) as f64).abs()).sum::<f64>() / (2 * shots) as f64;
+    assert!(distance < 0.02, "distance {distance}: {exact:?} and {mps:?}");
+}
+
+/// After an error in a batch the machine is where it was.
+#[test]
+fn a_refused_batch_leaves_the_state_as_it_was() {
+    let mut m = machine("qreg q[2]; h q[0]; t q[1]; h q[1];", BackendKind::Clifford, 1);
+    for _ in 0..3 {
+        assert!(m.run_to_end().is_err());
+        assert_eq!((m.pc, m.backend.prob_one(0)), (0, 0.0));
+    }
+}
+
+/// Gates on qubits that do not exist are an error, not a write out of bounds.
+#[test]
+fn impossible_gates_are_refused() {
+    let gate = |target: u32, controls: Vec<u32>| OpKind::Gate { name: "x", m: gate_x(), target, controls };
+    let dense = |qubits: Vec<u32>| OpKind::GateK { m: (0..64).map(|i| if i % 9 == 0 { C64::ONE } else { C64::ZERO }).collect::<Vec<_>>().into(), qubits };
+    for kind in [BackendKind::ExactSoa, BackendKind::BlockFp16, BackendKind::HybridOracle] {
+        let mut b = create_backend(kind, 12, &EngineConfig::default()).unwrap();
+        for op in [gate(12, vec![]), gate(3, vec![3]), gate(1, vec![60]), dense(vec![0, 1, 13]), dense(vec![0, 1, 1]), OpKind::Swap { a: 2, b: 2, controls: vec![] }] {
+            assert!(b.apply(&op).is_err() && b.apply_batch(&[&op]).is_err(), "{kind:?}: {op:?}");
+        }
+        b.apply(&dense(vec![0, 1, 11])).unwrap();
+        assert!((b.norm_sqr() - 1.0).abs() < 1e-6);
+    }
+}
+
+/// What a loose cutoff throws away is counted, and the norm stays 1.
+#[test]
+fn mps_accounts_for_everything_it_cuts() {
+    let cfg = EngineConfig { svd_cutoff: 1e-2, ..EngineConfig::default() };
+    for seed in 0..40 {
+        let mut src = random_program(8, 40, seed, true);
+        src.push_str("creg k[1]; measure q[3] -> k[0]; measure q[6] -> k[0];");
+        let p = Arc::new(compile(&src, &CompileOptions::mps()).unwrap());
+        let mut m = Machine::new(p.clone(), create_backend(BackendKind::Mps, p.n_qubits, &cfg).unwrap(), Some(seed));
+        m.run_to_end().unwrap();
+        let norm = m.backend.norm_sqr();
+        assert!((norm - 1.0).abs() < 1e-9, "seed {seed}: norm {norm}");
+    }
+}
+
+/// Damping lowers the entanglement, and the panel has to show it.
+#[test]
+fn mps_entropy_follows_the_damping() {
+    let src = "qreg q[2]; h q[0]; cnot q[0], q[1]; id q[0];";
+    let seen = (0..20).filter_map(|seed| {
+        let p = Arc::new(compile(src, &CompileOptions { fusion: Fusion::Off, ..CompileOptions::mps() }).unwrap());
+        let mut m = Machine::new(p.clone(), create_backend(BackendKind::Mps, 2, &EngineConfig::default()).unwrap(), Some(seed));
+        m.set_noise(Some(NoiseModel { p1: 0.0, p2: 0.0, readout: 0.0, damping: 0.9 }));
+        m.run_to_end().unwrap();
+        let s = m.backend.snapshot(4);
+        let p1 = (s.qubits[0].p1 as f64).clamp(1e-12, 1.0 - 1e-12);
+        let entropy = -p1 * p1.log2() - (1.0 - p1) * (1.0 - p1).log2();
+        Some((entropy, s.bonds[0].entropy as f64))
+    });
+    for (true_entropy, shown) in seen {
+        assert!((true_entropy - shown).abs() < 1e-3, "{true_entropy} and {shown}");
+    }
 }

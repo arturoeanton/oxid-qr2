@@ -348,6 +348,12 @@ pub fn reduced_density(re: &[f32], im: &[f32], k: usize, par: bool) -> Sum4 {
 }
 
 
+/// Probability below which a basis state of `len` is not worth listing. In a
+/// uniform superposition of many qubits every one of them is tiny.
+pub fn negligible(len: usize) -> f32 {
+    (0.1 / len as f32).min(1e-9)
+}
+
 pub fn top_states(re: &[f32], im: &[f32], k: usize) -> Vec<BasisEntry> {
     if k == 0 {
         return vec![];
@@ -365,7 +371,7 @@ pub fn top_states(re: &[f32], im: &[f32], k: usize) -> Vec<BasisEntry> {
         .enumerate()
         .map(|(ci, (r, i))| {
             let mut local: Vec<(f32, usize)> = Vec::with_capacity(k + 1);
-            let mut floor = 1e-9f32;
+            let mut floor = negligible(re.len());
             for j in 0..r.len() {
                 let p = r[j] * r[j] + i[j] * i[j];
                 if p > floor {
@@ -470,11 +476,6 @@ pub fn mask_of(qubits: &[u32]) -> usize {
     qubits.iter().fold(0usize, |m, &q| m | (1usize << q))
 }
 
-/// Is it a unitary these kernels know how to apply to a pair of slices?
-pub fn is_slice_unitary(op: &OpKind) -> bool {
-    matches!(op, OpKind::Gate { .. } | OpKind::Gate2 { .. } | OpKind::GateK { .. } | OpKind::Swap { .. })
-}
-
 /// Highest qubit index the op touches (controls included).
 pub fn max_qubit(op: &OpKind) -> u32 {
     match op {
@@ -484,6 +485,19 @@ pub fn max_qubit(op: &OpKind) -> u32 {
         OpKind::Swap { a, b, controls } => controls.iter().copied().fold(*a.max(b), u32::max),
         _ => u32::MAX,
     }
+}
+
+/// Are all its qubits different and below `n`? The kernels below take it for granted.
+pub fn fits(op: &OpKind, n: usize) -> bool {
+    let mut qubits: Vec<u32> = match op {
+        OpKind::Gate { target, controls, .. } => controls.iter().chain([target]).copied().collect(),
+        OpKind::Gate2 { a, b, .. } => vec![*a, *b],
+        OpKind::GateK { qubits, .. } => qubits.clone(),
+        OpKind::Swap { a, b, controls } => controls.iter().chain([a, b]).copied().collect(),
+        _ => return false,
+    };
+    qubits.sort_unstable();
+    qubits.windows(2).all(|w| w[0] != w[1]) && qubits.last().is_none_or(|&q| (q as usize) < n)
 }
 
 /// Applies a bytecode unitary to `(re, im)`. With `par = false` it runs on the
@@ -501,7 +515,7 @@ pub fn apply_unitary(re: &mut [f32], im: &mut [f32], op: &OpKind, par: bool) {
             gate1(re, im, &x, a, c | 1 << b, par);
             gate1(re, im, &x, b, c | 1 << a, par);
         }
-        _ => unreachable!("apply_unitary: filter with is_slice_unitary first"),
+        _ => unreachable!("apply_unitary: filter with `fits` first"),
     }
 }
 

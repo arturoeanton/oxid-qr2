@@ -69,7 +69,8 @@ fn decode(src_re: &[f16], src_im: &[f16], scale: f32, re: &mut [f32], im: &mut [
 #[inline]
 fn encode(re: &mut [f32], im: &mut [f32], dst_re: &mut [f16], dst_im: &mut [f16]) -> f32 {
     let scale = re.iter().chain(im.iter()).fold(0f32, |m, v| m.max(v.abs()));
-    if scale == 0.0 {
+    // Below that, `1 / scale` is infinite: such a block weighs nothing.
+    if scale < f32::MIN_POSITIVE {
         dst_re.fill(f16::ZERO);
         dst_im.fill(f16::ZERO);
         return 0.0;
@@ -124,8 +125,29 @@ impl BlockFp16Backend {
         Ok(s)
     }
 
-    /// Applies a run of unitaries whose high qubits (sorted) are `high`.
-    fn apply_run(&mut self, run: &[&OpKind], high: &[usize]) {
+    /// A gate with many high controls: they only choose blocks, so they do not
+    /// need to be in the local buffer (which would double with each one).
+    fn apply_wide(&mut self, op: &OpKind) {
+        let bb = self.block.trailing_zeros();
+        let mut op = op.clone();
+        let mut need = 0usize;
+        if let OpKind::Gate { controls, .. } | OpKind::Swap { controls, .. } = &mut op {
+            controls.retain(|&c| {
+                if c >= bb {
+                    need |= 1 << (c - bb);
+                }
+                c < bb
+            });
+        }
+        let mut high = Vec::new();
+        high_qubits(&op, &mut high);
+        high.sort_unstable();
+        self.apply_run(&[&op], &high, need);
+    }
+
+    /// Applies a run of unitaries whose high qubits (sorted) are `high`, only on
+    /// the blocks whose index has all the bits of `need`.
+    fn apply_run(&mut self, run: &[&OpKind], high: &[usize], need: usize) {
         let (block, h) = (self.block, high.len());
         let bb = block.trailing_zeros() as usize;
         // Global qubit → position in the local buffer: the low ones stay as they
@@ -141,6 +163,9 @@ impl BlockFp16Backend {
             || (vec![0f32; block * members], vec![0f32; block * members]),
             |(lr, li), g| {
                 let base = insert_zero_bits(g, &hb);
+                if base & need != need {
+                    return;
+                }
                 let block_of = |j: usize| base | hb.iter().enumerate().fold(0usize, |a, (r, &p)| a | ((j >> r) & 1) << p);
                 // SAFETY: `base` has zeros in the bits `hb` and `block_of` only sets
                 // those bits ⇒ distinct groups touch distinct blocks. Each block is the
@@ -221,7 +246,7 @@ impl StateBackend for BlockFp16Backend {
         self.apply_batch(&[op])
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
-        if let Some(bad) = ops.iter().find(|op| !is_slice_unitary(op)) {
+        if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
         // Greedy runs: ops are added as long as their high qubits fit in MAX_HIGH.
@@ -232,16 +257,21 @@ impl StateBackend for BlockFp16Backend {
             high_qubits(op, &mut next);
             if next.len() > MAX_HIGH && i > start {
                 high.sort_unstable();
-                self.apply_run(&ops[start..i], &high);
+                self.apply_run(&ops[start..i], &high, 0);
                 start = i;
                 next.clear();
                 high_qubits(op, &mut next);
+            }
+            if next.len() > MAX_HIGH {
+                self.apply_wide(op);
+                start = i + 1;
+                next.clear();
             }
             high = next;
         }
         if start < ops.len() {
             high.sort_unstable();
-            self.apply_run(&ops[start..], &high);
+            self.apply_run(&ops[start..], &high, 0);
         }
         Ok(())
     }
@@ -291,7 +321,7 @@ impl StateBackend for BlockFp16Backend {
             &[],
             |b, r, i| {
                 let mut local: Vec<BasisEntry> = (0..block)
-                    .filter(|&j| r[j] * r[j] + i[j] * i[j] > 1e-9)
+                    .filter(|&j| r[j] * r[j] + i[j] * i[j] > negligible(self.re.len()))
                     .map(|j| BasisEntry { index: (b * block + j) as u64, prob: r[j] * r[j] + i[j] * i[j], phase: i[j].atan2(r[j]) })
                     .collect();
                 local.sort_unstable_by(|x, y| y.prob.total_cmp(&x.prob).then(x.index.cmp(&y.index)));

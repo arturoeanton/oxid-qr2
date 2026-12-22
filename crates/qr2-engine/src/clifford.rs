@@ -166,6 +166,13 @@ impl StateBackend for CliffordTableauBackend {
             self.z[(i + self.n) * self.w + i / 64] |= 1 << (i % 64); // stabilizer i = Z_i
         }
     }
+    fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
+        // All or nothing: after an error the state must be the one before the batch.
+        match ops.iter().find(|op| clifford_gates(op).is_none()) {
+            Some(bad) => self.apply(bad),
+            None => ops.iter().try_for_each(|op| self.apply(op)),
+        }
+    }
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError> {
         let gates = clifford_gates(op).ok_or_else(|| {
             EngineError(

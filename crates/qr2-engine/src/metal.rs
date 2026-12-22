@@ -269,7 +269,7 @@ impl StateBackend for MetalZeroCopyBackend {
         self.apply_batch(&[op])
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
-        if let Some(bad) = ops.iter().find(|op| !is_slice_unitary(op)) {
+        if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
         if ops.is_empty() {
@@ -331,7 +331,7 @@ impl StateBackend for MetalZeroCopyBackend {
                         gate1(&x, *a, c | 1 << b);
                         gate1(&x, *b, c | 1 << a);
                     }
-                    _ => unreachable!("filtered above with is_slice_unitary"),
+                    _ => unreachable!("filtered above with `fits`"),
                 }
             }
             enc.endEncoding();

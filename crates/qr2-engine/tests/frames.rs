@@ -119,3 +119,13 @@ fn random_circuits_give_the_same_statistics_as_the_statevector() {
         assert!(d < 0.05, "case {case} ({noise:?}): distance {d:.3}\n{src}\nframes {:?}\nexact {:?}", frames.counts, exact.counts);
     }
 }
+
+/// A probability too small to change `1 - p` is not a certainty.
+#[test]
+fn a_tiny_probability_is_not_a_certainty() {
+    for p in [1e-17, 5e-17, 1e-15] {
+        let noise = NoiseModel { p1: p, p2: p, readout: p, damping: 0.0 };
+        let counts = shots("qreg q[2]; creg c[2]; h q[0]; h q[0]; cnot q[0], q[1]; measure q -> c;", BackendKind::Clifford, Some(noise), 10_000, 0).counts;
+        assert_eq!(counts.get(&0), Some(&10_000), "p = {p}: {counts:?}");
+    }
+}

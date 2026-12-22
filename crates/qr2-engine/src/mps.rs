@@ -183,6 +183,8 @@ pub struct MpsSvdBackend {
     /// Relative weight threshold `λ²/Σλ²` below which truncation happens.
     eps: f64,
     fidelity: f64,
+    /// The `lambdas` are out of date (see `apply_1q`).
+    stale: bool,
     /// Largest χ the state ever needed (for the report).
     pub peak_chi: usize,
 }
@@ -200,6 +202,7 @@ impl MpsSvdBackend {
             chi_max: chi_max.max(1),
             eps: svd_cutoff.clamp(1e-16, 1e-2),
             fidelity: 1.0,
+            stale: false,
             peak_chi: 1,
         };
         s.reset();
@@ -228,15 +231,26 @@ impl MpsSvdBackend {
         (keep.max(1), kept, total)
     }
 
+    /// Counts a truncation in the fidelity. Returns the factor that restores the norm.
+    fn cut(&mut self, kept: f64, total: f64) -> f64 {
+        if kept <= 0.0 || kept >= total {
+            return 1.0;
+        }
+        self.fidelity *= kept / total;
+        (total / kept).sqrt()
+    }
+
     /// Moves the orthogonality center one site to the right: `A_i = U`
     /// (left-isometry) and `diag(λ)·V†` is absorbed into `A_{i+1}`.
     fn shift_right(&mut self) {
         let i = self.center;
         let (u, s, vt) = svd_sorted(self.sites[i].mat_left());
-        let (r, kept, _) = self.truncation(&s, usize::MAX);
+        let (r, kept, total) = self.truncation(&s, usize::MAX);
+        // What is cut is accounted for, and the rest keeps the norm.
+        let grow = self.cut(kept, total);
         let norm = kept.sqrt().max(1e-300);
         let u = u.columns(0, r).into_owned();
-        let sv = DMatrix::from_fn(r, vt.ncols(), |a, b| vt[(a, b)] * s[a]);
+        let sv = DMatrix::from_fn(r, vt.ncols(), |a, b| vt[(a, b)] * (s[a] * grow));
         self.sites[i] = Site::from_left(&u);
         let next = sv * self.sites[i + 1].mat_right();
         self.sites[i + 1] = Site::from_right(&next);
@@ -248,10 +262,12 @@ impl MpsSvdBackend {
     fn shift_left(&mut self) {
         let i = self.center;
         let (u, s, vt) = svd_sorted(self.sites[i].mat_right());
-        let (r, kept, _) = self.truncation(&s, usize::MAX);
+        let (r, kept, total) = self.truncation(&s, usize::MAX);
+        // What is cut is accounted for, and the rest keeps the norm.
+        let grow = self.cut(kept, total);
         let norm = kept.sqrt().max(1e-300);
         let vt = vt.rows(0, r).into_owned();
-        let us = DMatrix::from_fn(u.nrows(), r, |a, b| u[(a, b)] * s[b]);
+        let us = DMatrix::from_fn(u.nrows(), r, |a, b| u[(a, b)] * (s[b] * grow));
         self.sites[i] = Site::from_right(&vt);
         let prev = self.sites[i - 1].mat_left() * us;
         self.sites[i - 1] = Site::from_left(&prev);
@@ -298,6 +314,8 @@ impl MpsSvdBackend {
     fn apply_1q(&mut self, k: usize, m: &Mat2) {
         // A unitary on the physical index breaks no isometry: it is applied in
         // place, without moving the center or computing an SVD.
+        // Damping is not unitary: the entanglement spectra change too.
+        self.stale |= (m[0][0].norm_sqr() + m[1][0].norm_sqr() - 1.0).abs() > 1e-9;
         let site = &mut self.sites[k];
         let g = |c: C64| C::new(c.re, c.im);
         let (m00, m01, m10, m11) = (g(m[0][0]), g(m[0][1]), g(m[1][0]), g(m[1][1]));
@@ -391,6 +409,7 @@ impl MpsSvdBackend {
     /// Full sweep that recomputes all the `λ` (needed after a collapse, which can
     /// destroy entanglement far from the measured qubit).
     pub(crate) fn refresh(&mut self) {
+        self.stale = false;
         while self.center < self.n - 1 {
             self.shift_right();
         }
@@ -615,6 +634,7 @@ impl StateBackend for MpsSvdBackend {
         self.lambdas = vec![vec![1.0]; self.n.saturating_sub(1)];
         self.center = 0;
         self.fidelity = 1.0;
+        self.stale = false;
         self.peak_chi = 1;
     }
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError> {
@@ -657,6 +677,9 @@ impl StateBackend for MpsSvdBackend {
         self.refresh();
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
+        if self.stale {
+            self.refresh();
+        }
         // Right → left sweep reading ρ_k at each center; it ends at 0.
         self.move_center(self.n - 1);
         let mut qubits = vec![QubitTelemetry::default(); self.n];
@@ -674,7 +697,7 @@ impl StateBackend for MpsSvdBackend {
             let mut all: Vec<BasisEntry> = psi
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| c.norm_sqr() > 1e-9)
+                .filter(|(_, c)| c.norm_sqr() > 1e-12)
                 .map(|(i, c)| BasisEntry { index: i as u64, prob: c.norm_sqr() as f32, phase: c.arg() as f32 })
                 .collect();
             all.sort_by(|a, b| b.prob.total_cmp(&a.prob).then(a.index.cmp(&b.index)));

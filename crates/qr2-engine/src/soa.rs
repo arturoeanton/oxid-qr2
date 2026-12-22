@@ -183,6 +183,7 @@ pub fn reject_non_gate(op: &OpKind) -> EngineError {
     EngineError(match op {
         OpKind::ModMul { .. } => "this backend only runs elementary gates: `mod_mul` must be compiled with `Gates` lowering".into(),
         OpKind::Qft { .. } => "unexpanded `qft`: internal compiler error".into(),
+        OpKind::Gate { .. } | OpKind::Gate2 { .. } | OpKind::GateK { .. } | OpKind::Swap { .. } => "a gate with a repeated qubit, or one that does not exist".into(),
         _ => "non-unitary operation sent to the backend".into(),
     })
 }
@@ -198,9 +199,10 @@ impl StateBackend for CpuSoaBackend {
         self.re.par_iter_mut().for_each(|v| *v = 0.0);
         self.im.par_iter_mut().for_each(|v| *v = 0.0);
         self.re[0] = 1.0;
+        self.since_renorm = 0;
     }
     fn apply(&mut self, op: &OpKind) -> Result<(), EngineError> {
-        if !is_slice_unitary(op) {
+        if !fits(op, self.n) {
             return Err(reject_non_gate(op));
         }
         apply_unitary(&mut self.re, &mut self.im, op, true);
@@ -208,7 +210,7 @@ impl StateBackend for CpuSoaBackend {
         Ok(())
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
-        if let Some(bad) = ops.iter().find(|op| !is_slice_unitary(op)) {
+        if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
         apply_batch_tiled(&mut self.re, &mut self.im, ops, self.tile_bits);
