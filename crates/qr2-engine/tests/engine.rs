@@ -1651,21 +1651,37 @@ fn parallel_trajectories_do_not_change_the_statistics() {
 }
 
 /// Translates `src` to native gates on a line and checks that only
-/// `rz/sx/x/cz` between neighbors come out and that the final state is the same
-/// (up to a global phase and the rearrangement left by routing).
+/// `rz/sx/x/cz` between neighbors come out (and `rzz`, `rx` on a device with
+/// fractional gates, with `rzz` in `(0, π/2]`) and that the final state is the
+/// same (up to a global phase and the rearrangement left by routing).
 fn native_matches(src: &str) {
+    native_matches_on(src, false);
+    native_matches_on(src, true);
+}
+
+fn native_matches_on(src: &str, fractional: bool) {
     use qr2_lang::isa::{final_positions, to_isa, Target};
     let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let program = compile(src, &opts).unwrap();
     let n = program.n_qubits;
-    let target = Target::line(n);
+    let target = Target { fractional, ..Target::line(n) };
     let isa = to_isa(&program, &target, false, false).unwrap();
-    for line in isa.qasm.lines().skip(3) {
+    // The header, and the definition of `rzz` that goes with it (Qiskit's).
+    if isa.fractional_gates > 0 {
+        assert!(isa.qasm.contains(qr2_lang::isa::RZZ_DEFINITION));
+    }
+    for line in isa.qasm.lines().skip(2).filter(|l| !l.starts_with("gate ") && !l.starts_with("  ") && *l != "}" && !l.starts_with("qubit[")) {
         let gate = line.split(|c| c == ' ' || c == '(').next().unwrap();
-        assert!(matches!(gate, "rz" | "sx" | "x" | "cz"), "non-native gate `{line}` in `{src}`");
-        if gate == "cz" {
-            let idx: Vec<i64> = line.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
+        let allowed = matches!(gate, "rz" | "sx" | "x" | "cz") || fractional && matches!(gate, "rzz" | "rx");
+        assert!(allowed, "non-native gate `{line}` in `{src}` (fractional: {fractional})");
+        if gate == "cz" || gate == "rzz" {
+            let qubits = line.split_once(')').map_or(line, |(_, rest)| rest);
+            let idx: Vec<i64> = qubits.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
             assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` is not between neighbors");
+        }
+        if gate == "rzz" {
+            let theta: f64 = line[4..line.find(')').unwrap()].parse().unwrap();
+            assert!(theta > 0.0 && theta <= std::f64::consts::FRAC_PI_2 + 1e-9, "`{line}`: IBM accepts rzz only in (0, π/2]");
         }
     }
     let pos = final_positions(&program, &target).unwrap();
@@ -1675,13 +1691,13 @@ fn native_matches(src: &str) {
     let moved = |x: u64| (0..n).fold(0u64, |y, l| y | (((x >> l) & 1) << pos[l]));
     let big = (0..1u64 << n).max_by(|x, y| a.backend.amplitude(*x).norm_sqr().total_cmp(&a.backend.amplitude(*y).norm_sqr())).unwrap();
     let (ra, rb) = (a.backend.amplitude(big), b.backend.amplitude(moved(big)));
-    assert!((ra.abs() - rb.abs()).abs() < 1e-5, "different magnitudes in `{src}`");
+    assert!((ra.abs() - rb.abs()).abs() < 1e-5, "different magnitudes in `{src}` (fractional: {fractional})");
     let phase = rb * ra.conj().scale(1.0 / ra.norm_sqr());
     for x in 0..1u64 << n {
         let d = (a.backend.amplitude(x) * phase - b.backend.amplitude(moved(x))).abs();
-        assert!(d < 1e-4, "`{src}`: amplitude {x} differs by {d}");
+        assert!(d < 1e-4, "`{src}` (fractional: {fractional}): amplitude {x} differs by {d}");
     }
-    }
+}
 
 /// Random circuits (fixed seed): 60 programs of 2 to 6 qubits with every
 /// gate the translator claims to support, mixed indiscriminately.

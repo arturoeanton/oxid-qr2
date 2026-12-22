@@ -712,6 +712,28 @@ def ibm_says_when_a_program_decides_while_it_runs(ide):
 
 
 @test
+def ibm_fractional_gates(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, "qreg q[2];\ncreg c[2];\nh q[0];\nctrl(q[0]) ry(0.7) q[1];\nmeasure q -> c;\n")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.getElementById('ibm-fractional')", what="the fractional gates choice")
+    check(ide.js("document.getElementById('ibm-fractional').checked"), "on by default where the device offers them")
+    check("1 of them rzz" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
+    ide.click("#ibm-send")
+    ide.wait("!!document.querySelector('.ibm-job.open')", what="the job")
+    check(ide.js("window.__ibm.lastBody.mitigation.fractional") is True, "the choice travels with the job")
+    ide.click("[data-ibm-tab=run]")
+    ide.wait("!!document.getElementById('ibm-fractional')", what="the choice again")
+    ide.click("#ibm-fractional")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('2 two-qubit gates')", what="the translation with cz only")
+    check(ide.js("localStorage.getItem('qr2.ibm.fractional')") == "off", "the choice is remembered")
+    ide.click("#ibm-fractional")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('rzz')", what="rzz again")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")

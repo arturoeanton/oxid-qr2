@@ -17,6 +17,14 @@
 //! 3. **Synthesize.** All consecutive one-qubit gates are gathered into
 //!    a single 2×2 matrix and emitted as `rz · sx · rz · sx · rz`.
 //!
+//! **Fractional gates.** When the device offers them ([`Target::fractional`]),
+//! a controlled rotation costs one `rzz(θ)` instead of two `cz`: any
+//! controlled `U` is `(I⊗V) · cp(λ) · (I⊗V†)` with `U = V·diag(e^{ia}, e^{ib})·V†`,
+//! and `cp(λ)` is `rzz(-λ/2)` between two `rz`. A `cx · rz · cx` (how `rzz`
+//! itself arrives) becomes that single `rzz`, and a general one-qubit gate is
+//! `rz · rx · rz`, one pulse instead of two. IBM accepts `rzz` only with
+//! `0 < θ ≤ π/2`: other angles are folded into that range with `x` and `z`.
+//!
 //! A `swap` next to another gate on the same pair shares its `cz`, and when two
 //! distant qubits must meet, the gates that come next decide which one moves.
 //!
@@ -43,12 +51,15 @@ pub struct Target {
     pub n_qubits: usize,
     /// Pairs of connected physical qubits (in any order; `cz` is symmetric).
     pub edges: Vec<(u32, u32)>,
+    /// The device also runs the fractional gates `rzz(θ)` (`0 < θ ≤ π/2`)
+    /// and `rx(θ)`, as IBM's Heron devices do when they are asked for.
+    pub fractional: bool,
 }
 
 impl Target {
     /// A row of `n` qubits: 0 — 1 — 2 — …
     pub fn line(n: usize) -> Self {
-        Target { n_qubits: n, edges: (1..n as u32).map(|i| (i - 1, i)).collect() }
+        Target { n_qubits: n, edges: (1..n as u32).map(|i| (i - 1, i)).collect(), fractional: false }
     }
 }
 
@@ -86,7 +97,7 @@ impl Calibration {
 fn healthy(target: &Target, cal: &Calibration) -> Target {
     let alive = |q: u32| cal.readout(q).is_none_or(|e| e < UNUSABLE);
     let edges = target.edges.iter().copied().filter(|&(a, b)| alive(a) && alive(b) && cal.cz(a, b).is_none_or(|e| e < UNUSABLE)).collect();
-    Target { n_qubits: target.n_qubits, edges }
+    Target { n_qubits: target.n_qubits, edges, fractional: target.fractional }
 }
 
 /// The row of `n` neighbouring qubits with the lowest total error. Depth-first
@@ -167,8 +178,10 @@ pub struct IsaCircuit {
     pub qasm: String,
     /// Physical qubits used, in row order.
     pub physical: Vec<u32>,
-    /// Two-qubit gates (`cz`): the largest source of noise.
+    /// Two-qubit gates (`cz`, or `rzz`): the largest source of noise.
     pub two_qubit_gates: usize,
+    /// How many of those are the fractional `rzz(θ)`.
+    pub fractional_gates: usize,
     /// One-qubit pulses (`sx`, `x`); the `rz` do not count, they are virtual.
     pub one_qubit_pulses: usize,
     /// `swap`s added by routing (each one is 3 of the `cz` above).
@@ -281,6 +294,9 @@ fn find_line(target: &Target, n: usize) -> Option<Vec<u32>> {
     None
 }
 
+/// `rzz` as Qiskit's exporter defines it.
+pub const RZZ_DEFINITION: &str = "gate rzz(p0) _gate_q_0, _gate_q_1 {\n  cx _gate_q_0, _gate_q_1;\n  rz(p0) _gate_q_1;\n  cx _gate_q_0, _gate_q_1;\n}\n";
+
 /// Who walks when two distant wires must meet.
 #[derive(Clone, Copy)]
 enum Route {
@@ -317,6 +333,9 @@ struct Builder {
     /// Pending accumulated matrix at each position of the row.
     pending: Vec<Mat2>,
     physical_names: bool,
+    /// `rzz` and `rx` may be used.
+    fractional: bool,
+    fractional_gates: usize,
     /// One instruction per element (empty = cancelled).
     body: Vec<String>,
     /// Each `cz` emitted: (line in `body`, positions). Used to cancel pairs and measure the depth.
@@ -410,6 +429,12 @@ impl Builder {
             // It is an X (up to phase): a single pulse.
             self.body.push(format!("x {q};"));
             self.one_qubit_pulses += 1;
+        } else if self.fractional {
+            // One pulse: Ry(γ) = Rz(π/2)·Rx(γ)·Rz(-π/2), with γ in (0, π).
+            emit_rz(&mut self.body, delta - FRAC_PI_2);
+            self.body.push(format!("rx({gamma:.12}) {q};"));
+            emit_rz(&mut self.body, beta + FRAC_PI_2);
+            self.one_qubit_pulses += 1;
         } else {
             // General case: Rz(β)·Ry(γ)·Rz(δ) = Rz(β+π)·SX·Rz(γ+π)·SX·Rz(δ), up to a global phase.
             emit_rz(&mut self.body, delta);
@@ -445,6 +470,67 @@ impl Builder {
         self.last_cz[i] = Some(self.czs.len() - 1);
         self.last_cz[j] = Some(self.czs.len() - 1);
         self.two_qubit_gates += 1;
+    }
+
+    /// `exp(-iθ/2 · Z⊗Z)` between two NEIGHBOURING positions, as one `rzz` with
+    /// its angle in `(0, π/2]`: `rzz(θ ± π)` is `rzz(θ)` times `Z⊗Z`, and an `x`
+    /// on one side on both ends turns `rzz(θ)` into `rzz(-θ)`.
+    fn rzz_adjacent(&mut self, i: usize, j: usize, theta: f64) {
+        let mut t = wrap(theta);
+        if t.abs() > FRAC_PI_2 + 1e-12 {
+            // Z⊗Z commutes with it: it can wait among the pending gates.
+            t -= PI.copysign(t);
+            self.push_1q(i, &gate_z());
+            self.push_1q(j, &gate_z());
+        }
+        // Below this the gate does nothing measurable (and would print as 0).
+        if t.abs() < 1e-9 {
+            return;
+        }
+        let flip = t < 0.0;
+        if flip {
+            self.push_1q(i, &gate_x());
+        }
+        self.flush(i);
+        self.flush(j);
+        // Rounding must not push π/2 past the limit.
+        self.body.push(format!("rzz({:.12}) {}, {};", t.abs().min(1.570796326794), self.name(i), self.name(j)));
+        // For the depth; it never cancels against a `cz`.
+        self.czs.push((self.body.len() - 1, i, j));
+        self.last_cz[i] = None;
+        self.last_cz[j] = None;
+        self.two_qubit_gates += 1;
+        self.fractional_gates += 1;
+        if flip {
+            self.push_1q(i, &gate_x());
+        }
+    }
+
+    /// Controlled `U` with one `rzz`: `U = V·diag(e^{ia}, e^{ib})·V†`, so
+    /// `CU = (I⊗V)·P_c(a)·cp(b−a)·(I⊗V†)` and `cp(λ) = Rz_c(λ/2)·Rz_t(λ/2)·rzz(−λ/2)`.
+    fn controlled_rzz(&mut self, pc: usize, pt: usize, u: &Mat2) {
+        let half = (u[0][0] + u[1][1]).scale(0.5);
+        let det = u[0][0] * u[1][1] - u[0][1] * u[1][0];
+        let root = (half * half - det).sqrt();
+        let l1 = half + root;
+        // Columns of V: an eigenvector of each eigenvalue (orthogonal, U is unitary).
+        let v: Mat2 = if u[0][1].abs() < 1e-12 && u[1][0].abs() < 1e-12 {
+            mat2_identity()
+        } else {
+            let (x, y) = if u[0][1].abs() > 1e-9 { (u[0][1], l1 - u[0][0]) } else { (l1 - u[1][1], u[1][0]) };
+            let norm = (x.norm_sqr() + y.norm_sqr()).sqrt();
+            let (x, y) = (x.scale(1.0 / norm), y.scale(1.0 / norm));
+            [[x, -y.conj()], [y, x.conj()]]
+        };
+        // Which diagonal entry goes with which eigenvector.
+        let d = mat2_mul(&mat2_dagger(&v), &mat2_mul(u, &v));
+        let (a, b) = (d[0][0].arg(), d[1][1].arg());
+        let lambda = b - a;
+        self.push_1q(pt, &mat2_dagger(&v));
+        self.push_1q(pc, &mat2_mul(&gate_phase(a), &rz(lambda / 2.0)));
+        self.push_1q(pt, &rz(lambda / 2.0));
+        self.rzz_adjacent(pc, pt, -lambda / 2.0);
+        self.push_1q(pt, &v);
     }
 
     /// `cnot` with control at `c` and target at `t`, neighbours: H · CZ · H on the target.
@@ -557,6 +643,10 @@ impl Builder {
             self.cx_adjacent(pc, pt);
             return;
         }
+        if self.fractional {
+            self.controlled_rzz(pc, pt, u);
+            return;
+        }
         // ABC decomposition:  U = e^{iα}·A·X·B·X·C  with  A·B·C = I.
         let (alpha, beta, gamma, delta) = zyz(u);
         let c_gate = rz((delta - beta) / 2.0);
@@ -660,12 +750,18 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
     if seated != seatings[0] {
         seatings.push(seated);
     }
+    // With fractional gates, the plain translation is tried too: on a row a
+    // `cz` can be shared with the swap next to it, and an `rzz` cannot.
+    let kinds: &[bool] = if target.fractional { &[true, false] } else { &[false] };
     let mut best: Option<IsaCircuit> = None;
-    for seats in &seatings {
-        for route in ROUTES {
-            let isa = translate(program, &line, seats.clone(), route, physical_names, require_measure)?;
-            if best.as_ref().is_none_or(|b| (isa.two_qubit_gates, isa.two_qubit_depth) < (b.two_qubit_gates, b.two_qubit_depth)) {
-                best = Some(isa);
+    for &fractional in kinds {
+        for seats in &seatings {
+            for route in ROUTES {
+                let isa = translate(program, &line, seats.clone(), route, fractional, physical_names, require_measure)?;
+                let cost = |c: &IsaCircuit| (c.two_qubit_gates, c.two_qubit_depth, c.one_qubit_pulses);
+                if best.as_ref().is_none_or(|b| cost(&isa) < cost(b)) {
+                    best = Some(isa);
+                }
             }
         }
     }
@@ -721,7 +817,7 @@ fn seat_by_interaction(program: &Program) -> Vec<usize> {
     pos
 }
 
-fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, fractional: bool, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
     // `wire[l]` = wire that holds logical qubit `l`; an explicit `swap` renames.
     let mut wire: Vec<usize> = (0..n).collect();
@@ -745,6 +841,8 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         route,
         pending: vec![mat2_identity(); n],
         physical_names,
+        fractional,
+        fractional_gates: 0,
         body: Vec::new(),
         czs: Vec::new(),
         last_cz: vec![None; n],
@@ -761,7 +859,42 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
     let mut open: Option<&Cond> = None;
     // Inside an `if { } else { }` written with jumps.
     let mut in_flow = false;
-    for op in &program.ops {
+    // With fractional gates, `cx · rz · cx` on one pair (how `rzz` arrives) is a single `rzz`.
+    let is_cx = |k: usize| match program.ops.get(k) {
+        Some(o) if o.cond.is_none() => match &o.kind {
+            OpKind::Gate { m, target, controls, .. } if controls.len() == 1 && same_up_to_phase(m, &gate_x()) && (m[0][1] - C64::ONE).abs() < 1e-9 => Some((controls[0], *target)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let diagonal_on = |k: usize, q: u32| match program.ops.get(k) {
+        Some(o) if o.cond.is_none() => match &o.kind {
+            OpKind::Gate { m, target, controls, .. } if controls.is_empty() && *target == q && m[0][1].abs() < 1e-12 && m[1][0].abs() < 1e-12 => Some(m[1][1].arg() - m[0][0].arg()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut skip = 0;
+    for (k, op) in program.ops.iter().enumerate() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        if fractional && open.is_none() && !in_flow {
+            if let Some((c, t)) = is_cx(k) {
+                if let (Some(phi), Some(again)) = (diagonal_on(k + 1, t), is_cx(k + 2)) {
+                    if again == (c, t) {
+                        let (cw, tw) = (wire[c as usize], wire[t as usize]);
+                        mid_measurements |= measured[cw] || measured[tw];
+                        let (pc, pt) = b.bring_together(cw, tw);
+                        b.met += 1; // the second `cx` was a meeting too
+                        b.rzz_adjacent(pc, pt, phi);
+                        skip = 2;
+                        continue;
+                    }
+                }
+            }
+        }
         if open.is_some() && open != op.cond.as_ref() {
             b.close_if();
             open = None;
@@ -865,6 +998,11 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         }
     }
     let mut qasm = String::from("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n");
+    // `rzz` is not in `stdgates.inc`: IBM reads the circuit with Qiskit, which
+    // needs its definition (the way Qiskit itself writes it) and then runs the native gate.
+    if b.fractional_gates > 0 {
+        qasm.push_str(RZZ_DEFINITION);
+    }
     if !physical_names {
         let _ = writeln!(qasm, "qubit[{n}] q;");
     }
@@ -888,6 +1026,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         qasm,
         physical: b.line.clone(),
         two_qubit_gates: b.two_qubit_gates,
+        fractional_gates: b.fractional_gates,
         one_qubit_pulses: b.one_qubit_pulses,
         swaps: b.swaps,
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
@@ -927,7 +1066,7 @@ mod tests {
         // A ring of 12 with two "bridges": similar to a heavy-hex cell.
         let mut edges: Vec<(u32, u32)> = (0..12).map(|i| (i, (i + 1) % 12)).collect();
         edges.extend([(0, 12), (12, 13), (6, 14)]);
-        let target = Target { n_qubits: 15, edges: edges.clone() };
+        let target = Target { n_qubits: 15, edges: edges.clone(), fractional: false };
         let line = find_line(&target, 12).expect("there is a path of 12");
         assert_eq!(line.len(), 12);
         for w in line.windows(2) {
@@ -953,7 +1092,7 @@ mod tests {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
             let line: Vec<u32> = (0..n as u32).collect();
-            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, true, true).unwrap();
+            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, false, true, true).unwrap();
             let best = to_isa(&program, &Target::line(n), true, true).unwrap();
             println!("{name}: {} cz in declared order, {} cz chosen ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
             assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: choosing never makes it worse");
@@ -975,12 +1114,41 @@ mod tests {
         }
     }
 
+    /// With fractional gates a controlled rotation costs one `rzz` instead of
+    /// two `cz`, and a general one-qubit gate one pulse instead of two.
+    #[test]
+    fn fractional_gates_save_two_qubit_gates() {
+        use crate::{compile, CompileOptions, Fusion};
+        let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+        let qaoa = "OPENQASM 3.0; include \"stdgates.inc\"; qubit[5] q; bit[5] c; h q; rzz(0.4) q[0], q[1]; rzz(0.4) q[1], q[2]; rzz(0.4) q[2], q[3]; rzz(0.4) q[3], q[4]; rx(0.7) q; rzz(-2.9) q[0], q[1]; rzz(1.9) q[1], q[2]; rx(1.1) q; c = measure q;";
+        let cases = [
+            ("QAOA layers on a row, 5 qubits", qaoa, 6, 12),
+            ("random rotations", "qreg q[4]; creg c[4]; h q; ctrl(q[0]) ry(0.9) q[1]; ctrl(q[1]) rx(0.3) q[2]; ctrl(q[2]) u(0.4, 1.2, -0.7) q[3]; ctrl(q[3]) ry(2.2) q[2]; measure q -> c;", 4, 8),
+            ("controlled rotations", "qreg q[3]; creg c[3]; h q; ctrl(q[0]) ry(0.9) q[1]; cphase(1.3) q[1], q[2]; ctrl(q[2]) rz(0.5) q[1]; measure q -> c;", 3, 6),
+        ];
+        // A QFT on a row is cheaper with `cz` shared with each swap: it stays as it was.
+        let qft = compile("qreg q[6]; creg c[6]; x q[0]; qft q; measure q -> c;", &opts).unwrap();
+        let frac = to_isa(&qft, &Target { fractional: true, ..Target::line(6) }, true, true).unwrap();
+        assert!(frac.two_qubit_gates <= 44, "QFT: {}", frac.two_qubit_gates);
+        for (name, src, rzz_at_most, cz_before) in cases {
+            let program = compile(src, &opts).unwrap();
+            let n = program.n_qubits;
+            let plain = to_isa(&program, &Target::line(n), true, true).unwrap();
+            let frac = to_isa(&program, &Target { fractional: true, ..Target::line(n) }, true, true).unwrap();
+            println!("{name}: {} cz and {} pulses → {} two-qubit gates ({} rzz) and {} pulses", plain.two_qubit_gates, plain.one_qubit_pulses, frac.two_qubit_gates, frac.fractional_gates, frac.one_qubit_pulses);
+            assert!(plain.two_qubit_gates <= cz_before, "{name}: {} cz without fractional gates", plain.two_qubit_gates);
+            assert!(frac.fractional_gates <= rzz_at_most && frac.two_qubit_gates < plain.two_qubit_gates, "{name}: {} two-qubit gates", frac.two_qubit_gates);
+            assert!(frac.one_qubit_pulses <= plain.one_qubit_pulses);
+            assert!(!plain.qasm.contains("rzz") && !plain.qasm.contains("rx("), "without the option nothing fractional comes out");
+        }
+    }
+
     /// With calibration, the chosen row is the one with the lowest error: compared
     /// against exhaustive search on small chips with random errors.
     #[test]
     fn a_broken_coupling_is_never_used() {
         use crate::{compile, CompileOptions, Fusion};
-        let target = Target { n_qubits: 3, edges: vec![(0, 1), (1, 2)] };
+        let target = Target { n_qubits: 3, edges: vec![(0, 1), (1, 2)], fractional: false };
         let mut cal = Calibration::default();
         cal.cz_error.insert((0, 1), 1.0);
         let program = |n: usize| compile(&format!("qreg q[{n}]; creg c[{n}]; h q[0]; cnot q[0], q[{}]; measure q -> c;", n - 1), &CompileOptions { arity2: true, fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
@@ -1009,7 +1177,7 @@ mod tests {
                     if y + 1 < h { edges.push((y * w + x, (y + 1) * w + x)); }
                 }
             }
-            let target = Target { n_qubits: 12, edges: edges.clone() };
+            let target = Target { n_qubits: 12, edges: edges.clone(), fractional: false };
             let mut cal = Calibration { readout_error: (0..12).map(|_| 0.005 + 0.05 * rnd()).collect(), ..Default::default() };
             for &(a, b) in &edges {
                 let broken = rnd() < 0.12;
@@ -1039,7 +1207,7 @@ mod tests {
             }
         }
         // On a large chip (ring of 150) with a bad zone, it avoids it.
-        let ring = Target { n_qubits: 150, edges: (0..150).map(|i| (i, (i + 1) % 150)).collect() };
+        let ring = Target { n_qubits: 150, edges: (0..150).map(|i| (i, (i + 1) % 150)).collect(), fractional: false };
         let mut cal = Calibration { readout_error: (0..150).map(|q| if (40..110).contains(&q) { 0.01 } else { 0.06 }).collect(), ..Default::default() };
         for i in 0..150u32 {
             let j = (i + 1) % 150;
@@ -1071,21 +1239,21 @@ mod tests {
                     if y + 1 < h { e.push((y * w + x, (y + 1) * w + x)); }
                 }
             }
-            Target { n_qubits: (w * h) as usize, edges: e }
+            Target { n_qubits: (w * h) as usize, edges: e, fractional: false }
         };
         // (name, chip, qubits requested, must it fit?)
         let cases: Vec<(&str, Target, usize, bool)> = vec![
-            ("ring", Target { n_qubits: 8, edges: (0..8).map(|i| (i, (i + 1) % 8)).collect() }, 8, true),
-            ("star", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect() }, 3, true),
-            ("star without a long row", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect() }, 4, false),
-            ("T", Target { n_qubits: 7, edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6)] }, 5, true),
+            ("ring", Target { n_qubits: 8, edges: (0..8).map(|i| (i, (i + 1) % 8)).collect(), fractional: false }, 8, true),
+            ("star", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect(), fractional: false }, 3, true),
+            ("star without a long row", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect(), fractional: false }, 4, false),
+            ("T", Target { n_qubits: 7, edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6)], fractional: false }, 5, true),
             ("full 4x4 grid", grid(4, 4), 16, true),
             ("3x5 grid", grid(3, 5), 11, true),
-            ("two islands", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)] }, 4, true),
-            ("two small islands", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)] }, 5, false),
-            ("repeated and reversed edges", Target { n_qubits: 4, edges: vec![(1, 0), (0, 1), (2, 1), (1, 2), (3, 2), (2, 2), (9, 1)] }, 4, true),
-            ("no couplings", Target { n_qubits: 5, edges: vec![] }, 2, false),
-            ("non-contiguous numbering", Target { n_qubits: 40, edges: vec![(31, 7), (7, 22), (22, 3), (3, 39)] }, 5, true),
+            ("two islands", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)], fractional: false }, 4, true),
+            ("two small islands", Target { n_qubits: 8, edges: vec![(0, 1), (1, 2), (4, 5), (5, 6), (6, 7)], fractional: false }, 5, false),
+            ("repeated and reversed edges", Target { n_qubits: 4, edges: vec![(1, 0), (0, 1), (2, 1), (1, 2), (3, 2), (2, 2), (9, 1)], fractional: false }, 4, true),
+            ("no couplings", Target { n_qubits: 5, edges: vec![], fractional: false }, 2, false),
+            ("non-contiguous numbering", Target { n_qubits: 40, edges: vec![(31, 7), (7, 22), (22, 3), (3, 39)], fractional: false }, 5, true),
         ];
         for (name, target, n, fits) in cases {
             let out = to_isa(&program(n), &target, true, true);
@@ -1111,6 +1279,6 @@ mod tests {
         }
         // A single qubit fits anywhere, even without couplings.
         let one = compile("qreg q[1]; creg c[1]; h q[0]; measure q -> c;", &opts).unwrap();
-        assert!(to_isa(&one, &Target { n_qubits: 3, edges: vec![] }, true, true).is_ok());
+        assert!(to_isa(&one, &Target { n_qubits: 3, edges: vec![], fractional: false }, true, true).is_ok());
     }
 }

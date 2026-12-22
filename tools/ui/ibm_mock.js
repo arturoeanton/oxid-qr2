@@ -20,7 +20,7 @@
     has_counts: false, has_ideal: true, has_model: true, model_calibrated: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
-    qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
+    qubits: 2, physical: [24, 23], two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0,
   });
   // Expectation values: the exact value, the local model, and (once finished) the device.
   const values = (body) => {
@@ -61,7 +61,9 @@
     if (path === 'prepare') {
       if (!body.estimator && !/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
       if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
-      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
+      // A controlled rotation (`ctrl(…) ry`) is where `rzz` saves a gate.
+      const rotates = /ctrl\([^)]*\)\s*r[xyz]|cphase|crz/.test(body.source), frac = body.fractional && rotates && !/if\s*\(/.test(body.source);
+      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: rotates && !frac ? 2 : 1, fractional_gates: frac ? 1 : 0, fractional_offered: true, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);

@@ -8,7 +8,9 @@ const { app, esc } = window.qr2ide;
 
 const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
   // `sampler`: measured counts; `estimator`: expectation values of observables.
-  kind: localStorage.getItem('qr2.ibm.kind') === 'estimator' ? 'estimator' : 'sampler' };
+  kind: localStorage.getItem('qr2.ibm.kind') === 'estimator' ? 'estimator' : 'sampler',
+  // Translate with `rzz(θ)` and `rx(θ)` where the device offers them (on unless turned off).
+  fractional: localStorage.getItem('qr2.ibm.fractional') !== 'off' };
 const estimating = () => ibm.kind === 'estimator';
 /** The observables last written for this program. */
 const obsKey = () => 'qr2.ibm.obs.' + ibmTitle();
@@ -142,12 +144,18 @@ function renderRun() {
   else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
   else {
     box.innerHTML = `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} on physical qubit${p.physical.length === 1 ? '' : 's'} ${p.physical.join(', ')}` +
-      ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
+      ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'}${p.fractional_gates ? ` (${p.fractional_gates} of them <code>rzz</code>)` : ''} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
       (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
       (p.conditionals ? ` · decides while it runs: ${p.conditionals} <code>if</code> block${p.conditionals === 1 ? '' : 's'} on measured bits (a dynamic circuit; twirling and dynamical decoupling do not apply)` : '') +
       qualityLine(p.quality, practice) +
+      (p.fractional_offered ? `<label class="ibm-fractional" title="The device can run rzz(θ) and rx(θ) directly. A controlled rotation then takes one rzz instead of two cz, and a one-qubit rotation one pulse instead of two. Not used in circuits that decide while they run, nor with zero-noise extrapolation."><input type="checkbox" id="ibm-fractional"${ibm.fractional ? ' checked' : ''}><span>Fractional gates <code>rzz(θ)</code> and <code>rx(θ)</code>${ibm.fractional && !p.fractional_gates ? ' <span class="ibm-muted">(this program gains nothing from them)</span>' : ''}</span></label>` : '') +
       `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>`;
   }
+  if (ibmEl('ibm-fractional')) ibmEl('ibm-fractional').onchange = (ev) => {
+    ibm.fractional = ev.target.checked;
+    localStorage.setItem('qr2.ibm.fractional', ibm.fractional ? 'on' : 'off');
+    prepareIbm();
+  };
   // What the device would leave out for this circuit, said before sending.
   ibmEl('ibm-twirl').parentElement.title = p?.mid_measurements
     ? 'This program measures in the middle: only its gates are twirled, not those readouts.'
@@ -194,7 +202,7 @@ async function prepareIbm() {
   if (ibm.tab === 'run') renderRun();
   const device = ibm.device;
   try {
-    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device, estimator: estimating() });
+    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device, estimator: estimating(), fractional: ibm.fractional });
   } catch (e) { ibm.prep = { error: e.message }; }
   if (device === ibm.device && ibm.tab === 'run') renderRun();
 }
@@ -258,7 +266,7 @@ function jobDetail(j) {
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
   }
   return `<div class="ibm-job-body">${body}
-    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
+    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'}${j.fractional_gates ? ` (${j.fractional_gates} rzz)` : ''} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
       ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
 }
 
@@ -341,6 +349,7 @@ const sendIbm = async (local) => {
     localStorage.setItem('qr2.ibm.limit', ibmEl('ibm-limit').value);
     const mitigation = { twirling: ibmEl('ibm-twirl').checked, dd: ibmEl('ibm-dd').checked, trex: ibmEl('ibm-trex').checked, zne: ibmEl('ibm-zne').checked };
     localStorage.setItem('qr2.ibm.mitigation', JSON.stringify(mitigation));
+    mitigation.fractional = ibm.fractional;
     const observables = estimating() ? ibmEl('ibm-observables').value : '';
     if (estimating()) localStorage.setItem(obsKey(), observables);
     const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, title: ibmTitle(), local, ticket: ibm.ticket, observables });

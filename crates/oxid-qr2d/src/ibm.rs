@@ -38,6 +38,17 @@
 //! `if_else` or the `dynamic_circuits` feature. Their `conditional` field is
 //! not used: on Heron devices it says `false` while they run them.
 //!
+//! ## Fractional gates
+//! Heron devices also run `rzz(θ)` (`0 < θ ≤ π/2`) and `rx(θ)` when their
+//! configuration lists them. Chosen in the dialog (on by default), the
+//! translation uses them where they save gates (see [`qr2_lang::isa`]). IBM
+//! does not combine them with dynamic circuits; the circuit carries the
+//! definition of `rzz` that Qiskit writes, since IBM reads it with Qiskit and
+//! `rzz` is not in `stdgates.inc`. An `rzz` with any angle cannot
+//! be twirled, and zero-noise extrapolation repeats `cz`: in those cases the
+//! circuit keeps `cz`, or the gates are not twirled, and the job says so. The
+//! local model uses each coupling's calibrated `rzz` error.
+//!
 //! ## Practice devices
 //! `fake_kingston` and its siblings are copies of real devices: their
 //! connections and one day's calibration, kept in `practice/*.json` (written
@@ -74,6 +85,8 @@ pub struct Mitigation {
     /// Expectation values only: readout correction (TREX) and zero-noise extrapolation.
     pub trex: bool,
     pub zne: bool,
+    /// Use the fractional gates `rzz(θ)` and `rx(θ)` where the device offers them.
+    pub fractional: bool,
 }
 
 /// What an Estimator job remembers: the observables and their values.
@@ -118,6 +131,9 @@ pub struct JobRecord {
     pub physical: Vec<u32>,
     pub two_qubit_gates: usize,
     pub two_qubit_depth: usize,
+    /// How many of the two-qubit gates are fractional `rzz`.
+    #[serde(default)]
+    pub fractional_gates: usize,
     pub swaps: usize,
     /// Result of the ideal simulator with the same number of shots (bits → count).
     #[serde(default)]
@@ -455,6 +471,17 @@ struct Device {
     target: Arc<Target>,
     /// It runs `if` blocks on measured bits (dynamic circuits).
     dynamic: bool,
+    /// It offers the fractional gates `rzz(θ)` and `rx(θ)`.
+    fractional: bool,
+}
+
+impl Device {
+    /// The same device, translating with its fractional gates when `wanted`.
+    fn with_fractional(&self, wanted: bool) -> Device {
+        let mut target = (*self.target).clone();
+        target.fractional = wanted && self.fractional;
+        Device { target: Arc::new(target), ..self.clone() }
+    }
 }
 
 /// Devices already queried.
@@ -467,8 +494,13 @@ fn runs_decisions(config: &Value) -> bool {
 }
 
 /// Translates for `device`, and refuses a circuit with decisions where they cannot run.
+/// IBM does not run fractional gates in a circuit that decides while it runs:
+/// such a circuit is translated with `cz` only.
 fn translate_for(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, physical: bool) -> Result<IsaCircuit, String> {
-    let isa = to_isa_with(program, &device.target, quality, physical, true)?;
+    let mut isa = to_isa_with(program, &device.target, quality, physical, true)?;
+    if isa.conditionals > 0 && device.target.fractional {
+        isa = to_isa_with(program, &device.with_fractional(false).target, quality, physical, true)?;
+    }
     if isa.conditionals > 0 && !device.dynamic {
         return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device."));
     }
@@ -488,7 +520,12 @@ fn target_of(creds: &Credentials, backend: &str) -> Result<Device, String> {
         return Err(format!("{backend} does not offer the `{missing}` gate. Only devices with native cz, rz, sx and x are supported for now."));
     }
     let edges = config["coupling_map"].as_array().map(|pairs| pairs.iter().filter_map(|p| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32))).collect()).unwrap_or_default();
-    let device = Device { target: Arc::new(Target { n_qubits: config["n_qubits"].as_u64().unwrap_or(0) as usize, edges }), dynamic: runs_decisions(&config) };
+    let offers = |gate: &str| config["supported_instructions"].as_array().is_some_and(|a| a.iter().any(|v| v == gate));
+    let device = Device {
+        target: Arc::new(Target { n_qubits: config["n_qubits"].as_u64().unwrap_or(0) as usize, edges, fractional: false }),
+        dynamic: runs_decisions(&config),
+        fractional: offers("rzz") && offers("rx"),
+    };
     TARGETS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(backend.to_string(), device.clone());
     Ok(device)
 }
@@ -506,6 +543,8 @@ pub struct DeviceCal {
     /// Asymmetric readout: P(read 0 | was 1) and P(read 1 | was 0).
     pub read0_given1: Vec<f64>,
     pub read1_given0: Vec<f64>,
+    /// Error of the fractional `rzz` of each coupling, where the device offers it.
+    pub rzz_error: HashMap<(u32, u32), f64>,
     /// Duration of each `cz` and of the `sx` pulse, in seconds.
     pub cz_seconds: HashMap<(u32, u32), f64>,
     pub sx_seconds: f64,
@@ -560,6 +599,12 @@ fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
                 }
                 if let Some(s) = length {
                     cal.cz_seconds.insert(key, s);
+                }
+            }
+            (Some("rzz"), [a, b]) => {
+                if let Some(e) = error {
+                    let slot = cal.rzz_error.entry((*a.min(b), *a.max(b))).or_insert(e);
+                    *slot = slot.max(e);
                 }
             }
             (Some("sx"), [q]) if (*q as usize) < n => {
@@ -649,6 +694,8 @@ fn snapshot_json(based_on: &str, processor: &str, device: &Device, cal: &DeviceC
     let at = |v: &Vec<f64>, q: usize| sig(v.get(q).copied().unwrap_or(0.0));
     let mut cz: Vec<_> = cal.quality.cz_error.iter().map(|(&(a, b), &e)| (a, b, e)).collect();
     cz.sort_by_key(|&(a, b, _)| (a, b));
+    let mut rzz: Vec<_> = cal.rzz_error.iter().map(|(&(a, b), &e)| (a, b, e)).collect();
+    rzz.sort_by_key(|&(a, b, _)| (a, b));
     let mut edges: Vec<(u32, u32)> = device.target.edges.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect();
     edges.sort_unstable();
     edges.dedup();
@@ -659,9 +706,11 @@ fn snapshot_json(based_on: &str, processor: &str, device: &Device, cal: &DeviceC
         "taken": cal.updated,
         "n_qubits": n,
         "dynamic_circuits": device.dynamic,
+        "fractional_gates": device.fractional,
         "sx_seconds": sig(cal.sx_seconds),
         "coupling_map": edges.iter().map(|&(a, b)| json!([a, b])).collect::<Vec<_>>(),
         "cz": cz.iter().map(|&(a, b, e)| json!([a, b, sig(e), sig(cal.cz_seconds.get(&(a, b)).copied().unwrap_or(84e-9))])).collect::<Vec<_>>(),
+        "rzz": rzz.iter().map(|&(a, b, e)| json!([a, b, sig(e)])).collect::<Vec<_>>(),
         // Per qubit: T1, T2 (s), readout error, P(0|1), P(1|0), sx error.
         "qubits": (0..n).map(|q| json!([at(&cal.t1, q), at(&cal.t2, q), at(&cal.quality.readout_error, q), at(&cal.read0_given1, q), at(&cal.read1_given0, q), at(&cal.sx_error, q)])).collect::<Vec<_>>(),
     })
@@ -677,6 +726,10 @@ fn from_snapshot(text: &str) -> Result<Practice, String> {
         let (Some(key), Some(e)) = (pair(c), c[2].as_f64()) else { continue };
         cal.quality.cz_error.insert(key, e);
         cal.cz_seconds.insert(key, c[3].as_f64().unwrap_or(84e-9));
+    }
+    for c in v["rzz"].as_array().into_iter().flatten() {
+        let (Some(key), Some(e)) = (pair(c), c[2].as_f64()) else { continue };
+        cal.rzz_error.insert(key, e);
     }
     for q in v["qubits"].as_array().into_iter().flatten() {
         let f = |i: usize| q[i].as_f64().unwrap_or(0.0);
@@ -695,7 +748,11 @@ fn from_snapshot(text: &str) -> Result<Practice, String> {
         based_on: v["based_on"].as_str().unwrap_or("").into(),
         processor: v["processor"].as_str().unwrap_or("").into(),
         taken: cal.updated.clone(),
-        device: Device { target: Arc::new(Target { n_qubits: n, edges }), dynamic: v["dynamic_circuits"].as_bool().unwrap_or(false) },
+        device: Device {
+            target: Arc::new(Target { n_qubits: n, edges, fractional: false }),
+            dynamic: v["dynamic_circuits"].as_bool().unwrap_or(false),
+            fractional: v["fractional_gates"].as_bool().unwrap_or(false),
+        },
         cal: Arc::new(cal),
     })
 }
@@ -776,6 +833,7 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
         "qubits": program.n_qubits,
         "physical": isa.physical,
         "two_qubit_gates": isa.two_qubit_gates,
+        "fractional_gates": isa.fractional_gates,
         "one_qubit_pulses": isa.one_qubit_pulses,
         "two_qubit_depth": isa.two_qubit_depth,
         "swaps": isa.swaps,
@@ -787,9 +845,11 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
 
 /// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
 /// For `expectation` values, without its final measurements (the Estimator reads the observables).
-pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool) -> Result<Value, String> {
+/// With `fractional`, `rzz` and `rx` are used where the device offers them.
+pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool) -> Result<Value, String> {
     let mut program = compile_for_hardware(source, params)?;
-    let (device, cal) = device_for(backend)?;
+    let (offered, cal) = device_for(backend)?;
+    let device = offered.with_fractional(fractional);
     let isa = if expectation {
         program = crate::estimator::without_measurements(&program)?;
         to_isa_with(&program, &device.target, cal.as_deref().map(|c| &c.quality), true, false)?
@@ -798,6 +858,7 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
     };
     let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
+    out["fractional_offered"] = json!(offered.fractional);
     Ok(out)
 }
 
@@ -911,6 +972,8 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
             clock[q as usize] = start + duration;
         }
     };
+    // `rzz` arriving as `cx · rz · cx`: pairs whose first `cx` was seen.
+    let mut open_rzz = std::collections::HashSet::new();
     native.ops.iter().map(|op| {
         let mut site = qr2_engine::SiteNoise::default();
         match &op.kind {
@@ -923,8 +986,17 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
                 }
                 [c] => {
                     let (a, b) = (phys(*c), phys(*target));
-                    site.depolarize = (cal.quality.cz(a, b).unwrap_or(0.003) * 1.25).min(1.0);
-                    meet(&[*c, *target], cal.cz_seconds.get(&(a.min(b), a.max(b))).copied().unwrap_or(84e-9), &mut site, &mut clock, &mut started);
+                    let key = (a.min(b), a.max(b));
+                    // A native `cz` is a controlled Z. A controlled X only comes
+                    // from an `rzz` (`cx · rz · cx`): its error counts once, on the first.
+                    let from_rzz = (m[0][1] - qr2_lang::math::C64::ONE).abs() < 1e-9;
+                    if from_rzz && !open_rzz.insert(key) {
+                        open_rzz.remove(&key);
+                    } else {
+                        let error = if from_rzz { cal.rzz_error.get(&key).copied().or(cal.quality.cz(a, b)) } else { cal.quality.cz(a, b) };
+                        site.depolarize = (error.unwrap_or(0.003) * 1.25).min(1.0);
+                        meet(&[*c, *target], cal.cz_seconds.get(&key).copied().unwrap_or(84e-9), &mut site, &mut clock, &mut started);
+                    }
                 }
                 _ => {}
             },
@@ -1054,6 +1126,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
     }
     let (device, cal) = device_for(backend)?;
+    let device = device.with_fractional(mitigation.fractional);
     let quality = cal.as_deref().map(|c| &c.quality);
     let isa = translate_for(&program, backend, &device, quality, true)?;
     // The same circuit with `q[i]` names, to simulate it here with noise.
@@ -1105,6 +1178,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         qubits: program.n_qubits,
         physical: isa.physical.clone(),
         two_qubit_gates: isa.two_qubit_gates,
+        fractional_gates: isa.fractional_gates,
         two_qubit_depth: isa.two_qubit_depth,
         swaps: isa.swaps,
         ideal,
@@ -1154,8 +1228,15 @@ fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) 
     }
     if asked.twirling {
         let measure = !isa.mid_measurements;
-        options.insert("twirling".into(), json!({"enable_gates": true, "enable_measure": measure}));
-        applied.push(if measure { "twirling of gates and readouts".into() } else { "twirling of gates (readouts in the middle of the circuit are not twirled)".into() });
+        // An `rzz` with any angle is not a Clifford gate: twirling it would change it.
+        let gates = isa.fractional_gates == 0;
+        options.insert("twirling".into(), json!({"enable_gates": gates, "enable_measure": measure}));
+        applied.push(match (gates, measure) {
+            (true, true) => "twirling of gates and readouts".into(),
+            (true, false) => "twirling of gates (readouts in the middle of the circuit are not twirled)".into(),
+            (false, true) => "twirling of readouts (gates are not twirled in a circuit with fractional rzz)".into(),
+            (false, false) => "none of the twirling (fractional rzz gates and readouts in the middle cannot be twirled)".into(),
+        });
     }
     if asked.dd {
         options.insert("dynamical_decoupling".into(), json!({"enable": true, "sequence_type": DD_SEQUENCE}));
@@ -1231,7 +1312,7 @@ fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal,
 }
 
 /// The Estimator options for what was asked, and in words what was applied.
-fn estimator_options(asked: Mitigation, shots: u64) -> (Value, Vec<String>) {
+fn estimator_options(asked: Mitigation, shots: u64, isa: &IsaCircuit) -> (Value, Vec<String>) {
     let mut options = serde_json::Map::new();
     let mut applied = Vec::new();
     options.insert("default_shots".into(), json!(shots));
@@ -1242,15 +1323,19 @@ fn estimator_options(asked: Mitigation, shots: u64) -> (Value, Vec<String>) {
     }
     options.insert("resilience".into(), resilience);
     // TREX learns the readout errors by twirling the readouts.
-    options.insert("twirling".into(), json!({"enable_gates": asked.twirling, "enable_measure": asked.trex}));
+    // An `rzz` with any angle is not a Clifford gate: it is not twirled.
+    let gates = asked.twirling && isa.fractional_gates == 0;
+    options.insert("twirling".into(), json!({"enable_gates": gates, "enable_measure": asked.trex}));
     if asked.trex {
         applied.push("readout correction (TREX)".into());
     }
     if asked.zne {
         applied.push("zero-noise extrapolation (noise ×1, ×3, ×5, straight line)".into());
     }
-    if asked.twirling {
+    if gates {
         applied.push("twirling of gates".into());
+    } else if asked.twirling {
+        applied.push("no twirling of gates (the circuit has fractional rzz gates)".into());
     }
     if asked.dd {
         options.insert("dynamical_decoupling".into(), json!({"enable": true, "sequence_type": DD_SEQUENCE}));
@@ -1276,6 +1361,8 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
     let bare = crate::estimator::without_measurements(&program)?;
     let parsed = crate::estimator::parse(observables, bare.n_qubits)?;
     let (device, cal) = device_for(backend)?;
+    // Zero-noise extrapolation repeats the `cz`: it is done without fractional gates.
+    let device = device.with_fractional(mitigation.fractional && !mitigation.zne);
     let quality = cal.as_deref().map(|c| &c.quality);
     let isa = to_isa_with(&bare, &device.target, quality, true, false)?;
     let (model, model_corrected, corrections) = match cal.as_deref() {
@@ -1285,7 +1372,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
     work.check()?;
     let exact = crate::estimator::exact(&bare, &parsed);
     work.commit()?;
-    let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots);
+    let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots, &isa);
     let id = if local {
         if model.is_empty() {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits). Try fewer qubits.".into());
@@ -1322,6 +1409,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         qubits: bare.n_qubits,
         physical: isa.physical.clone(),
         two_qubit_gates: isa.two_qubit_gates,
+        fractional_gates: isa.fractional_gates,
         two_qubit_depth: isa.two_qubit_depth,
         swaps: isa.swaps,
         ideal: BTreeMap::new(),
@@ -1404,7 +1492,7 @@ fn job_json(job: &JobRecord) -> Value {
     json!({
         "id": job.id, "backend": job.backend, "title": job.title, "created": job.created, "shots": job.shots,
         "status": job.status, "final": is_final(&job.status), "error": job.error,
-        "qubits": job.qubits, "physical": job.physical, "two_qubit_gates": job.two_qubit_gates,
+        "qubits": job.qubits, "physical": job.physical, "two_qubit_gates": job.two_qubit_gates, "fractional_gates": job.fractional_gates,
         "two_qubit_depth": job.two_qubit_depth, "swaps": job.swaps,
         "has_ideal": !job.ideal.is_empty(), "has_counts": job.counts.is_some(),
         "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
@@ -1554,7 +1642,7 @@ mod tests {
         let job = JobRecord {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
-            two_qubit_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
+            two_qubit_gates: 0, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
         };
         // As text: JavaScript would round it.
@@ -1570,7 +1658,7 @@ mod tests {
         let job = JobRecord {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 4, n_clbits: 3,
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
-            two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
+            two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
             status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
         };
@@ -1631,13 +1719,13 @@ mod tests {
     #[test]
     fn decisions_take_no_mitigation() {
         let program = compile_for_hardware("qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { x q[1]; } measure q[1] -> c[1];", &[]).unwrap();
-        let device = Device { target: Arc::new(Target::line(4)), dynamic: true };
+        let device = Device { target: Arc::new(Target::line(4)), dynamic: true, fractional: false };
         let isa = translate_for(&program, "ibm_x", &device, None, true).unwrap();
         assert_eq!(isa.conditionals, 1);
         let (options, applied) = sampler_options(Mitigation { twirling: true, dd: true, ..Default::default() }, &isa);
         assert_eq!(options, json!({}));
         assert!(applied[0].starts_with("none"), "{applied:?}");
-        let old = Device { target: Arc::new(Target::line(4)), dynamic: false };
+        let old = Device { target: Arc::new(Target::line(4)), dynamic: false, fractional: false };
         assert!(translate_for(&program, "ibm_old", &old, None, true).unwrap_err().contains("does not run circuits that decide"));
         assert!(runs_decisions(&json!({"conditional": false, "supported_instructions": ["cz", "if_else"]})));
         assert!(runs_decisions(&json!({"supported_features": ["qasm3", "dynamic_circuits"]})));
@@ -1650,7 +1738,7 @@ mod tests {
     fn the_local_model_counts_the_programs_bits() {
         let source = "qreg q[2]; creg c[2]; x q[0]; measure_reset q[0] -> c[0]; x q[1]; measure q[1] -> c[1];";
         let program = compile_for_hardware(source, &[]).unwrap();
-        let device = Device { target: Arc::new(Target::line(2)), dynamic: true };
+        let device = Device { target: Arc::new(Target::line(2)), dynamic: true, fractional: false };
         let isa = translate_for(&program, "ibm_x", &device, None, false).unwrap();
         assert!(isa.qasm.contains("reset"), "{}", isa.qasm);
         let counts = model_counts(&program, &isa.qasm, (0.0, 0.0), 50, &AtomicBool::new(false));
@@ -1668,8 +1756,8 @@ mod tests {
             assert!(p.cal.quality.cz_error.len() >= p.device.target.edges.len() / 2);
         }
         let source = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
-        let prep = prepare(source, &[], "fake_kingston", false).unwrap();
-        assert_eq!(prepare(source, &[], "fake_kingston", true).unwrap()["measurements"], 0);
+        let prep = prepare(source, &[], "fake_kingston", false, false).unwrap();
+        assert_eq!(prepare(source, &[], "fake_kingston", true, false).unwrap()["measurements"], 0);
         assert_eq!(prep["two_qubit_gates"], 1);
         assert!(prep["quality"]["calibrated"].as_str().is_some_and(|t| t.starts_with("20")), "{prep}");
         // The local model uses the copy's calibration: a Bell pair, a little noisy.
@@ -1703,7 +1791,8 @@ mod tests {
             assert!(plain[k] < 0.995 && plain[k] > 0.6, "{plain:?}");
             assert!((corrected[k] - 1.0).abs() < (plain[k] - 1.0).abs() + 0.02, "{k}: {plain:?} → {corrected:?}");
         }
-        let (options, applied) = estimator_options(asked, 500);
+        let isa = to_isa_with(&bare, &device.target, None, true, false).unwrap();
+        let (options, applied) = estimator_options(asked, 500, &isa);
         assert_eq!((options["resilience"]["measure_mitigation"].clone(), options["twirling"]["enable_measure"].clone(), options["default_shots"].clone()), (json!(true), json!(true), json!(500)));
         assert_eq!(applied.len(), 2);
         let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII").unwrap_err();
@@ -1715,10 +1804,59 @@ mod tests {
         assert_eq!(decode_values(&json!({"results": [{"data": {"evs": {"__type__": "ndarray", "__value__": [[0.5]]}}}]})), Some((vec![0.5], None)));
     }
 
+    /// On a device that offers them, `rzz` and `rx` replace pairs of `cz` and
+    /// of `sx`; the model counts each `rzz` once with its own calibrated error,
+    /// gates with `rzz` are not twirled, and a circuit that decides while it runs keeps `cz`.
+    #[test]
+    fn fractional_gates_on_a_practice_device() {
+        let qaoa = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[4] q;\nbit[4] c;\nh q;\nrzz(0.8) q[0], q[1];\nrzz(0.8) q[1], q[2];\nrzz(0.8) q[2], q[3];\nrx(0.6) q;\nc = measure q;\n";
+        let plain = prepare(qaoa, &[], "fake_kingston", false, false).unwrap();
+        let frac = prepare(qaoa, &[], "fake_kingston", false, true).unwrap();
+        assert_eq!(frac["fractional_offered"], true);
+        assert_eq!((plain["two_qubit_gates"].as_u64(), plain["fractional_gates"].as_u64()), (Some(6), Some(0)));
+        assert_eq!((frac["two_qubit_gates"].as_u64(), frac["fractional_gates"].as_u64()), (Some(3), Some(3)));
+        assert!(frac["qasm"].as_str().unwrap().contains("rzz(0.8"), "{}", frac["qasm"]);
+        // IBM reads the circuit with Qiskit, which needs `rzz` defined (it is not in stdgates.inc).
+        assert!(frac["qasm"].as_str().unwrap().contains("gate rzz(p0)") && !plain["qasm"].as_str().unwrap().contains("gate rzz"));
+        // The model: the same program, with fewer gates, comes out closer to the ideal.
+        let stop = AtomicBool::new(false);
+        let (device, cal) = device_for("fake_kingston").unwrap();
+        let cal = cal.unwrap();
+        let program = compile_for_hardware(qaoa, &[]).unwrap();
+        let ideal = ideal_counts(qaoa, &[], 20_000, &stop);
+        let agree = |m: &BTreeMap<String, u64>| -> f64 {
+            let total = |c: &BTreeMap<String, u64>| c.values().sum::<u64>() as f64;
+            let (ti, tm) = (total(&ideal), total(m));
+            ideal.keys().chain(m.keys()).collect::<std::collections::BTreeSet<_>>().iter()
+                .map(|k| (ideal.get(*k).copied().unwrap_or(0) as f64 / ti).sqrt() * (m.get(*k).copied().unwrap_or(0) as f64 / tm).sqrt()).sum::<f64>().powi(2)
+        };
+        let mut seen = Vec::new();
+        for wanted in [false, true] {
+            let d = device.with_fractional(wanted);
+            let v = translate_for(&program, "fake_kingston", &d, Some(&cal.quality), false).unwrap();
+            let m = calibrated_counts(&program, &v, &cal, 20_000, &stop);
+            seen.push(agree(&m));
+        }
+        println!("agreement with the ideal: cz {:.4}, rzz {:.4}", seen[0], seen[1]);
+        assert!(seen[1] > seen[0] - 0.002 && seen[1] > 0.95, "{seen:?}");
+        // Twirling: readouts yes, gates no.
+        let isa = translate_for(&program, "fake_kingston", &device.with_fractional(true), Some(&cal.quality), true).unwrap();
+        let (options, applied) = sampler_options(Mitigation { twirling: true, ..Default::default() }, &isa);
+        assert_eq!(options["twirling"], json!({"enable_gates": false, "enable_measure": true}));
+        assert!(applied[0].contains("not twirled"), "{applied:?}");
+        // Decisions at run time: IBM does not combine them with fractional gates.
+        let decides = "qreg q[2]; creg c[2]; h q[0]; ctrl(q[0]) ry(0.7) q[1]; measure q[0] -> c[0]; if (c == 1) x q[1]; measure q[1] -> c[1];";
+        let dynamic = prepare(decides, &[], "fake_kingston", false, true).unwrap();
+        assert_eq!((dynamic["conditionals"].as_u64(), dynamic["fractional_gates"].as_u64()), (Some(1), Some(0)));
+        // Without the device's offer, nothing changes.
+        let old = Device { target: Arc::new(Target::line(4)), dynamic: true, fractional: false }.with_fractional(true);
+        assert!(!old.target.fractional);
+    }
+
     /// A snapshot written and read back gives the same device.
     #[test]
     fn a_snapshot_reads_back_as_it_was_written() {
-        let device = Device { target: Arc::new(Target { n_qubits: 3, edges: vec![(1, 0), (1, 2), (0, 1)] }), dynamic: true };
+        let device = Device { target: Arc::new(Target { n_qubits: 3, edges: vec![(1, 0), (1, 2), (0, 1)], fractional: false }), dynamic: true, fractional: false };
         let mut cal = DeviceCal { sx_seconds: 3.6e-8, updated: "2026-12-22T17:26:40Z".into(), ..Default::default() };
         cal.quality.cz_error = [((0, 1), 0.004969), ((1, 2), 0.001467)].into_iter().collect();
         cal.cz_seconds = [((0, 1), 6.8e-8), ((1, 2), 6.8e-8)].into_iter().collect();
