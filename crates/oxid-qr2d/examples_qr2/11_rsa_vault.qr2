@@ -1,6 +1,6 @@
-//! title: 11 · The vault: RSA up to 26 bits
+//! title: 11 · The vault: RSA up to 26 bits, estimates up to 2048
 //! backend: hybrid
-//! card: The same Shor's algorithm as in lesson 9, pushed to the limit of this machine: moduli of up to 26 bits (N ≈ 67 million) with 27 qubits and 2 GB of state. The record for Shor on real quantum hardware is N = 21. Write a secret, lock the vault and watch the phase bits drop one by one until the message appears. At the end, the cost ladder shows why simulating is not enough for RSA-2048.
+//! card: The same Shor's algorithm as in lesson 9, pushed to the limit of this machine: moduli of up to 26 bits (N ≈ 67 million) with 27 qubits and 2 GB of state. The record for Shor on real quantum hardware is N = 21. Write a secret, lock the vault and watch the phase bits drop one by one until the message appears. Then choose RSA-2048 and start the clocks: a quantum computer would need hours, and this simulator a number of years with more than 600 digits.
 //! next: Programs do not live only here. The next lesson opens a circuit written in OpenQASM, the format that Qiskit and real hardware understand.
 // ════════════════════════════════════════════════════
 //  LESSON 11 — The vault: Shor at scale (and why simulating does not scale)

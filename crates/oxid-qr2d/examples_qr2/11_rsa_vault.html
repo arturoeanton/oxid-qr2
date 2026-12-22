@@ -22,6 +22,12 @@
   tr.measured td { color: var(--accent); }
   tr.impossible td { color: var(--err); }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  #cost td:first-child { color: var(--dim); }
+  .lane { margin: 7px 0; }
+  .lane .bar { height: 8px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; margin: 3px 0; }
+  .lane .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
+  .lane.slow .bar i { background: var(--warn); min-width: 1px; }
+  .lane .num { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 </style>
 
 <fieldset>
@@ -37,13 +43,39 @@
         <option value="22" selected>RSA-22 · ~1 s</option>
         <option value="24">RSA-24 · ~5 s</option>
         <option value="26">RSA-26 · 2 GB · ~15 s</option>
+        <optgroup label="Too large to simulate: estimate only">
+          <option value="32">RSA-32</option>
+          <option value="48">RSA-48</option>
+          <option value="64">RSA-64</option>
+          <option value="128">RSA-128</option>
+          <option value="256">RSA-256</option>
+          <option value="512">RSA-512</option>
+          <option value="1024">RSA-1024</option>
+          <option value="2048">RSA-2048 · what the web uses</option>
+        </optgroup>
       </select>
     </label>
     <button id="lock">Lock the vault</button>
   </div>
+  <div class="row">
+    <label style="flex-direction: column">Or any size too large to simulate: <b id="any-bits">RSA-2048</b>
+      <input id="any" type="range" min="27" max="2048" step="1" value="2048" aria-label="Key size in bits, 27 to 2048">
+    </label>
+  </div>
   <div class="note">Times per quantum measurement; sometimes two or three are needed.</div>
   <div class="kv" id="key">A random RSA key is generated and the private part is thrown away: only N, e and the ciphertext remain.</div>
   <div class="kv" id="ciphertext"></div>
+</fieldset>
+
+<fieldset>
+  <legend>2 · What breaking it would cost</legend>
+  <table id="cost"><tbody></tbody></table>
+  <div class="note" id="cost-note"></div>
+  <div id="race" hidden>
+    <div class="lane"><div>A fault-tolerant quantum computer <span class="num" id="q-num" style="float:right"></span></div><div class="bar"><i id="q-bar"></i></div></div>
+    <div class="lane slow"><div>This simulator <span class="num" id="s-num" style="float:right"></span></div><div class="bar"><i id="s-bar"></i></div></div>
+    <div class="note" id="race-note"></div>
+  </div>
 </fieldset>
 
 <button id="crack" class="primary" disabled style="width:100%; margin-bottom:8px">⚛ Break the vault with Shor</button>
@@ -97,6 +129,133 @@ function duration(log10s) {             // log10 of seconds → text
   return logA < 6 ? `${grouped(10 ** logA)} years` : `${power10(logA)} years`;
 }
 
+// ── 2 · The cost, for any key size ───────────────────────────────────────
+const SIMULABLE = 26;
+// Reference when nothing has been measured here yet: RSA-22 took about one
+// second per measurement on the computer this lesson was written on.
+const REFERENCE = { bits: 22, seconds: 1 };
+// Measurements usually needed: often one, sometimes two or three.
+const MEASUREMENTS = 2;
+// Gidney & Ekerå (2019): RSA-2048 in about 8 hours with about 20 million
+// physical qubits. Other sizes are scaled with their own formulas: time with
+// the Toffoli gates (0.3·n³ + 0.0005·n³·log2 n), qubits with the logical
+// qubits (3n + 0.002·n·log2 n). A rough guide, not a design.
+const toffolis = (n) => 0.3 * n ** 3 + 0.0005 * n ** 3 * Math.log2(n);
+const logical = (n) => 3 * n + 0.002 * n * Math.log2(n);
+const quantumSeconds = (n) => 8 * 3600 * toffolis(n) / toffolis(2048);
+const physicalQubits = (n) => 2e7 * logical(n) / logical(2048);
+// The simulator: each measurement makes 2n passes over 2^(n+1) amplitudes, so
+// the time grows as n · 2^n. Extrapolated from the largest key broken here.
+function reference() {
+  const done = Object.keys(timings).map(Number);
+  if (!done.length) return { ...REFERENCE, here: false };
+  const bits = Math.max(...done);
+  return { bits, seconds: Math.max(timings[bits], 1e-3), here: true };
+}
+const log10SimSeconds = (n, ref = reference()) => Math.log10(ref.seconds * MEASUREMENTS) + (n - ref.bits) * Math.log10(2) + Math.log10(n / ref.bits);
+function sinceNow(log10s) {          // when it would end if it started now
+  const years = log10s - Math.log10(3.156e7);
+  if (years < 4) return new Date(Date.now() + 1000 * 10 ** log10s).toLocaleString('en', { dateStyle: 'medium', timeStyle: 10 ** log10s < 2 * 86400 ? 'medium' : undefined });
+  const year = new Date().getFullYear();
+  return years < 12 ? `the year ${grouped(year + 10 ** years)}` : `about 10^${Math.floor(years)} years from now`;
+}
+function renderCost() {
+  const n = +$('bits').value, ref = reference();
+  const rows = [
+    ['Qubits in this simulator', `${grouped(n + 1)}`],
+    ['Its memory', bytes(n + 1 + 4)],
+    ['Its time, ≈ 2 measurements', `≈ ${duration(log10SimSeconds(n, ref))}`],
+    ['Logical qubits on real hardware', `≈ ${grouped(logical(n))}`],
+    ['Physical qubits (surface code)', `≈ ${grouped(Number(physicalQubits(n).toPrecision(3)))}`],   // an estimate: three figures
+    ['Its time', `≈ ${duration(Math.log10(quantumSeconds(n)))}`],
+  ];
+  const body = $('cost').tBodies[0];
+  body.innerHTML = '';
+  for (const [k, v] of rows) {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = k;
+    const td = tr.insertCell();
+    td.className = 'n';
+    td.textContent = v;
+  }
+  $('cost-note').textContent = `Simulator: scaled from RSA-${ref.bits}, ${ref.here ? 'which you broke on this computer' : 'about 1 s per measurement on the computer this lesson was written on: break a key to use yours'}. Hardware: scaled from Gidney & Ekerå (2019), 8 hours and 20 million physical qubits for RSA-2048; Gidney (2025) brought it under a million qubits, in less than a week.`;
+}
+
+// ── Live: both clocks, from now ──────────────────────────────────────────
+let race = 0;
+function share(elapsed, log10total) {   // percentage done, readable even when tiny
+  const log = Math.log10(Math.max(elapsed, 1e-3)) - log10total + 2;
+  if (log >= 2) return '100 %';
+  return log > -4 ? `${(10 ** log).toFixed(log > 0 ? 1 : 4 - Math.floor(log))} %` : `10^${Math.floor(log)} %`;
+}
+function stopRace() {
+  clearInterval(race);
+  race = 0;
+  syncButtons();
+}
+function startRace() {
+  const n = +$('bits').value, t0 = performance.now();
+  const q = Math.log10(quantumSeconds(n)), s = log10SimSeconds(n);
+  $('race').hidden = false;
+  $('race-note').textContent = `If both started now, the quantum computer would finish ${sinceNow(q)}, and this simulator ${sinceNow(s)}${n + 1 + 4 > 40 ? ', if a memory that large existed' : ''}.`;
+  const tick = () => {
+    const t = (performance.now() - t0) / 1000;
+    for (const [bar, num, total] of [['q-bar', 'q-num', q], ['s-bar', 's-num', s]]) {
+      const done = Math.min(1, t / 10 ** total);
+      $(bar).style.width = `${done * 100}%`;
+      $(num).textContent = `${secs(t)} of ${duration(total)} · ${share(t, total)}`;
+    }
+    if (t >= 10 ** q && t >= 10 ** s) stopRace();
+  };
+  tick();
+  race = setInterval(tick, 100);
+  syncButtons();
+}
+function syncButtons() {
+  const big = +$('bits').value > SIMULABLE;
+  $('lock').disabled = big;
+  $('crack').disabled = big ? false : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
+  $('crack').textContent = !big ? '⚛ Break the vault with Shor' : race ? '■ Stop the clocks' : '⏱ Start both clocks: watch the estimate live';
+}
+// Any size from 27 bits: it becomes the selected option, so the rest of the
+// form reads the size from the same place.
+const SHORTCUTS = [...$('bits').options].map((o) => +o.value);
+$('any').oninput = () => {
+  const n = +$('any').value;
+  let own = $('own-size');
+  if (SHORTCUTS.includes(n)) own?.remove();
+  else {
+    if (!own) {
+      own = document.createElement('option');
+      own.id = 'own-size';
+    }
+    own.value = String(n);
+    own.textContent = `RSA-${n}`;
+    // In order of size among the shortcuts.
+    const after = [...$('bits').options].find((o) => o !== own && +o.value > n);
+    after ? after.before(own) : $('bits').querySelector('optgroup').append(own);
+  }
+  $('bits').value = String(n);
+  const running = race !== 0;
+  $('bits').onchange();
+  if (running) startRace();          // the clocks follow the slider
+};
+$('bits').onchange = () => {
+  stopRace();
+  if (+$('bits').value > SIMULABLE) { $('any').value = $('bits').value; }
+  $('any-bits').textContent = `RSA-${$('any').value}`;
+  $('race').hidden = true;
+  if (+$('bits').value > SIMULABLE) {
+    $('key').textContent = `RSA-${$('bits').value} cannot be simulated here, so there is no vault to break: the estimate below is what it would take.`;
+    $('ciphertext').textContent = '';
+  } else if (!vault || vault.bits !== +$('bits').value) {
+    $('key').textContent = 'Press “Lock the vault” to make a key of this size.';
+    $('ciphertext').textContent = '';
+  }
+  renderCost();
+  syncButtons();
+};
+
 // ── 1 · Lock: new key + encryption ───────────────────────────────────────
 async function encrypt() {
   if (!vault) return;
@@ -106,15 +265,16 @@ async function encrypt() {
     const b = document.createElement('b');
     b.textContent = vault.ciphertext.join(' ');
     $('ciphertext').append(b);
-    $('crack').disabled = false;
   } catch (e) {
     vault.ciphertext = null;
     $('ciphertext').textContent = '✗ ' + e.message;
-    $('crack').disabled = true;
   }
+  syncButtons();
 }
 $('lock').onclick = async () => {
   $('crack').disabled = true;          // until the new key is ready
+  stopRace();
+  $('race').hidden = true;
   const k = await qr2.call('rsa_keygen', +$('bits').value);
   vault = { ...k, ciphertext: null };
   $('key').innerHTML = `${k.bits}-bit public key:  N = <b>${grouped(k.n)}</b>   e = <b>${k.e}</b>`;
@@ -222,8 +382,9 @@ function ladder(broken) {
 }
 
 $('crack').onclick = async () => {
+  if (+$('bits').value > SIMULABLE) return race ? stopRace() : startRace();
   const b = vault;                     // the vault under attack (it does not change halfway through)
-  for (const id of ['crack', 'lock']) $(id).disabled = true;
+  for (const id of ['crack', 'lock', 'bits', 'any']) $(id).disabled = true;
   for (const id of ['opened', 'scale']) $(id).hidden = true;
   $('live').hidden = false;
   $('live').scrollIntoView({ block: 'start' });
@@ -242,13 +403,15 @@ $('crack').onclick = async () => {
     $('opened').hidden = false;
     typeOut($('plaintext'), plaintext);
     ladder(b);
+    renderCost();                      // now with the time measured here
     $('opened').scrollIntoView({ block: 'nearest' });
   } catch (e) {
     current = null;
     trace('✗ ' + e.message);
   }
   clearInterval(clock);
-  $('lock').disabled = false;
-  $('crack').disabled = !(vault && vault.ciphertext);
+  $('bits').disabled = $('any').disabled = false;
+  syncButtons();
 };
+renderCost();
 </script>

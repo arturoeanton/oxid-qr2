@@ -206,7 +206,7 @@ def stop_ends_a_program_and_what_a_form_was_doing(ide):
     ide.open("11_rsa_vault")
     panel = ide.panel()
     panel.wait("!!document.getElementById('lock')?.onclick", what="the form")
-    panel.js("(async () => { const b = document.getElementById('bits'); b.value = [...b.options].at(-1)?.value ?? b.max; b.dispatchEvent(new Event('change')); document.getElementById('lock').click(); })()")
+    panel.js("(async () => { const b = document.getElementById('bits'); b.value = '26'; b.dispatchEvent(new Event('change')); document.getElementById('lock').click(); })()")
     panel.wait("!document.getElementById('crack').disabled", what="the new key")
     panel.js("document.getElementById('crack').click()")
     ide.wait("document.getElementById('st-state').dataset.state === 'running'", what="the attack")
@@ -219,6 +219,43 @@ def stop_ends_a_program_and_what_a_form_was_doing(ide):
     time.sleep(1)
     state = ide.js("JSON.stringify([document.getElementById('st-state').dataset.state, window.qr2ide.app.frame?.state, window.qr2ide.app.frame?.pc, window.qr2ide.app.pending.length, document.getElementById('log').lastElementChild?.textContent])")
     check(state.startswith('["idle"'), f"the form must not start another run: {state}")
+
+
+@test
+def vault_estimates_keys_too_large_to_simulate(ide):
+    ide.open("11_rsa_vault")
+    panel = ide.panel()
+    panel.wait("document.querySelectorAll('#cost tr').length === 6", what="the cost of the default key")
+    pick = lambda bits: panel.js(f"(b => {{ b.value = '{bits}'; b.dispatchEvent(new Event('change')); }})(document.getElementById('bits'))")
+    cost = lambda: panel.js("document.getElementById('cost').innerText")
+    pick(2048)
+    text = cost()
+    check("2,049" in text and "bytes" in text and "10^" in text, f"the simulator: {text}")
+    check("hours" in text and "20,000,000" in text, f"8 hours and 20 million qubits, as published: {text}")
+    check(panel.js("document.getElementById('lock').disabled && !document.getElementById('crack').disabled"), "no key to lock, but the clocks can start")
+    panel.js("document.getElementById('crack').click()")
+    panel.wait("document.getElementById('q-num').textContent.includes(' of ')", what="the clocks")
+    first = panel.js("document.getElementById('q-num').textContent")
+    time.sleep(0.5)
+    check(panel.js("document.getElementById('q-num').textContent") != first, "the clocks should move")
+    check("10^" in panel.js("document.getElementById('s-num').textContent"), panel.js("document.getElementById('s-num').textContent"))
+    check("years from now" in panel.js("document.getElementById('race-note').textContent"), panel.js("document.getElementById('race-note').textContent"))
+    panel.js("document.getElementById('crack').click()")
+    check("Start both clocks" in panel.js("document.getElementById('crack').textContent"), "the second press stops them")
+    # Any size in between, and the clocks follow it.
+    panel.js("document.getElementById('crack').click()")
+    panel.js("(r => { r.value = '777'; r.dispatchEvent(new Event('input')); })(document.getElementById('any'))")
+    check(panel.js("document.getElementById('bits').value") == "777" and "778" in cost(), cost())
+    check("RSA-777" in panel.js("document.getElementById('any-bits').textContent"), "the size should be shown")
+    check("Stop the clocks" in panel.js("document.getElementById('crack').textContent"), "the clocks should keep running")
+    panel.js("(r => { r.value = '1024'; r.dispatchEvent(new Event('input')); })(document.getElementById('any'))")
+    check(panel.js("document.querySelectorAll('#own-size').length") == 0 and panel.js("document.getElementById('bits').value") == "1024", "a shortcut needs no extra option")
+    panel.js("document.getElementById('crack').click()")
+    # Back to a size that runs: the vault works as before.
+    pick(16)
+    check(panel.js("document.getElementById('crack').disabled && !document.getElementById('lock').disabled"), "lock first, then break")
+    check(ide.js("window.qr2ide.app.formErrors.length") == 0, str(ide.js("window.qr2ide.app.formErrors")))
+    panel.close()
 
 
 @test
