@@ -1,0 +1,124 @@
+// Menú Project, cajón del motor, modos de vista, paleta y ayuda.
+import { $, app } from './state.js';
+import { compileCmd, send } from './session.js';
+import { setMode, showOutput, toggleDrawer } from './log.js';
+import { lessonThread, openEntry, setLessonLanguage } from './projects.js';
+
+// ─────────────────────────────────────────────────────────────────────────
+// Menú «Project», cajón del motor, modos de vista y paleta de comandos
+// ─────────────────────────────────────────────────────────────────────────
+function commands() {
+  const click = (id) => () => $(id).click();
+  const list = [
+    ['Run to the end', click('btn-run')],
+    ['Step: execute one statement', click('btn-step')],
+    ['Step back: undo the last statement', click('btn-back')],
+    ['Run to the next breakpoint', click('btn-next')],
+    ['Back to the previous breakpoint', click('btn-prev')],
+    ['Pause', click('btn-pause')],
+    ['Reset the qubits', click('btn-reset')],
+    ['Compile now', () => send(compileCmd())],
+    ['Lessons in English', () => setLessonLanguage('en')],
+    ['Lecciones en español (lessons in Spanish)', () => setLessonLanguage('es')],
+    ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
+    ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
+    // Lo mismo que hacer click sobre un qubit del visor.
+    ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
+    ['New project…', click('btn-new')],
+    ['Save a copy as my project…', click('btn-copy')],
+    ['Open file from disk…', click('btn-open')],
+    ['Export to OpenQASM 3', click('btn-export')],
+    ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
+    ['IBM Quantum: run on a real quantum computer', () => window.openIbm('run')],
+    ['IBM Quantum: jobs and results', () => window.openIbm('jobs')],
+    ['Help: getting started', () => openHelp('start')],
+    ['Help: the .qr2 language', () => openHelp('language')],
+    ['Help: controls and shortcuts', () => openHelp('shortcuts')],
+    ['About oxid-qr2 (version)', () => openHelp('about')],
+    ['Engine settings', () => toggleDrawer(true)],
+    ['Noise model', () => toggleDrawer(true, 'eng-n1')],
+    ['Animated run: toggle', () => { $('chk-anim').checked = !$('chk-anim').checked; }],
+    ['View: Learn (only the essentials)', () => setMode('learn')],
+    ['View: Lab (log, spectrum and every tool)', () => setMode('lab')],
+    ['Show the log', () => showOutput('log', true)],
+    ['Show the spectrum (amplitudes)', () => { setSpecMode('state'); showOutput('spectrum', true); }],
+    ['Show the measurement histogram', () => { setSpecMode('shots'); showOutput('spectrum', true); }],
+    ['Clear the log', click('btn-log-clear')],
+    ['Wrap long lines: toggle', () => $('chk-wrap').click()],
+    ['Reset layout', click('btn-layout-reset')],
+  ];
+  if (!$('btn-archive').hidden) list.push([`${$('btn-archive').textContent} this project`, click('btn-archive')], ['Delete this project', click('btn-delete')]);
+  for (const o of $('sel-backend').options) if (!o.disabled) list.push([`Backend: ${o.textContent}`, () => { $('sel-backend').value = o.value; $('sel-backend').dispatchEvent(new Event('change')); }]);
+  for (const o of $('sel-example').options) list.push([`Open: ${o.textContent}`, () => openEntry(o.value)]);
+  return list;
+}
+function openPalette() {
+  const box = $('palette'), input = $('palette-input'), out = $('palette-list');
+  const all = commands();
+  let shown = [], cur = 0;
+  const paint = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = all.filter(([name]) => words.every((w) => name.toLowerCase().includes(w))).slice(0, 60);
+    cur = Math.min(cur, Math.max(0, shown.length - 1));
+    out.innerHTML = '';
+    shown.forEach(([name], i) => {
+      const b = document.createElement('button');
+      b.textContent = name; b.setAttribute('role', 'option');
+      b.classList.toggle('active', i === cur);
+      b.onclick = () => run(i);
+      out.append(b);
+    });
+    if (!shown.length) out.textContent = 'Nothing matches.';
+    out.children[cur]?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const close = () => { box.hidden = true; input.onkeydown = input.oninput = box.onclick = null; };
+  const run = (i) => { const c = shown[i]; close(); if (c) c[1](); };
+  input.value = ''; box.hidden = false; input.focus();
+  input.oninput = () => { cur = 0; paint(); };
+  input.onkeydown = (ev) => {
+    if (ev.key === 'ArrowDown') { cur = Math.min(shown.length - 1, cur + 1); paint(); ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp') { cur = Math.max(0, cur - 1); paint(); ev.preventDefault(); }
+    else if (ev.key === 'Enter') { ev.preventDefault(); run(cur); }
+    else if (ev.key === 'Escape') { ev.stopPropagation(); close(); }
+  };
+  box.onclick = (ev) => { if (ev.target === box) close(); };
+  paint();
+}
+function openHelp(page = 'start') {
+  $('help').hidden = false;
+  document.querySelectorAll('[data-help]').forEach((b) => b.classList.toggle('active', b.dataset.help === page));
+  document.querySelectorAll('[data-help-page]').forEach((s) => (s.hidden = s.dataset.helpPage !== page));
+  $('help').querySelector('.help-body').scrollTop = 0;
+}
+export function initChrome() {
+  $('btn-help').onclick = () => openHelp();
+  $('btn-help-close').onclick = () => { $('help').hidden = true; };
+  $('help').onclick = (ev) => { if (ev.target === $('help')) $('help').hidden = true; };
+  document.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => openHelp(b.dataset.help)));
+  // Menú desplegable: se cierra al elegir o al hacer click afuera.
+  const menu = $('menu-project'), btn = menu.querySelector('.menu-btn'), list = menu.querySelector('.menu-list');
+  const setMenu = (open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); };
+  list.addEventListener('click', () => setMenu(false));
+  document.addEventListener('click', (ev) => { if (!menu.contains(ev.target)) setMenu(false); });
+  $('btn-palette').onclick = () => setTimeout(openPalette, 0);
+  $('btn-engine').onclick = () => toggleDrawer();
+  $('btn-drawer-close').onclick = () => toggleDrawer(false);
+  $('st-noise').onclick = () => toggleDrawer(true, 'eng-n1');
+  document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  document.querySelectorAll('[data-out]').forEach((b) => (b.onclick = () => showOutput(b.dataset.out)));
+  document.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
+    else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
+    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
+  });
+  let mode = 'learn';
+  try { mode = localStorage.getItem('oxid-qr2.mode') || 'learn'; } catch { /* sin almacenamiento */ }
+  setMode(mode);
+  showOutput('log');
+}
+
+export function setSpecMode(mode) {
+  app.specMode = mode;
+  document.querySelectorAll('[data-spec]').forEach((b) => b.classList.toggle('active', b.dataset.spec === mode));
+}

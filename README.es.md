@@ -238,7 +238,7 @@ Las lecciones factorizan claves RSA de hasta 26 bits en un simulador. Es un ejer
 | `crates/qr2-engine` | Los backends de simulación y la máquina virtual (control de flujo, ruido, viaje en el tiempo) |
 | `crates/qr2-crypto` | Post-procesamiento de Shor, utilidades de RSA y estimaciones de recursos |
 | `crates/oxid-qr2d` | El servidor, la línea de comandos y las lecciones |
-| `static/` | El IDE web |
+| `static/` | El IDE web: `app.js` lo conecta todo, `js/` tiene un módulo por parte (sesión, editor, visor de qubits, circuito, espectro, paneles, proyectos…) |
 | `tools/` | Validación cruzada contra Qiskit, el script de benchmarks, y los tests del IDE (`tools/ui/`) |
 | `docs/img/` | Capturas de pantalla que usa el tutorial |
 

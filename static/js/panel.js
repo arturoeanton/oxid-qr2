@@ -1,0 +1,160 @@
+// El panel `ui` del programa: iframe aislado y puente postMessage.
+import { $, app } from './state.js';
+import { compileCmd, exec, send } from './session.js';
+import { log } from './log.js';
+
+// ─────────────────────────────────────────────────────────────────────────
+// Panel del programa: iframe aislado + puente postMessage
+// ─────────────────────────────────────────────────────────────────────────
+//
+// Modelo de seguridad: el HTML de un `ui` es código que viene con el programa,
+// así que se trata como no confiable.
+//   · <iframe sandbox="allow-scripts"> SIN allow-same-origin: origen opaco. No
+//     puede leer el DOM del IDE, ni cookies, ni localStorage, ni navegar la
+//     página, ni abrir ventanas.
+//   · Content-Security-Policy `default-src 'none'`: sin red (fetch, WebSocket,
+//     imágenes o scripts externos). Sólo su propio HTML/CSS/JS inline.
+//   · Lo único que puede hacer es postMessage con este protocolo, y el IDE
+//     valida cada mensaje. El servidor además rechaza WebSockets con otro origen.
+//
+// Protocolo (todos los mensajes llevan `qr2: 1`):
+//   panel → IDE   set_params {params}, compile, run, step, reset,
+//                 call {id, fn, args}, log {text}
+//   IDE → panel   compiled {ok, …stats | error}, measurement {cregs, pc, total},
+//                 finished {cregs, elapsed_ms}, error {msg}, log {text},
+//                 result {id, ok, value | error}
+//
+// Dentro del iframe se inyecta además el objeto `qr2`, un envoltorio de ~30
+// líneas sobre ese protocolo (promesas para compile / run / call).
+const PANEL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+const PANEL_STYLE = `
+  :root { --bg:#0e131b; --panel-2:#131a24; --line:#1f2937; --text:#d7dee8; --soft:#b6c0cc; --dim:#7b8794;
+          --accent:#37e0c8; --accent-2:#b48cff; --warn:#ffb454; --err:#ff5d6c; --ok:#7ee787; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--dim); flex: 1; min-width: 0; }
+  label b { color: var(--text); }
+  .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 6px 0; }
+  select, input[type=text], input[type=number] { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; width: 100%; min-width: 0; }
+  input[type=range] { accent-color: var(--accent); width: 100%; }
+  button { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: rgba(55,224,200,.12); border-color: var(--accent); color: var(--accent); }
+  :focus-visible { outline: 1px solid var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin: 4px 0; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: 600; }
+  code { color: var(--accent); }
+`;
+// Envoltorio que corre DENTRO del iframe (se serializa con toString()).
+function panelBridge() {
+  const handlers = {}, calls = new Map();
+  let waiters = [], seq = 0;
+  const post = (type, data) => parent.postMessage({ qr2: 1, type, ...(data || {}) }, '*');
+  addEventListener('message', (ev) => {
+    const m = ev.data;
+    if (ev.source !== parent || !m || m.qr2 !== 1) return;
+    if (m.type === 'result') {
+      const c = calls.get(m.id);
+      calls.delete(m.id);
+      if (c) m.ok ? c.resolve(m.value) : c.reject(new Error(m.error));
+      return;
+    }
+    (handlers[m.type] || []).forEach((h) => h(m));
+    const hit = waiters.filter((w) => w.types.includes(m.type));
+    waiters = waiters.filter((w) => !hit.includes(w));
+    hit.forEach((w) => w.resolve(m));
+  });
+  const next = (...types) => new Promise((resolve) => waiters.push({ types, resolve }));
+  const expect = async (type) => {
+    const m = await next(type, 'error');
+    if (m.type === 'error') throw new Error(m.msg);
+    if (m.ok === false) throw new Error(`line ${m.error.line}: ${m.error.msg}`);
+    return m;
+  };
+  window.qr2 = {
+    post, next,
+    on(type, handler) { (handlers[type] = handlers[type] || []).push(handler); },
+    setParams(params) { post('set_params', { params }); },
+    compile() { post('compile'); return expect('compiled'); },
+    run() { post('run'); return expect('finished'); },
+    step() { post('step'); },
+    reset() { post('reset'); },
+    /** Many runs in one go: resolves to { shots, strategy, results: [{ cregs, count }] }. */
+    shots(count) { const id = ++seq; post('shots', { id, count }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
+    call(fn, ...args) { const id = ++seq; post('call', { id, fn, args }); return new Promise((resolve, reject) => calls.set(id, { resolve, reject })); },
+    log(text) { post('log', { text: String(text) }); },
+  };
+}
+const panelDoc = (html) =>
+  `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">` +
+  `<style>${PANEL_STYLE}</style><script>(${panelBridge.toString()})();<\/script></head><body>${html}</body></html>`;
+
+let panelSeq = 0;
+export function mountPanels(list) {
+  // Si el programa declara los mismos paneles, se conservan (con su estado).
+  const same = list.length === app.panels.length && list.every((u, i) => u.name === app.panels[i].name && u.html === app.panels[i].html);
+  if (same) return;
+  for (const p of app.panels) p.iframe.remove();
+  app.panels = list.map((u) => {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.setAttribute('referrerpolicy', 'no-referrer');
+    iframe.title = `Program panel: ${u.name}`;
+    iframe.srcdoc = panelDoc(u.html);
+    $('ui-host').append(iframe);
+    return { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
+  });
+  const tabs = $('ui-tabs');
+  tabs.innerHTML = '';
+  if (list.length > 1) {
+    app.panels.forEach((p, i) => {
+      const b = document.createElement('button');
+      b.textContent = p.name;
+      b.onclick = () => showPanel(i);
+      tabs.append(b);
+    });
+  }
+  showPanel(0);
+  Dock.setTitle('ui', list.length === 1 ? `Program panel · ${list[0].name}` : 'Program panel');
+  // Sin formulario el panel no existe: no hay nada que mostrar.
+  Dock.setHidden('ui', list.length === 0);
+  if (list.length) Dock.collapse('ui', false);
+}
+function showPanel(index) {
+  app.panels.forEach((p, i) => { p.iframe.hidden = i !== index; });
+  [...$('ui-tabs').children].forEach((b, i) => b.classList.toggle('active', i === index));
+}
+export function post(panel, type, data) {
+  // El iframe tiene origen opaco: no hay otro targetOrigin posible que '*'.
+  panel.iframe.contentWindow?.postMessage({ qr2: 1, type, ...data }, '*');
+}
+export function toPanels(type, data) { for (const p of app.panels) post(p, type, data); }
+
+export function onPanelMessage(ev) {
+  const panel = app.panels.find((p) => p.iframe.contentWindow === ev.source);
+  const m = ev.data;
+  if (!panel || !m || m.qr2 !== 1 || typeof m.type !== 'string') return;
+  switch (m.type) {
+    case 'set_params': {
+      if (!m.params || typeof m.params !== 'object') return;
+      for (const [name, value] of Object.entries(m.params)) {
+        if (/^[A-Za-z_]\w{0,63}$/.test(name) && typeof value === 'number' && Number.isFinite(value)) app.params[name] = value;
+      }
+      app.dirty = true;
+      return;
+    }
+    case 'compile': return send(compileCmd());
+    case 'run': return exec({ cmd: 'run', delay_ms: 0 });
+    case 'shots':
+      if (!Number.isInteger(m.count) || m.count < 1) return;
+      return exec({ cmd: 'shots', id: [panel.key, m.id], count: m.count });
+    case 'step': return exec({ cmd: 'step' });
+    case 'reset': return exec({ cmd: 'reset' });
+    case 'call':
+      if (typeof m.fn !== 'string' || m.fn.length > 64) return;
+      return send({ cmd: 'call', id: [panel.key, m.id], fn: m.fn, args: Array.isArray(m.args) ? m.args.slice(0, 16) : [] });
+    case 'log': return log('info', `panel · ${panel.name}`, String(m.text).slice(0, 4000));
+  }
+}

@@ -16,6 +16,21 @@ const LAYOUT_JS: &str = include_str!("../../../static/layout.js");
 const APP_JS: &str = include_str!("../../../static/app.js");
 const IBM_JS: &str = include_str!("../../../static/ibm.js");
 const A11Y_JS: &str = include_str!("../../../static/a11y.js");
+/// Los módulos de `app.js` (`static/js/`), servidos en `/js/<nombre>`.
+const JS_MODULES: &[(&str, &str)] = &[
+    ("chrome.js", include_str!("../../../static/js/chrome.js")),
+    ("circuit.js", include_str!("../../../static/js/circuit.js")),
+    ("editor.js", include_str!("../../../static/js/editor.js")),
+    ("engine.js", include_str!("../../../static/js/engine.js")),
+    ("log.js", include_str!("../../../static/js/log.js")),
+    ("panel.js", include_str!("../../../static/js/panel.js")),
+    ("projects.js", include_str!("../../../static/js/projects.js")),
+    ("protocol.js", include_str!("../../../static/js/protocol.js")),
+    ("qubits.js", include_str!("../../../static/js/qubits.js")),
+    ("session.js", include_str!("../../../static/js/session.js")),
+    ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
+    ("state.js", include_str!("../../../static/js/state.js")),
+];
 
 pub fn router() -> Router {
     Router::new()
@@ -25,6 +40,12 @@ pub fn router() -> Router {
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
         .route("/ibm.js", get(|| async { asset("text/javascript; charset=utf-8", IBM_JS) }))
         .route("/a11y.js", get(|| async { asset("text/javascript; charset=utf-8", A11Y_JS) }))
+        .route("/js/{name}", get(|Path(name): Path<String>| async move {
+            match JS_MODULES.iter().find(|(file, _)| *file == name) {
+                Some((_, body)) => asset("text/javascript; charset=utf-8", body),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }))
         .route("/api/examples", get(examples))
         .route("/api/system", get(|| async { Json(crate::system::info()) }))
         .route("/ws", get(upgrade))

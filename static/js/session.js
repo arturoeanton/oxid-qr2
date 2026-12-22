@@ -1,0 +1,215 @@
+// La sesión con el servidor: WebSocket, comandos y eventos.
+import { $, app, fmtBytes, fmtMs, fmtRate } from './state.js';
+import { STATE_LABEL, decodeFrame } from './protocol.js';
+import { renderRam, renderTelemetry } from './engine.js';
+import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
+import { mountPanels, post, toPanels } from './panel.js';
+import { cregValues, renderCregs } from './spectrum.js';
+import { layoutCircuit } from './circuit.js';
+import { log, logRun, say, showOutput } from './log.js';
+import { lessonDone } from './projects.js';
+
+// ─────────────────────────────────────────────────────────────────────────
+// WebSocket
+// ─────────────────────────────────────────────────────────────────────────
+export function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { app.ws = ws; app.everConnected = true; setState('idle'); app.dirty = true; setOffline(false); };
+  // Un corte breve (recarga, reinicio del servidor) no merece un cartel: se espera un momento.
+  ws.onclose = () => { app.ws = null; setState('off'); setOffline(true); setTimeout(connect, 1200); };
+  ws.onmessage = (ev) => {
+    if (typeof ev.data === 'string') onEvent(JSON.parse(ev.data));
+    else { const f = decodeFrame(ev.data); if (f) onFrame(f); }
+  };
+}
+/** Cartel de «sin conexión con el simulador» y controles de ejecución apagados. */
+let offlineTimer = 0, offlineWanted = false;
+function setOffline(off) {
+  // Cada reintento fallido vuelve a pasar por acá: el reloj no se reinicia.
+  if (off === offlineWanted) return;
+  offlineWanted = off;
+  clearTimeout(offlineTimer);
+  const show = () => {
+    $('offline').hidden = !off;
+    $('offline-text').textContent = app.everConnected
+      ? 'Lost the connection to the simulator (oxid-qr2d). Your program is safe in this browser. Trying again…'
+      : 'Cannot reach the simulator (oxid-qr2d). Start it again in your terminal; this page will reconnect by itself.';
+    document.querySelectorAll('.transport button').forEach((b) => (b.disabled = off));
+  };
+  if (off) offlineTimer = setTimeout(show, 1500); else show();
+}
+export function send(obj) { if (app.ws && app.ws.readyState === 1) app.ws.send(JSON.stringify(obj)); }
+
+/** Configuración de motor tal como está en el panel: viaja en cada `compile`. */
+function engineSettings() {
+  return {
+    fusion: $('eng-fusion').value,
+    fusion_global: $('eng-global').checked,
+    tile: $('eng-tile').value,
+    chi_max: +$('eng-chi').value,
+    svd_cutoff: 10 ** -$('eng-cut').value,
+    camps: $('eng-camps').checked,
+    ram_guard_gb: +$('eng-ram').value || 0,
+    noise_1q: (+$('eng-n1').value || 0) / 100,
+    noise_2q: (+$('eng-n2').value || 0) / 100,
+    noise_readout: (+$('eng-nr').value || 0) / 100,
+  };
+}
+/** HTML de panel que el servidor no tiene: los del proyecto y los retocados en el editor. */
+export function editedAssets() {
+  const assets = {};
+  for (const d of app.docs) if (d.kind === 'html' && (d.local || d.text !== d.original)) assets[d.name] = d.text;
+  return assets;
+}
+export function compileCmd() {
+  // Los HTML de panel retocados en el editor viajan con la compilación.
+  const assets = {};
+  Object.assign(assets, editedAssets());
+  return { cmd: 'compile', source: app.docs[0].text, backend: $('sel-backend').value, engine: engineSettings(), params: app.params, assets };
+}
+/** Envía un comando de ejecución, compilando antes si algo cambió. */
+export function exec(cmd) {
+  if (app.dirty || !app.compiled) { app.pending = cmd; send(compileCmd()); } else send(cmd);
+}
+
+function onEvent(ev) {
+  switch (ev.type) {
+    case 'compiled': return onCompiled(ev);
+    case 'breakpoint':
+      document.querySelectorAll('.entry.current').forEach((e) => e.classList.remove('current'));
+      toPanels('log', { kind: 'breakpoint', line: ev.line, text: ev.msg });
+      say(`Breakpoint · line ${ev.line}`, ev.msg);
+      return log('bp current', `breakpoint · line ${ev.line}`, ev.msg);
+    case 'finished': {
+      app.shots.push(ev.cregs || {});
+      if (app.shots.length > 4096) app.shots.shift();
+      toPanels('finished', { cregs: ev.cregs || {}, elapsed_ms: ev.elapsed_ms, ops: ev.ops });
+      const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
+      const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
+      const noise = ev.noise_events != null ? ` · ${ev.noise_events} noise error${ev.noise_events === 1 ? '' : 's'}` : '';
+      say('Run finished', `${regs}${noise}`);
+      lessonDone();
+      return logRun(`${fmtMs(ev.elapsed_ms)}${rate}${noise}${regs ? '\n' + regs : ''}`);
+    }
+    case 'perf': return onPerf(ev);
+    case 'result': {
+      // Respuesta a un `call` de un panel: el id es [clave del panel, id del panel].
+      const [key, id] = Array.isArray(ev.id) ? ev.id : [];
+      const panel = app.panels.find((p) => p.key === key);
+      if (panel) post(panel, 'result', { id, ok: ev.ok, value: ev.value, error: ev.error });
+      return;
+    }
+    case 'exported': {
+      if (!ev.ok) return log('err', 'export', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
+      // La traducción se abre en una pestaña propia, al lado del programa.
+      const name = app.docs[0].name.replace(/\.[^.]*$/, '') + '.export.qasm';
+      app.docs = app.docs.filter((d) => d.kind !== 'export');
+      app.docs.push({ kind: 'export', name, text: ev.text });
+      showDoc(app.docs.length - 1);
+      return log('ok', 'exported to OpenQASM 3', `${ev.text.split('\n').length} lines in the “${name}” tab. It is the circuit lowered to elementary gates: Qiskit, Cirq or Braket can open it.`);
+    }
+    case 'vars': app.vars = ev.vars; return renderCregs();
+    case 'estimated': {
+      if (!ev.ok) return log('err', 'resources', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
+      const e = ev.estimate, c = e.census, big = (v) => (v >= 1e6 ? v.toExponential(2).replace('e+', '·10^') : Math.round(v).toLocaleString('en'));
+      const time = (s) => (s < 1e-3 ? `${(s * 1e6).toFixed(0)} µs` : s < 1 ? `${(s * 1e3).toFixed(1)} ms` : s < 120 ? `${s.toFixed(1)} s` : s < 7200 ? `${(s / 60).toFixed(1)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} hours` : s < 6.3e7 ? `${(s / 86400).toFixed(1)} days` : `${big(s / 3.156e7)} years`);
+      const lines = [
+        c.dynamic ? `What ONE pass through the program contains (it has run-time loops or branches, so each body is counted once):` : `What the program contains (exact count, lowered to elementary gates):`,
+        `  logical qubits   ${c.logical_qubits}${c.multi_control_ancillas ? ` + ${c.multi_control_ancillas} for multi-controlled gates` : ''}`,
+        `  Clifford gates   ${big(c.clifford_1q)} one-qubit · ${big(c.clifford_2q)} two-qubit (cheap)`,
+        `  T gates ${big(c.t_gates)} · Toffolis ${big(c.toffolis)} · arbitrary rotations ${big(c.rotations)} · measurements ${big(c.measurements)}`,
+        `  T count          ${big(e.t_count)}  (7 per Toffoli${c.rotations ? `, ${e.t_per_rotation} per synthesized rotation` : ''})`,
+        ``,
+        e.feasible
+          ? `What machine that needs (rough textbook model):\n  code distance    ${e.code_distance}\n  physical qubits  ${big(e.physical_qubits)}  (${big(e.physical_qubits_data)} data + ${big(e.physical_qubits_factory)} T factory)\n  run time         ${time(e.runtime_seconds)}`
+          : `No machine estimate: a physical error rate of ${e.assumptions.physical_error_rate} is not below the surface-code threshold (1e-2).`,
+        ``,
+        `Assumptions: surface code, error rate ${e.assumptions.physical_error_rate} per operation, ${e.assumptions.cycle_seconds * 1e6} µs cycle, ${e.assumptions.error_budget * 100}% total failure budget, ${e.distillation_levels || 'no'} level(s) of 15-to-1 distillation, one T factory. Good for orders of magnitude, not for exact figures.`,
+      ];
+      showOutput('log', true);
+      return log('info mono', 'resource estimate', lines.join('\n'));
+    }
+    case 'collapsed': return log('info', 'manual collapse', `${app.compiled?.qubits[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
+    case 'error':
+      toPanels('error', { msg: ev.msg });
+      return log('err', 'error', ev.msg);
+  }
+}
+
+function onCompiled(ev) {
+  const info = $('compile-info');
+  renderRam(ev.ram);
+  if (!ev.ok) {
+    app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.pending = null; app.errorLine = ev.error.line; app.activeLine = 0;
+    info.className = 'compile-info err';
+    info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
+    markLines(true);
+    toPanels('compiled', { ok: false, error: ev.error });
+    return;
+  }
+  layoutCircuit(ev);
+  app.vars = [];
+  app.compiled = ev; app.dirty = false; app.errorLine = 0; app.activeLine = 0; app.disp = []; app.shots = []; app.lastClbits = null;
+  const s = ev.stats;
+  const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
+  info.className = 'compile-info';
+  info.innerHTML = [
+    `✓ <b>${ev.qubits.length}</b> qubits${anc ? ` (${anc} compiler ancillas)` : ''} · RAM <b>${fmtBytes(ev.memory_bytes)}</b> · ${fmtMs(ev.compile_ms)}`,
+    `HIR <b>${s.hir_ops}</b> → gates <b>${s.lowered_ops}</b> → QBC <b>${s.final_ops}</b> · depth <b>${s.depth}</b>`,
+  ].join('<br>');
+  $('m-qubits').textContent = ev.qubits.length;
+  $('m-ram').textContent = fmtBytes(ev.memory_bytes);
+  const e = ev.engine;
+  const level = e.fuse_max_qubits === 0 ? 'off' : e.fuse_max_qubits >= 3 ? `up to ${e.fuse_max_qubits}Q` : `${e.fuse_max_qubits}Q`;
+  $('eng-fusion-info').innerHTML = s.fused_blocks
+    ? `<b>${s.fused_inputs}</b> gates → <b>${s.fused_blocks}</b> fused blocks\n${s.cancelled} cancelled · fusion ${level}${e.fusion_global ? ' (global)' : ''}`
+    : `no fused blocks · fusion ${level}${e.kind === 'Camps' || e.kind === 'Clifford' ? ' (this backend needs to see every gate)' : ''}`;
+  const pct = (v) => `${+(v * 100).toFixed(3)} %`;
+  $('eng-noise-info').textContent = e.noise
+    ? `noisy run: 1q ${pct(e.noise.p1)} · 2q ${pct(e.noise.p2)} · readout ${pct(e.noise.readout)}\nerrors are sampled per run (quantum trajectories); gate fusion is off`
+    : 'ideal: no errors';
+  const chip = $('st-noise');
+  chip.hidden = !e.noise;
+  if (e.noise) chip.textContent = `noise ${pct(Math.max(e.noise.p1, e.noise.p2, e.noise.readout))}`;
+  renderParams(ev.params);
+  syncDocs(ev.ui);
+  mountPanels(ev.ui);
+  markLines(false);
+  toPanels('compiled', { ok: true, n_qubits: ev.qubits.length, ops: s.final_ops, qregs: ev.qregs, cregs: ev.cregs, params: ev.params, stats: s, backend: ev.backend });
+  if (app.pending) { const c = app.pending; app.pending = null; send(c); }
+}
+
+function onFrame(f) {
+  app.frame = f;
+  setState(f.state);
+  const follow = f.line !== app.activeLine;
+  app.activeLine = f.line;
+  $('m-pc').textContent = `${f.pc}/${f.total}`;
+  const drift = Math.abs(1 - f.norm);
+  $('m-norm').textContent = drift < 5e-8 ? '0' : drift.toExponential(1);
+  $('m-fid').textContent = f.fidelity >= 0.999995 ? '1.000000' : f.fidelity.toFixed(6);
+  const isMps = f.bonds.length > 0;
+  $('m-chi-wrap').hidden = !isMps;
+  if (isMps) { let c = 1; for (let i = 1; i < f.bonds.length; i += 2) c = Math.max(c, f.bonds[i]); $('m-chi').textContent = c; }
+  renderCregs(f);
+  renderTelemetry();
+  markLines(follow && f.state !== 'idle');
+  if (f.clbits !== app.lastClbits) {
+    app.lastClbits = f.clbits;
+    toPanels('measurement', { cregs: cregValues(f.clbits), state: f.state, pc: f.pc, total: f.total });
+  }
+}
+
+function onPerf(ev) {
+  app.perf = ev;
+  $('m-ram').textContent = fmtBytes(ev.memory_bytes);
+  if (ev.gates_per_s) $('m-gps').textContent = fmtRate(ev.gates_per_s);
+  $('m-bw').textContent = ev.gb_per_s ? ev.gb_per_s.toFixed(ev.gb_per_s < 10 ? 2 : 1) : '–';
+  renderTelemetry();
+}
+
+function setState(s) {
+  const el = $('st-state');
+  el.dataset.state = s; el.textContent = STATE_LABEL[s] || s;
+}

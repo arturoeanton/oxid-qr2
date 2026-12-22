@@ -238,7 +238,7 @@ The lessons factor RSA keys of up to 26 bits on a simulator. That is a teaching 
 | `crates/qr2-engine` | The simulation backends and the virtual machine (control flow, noise, time travel) |
 | `crates/qr2-crypto` | Shor post-processing, RSA helpers and resource estimates |
 | `crates/oxid-qr2d` | The server, the command line and the lessons |
-| `static/` | The web IDE |
+| `static/` | The web IDE: `app.js` wires it up, `js/` has one module per part (session, editor, qubit viewer, circuit, spectrum, panels, projects…) |
 | `tools/` | Cross-validation against Qiskit, the benchmark script, and the IDE tests (`tools/ui/`) |
 | `docs/img/` | Screenshots used by the tutorial |
 
