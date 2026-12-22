@@ -42,6 +42,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("svg.js", include_str!("../../../static/js/svg.js")),
     ("typing.js", include_str!("../../../static/js/typing.js")),
     ("store.js", include_str!("../../../static/js/store.js")),
+    ("theme.js", include_str!("../../../static/js/theme.js")),
 ];
 
 pub fn router() -> Router {
@@ -148,6 +149,11 @@ async fn index() -> Response {
     let stored = stored.unwrap_or_else(|e| Err(e.to_string())).unwrap_or_else(|e| json!({"error": e}));
     // Inside <script> only `<` could end the element early.
     let page = INDEX_HTML.replacen("<!--STORE-->", &stored.to_string().replace('<', "\\u003c"), 1);
+    // The theme the user picked is on the page from the first paint (no flash of the other one).
+    let page = match stored["settings"]["theme"].as_str() {
+        Some(theme @ ("light" | "dark")) => page.replacen("<html lang=\"en\">", &format!("<html lang=\"en\" data-theme=\"{theme}\">"), 1),
+        _ => page,
+    };
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], page).into_response()
 }
 

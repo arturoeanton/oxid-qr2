@@ -8,6 +8,7 @@ import { setting } from './store.js';
 import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
+import { initTheme, setTheme } from './theme.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Project menu, engine drawer, view modes and command palette
@@ -52,6 +53,9 @@ function commands() {
     ['Animated run: toggle', () => { $('chk-anim').checked = !$('chk-anim').checked; }],
     ['View: Learn (only the essentials)', () => setMode('learn')],
     ['View: Lab (log, spectrum and every tool)', () => setMode('lab')],
+    ['Theme: light', () => setTheme('light')],
+    ['Theme: dark', () => setTheme('dark')],
+    ['Theme: follow the system', () => setTheme('system')],
     ['Show the log', () => showOutput('log', true)],
     ['Show the spectrum (amplitudes)', () => { setSpecMode('state'); showOutput('spectrum', true); }],
     ['Show the measurement histogram', () => { setSpecMode('shots'); showOutput('spectrum', true); }],
@@ -134,6 +138,7 @@ export function initChrome() {
     else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
   setMode(setting('mode', 'learn'));
+  initTheme();
   showOutput('log');
 }
 

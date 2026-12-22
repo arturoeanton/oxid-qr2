@@ -6,7 +6,7 @@
   .step b.t { color: var(--accent-2); display: block; }
   .step.failed { opacity: .65; border-style: dashed; }
   .step.ok { border-color: var(--accent); }
-  .step.done { border-color: var(--ok); background: rgba(126, 231, 135, .06); }
+  .step.done { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 6%, transparent); }
   .step.err { border-color: var(--err); color: var(--err); }
   .plaintext { font-size: 20px; color: var(--ok); font-weight: 700; letter-spacing: 1px; display: block; margin-top: 4px; }
   .kv { white-space: pre-wrap; word-break: break-all; color: var(--soft); margin: 6px 0; }

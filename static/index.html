@@ -28,7 +28,7 @@
         <hr>
         <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
         <button id="btn-reload" role="menuitem" title="Undo your changes to this lesson: back to the version that comes with oxid-qr2">Restore the original lesson</button>
-        <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode and the finished lessons. Your projects stay.">Reset all settings…</button>
+        <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode, the theme and the finished lessons. Your projects stay.">Reset all settings…</button>
         <button id="btn-reset-exercises" role="menuitem" title="Forget your answers and start every exercise again">Reset all exercises…</button>
         <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
         <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
@@ -70,6 +70,7 @@
     </span>
     <button id="btn-ibm" title="IBM Quantum: run this program on a real quantum computer" aria-label="IBM Quantum"><i></i>IBM</button>
     <button id="btn-ai" title="AI assistant: ask, fix and change the program (Ctrl I)" aria-expanded="false" aria-controls="ai"><i></i>AI</button>
+    <button id="btn-theme" title="Theme" aria-label="Theme">◐</button>
     <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
@@ -336,7 +337,7 @@
         <h4>Reading the circuit</h4>
         <p>Each horizontal line is a qubit and time runs from left to right. A box is a gate, a dot joined to <code>⊕</code> is a controlled-NOT, <code>M</code> is a measurement that writes into the classical line at the bottom, a dotted line is a breakpoint and violet brackets are run-time <code>while</code> / <code>if</code> blocks. Click any element to jump to its line.</p>
         <h4>Two views</h4>
-        <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model.</p>
+        <p><b>Learn</b> shows only the editor, the qubits and the circuit. <b>Lab</b> adds the log and the spectrum (the probability of every basis state, or a histogram of measurements). The gear <kbd>⚙</kbd> opens the engine settings, including the noise model. <kbd>◐</kbd> changes the theme: it follows the system until you pick light or dark.</p>
         <h4>The assistant</h4>
         <p>The <kbd>AI</kbd> button opens a chat at the right. It sees your program, answers questions, fixes errors, changes the code, builds forms and shows you where things are. You keep or undo every change. Type <kbd>@</kbd> to show it something else: the qubits, the circuit, the results. The first time, choose where the model runs: on this computer with Ollama, or at a provider you have a key for.</p>
         <h4>A real quantum computer</h4>

@@ -17,7 +17,7 @@ The interface, the lessons and the compiler messages are in English.
 9. [Turn on noise](#9-turn-on-noise)
 10. [Estimate the machine a program would need](#10-estimate-the-machine-a-program-would-need)
 11. [Take a program to another tool with OpenQASM](#11-take-a-program-to-another-tool-with-openqasm)
-12. [Learn view, Lab view and the command palette](#12-learn-view-lab-view-and-the-command-palette)
+12. [Learn view, Lab view, themes and the command palette](#12-learn-view-lab-view-themes-and-the-command-palette)
 13. [Backends and engine settings](#13-backends-and-engine-settings)
 14. [Arrange the panels](#14-arrange-the-panels)
 15. [Help inside the IDE](#15-help-inside-the-ide)
@@ -164,7 +164,7 @@ Things to know about projects:
 - Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Project ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
-- To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode and finished lessons; your projects stay) and **Delete all projects…**.
+- To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode, theme and finished lessons; your projects stay) and **Delete all projects…**.
 - **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
 - **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.
 - **remove form**, in the tab bar, deletes the form of the current tab together with its `ui` line.
@@ -247,7 +247,7 @@ A new tab opens with the program translated to standard OpenQASM 3, lowered to e
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
-## 12. Learn view, Lab view and the command palette
+## 12. Learn view, Lab view, themes and the command palette
 
 The **Learn / Lab** switch at the right of the top bar changes how much is on screen. The IDE remembers your choice.
 
@@ -265,11 +265,15 @@ One run of a quantum program gives one answer; the probabilities only show after
 
 ![A thousand runs of the Fourier transform lesson: only multiples of 32 come out](docs/img/35-many-runs.png)
 
+The IDE comes in a light and a dark theme. It follows your system's setting until you press `◐` in the top bar, which goes from following the system to light, to dark and back. Your choice is remembered, and the circuit, the qubits, the spectrum and the forms of the lessons change with it. A circuit saved as SVG is always black on white.
+
+![The Lab view in the light theme](docs/img/36-light-theme.png)
+
 Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
 
 ![The command palette filtered by the word "show"](docs/img/13-palette.png)
 
-The palette lists every action of the IDE (run, step, export, resources, noise, reset layout, the view modes, the backends) and every lesson and project, so you can also use it to jump to a lesson by typing part of its name.
+The palette lists every action of the IDE (run, step, export, resources, noise, reset layout, the view modes, the themes, the backends) and every lesson and project, so you can also use it to jump to a lesson by typing part of its name.
 
 The palette is also the keyboard way to do what the mouse does on the drawings: type `measure by hand` to collapse a qubit without clicking on it. The whole IDE works from the keyboard (**Tab** moves between controls, **Esc** closes a dialog and returns to where you were), and people using a screen reader get a text description of the qubits and of the circuit that follows the program.
 
@@ -525,6 +529,7 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 | `@` in the message box | Attach the error, the qubits, the circuit, the results… |
 | `IBM` | Run the open program on a real quantum computer |
 | **Learn / Lab** | Essentials only / everything |
+| `◐` | Theme: follow the system, light or dark |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
 | **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
 | **Project ▾ → Archive / Delete** | Hide a project / remove it permanently |

@@ -231,6 +231,17 @@ def phone(ide):
     finally:
         ide.resize(1600, 1000)
 
+@shot("36-light-theme")
+def light_theme(ide):
+    try:
+        ide.system_theme("light")
+        ide.open("03_quantum_teleportation", mode="lab")
+        next_breakpoint(ide, 2)
+        ide.click("#out-tabs [data-out=spectrum]")
+        save(ide, "36-light-theme")
+    finally:
+        ide.system_theme("dark")
+
 
 # ── The assistant, answered from a script (fake_model.py) ──
 

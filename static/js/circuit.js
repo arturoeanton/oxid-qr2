@@ -3,7 +3,8 @@ import { $, app, saveFile, timeToDraw } from './state.js';
 import { showDoc } from './editor.js';
 import { drawQubits, fitCanvas } from './qubits.js';
 import { drawSpectrum } from './spectrum.js';
-import { SvgPen } from './svg.js';
+import { PAPER, SvgPen } from './svg.js';
+import { ink } from './theme.js';
 import { log } from './log.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -56,7 +57,7 @@ function drawCircuit() {
   const c = app.circ;
   const mono = 'ui-monospace, Menlo, monospace';
   if (!c || !app.compiled) {
-    ctx.fillStyle = '#7b8794'; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
+    ctx.fillStyle = ink().hint; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
     ctx.fillText('Compile a program to see its circuit', w / 2, h / 2);
     return;
   }
@@ -71,13 +72,13 @@ function drawCircuit() {
       if (x < sc.scrollLeft || x + colW > sc.scrollLeft + sc.clientWidth - gutter) sc.scrollLeft = Math.max(0, x - (sc.clientWidth - gutter) / 3);
     }
   }
-  paintCircuit(ctx, w, h, sc.scrollLeft, sc.scrollTop, cur);
+  paintCircuit(ctx, w, h, sc.scrollLeft, sc.scrollTop, cur, ink());
 }
 /** The whole diagram as an SVG file, in black on white. */
 export function circuitAsSvg() {
   const c = app.circ, w = CIRC.gutter + c.cols * CIRC.colW + 8, h = CIRC.top + (c.n + 1) * CIRC.rowH + 4;
   const pen = new SvgPen(w, h);
-  paintCircuit(pen, w, h, 0, 0, -1);
+  paintCircuit(pen, w, h, 0, 0, -1, PAPER);
   return String(pen);
 }
 export function saveCircuit() {
@@ -86,8 +87,8 @@ export function saveCircuit() {
   saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.circuit.svg`, circuitAsSvg(), 'image/svg+xml');
   if (c.total > c.items.length) log('info', 'circuit', `The drawing has the first ${c.items.length} of ${c.total} operations.`);
 }
-/** Draws on a canvas or on an `SvgPen`; `cur` is the statement about to run (-1: none has run). */
-function paintCircuit(ctx, w, h, sx, sy, cur) {
+/** Draws on a canvas or on an `SvgPen` with the colours `P`; `cur` is the statement about to run (-1: none has run). */
+function paintCircuit(ctx, w, h, sx, sy, cur, P) {
   const c = app.circ, { colW, rowH, gutter, top } = CIRC, mono = 'ui-monospace, Menlo, monospace', paper = ctx instanceof SvgPen;
   const X = (col) => gutter + col * colW + colW / 2 - sx, Y = (wire) => top + wire * rowH + rowH / 2 - sy;
   const labels = app.compiled.qubits;
@@ -97,7 +98,7 @@ function paintCircuit(ctx, w, h, sx, sy, cur) {
   for (let q = 0; q <= c.n; q++) {
     const y = Math.round(Y(q)) + 0.5;
     if (y < -rowH || y > h + rowH) continue;
-    ctx.strokeStyle = q === c.n ? '#3a4757' : '#263242';
+    ctx.strokeStyle = q === c.n ? P.rail : P.wire;
     ctx.beginPath(); ctx.moveTo(gutter, y); ctx.lineTo(w, y);
     if (q === c.n) { ctx.moveTo(gutter, y + 3); ctx.lineTo(w, y + 3); }
     ctx.stroke();
@@ -110,11 +111,11 @@ function paintCircuit(ctx, w, h, sx, sy, cur) {
     const x = X(it.col);
     if (x < gutter - colW || x > w + colW) continue;
     const done = it.g < cur, now = it.g === cur;
-    const ink = now ? '#37e0c8' : done ? '#b9c6d6' : '#566579';
-    const fill = now ? '#123a37' : done ? '#1b2533' : '#121923';
+    const ink = now ? P.now : done ? P.done : P.todo;
+    const fill = now ? P.nowFill : done ? P.doneFill : P.todoFill;
     ctx.strokeStyle = ink; ctx.fillStyle = ink; ctx.lineWidth = now ? 1.6 : 1;
     if (it.k === 'breakpoint') {
-      ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? '#37e0c8' : done ? '#2a8f82' : '#24504b';
+      ctx.setLineDash([3, 4]); ctx.strokeStyle = now ? P.now : done ? P.bpDone : P.bpTodo;
       ctx.beginPath(); ctx.moveTo(x, Y(0) - rowH / 2 + 2); ctx.lineTo(x, Y(c.n) + 6); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = ctx.strokeStyle; ctx.font = `10px ${mono}`; if (!paper) ctx.fillText('⏸', x, Y(0) - rowH / 2 + 6);
@@ -123,7 +124,7 @@ function paintCircuit(ctx, w, h, sx, sy, cur) {
     if (it.k === 'flow' || it.k === 'assign') {
       // Control flow: a line from side to side with its text set vertically.
       // Assignment: the same, resting on the classical rail.
-      const flow = it.k === 'flow', tone = flow ? (now ? '#b48cff' : done ? '#8f74c9' : '#4b3f6b') : (now ? '#d7dee8' : done ? '#8a97a8' : '#4a5361');
+      const flow = it.k === 'flow', tone = flow ? (now ? P.flowNow : done ? P.flowDone : P.flowTodo) : (now ? P.setNow : done ? P.setDone : P.setTodo);
       ctx.strokeStyle = tone; ctx.fillStyle = tone; ctx.lineWidth = flow ? 2 : 1;
       const y0 = Y(0) - rowH / 2 + 2, y1 = Y(c.n) + 6;
       ctx.beginPath(); ctx.moveTo(x - 9, y0); ctx.lineTo(x - 9, y1);
@@ -162,17 +163,17 @@ function paintCircuit(ctx, w, h, sx, sy, cur) {
     } else {
       box(Y(it.t[0]) - 10, Y(it.t[0]) + 10, it.l.toUpperCase());
     }
-    if (it.if) { ctx.fillStyle = '#b48cff'; ctx.font = `9px ${mono}`; ctx.fillText('if', x, Y(it.lo) - 15); }
+    if (it.if) { ctx.fillStyle = P.flowNow; ctx.font = `9px ${mono}`; ctx.fillText('if', x, Y(it.lo) - 15); }
   }
   ctx.restore();
 
   // Margin with the qubit names: it stays put while the diagram scrolls.
-  ctx.fillStyle = '#0e131b'; ctx.fillRect(0, 0, gutter - 2, h);
+  ctx.fillStyle = P.margin; ctx.fillRect(0, 0, gutter - 2, h);
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.font = `10px ${mono}`;
   for (let q = 0; q <= c.n; q++) {
     const y = Y(q);
     if (y < -rowH || y > h + rowH) continue;
-    ctx.fillStyle = q === c.n ? '#5f6b7a' : '#8a97a8';
+    ctx.fillStyle = q === c.n ? P.railLabel : P.label;
     ctx.fillText(q === c.n ? 'classical' : labels[q] || `q${q}`, gutter - 8, y, gutter - 12);
   }
 }

@@ -60,7 +60,7 @@ function showTable(highlighted = []) {
   const k = key;
   let out = '<table><tr><th colspan="' + N + '">A (public)</th><th>e (secret)</th><th>b (public)</th></tr>';
   k.A.forEach((row, i) => {
-    out += `<tr style="${highlighted.includes(i) ? 'background:rgba(55,224,200,.10)' : ''}">` + row.map((v) => `<td>${v}</td>`).join('') +
+    out += `<tr style="${highlighted.includes(i) ? 'background:color-mix(in srgb, var(--accent) 10%, transparent)' : ''}">` + row.map((v) => `<td>${v}</td>`).join('') +
       `<td style="color:${k.e[i] ? 'var(--warn)' : 'var(--dim)'}">${k.e[i] > 0 ? '+' : ''}${k.e[i]}</td><td><b>${k.b[i]}</b></td></tr>`;
   });
   $('system').innerHTML = out + '</table>';

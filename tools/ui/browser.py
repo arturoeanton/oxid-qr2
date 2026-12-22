@@ -137,6 +137,8 @@ class Ide(Socket):
         page = self._until(lambda: [t for t in self._targets() if t["type"] == "page"], "the browser")
         super().__init__(self.debug, page[0]["webSocketDebuggerUrl"])
         self.call("Page.enable")
+        # The system's theme, as the page sees it. Dark unless a test asks otherwise.
+        self.system_theme("dark")
         self.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_HOOK)
         if mock_ibm:
             mock = open(os.path.join(HERE, "ibm_mock.js")).read().replace("__MODE__", mock_ibm)
@@ -158,6 +160,10 @@ class Ide(Socket):
 
     def _targets(self):
         return json.load(urllib.request.urlopen(f"http://127.0.0.1:{self.debug}/json"))
+
+    def system_theme(self, scheme):
+        """What `prefers-color-scheme` says: 'light' or 'dark'."""
+        self.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": scheme}])
 
     def resize(self, width, height):
         self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)

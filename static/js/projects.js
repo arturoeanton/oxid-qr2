@@ -278,7 +278,7 @@ export function deleteProject() {
 }
 const reset = (table) => clearTable(table).catch((e) => log('err', 'reset', `Nothing was reset: ${e.message}`));
 export function resetSettings() {
-  if (confirm('Reset the layout, the view mode and the finished lessons? Your projects stay as they are.')) reset('settings');
+  if (confirm('Reset the layout, the view mode, the theme and the finished lessons? Your projects stay as they are.')) reset('settings');
 }
 export function deleteAllProjects() {
   const n = Object.keys(loadProjects()).length;

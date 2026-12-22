@@ -2,6 +2,7 @@
 import { $, app } from './state.js';
 import { compileCmd, exec, send, stopAll } from './session.js';
 import { log } from './log.js';
+import { colorScheme, onTheme } from './theme.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Program panel: isolated iframe + postMessage bridge
@@ -22,14 +23,28 @@ import { log } from './log.js';
 //                 call {id, fn, args}, log {text}, failed {text}, stopped
 //   IDE → panel   compiled {ok, ram, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
-//                 result {id, ok, value | error}, stop
+//                 result {id, ok, value | error}, stop, theme {scheme}
 //
 // The iframe also gets the `qr2` object, a wrapper of ~30 lines over this
 // protocol (promises for compile / run / call).
 const PANEL_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+// The same two themes as the IDE. Forms written for the dark one may use its
+// colours in SVG attributes (fill="#7b8794"): those follow the theme too.
 const PANEL_STYLE = `
-  :root { --bg:#0e131b; --panel-2:#131a24; --line:#1f2937; --text:#d7dee8; --soft:#b6c0cc; --dim:#7b8794;
-          --accent:#37e0c8; --accent-2:#b48cff; --warn:#ffb454; --err:#ff5d6c; --ok:#7ee787; color-scheme: dark; }
+  :root { --bg:light-dark(#ffffff,#0e131b); --panel-2:light-dark(#eef1f5,#131a24); --line:light-dark(#d3dae3,#1f2937);
+          --text:light-dark(#18212c,#d7dee8); --soft:light-dark(#364252,#b6c0cc); --dim:light-dark(#5b6776,#7b8794);
+          --muted:light-dark(#a7b1bd,#3a4656); --accent:light-dark(#087f70,#37e0c8); --accent-2:light-dark(#6a48c9,#b48cff);
+          --warn:light-dark(#9a5b00,#ffb454); --err:light-dark(#c42b3c,#ff5d6c); --ok:light-dark(#1d7f34,#7ee787); }
+  [fill="#7b8794"] { fill: var(--dim); } [fill="#5b6777"] { fill: var(--dim); }
+  [fill="#37e0c8"] { fill: var(--accent); } [stroke="#37e0c8"] { stroke: var(--accent); }
+  [fill="#b48cff"] { fill: var(--accent-2); } [stroke="#b48cff"] { stroke: var(--accent-2); }
+  [fill="#ffb454"] { fill: var(--warn); } [stroke="#ffb454"] { stroke: var(--warn); }
+  [fill="#ff5d6c"] { fill: var(--err); } [stroke="#ff5d6c"] { stroke: var(--err); }
+  [fill="#7ee787"] { fill: var(--ok); } [stroke="#7ee787"] { stroke: var(--ok); }
+  [stroke="#3a4656"], [stroke="#2a3442"] { stroke: var(--muted); } [stroke="#1f2937"], [stroke="#1a2230"] { stroke: var(--line); }
+  [fill="#131a24"] { fill: var(--panel-2); } [fill="#0e131b"] { fill: var(--bg); }
+  [fill="rgba(126,231,135,.13)"] { fill: color-mix(in srgb, var(--ok) 13%, transparent); }
+  [fill="rgba(180,140,255,.13)"] { fill: color-mix(in srgb, var(--accent-2) 13%, transparent); }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 10px; background: var(--bg); color: var(--text); font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--dim); flex: 1; min-width: 0; }
@@ -62,6 +77,7 @@ function panelBridge() {
   addEventListener('message', (ev) => {
     const m = ev.data;
     if (ev.source !== parent || !m || m.qr2 !== 1) return;
+    if (m.type === 'theme') { document.documentElement.style.colorScheme = m.scheme; return; }
     if (m.type === 'result') {
       const c = calls.get(m.id);
       calls.delete(m.id);
@@ -104,7 +120,7 @@ function panelBridge() {
   };
 }
 const panelDoc = (html) =>
-  `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">` +
+  `<!DOCTYPE html><html lang="en" style="color-scheme: ${colorScheme()}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PANEL_CSP}">` +
   `<style>${PANEL_STYLE}</style><script>(${panelBridge.toString()})();<\/script></head><body>${html}</body></html>`;
 
 let panelSeq = 0, unmounted = false;
@@ -114,6 +130,9 @@ export function unmountPanels() {
   app.panels = [];
   unmounted = true;
 }
+// Open forms change theme with the IDE.
+onTheme(() => { for (const p of app.panels) post(p, 'theme', { scheme: colorScheme() }); });
+
 export function mountPanels(list) {
   // If the program declares the same panels, they are kept (with their state).
   const same = !unmounted && list.length === app.panels.length && list.every((u, i) => u.name === app.panels[i].name && u.html === app.panels[i].html);

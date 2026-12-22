@@ -1,5 +1,6 @@
 // The qubit viewer (2D canvas).
 import { $, TAU, app } from './state.js';
+import { alpha, ink } from './theme.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Qubit viewer (HiDPI 2D canvas, 60 FPS with interpolation)
@@ -45,7 +46,7 @@ export function drawQubits(time) {
   ctx.clearRect(0, 0, w, h);
   const f = app.frame;
   if (!f || !f.n) {
-    ctx.fillStyle = '#7b8794'; ctx.font = '13px ui-monospace, Menlo, monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = ink().hint; ctx.font = '13px ui-monospace, Menlo, monospace'; ctx.textAlign = 'center';
     ctx.fillText('Compile a program to see its qubits', w / 2, h / 2);
     layout = null;
     return;
@@ -66,13 +67,14 @@ export function drawQubits(time) {
   const labels = app.compiled?.qubits || [];
   const pulse = 0.5 + 0.5 * Math.sin(time / 420);
   const showText = R >= 16;
+  const P = ink();
 
   // Entropy bridges (MPS only): thickness ∝ S_k of the cut k | k+1.
   for (let k = 0; k + 1 < n && k * 2 < f.bonds.length; k++) {
     const S = f.bonds[k * 2];
     if (S < 0.01) continue;
     const [x0, y0] = cellCenter(L, k), [x1, y1] = cellCenter(L, k + 1);
-    ctx.strokeStyle = `rgba(55, 224, 200, ${Math.min(0.85, 0.25 + S * 0.3)})`;
+    ctx.strokeStyle = alpha(P.now, Math.min(0.85, 0.25 + S * 0.3));
     ctx.lineWidth = Math.min(R * 0.5, 1 + S * 2.5);
     ctx.beginPath();
     if (Math.abs(y0 - y1) < 1) { ctx.moveTo(x0 + R, y0); ctx.lineTo(x1 - R, y1); }
@@ -89,18 +91,18 @@ export function drawQubits(time) {
     // Pulsing entanglement halo.
     if (ent > 0.02) {
       const g = ctx.createRadialGradient(cx, cy, R * 0.55, cx, cy, R * (1.35 + 0.18 * pulse));
-      g.addColorStop(0, 'rgba(180,140,255,0)');
-      g.addColorStop(0.55, `rgba(180,140,255,${(0.16 + 0.30 * pulse) * ent})`);
-      g.addColorStop(1, 'rgba(180,140,255,0)');
+      g.addColorStop(0, alpha(P.halo, 0));
+      g.addColorStop(0.55, alpha(P.halo, (0.16 + 0.30 * pulse) * ent));
+      g.addColorStop(1, alpha(P.halo, 0));
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.6, 0, TAU); ctx.fill();
     }
     // Sphere.
     const sg = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.35, R * 0.1, cx, cy, R);
-    sg.addColorStop(0, '#1a2433'); sg.addColorStop(1, '#0b1018');
+    sg.addColorStop(0, P.sphereHi); sg.addColorStop(1, P.sphereLo);
     ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
-    ctx.strokeStyle = k === app.hover ? '#37e0c8' : '#2b3848'; ctx.lineWidth = k === app.hover ? 1.6 : 1; ctx.stroke();
+    ctx.strokeStyle = k === app.hover ? P.now : P.sphereEdge; ctx.lineWidth = k === app.hover ? 1.6 : 1; ctx.stroke();
     // Equator (ellipse) and axis: they give it a 2.5D look.
-    ctx.strokeStyle = '#223041'; ctx.lineWidth = 1;
+    ctx.strokeStyle = P.equator; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.ellipse(cx, cy, R, R * 0.3, 0, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
 
@@ -109,7 +111,8 @@ export function drawQubits(time) {
     const sy = cy + R * (-0.95 * z + 0.3 * x + 0.1 * y);
     const eq = Math.min(1, Math.hypot(x, y));        // equatorial component: how much phase there is to colour
     const len = Math.min(1, Math.hypot(x, y, z));
-    const color = `hsl(${phaseHue(phi).toFixed(0)} ${Math.round(92 * eq)}% ${Math.round(88 - 28 * eq)}%)`;
+    // Without phase the needle is grey: light on the dark theme, dark on the light one.
+    const color = `hsl(${phaseHue(phi).toFixed(0)} ${Math.round(92 * eq)}% ${Math.round(P.light ? 28 + 17 * eq : 88 - 28 * eq)}%)`;
     if (len > 0.02) {
       ctx.strokeStyle = color; ctx.lineWidth = Math.max(1.5, R * 0.09); ctx.lineCap = 'round';
       ctx.shadowColor = color; ctx.shadowBlur = R * 0.35 * len;
@@ -117,19 +120,19 @@ export function drawQubits(time) {
       ctx.fillStyle = color; ctx.beginPath(); ctx.arc(sx, sy, Math.max(2, R * 0.11), 0, TAU); ctx.fill();
       ctx.shadowBlur = 0;
     }
-    ctx.fillStyle = '#56657a'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.2, R * 0.05), 0, TAU); ctx.fill();
+    ctx.fillStyle = P.center; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.2, R * 0.05), 0, TAU); ctx.fill();
 
     // Probability ring: an arc proportional to P(|1>).
     if (p1 > 0.003) {
-      ctx.strokeStyle = '#ffb454'; ctx.lineWidth = Math.max(1.5, R * 0.07); ctx.lineCap = 'butt';
+      ctx.strokeStyle = P.ring; ctx.lineWidth = Math.max(1.5, R * 0.07); ctx.lineCap = 'butt';
       ctx.beginPath(); ctx.arc(cx, cy, R + Math.max(2.5, R * 0.1), -Math.PI / 2, -Math.PI / 2 + TAU * Math.min(1, p1)); ctx.stroke();
     }
     // Labels.
     if (showText) {
       ctx.textAlign = 'center'; ctx.font = `${Math.min(12, Math.max(9, R * 0.3))}px ui-monospace, Menlo, monospace`;
-      ctx.fillStyle = labels[k]?.startsWith('anc[') ? '#8291a1' : '#9fb0c3';
+      ctx.fillStyle = labels[k]?.startsWith('anc[') ? P.ancilla : P.name;
       ctx.fillText(labels[k] || `q${k}`, cx, cy - R - Math.max(7, R * 0.2));
-      if (R >= 24) { ctx.fillStyle = '#6b7a8c'; ctx.fillText(`P₁ ${(p1 * 100).toFixed(1)}%`, cx, cy + R + Math.max(15, R * 0.42)); }
+      if (R >= 24) { ctx.fillStyle = P.note; ctx.fillText(`P₁ ${(p1 * 100).toFixed(1)}%`, cx, cy + R + Math.max(15, R * 0.42)); }
     }
   }
 }

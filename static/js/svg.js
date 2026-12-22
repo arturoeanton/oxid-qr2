@@ -1,10 +1,12 @@
 // The circuit as a vector drawing, for papers and slides.
 import { esc } from './editor.js';
 
-/** The colours of the screen, turned into ink on white paper. */
-const PAPER = {
-  '#566579': '#111', '#121923': '#fff', '#263242': '#999', '#3a4757': '#999', '#24504b': '#b5b5b5', '#0e131b': '#fff',
-  '#4b3f6b': '#6b4fa0', '#4a5361': '#555', '#b48cff': '#6b4fa0', '#5f6b7a': '#333', '#8a97a8': '#111',
+/** The circuit's colours on white paper, whatever the theme on screen. Nothing
+ *  has run in a saved drawing: only the colours of what is still to run differ. */
+export const PAPER = {
+  wire: '#999', rail: '#999', now: '#111', done: '#111', todo: '#111', nowFill: '#fff', doneFill: '#fff', todoFill: '#fff',
+  bpDone: '#b5b5b5', bpTodo: '#b5b5b5', flowNow: '#6b4fa0', flowDone: '#6b4fa0', flowTodo: '#6b4fa0',
+  setNow: '#555', setDone: '#555', setTodo: '#555', margin: '#fff', railLabel: '#333', label: '#111',
 };
 const n = (v) => +v.toFixed(2);
 
@@ -17,8 +19,8 @@ export class SvgPen {
     const text = Object.entries({ ...attributes, transform: this.turn.trim() }).filter(([, v]) => v !== '').map(([k, v]) => ` ${k}="${v}"`).join('');
     this.out.push(body === undefined ? `<${tag}${text}/>` : `<${tag}${text}>${body}</${tag}>`);
   }
-  line() { return { stroke: PAPER[this.strokeStyle] || this.strokeStyle, 'stroke-width': this.lineWidth, 'stroke-dasharray': this.dash }; }
-  ink() { return PAPER[this.fillStyle] || this.fillStyle; }
+  line() { return { stroke: this.strokeStyle, 'stroke-width': this.lineWidth, 'stroke-dasharray': this.dash }; }
+  ink() { return this.fillStyle; }
   save() { this.kept.push(this.turn); }
   restore() { this.turn = this.kept.pop(); }
   translate(x, y) { this.turn += ` translate(${n(x)} ${n(y)})`; }

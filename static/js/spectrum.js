@@ -3,6 +3,7 @@ import { $, app } from './state.js';
 import { esc } from './editor.js';
 import { inOrder } from './runs.js';
 import { fitCanvas, phaseColor } from './qubits.js';
+import { ink } from './theme.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Amplitude spectrum / singular values / measurement histogram
@@ -26,7 +27,7 @@ export function drawSpectrum() {
   const { ctx, w, h } = fit;
   ctx.clearRect(0, 0, w, h);
   specHit = [];
-  const mono = 'ui-monospace, Menlo, monospace';
+  const mono = 'ui-monospace, Menlo, monospace', P = ink();
   if (app.specMode === 'shots') return drawShots(ctx, w, h, mono);
   const f = app.frame;
   if (!f) return;
@@ -36,13 +37,13 @@ export function drawSpectrum() {
   // --- top-K basis states: height = probability, colour = phase ---
   const top = f.top;
   if (f.n > 64) {
-    ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center'; ctx.font = `10px ${mono}`;
+    ctx.fillStyle = P.hint; ctx.textAlign = 'center'; ctx.font = `10px ${mono}`;
     ctx.fillText('Basis states are listed up to 64 qubits', wTop / 2, h / 2);
   }
   const maxP = Math.max(1e-9, ...top.map((t) => t.prob));
   const scale = maxP > 0.5 ? 1 : maxP > 0.1 ? 0.5 : maxP > 0.02 ? 0.1 : Math.max(maxP * 1.2, 1e-6);
   const plotW = wTop - pad.l - pad.r, plotH = h - pad.t - pad.b;
-  ctx.strokeStyle = '#1f2937'; ctx.fillStyle = '#56657a'; ctx.font = `10px ${mono}`; ctx.textAlign = 'right'; ctx.lineWidth = 1;
+  ctx.strokeStyle = P.grid; ctx.fillStyle = P.axis; ctx.font = `10px ${mono}`; ctx.textAlign = 'right'; ctx.lineWidth = 1;
   for (const frac of [0, 0.5, 1]) {
     const y = pad.t + plotH * (1 - frac);
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(wTop - pad.r, y); ctx.stroke();
@@ -57,31 +58,32 @@ export function drawSpectrum() {
     specHit.push({ x: x - side, w: slot, text: `${basisLabel(t.index)}\n|${basisBits(t.index)}⟩\nP = ${(t.prob * 100).toFixed(3)}%\nphase = ${(t.phase * 180 / Math.PI).toFixed(1)}°` });
     slotLabel(ctx, basisLabel(t.index), x + bw / 2, h - pad.b + 13, slot);
   });
-  ctx.fillStyle = '#56657a'; ctx.textAlign = 'left'; ctx.font = `10px ${mono}`;
+  ctx.fillStyle = P.axis; ctx.textAlign = 'left'; ctx.font = `10px ${mono}`;
   if (top.length) ctx.fillText(`top ${top.length} basis states · colour = phase`, pad.l, h - 4);
 
   // --- Schmidt spectrum (MPS only) ---
   if (hasSv) {
     const x0 = wTop + 26, pw = w - x0 - 8;
-    ctx.strokeStyle = '#1f2937'; ctx.beginPath(); ctx.moveTo(wTop + 8, pad.t - 8); ctx.lineTo(wTop + 8, h - 6); ctx.stroke();
+    ctx.strokeStyle = P.grid; ctx.beginPath(); ctx.moveTo(wTop + 8, pad.t - 8); ctx.lineTo(wTop + 8, h - 6); ctx.stroke();
     const sv = f.spectrum, sbw = Math.min(22, pw / sv.length);
     sv.forEach((v, i) => {
       const bh = Math.min(1, v) * plotH;
       ctx.fillStyle = `hsl(${170 + i * 6} 75% ${60 - Math.min(25, i)}%)`;
       ctx.fillRect(x0 + i * sbw + 1, pad.t + plotH - bh, Math.max(1, sbw - 2), bh);
     });
-    ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'left';
+    ctx.fillStyle = P.name; ctx.textAlign = 'left';
     ctx.fillText(`λᵢ of cut ${f.specBond}|${f.specBond + 1}  (χ = ${sv.length})`, x0, pad.t - 4);
     const S = f.bonds[f.specBond * 2] ?? 0;
-    ctx.fillStyle = '#56657a'; ctx.fillText(`S = ${S.toFixed(3)} bits`, x0, h - 4);
+    ctx.fillStyle = P.axis; ctx.fillText(`S = ${S.toFixed(3)} bits`, x0, h - 4);
   }
 }
 
 /** A label under a bar, cut to the room it has (10px monospace: 6 px a letter). */
 function slotLabel(ctx, text, x, y, room) {
+  const P = ink();
   const fits = Math.floor((room - 4) / 6.05);
   if (fits < Math.min(3, text.length)) return;
-  ctx.fillStyle = '#9fb0c3'; ctx.textAlign = 'center';
+  ctx.fillStyle = P.name; ctx.textAlign = 'center';
   ctx.fillText(text.length > fits ? `${text.slice(0, fits - 1)}…` : text, x, y);
 }
 
@@ -102,12 +104,13 @@ function drawnRegister() {
 
 /** Histogram of what the runs measured. */
 function drawShots(ctx, w, h, mono) {
+  const P = ink();
   const pad = { l: 34, r: 10, t: 16, b: 28 };
   const plotW = w - pad.l - pad.r, plotH = h - pad.t - pad.b;
   ctx.font = `10px ${mono}`;
   const reg = drawnRegister(), { total, seen } = app.runs;
   if (!reg || !total) {
-    ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center';
+    ctx.fillStyle = P.hint; ctx.textAlign = 'center';
     ctx.fillText(reg ? `Press ${$('btn-many').textContent} to run the program many times and see what it measures` : 'The program declares no creg', w / 2, h / 2);
     return;
   }
@@ -118,11 +121,11 @@ function drawShots(ctx, w, h, mono) {
   }
   let maxC = 0;
   for (const c of counts.values()) maxC = Math.max(maxC, c);
-  ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1; ctx.textAlign = 'right';
+  ctx.strokeStyle = P.grid; ctx.lineWidth = 1; ctx.textAlign = 'right';
   for (const frac of [0, 0.5, 1]) {
     const y = pad.t + plotH * (1 - frac), pct = 100 * frac * maxC / total;
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
-    ctx.fillStyle = '#56657a'; ctx.fillText(`${pct >= 10 ? pct.toFixed(0) : pct ? pct.toPrecision(2) : 0}%`, pad.l - 4, y + 3);
+    ctx.fillStyle = P.axis; ctx.fillText(`${pct >= 10 ? pct.toFixed(0) : pct ? pct.toPrecision(2) : 0}%`, pad.l - 4, y + 3);
   }
   // A register is drawn over all its values; combinations, in order if they fit and else the most frequent.
   const M = reg.all ? Math.min(counts.size, 64) : 2 ** reg.size;
@@ -130,12 +133,12 @@ function drawShots(ctx, w, h, mono) {
   const slot = plotW / M, bw = Math.max(3, Math.min(40, slot - 2));
   shown.forEach(([y, c], i) => {
     const x = pad.l + ((reg.all ? i : Number(y)) + 0.5) * slot, bh = (c / maxC) * plotH, p = c / total;
-    ctx.fillStyle = '#37e0c8'; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
+    ctx.fillStyle = P.now; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
     const error = 100 * Math.sqrt(p * (1 - p) / total);   // one standard deviation
     specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.all ? y : `${reg.name} = ${y}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}`}\n${c} of ${total} runs (${(100 * p).toFixed(2)} ± ${error.toFixed(2)} %)` });
     if (reg.all || M <= 32) slotLabel(ctx, String(y), x, h - 14, slot);
   });
-  ctx.fillStyle = '#56657a';
+  ctx.fillStyle = P.axis;
   if (!reg.all && M > 32) { ctx.textAlign = 'left'; ctx.fillText('0', pad.l, h - 14); ctx.textAlign = 'right'; ctx.fillText(`2^${reg.size}`, w - pad.r, h - 14); }
   ctx.textAlign = 'center';
   const left = counts.size - shown.length;

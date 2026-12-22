@@ -22,7 +22,7 @@ function drawKey(bits) {
   let out = '<span></span>' + Array.from({ length: BITS }, (_, i) => `<span style="text-align:center;color:${bits ? 'var(--text)' : 'var(--dim)'}">${bits ? bits[i] : i}</span>`).join('');
   for (const b of [0, 1]) {
     out += `<span style="color:var(--dim)">bit ${b}</span>` + key.secret[b].map((s, i) =>
-      `<span title="secret ${s}\npublic hash ${key.public[b][i]}" style="text-align:center;padding:3px 0;border-radius:3px;overflow:hidden;border:1px solid ${revealed[b][i] ? 'var(--accent)' : 'var(--line)'};background:${revealed[b][i] ? 'rgba(55,224,200,.18)' : 'var(--panel-2)'};color:${revealed[b][i] ? 'var(--accent)' : 'var(--dim)'}">${revealed[b][i] ? s.slice(0, 3) : '···'}</span>`).join('');
+      `<span title="secret ${s}\npublic hash ${key.public[b][i]}" style="text-align:center;padding:3px 0;border-radius:3px;overflow:hidden;border:1px solid ${revealed[b][i] ? 'var(--accent)' : 'var(--line)'};background:${revealed[b][i] ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'var(--panel-2)'};color:${revealed[b][i] ? 'var(--accent)' : 'var(--dim)'}">${revealed[b][i] ? s.slice(0, 3) : '···'}</span>`).join('');
   }
   $('grid').innerHTML = out;
 }

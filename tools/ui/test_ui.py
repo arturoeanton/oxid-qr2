@@ -167,6 +167,43 @@ def rsa_panel_factors_and_explains_what_it_cannot(ide):
 
 
 @test
+def theme_follows_the_system_until_the_user_picks_one(ide):
+    background = "getComputedStyle(document.body).backgroundColor"
+    margin = "Array.from(document.getElementById('cv-circ').getContext('2d').getImageData(4, 4, 1, 1).data.slice(0, 3)).join()"
+    theme = "document.documentElement.dataset.theme || 'system'"
+    ide.open("09_rsa_cracker")
+    check(ide.js(theme) == "system" and ide.js(background) == "rgb(8, 11, 16)", ide.js(background))
+    dark_margin = ide.js(margin)
+    # The system turns light: the page and the canvases follow it.
+    ide.system_theme("light")
+    ide.wait(f"{background} === 'rgb(243, 245, 248)'", what="the light page")
+    ide.wait(f"{margin} === '255,255,255'", what="the circuit drawn in light colours")
+    # The user picks dark: it stays dark, also for the form, and after reloading.
+    ide.click("#btn-theme")
+    check(ide.js(theme) == "light", "the first click picks light")
+    ide.click("#btn-theme")
+    ide.wait(f"{background} === 'rgb(8, 11, 16)' && {margin} === {json.dumps(dark_margin)}", what="the dark page")
+    check("Click to follow the system" in ide.js("document.getElementById('btn-theme').title"), ide.js("document.getElementById('btn-theme').title"))
+    panel = ide.panel()
+    panel.wait("document.documentElement.style.colorScheme === 'dark'", what="the form in the dark theme")
+    check(panel.js("getComputedStyle(document.body).backgroundColor") == "rgb(14, 19, 27)", "the form should be dark")
+    panel.close()
+    ide.wait(f"{STORED}.then(d => d.settings.theme === 'dark')", what="the theme on the server")
+    page = ide.js("fetch('/').then(r => r.text()).then(t => t.slice(0, 80))")
+    check('<html lang="en" data-theme="dark">' in page, f"the page should arrive dark: {page}")
+    ide.open("09_rsa_cracker")
+    check(ide.js(theme) == "dark", "the choice should survive a reload")
+    # Back to the system.
+    ide.click("#btn-theme")
+    ide.wait(f"{background} === 'rgb(243, 245, 248)'", what="the system theme again")
+    panel = ide.panel()
+    panel.wait("getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'", what="the form in the light theme")
+    panel.close()
+    ide.system_theme("dark")
+    ide.wait(f"{background} === 'rgb(8, 11, 16)'", what="the dark system again")
+
+
+@test
 def many_runs_are_counted_and_can_be_stopped(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.wait("window.qr2ide.app.compiled", what="the lesson to compile")
