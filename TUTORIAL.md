@@ -358,7 +358,7 @@ The key is checked with IBM and then stored in a file on your computer that only
 ![Choosing a device and reviewing what will be sent](docs/img/27-ibm-run.png)
 
 - **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
-- **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
+- **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
 - **Shots** is how many times the device runs the circuit.
 
 Press **Run on …**. The dialog switches to **Jobs**. A job waits in the queue of the device, runs, and completes; the dialog checks every few seconds, and you can close it and come back later.

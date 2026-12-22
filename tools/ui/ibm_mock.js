@@ -17,7 +17,7 @@
     has_counts: false, has_ideal: true, has_model: true, hidden_rows: 0,
     rows: [row('00', 0, 515, 514), row('11', 0, 480, 510), row('10', 0, 15, 0), row('01', 0, 14, 0)],
     fidelity: null, model_fidelity: 0.971, model_vs_device: null, model_rates: { two_qubit: 0.0025, readout: 0.0107 },
-    qubits: 2, physical: [0, 1], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
+    qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0,
   });
   const finish = (j) => Object.assign(j, {
     status: 'Completed', final: true, has_counts: true, fidelity: 0.939, model_vs_device: 0.993,
@@ -40,7 +40,8 @@
     if (path === 'devices') return ok({ devices, usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
       if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
-      return ok({ qubits: 2, physical: [0, 1], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, qasm: circuit });
+      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
+        quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'jobs') {

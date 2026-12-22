@@ -17,7 +17,7 @@ async function ibmCall(path, body, method) {
   return out.value;
 }
 const ibmEl = (id) => document.getElementById(id);
-const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + ' %');
+const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
 const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').trim();
 function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -101,6 +101,7 @@ function renderRun() {
     box.innerHTML = `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} on physical qubit${p.physical.length === 1 ? '' : 's'} ${p.physical.join(', ')}` +
       ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
       (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
+      qualityLine(p.quality) +
       `<details><summary>Native circuit sent to the device</summary><pre>${esc(p.qasm)}</pre></details>`;
   }
   const ready = p && !p.error && ibm.device && !ibm.busy;
@@ -112,6 +113,13 @@ function renderRun() {
   ibmEl('ibm-usage').textContent = !u ? '' : u.limit_reached
     ? 'This instance has used all its compute time for this period.'
     : `Runs use your instance's compute time: ${u.used_seconds} s of ${Math.round((u.limit_seconds || 0) / 60)} min used this period.`;
+}
+
+/** One sentence on how good the chosen qubits are, from the device's last calibration. */
+function qualityLine(q) {
+  if (!q || q.readout_error == null) return '';
+  const pair = q.cz_error != null ? `two-qubit error ${pct(q.cz_error)} (chip median ${pct(q.device_cz_error)}), ` : '';
+  return `<div class="ibm-muted ibm-quality">Qubits picked from the latest calibration${q.calibrated ? ` (${ago(q.calibrated)})` : ''}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
 async function prepareIbm() {

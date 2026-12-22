@@ -397,3 +397,4 @@ body[data-mode="lab"] .say { display: none; }
 .ibm-chip[data-kind="local"] { color: var(--accent-2); border-color: rgba(180, 140, 255, .45); }
 #ibm-local { padding: 9px 16px; font-size: 13.5px; }
 .ibm-count { text-align: right; font-family: var(--mono); color: var(--text); }
+.ibm-quality { margin-top: 4px; }

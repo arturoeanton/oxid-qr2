@@ -17,7 +17,7 @@
 //! (versión 2). La autenticación es un token IAM de IBM Cloud, que dura una
 //! hora y se renueva solo.
 
-use qr2_lang::isa::{to_isa, IsaCircuit, Target};
+use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -324,6 +324,106 @@ fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> 
     Ok(target)
 }
 
+/// La última calibración de un dispositivo, qubit por qubit.
+#[derive(Clone, Debug, Default)]
+pub struct DeviceCal {
+    /// Lo que usa la traducción para elegir qubits: error de cada `cz` y de cada lectura.
+    pub quality: Calibration,
+    /// Error del pulso `sx` de cada qubit (las `rz` son virtuales: no fallan).
+    pub sx_error: Vec<f64>,
+    /// Tiempos de relajación y de desfase de cada qubit, en segundos.
+    pub t1: Vec<f64>,
+    pub t2: Vec<f64>,
+    /// Lectura asimétrica: P(leer 0 | era 1) y P(leer 1 | era 0).
+    pub read0_given1: Vec<f64>,
+    pub read1_given0: Vec<f64>,
+    /// Duración de cada `cz` y del pulso `sx`, en segundos.
+    pub cz_seconds: HashMap<(u32, u32), f64>,
+    pub sx_seconds: f64,
+    /// Cuándo calibró IBM por última vez (ISO-8601).
+    pub updated: String,
+}
+
+static CALIBRATIONS: Mutex<Option<HashMap<String, (Instant, Arc<DeviceCal>)>>> = Mutex::new(None);
+
+/// Convierte un valor con unidad de la API (`us`, `ns`, `ms`, `s`) a segundos.
+fn seconds(value: f64, unit: &str) -> f64 {
+    value * match unit {
+        "ns" => 1e-9,
+        "us" | "µs" | "μs" => 1e-6,
+        "ms" => 1e-3,
+        _ => 1.0,
+    }
+}
+
+fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
+    let mut cal = DeviceCal { sx_seconds: 24e-9, updated: props["last_update_date"].as_str().unwrap_or("").to_string(), ..Default::default() };
+    let field = |list: &Value, name: &str| -> Option<(f64, String)> {
+        list.as_array()?.iter().find(|p| p["name"] == name).and_then(|p| Some((p["value"].as_f64()?, p["unit"].as_str().unwrap_or("").to_string())))
+    };
+    let qubits = props["qubits"].as_array().cloned().unwrap_or_default();
+    let n = n_qubits.max(qubits.len());
+    let per_qubit = |name: &str, default: f64, time: bool| -> Vec<f64> {
+        (0..n).map(|q| qubits.get(q).and_then(|list| field(list, name)).map(|(v, unit)| if time { seconds(v, &unit) } else { v }).unwrap_or(default)).collect()
+    };
+    cal.quality.readout_error = per_qubit("readout_error", 0.02, false);
+    cal.read0_given1 = per_qubit("prob_meas0_prep1", f64::NAN, false);
+    cal.read1_given0 = per_qubit("prob_meas1_prep0", f64::NAN, false);
+    for q in 0..n {
+        // Si falta el dato asimétrico, se usa el error de lectura promedio.
+        if cal.read0_given1[q].is_nan() { cal.read0_given1[q] = cal.quality.readout_error[q]; }
+        if cal.read1_given0[q].is_nan() { cal.read1_given0[q] = cal.quality.readout_error[q]; }
+    }
+    cal.t1 = per_qubit("T1", 100e-6, true);
+    cal.t2 = per_qubit("T2", 100e-6, true);
+    cal.sx_error = vec![3e-4; n];
+    for gate in props["gates"].as_array().into_iter().flatten() {
+        let on: Vec<u32> = gate["qubits"].as_array().map(|q| q.iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect()).unwrap_or_default();
+        let error = field(&gate["parameters"], "gate_error").map(|(v, _)| v);
+        let length = field(&gate["parameters"], "gate_length").map(|(v, unit)| seconds(v, &unit));
+        match (gate["gate"].as_str(), on.as_slice()) {
+            (Some("cz"), [a, b]) => {
+                let key = (*a.min(b), *a.max(b));
+                if let Some(e) = error {
+                    // La API lista cada par en los dos sentidos: queda el peor.
+                    let slot = cal.quality.cz_error.entry(key).or_insert(e);
+                    *slot = slot.max(e);
+                }
+                if let Some(s) = length {
+                    cal.cz_seconds.insert(key, s);
+                }
+            }
+            (Some("sx"), [q]) if (*q as usize) < n => {
+                if let Some(e) = error {
+                    cal.sx_error[*q as usize] = e;
+                }
+                if let Some(s) = length {
+                    cal.sx_seconds = s;
+                }
+            }
+            _ => {}
+        }
+    }
+    cal
+}
+
+/// La calibración de `backend` (se vuelve a pedir cada diez minutos). Si IBM
+/// no la entrega, `None`: la traducción sigue, sin elegir qubits por calidad.
+fn calibration_of(creds: &Credentials, backend: &str, n_qubits: usize) -> Option<Arc<DeviceCal>> {
+    if let Some((at, cal)) = CALIBRATIONS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(backend)) {
+        if at.elapsed() < Duration::from_secs(600) {
+            return Some(Arc::clone(cal));
+        }
+    }
+    let props = api(creds, "GET", &format!("/v1/backends/{backend}/properties"), None).ok()?;
+    if props["qubits"].as_array().is_none_or(|q| q.is_empty()) {
+        return None;
+    }
+    let cal = Arc::new(parse_calibration(&props, n_qubits));
+    CALIBRATIONS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(backend.to_string(), (Instant::now(), Arc::clone(&cal)));
+    Some(cal)
+}
+
 /// Compila para hardware: todo en compuertas de a lo sumo dos qubits, sin fusionar.
 fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Program, String> {
     // Los paneles `ui` no viajan al dispositivo: cualquier archivo que pidan sirve vacío.
@@ -333,8 +433,24 @@ fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Result<Progra
     compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
 }
 
-fn summary(program: &Program, isa: &IsaCircuit, backend: &str) -> Value {
+fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&DeviceCal>) -> Value {
+    // Qué tan buenos son los qubits elegidos, contra lo típico del chip.
+    let quality = cal.map(|cal| {
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v.get(v.len() / 2).copied()
+        };
+        let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
+        json!({
+            "cz_error": mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect()),
+            "readout_error": mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect()),
+            "device_cz_error": median(cal.quality.cz_error.values().copied().collect()),
+            "device_readout_error": median(cal.quality.readout_error.clone()),
+            "calibrated": cal.updated,
+        })
+    });
     json!({
+        "quality": quality,
         "backend": backend,
         "qubits": program.n_qubits,
         "physical": isa.physical,
@@ -350,8 +466,10 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str) -> Value {
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
     let creds = credentials()?;
     let program = compile_for_hardware(source, params)?;
-    let isa = to_isa(&program, &*target_of(&creds, backend)?, true, true)?;
-    let mut out = summary(&program, &isa, backend);
+    let target = target_of(&creds, backend)?;
+    let cal = calibration_of(&creds, backend, target.n_qubits);
+    let isa = to_isa_with(&program, &target, cal.as_deref().map(|c| &c.quality), true, true)?;
+    let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
     Ok(out)
 }
@@ -429,11 +547,13 @@ pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64,
         return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
     }
     let target = target_of(&creds, backend)?;
-    let isa = to_isa(&program, &target, true, true)?;
+    let cal = calibration_of(&creds, backend, target.n_qubits);
+    let quality = cal.as_deref().map(|c| &c.quality);
+    let isa = to_isa_with(&program, &target, quality, true, true)?;
     // El mismo circuito con nombres `q[i]`, para simularlo acá con ruido.
     let rates = device_rates(&creds, backend);
     let model = match (rates, program.n_qubits <= 24) {
-        (Some(r), true) => to_isa(&program, &target, false, true).map(|v| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(),
+        (Some(r), true) => to_isa_with(&program, &target, quality, false, true).map(|v| model_counts(&program, &v.qasm, r, shots)).unwrap_or_default(),
         _ => BTreeMap::new(),
     };
     let id = if local {

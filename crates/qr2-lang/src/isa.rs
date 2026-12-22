@@ -41,6 +41,107 @@ impl Target {
     }
 }
 
+/// Qué tan bien anda cada parte del chip, según su última calibración.
+/// Con esto la traducción elige una fila de qubits buenos en vez de la
+/// primera que encuentra.
+#[derive(Clone, Debug, Default)]
+pub struct Calibration {
+    /// Error de la `cz` de cada acoplamiento (par en cualquier orden).
+    pub cz_error: std::collections::HashMap<(u32, u32), f64>,
+    /// Error de lectura de cada qubit físico.
+    pub readout_error: Vec<f64>,
+}
+
+/// Por encima de esto un acoplamiento o un qubit se considera roto y no se usa.
+const UNUSABLE: f64 = 0.1;
+
+impl Calibration {
+    pub fn cz(&self, a: u32, b: u32) -> Option<f64> {
+        self.cz_error.get(&(a.min(b), a.max(b))).copied()
+    }
+    pub fn readout(&self, q: u32) -> Option<f64> {
+        self.readout_error.get(q as usize).copied()
+    }
+    /// Costo de una fila: la suma de los errores de sus `cz` y de sus lecturas.
+    /// Lo que no tiene dato cuenta como un valor típico, no como perfecto.
+    pub fn line_cost(&self, line: &[u32]) -> f64 {
+        let edges: f64 = line.windows(2).map(|w| self.cz(w[0], w[1]).unwrap_or(0.01)).sum();
+        let reads: f64 = line.iter().map(|q| self.readout(*q).unwrap_or(0.02)).sum();
+        edges + reads
+    }
+}
+
+/// La fila de `n` qubits vecinos con menor error total. Búsqueda en
+/// profundidad con poda (se abandona una rama cuando ya cuesta más que la
+/// mejor fila conocida), probando primero los vecinos más sanos. Con chips
+/// chicos es exacta; con chips grandes la corta un tope de pasos y devuelve
+/// la mejor encontrada. `None` si no hay ninguna fila que evite lo roto.
+fn find_best_line(target: &Target, n: usize, cal: &Calibration) -> Option<Vec<u32>> {
+    if n == 0 || n > target.n_qubits {
+        return None;
+    }
+    let alive = |q: u32| cal.readout(q).is_none_or(|e| e < UNUSABLE);
+    let mut adj = vec![Vec::new(); target.n_qubits];
+    for &(a, b) in &target.edges {
+        let (ua, ub) = (a as usize, b as usize);
+        if ua < adj.len() && ub < adj.len() && a != b && alive(a) && alive(b) && cal.cz(a, b).is_none_or(|e| e < UNUSABLE) && !adj[ua].iter().any(|(q, _)| *q == b) {
+            let step = cal.cz(a, b).unwrap_or(0.01);
+            adj[ua].push((b, step + cal.readout(b).unwrap_or(0.02)));
+            adj[ub].push((a, step + cal.readout(a).unwrap_or(0.02)));
+        }
+    }
+    for list in adj.iter_mut() {
+        list.sort_by(|x, y| x.1.total_cmp(&y.1));
+    }
+    struct Search<'a> {
+        adj: &'a [Vec<(u32, f64)>],
+        n: usize,
+        used: Vec<bool>,
+        path: Vec<u32>,
+        best: Option<(f64, Vec<u32>)>,
+        budget: usize,
+    }
+    impl Search<'_> {
+        fn go(&mut self, cost: f64) {
+            if self.best.as_ref().is_some_and(|(b, _)| cost >= *b) {
+                return;
+            }
+            if self.path.len() == self.n {
+                self.best = Some((cost, self.path.clone()));
+                return;
+            }
+            if self.budget == 0 {
+                return;
+            }
+            self.budget -= 1;
+            let here = *self.path.last().expect("la fila arranca con un qubit") as usize;
+            for k in 0..self.adj[here].len() {
+                let (q, step) = self.adj[here][k];
+                if !self.used[q as usize] {
+                    self.used[q as usize] = true;
+                    self.path.push(q);
+                    self.go(cost + step);
+                    self.path.pop();
+                    self.used[q as usize] = false;
+                }
+            }
+        }
+    }
+    let mut starts: Vec<u32> = (0..target.n_qubits as u32).filter(|q| alive(*q) && (n == 1 || !adj[*q as usize].is_empty())).collect();
+    starts.sort_by(|a, b| cal.readout(*a).unwrap_or(0.02).total_cmp(&cal.readout(*b).unwrap_or(0.02)));
+    let mut search = Search { adj: &adj, n, used: vec![false; target.n_qubits], path: Vec::new(), best: None, budget: 0 };
+    let per_start = (400_000 / starts.len().max(1)).max(200);
+    for start in starts {
+        search.budget = per_start;
+        search.used[start as usize] = true;
+        search.path.push(start);
+        search.go(cal.readout(start).unwrap_or(0.02));
+        search.path.pop();
+        search.used[start as usize] = false;
+    }
+    search.best.map(|(_, line)| line)
+}
+
 /// El circuito listo para enviar, con el costo que tuvo traducirlo.
 #[derive(Clone, Debug)]
 pub struct IsaCircuit {
@@ -324,11 +425,20 @@ impl Builder {
 /// escriben `$7` (físicos, lo que espera el dispositivo); sin él, `q[i]`
 /// sobre la fila, que es lo que usan los tests para volver a simularlo.
 pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+    to_isa_with(program, target, None, physical_names, require_measure)
+}
+
+/// Como [`to_isa`], pero si hay calibración elige la fila de menor error
+/// (evitando acoplamientos y qubits rotos) en vez de la primera que aparece.
+pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Calibration>, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
     if n > target.n_qubits {
         return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
     }
-    let line = find_line(target, n).ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?;
+    let line = calibration
+        .and_then(|cal| find_best_line(target, n, cal))
+        .or_else(|| find_line(target, n))
+        .ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?;
     // Dónde sentar a cada qubit lógico en la fila: se prueban el orden en que
     // se declararon y uno que acerca a los que más interactúan, y queda el
     // que termina con menos compuertas de dos qubits.
@@ -551,6 +661,70 @@ mod tests {
         // Dos pares lejanos que interactúan: sentados juntos, ningún swap.
         let far = to_isa(&compile(cases[2].1, &opts).unwrap(), &Target::line(6), true, true).unwrap();
         assert_eq!((far.two_qubit_gates, far.swaps), (2, 0));
+    }
+
+    /// Con calibración, la fila elegida es la de menor error: se compara
+    /// contra la búsqueda exhaustiva en chips chicos con errores al azar.
+    #[test]
+    fn con_calibracion_elige_la_mejor_fila() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut rnd = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for case in 0..40 {
+            // Grilla 3×4 con errores dispersos y algún acoplamiento roto.
+            let (w, h) = (4u32, 3u32);
+            let mut edges = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    if x + 1 < w { edges.push((y * w + x, y * w + x + 1)); }
+                    if y + 1 < h { edges.push((y * w + x, (y + 1) * w + x)); }
+                }
+            }
+            let target = Target { n_qubits: 12, edges: edges.clone() };
+            let mut cal = Calibration { readout_error: (0..12).map(|_| 0.005 + 0.05 * rnd()).collect(), ..Default::default() };
+            for &(a, b) in &edges {
+                let broken = rnd() < 0.12;
+                cal.cz_error.insert((a.min(b), a.max(b)), if broken { 1.0 } else { 0.001 + 0.02 * rnd() });
+            }
+            let n = 2 + case % 5;
+            // Fuerza bruta: todos los caminos simples de n qubits sin nada roto.
+            fn all(adj: &[Vec<u32>], path: &mut Vec<u32>, n: usize, out: &mut Vec<Vec<u32>>) {
+                if path.len() == n { out.push(path.clone()); return; }
+                for &q in &adj[*path.last().unwrap() as usize] {
+                    if !path.contains(&q) { path.push(q); all(adj, path, n, out); path.pop(); }
+                }
+            }
+            let mut adj = vec![Vec::new(); 12];
+            for &(a, b) in &edges {
+                if cal.cz(a, b).unwrap() < UNUSABLE { adj[a as usize].push(b); adj[b as usize].push(a); }
+            }
+            let mut paths = Vec::new();
+            for s in 0..12 { all(&adj, &mut vec![s], n, &mut paths); }
+            let optimum = paths.iter().map(|p| cal.line_cost(p)).fold(f64::INFINITY, f64::min);
+            match find_best_line(&target, n, &cal) {
+                Some(line) => {
+                    assert!(line.windows(2).all(|w| cal.cz(w[0], w[1]).unwrap() < UNUSABLE), "caso {case}: usa un acoplamiento roto");
+                    assert!((cal.line_cost(&line) - optimum).abs() < 1e-12, "caso {case}: costo {} y el óptimo es {optimum}", cal.line_cost(&line));
+                }
+                None => assert!(paths.is_empty(), "caso {case}: había filas y no encontró ninguna"),
+            }
+        }
+        // En un chip grande (anillo de 150) con una zona mala, la evita.
+        let ring = Target { n_qubits: 150, edges: (0..150).map(|i| (i, (i + 1) % 150)).collect() };
+        let mut cal = Calibration { readout_error: (0..150).map(|q| if (40..110).contains(&q) { 0.01 } else { 0.06 }).collect(), ..Default::default() };
+        for i in 0..150u32 {
+            let j = (i + 1) % 150;
+            cal.cz_error.insert((i.min(j), i.max(j)), if i == 70 { 1.0 } else { 0.003 });
+        }
+        let line = find_best_line(&ring, 20, &cal).expect("hay lugar");
+        assert!(line.iter().all(|q| (40..110).contains(q)), "se salió de la zona buena: {line:?}");
+        assert!(!line.windows(2).any(|w| (w[0].min(w[1]), w[0].max(w[1])) == (70, 71)), "usó el acoplamiento roto");
+        // Sin datos (calibración vacía) se comporta como antes.
+        assert!(to_isa_with(&crate::compile("qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;", &crate::CompileOptions { arity2: true, fusion: crate::Fusion::Off, fuse_max_qubits: 0, ..crate::CompileOptions::exact() }).unwrap(), &Target::line(3), Some(&Calibration::default()), true, true).is_ok());
     }
 
     /// Chips de formas incómodas: lo traducido sólo usa acoplamientos que
