@@ -1,17 +1,26 @@
 #!/bin/sh
 # Everything that must pass before a commit: build, Rust tests, the IDE in a
 # headless browser and (when the Qiskit environment exists) the comparison
-# with Qiskit. Stops at the first failure.
-set -e
-cd "$(dirname "$0")/.."
-cargo build --release --quiet
-out=$(cargo test --workspace 2>&1) || { echo "$out" | grep -E "FAILED|panicked" -A4; echo "Rust tests failed"; exit 1; }
-echo "Rust tests: $(echo "$out" | grep -c '\.\.\. ok') passed"
-out=$(python3 tools/ui/test_ui.py 2>&1) || { echo "$out" | grep -E "FAIL"; echo "UI tests failed"; exit 1; }
-echo "UI tests: $(echo "$out" | tail -1)"
+# with Qiskit. After the build the three run at the same time; the output of
+# the ones that fail is shown at the end.
+cd "$(dirname "$0")/.." || exit 1
+cargo build --release --quiet || exit 1
 PY="${QISKIT_PYTHON:-$HOME/.venvs/qiskit/bin/python}"
-if [ -x "$PY" ]; then
-  out=$("$PY" tools/compare_with_qiskit.py 2>&1) || { echo "$out"; echo "Qiskit comparison failed"; exit 1; }
-  echo "Qiskit: $(echo "$out" | tail -1)"
-fi
-echo "all checks passed"
+OUT=$(mktemp -d) || exit 1
+trap 'rm -rf "$OUT"' EXIT
+
+cargo test --workspace > "$OUT/rust" 2>&1 & rust=$!
+python3 tools/ui/test_ui.py > "$OUT/ui" 2>&1 & ui=$!
+if [ -x "$PY" ]; then "$PY" tools/compare_with_qiskit.py > "$OUT/qiskit" 2>&1 & qiskit=$!; fi
+
+failed=0
+if wait $rust; then echo "Rust tests: $(grep -c '\.\.\. ok' "$OUT/rust") passed"
+else grep -E "^error|FAILED|panicked" -A4 "$OUT/rust"; echo "Rust tests failed"; failed=1; fi
+if wait $ui; then echo "UI tests: $(tail -1 "$OUT/ui")"
+else grep "FAIL" "$OUT/ui" || tail -20 "$OUT/ui"; echo "UI tests failed"; failed=1; fi
+if [ -n "$qiskit" ]; then
+  if wait $qiskit; then echo "Qiskit: $(tail -1 "$OUT/qiskit")"
+  else cat "$OUT/qiskit"; echo "Qiskit comparison failed"; failed=1; fi
+else echo "Qiskit: skipped (no environment at $PY)"; fi
+[ $failed = 0 ] && echo "all checks passed"
+exit $failed
