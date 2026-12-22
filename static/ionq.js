@@ -115,7 +115,7 @@ function renderRun() {
     : p.error ? `<span class="ibm-warn">${esc(p.error)}</span>`
     : `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} · <b>${p.two_qubit_gates}</b> <code>${p.two_qubit_name}</code> gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'} · ${plural(p.one_qubit_gates, 'one-qubit pulse')} · every qubit reaches every other: no swaps` +
       `<div class="ibm-muted ibm-quality">${p.mid_measurements
-        ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.'
+        ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own. IonQ\'s noisy simulator failed on the one program of this kind tried so far, so it may not come back.'
         : 'Sent in native gates, which IonQ runs as they are: what is simulated here and there is the same circuit.'}</div>` +
       `<details><summary>${practice ? 'Circuit for this copy' : 'Circuit sent to IonQ'}</summary><pre>${esc(p.circuit)}</pre></details>`;
   const ready = d && p && !p.error && !ionq.busy;

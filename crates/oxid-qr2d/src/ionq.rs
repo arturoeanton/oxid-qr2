@@ -200,7 +200,9 @@ fn explain_failure(failure: &Value) -> String {
         "QuotaExhaustedError" => "IonQ says the credit of this account or project is used up. Check it in IonQ Quantum Cloud.",
         "ContractExpiredError" => "IonQ says the contract of this account has expired. Check it in IonQ Quantum Cloud.",
         "SystemCancel" => "IonQ's staff cancelled the job. Send it again.",
-        "InternalError" | "UnknownBillingError" | "SimulationError" => "Something failed at IonQ, not in your program. Try again in a few minutes.",
+        // Seen on 2026-12-22 with a program that measured in the middle: IonQ compiled it and gave no reason.
+        "SimulationError" => "IonQ's simulator could not run this circuit, and IonQ gives no reason. Try once more; if the program measures in the middle, try measuring only at the end.",
+        "InternalError" | "UnknownBillingError" => "Something failed at IonQ, not in your program. Try again in a few minutes.",
         "" if message.is_empty() => "IonQ reported a failure without an explanation.",
         _ => return format!("IonQ reported: {message} ({code})"),
     };
@@ -647,6 +649,8 @@ mod tests {
         assert!(prepare(decides, &[], "fake_forte").unwrap_err().contains("decides while it runs"));
         assert!(prepare("qreg q[26]; creg c[26]; h q; measure q -> c;", &[], "fake_aria").unwrap_err().contains("has 25"));
         assert!(explain_failure(&json!({"code": "SimulationTimeout", "message": "x"})).contains("fewer qubits"));
+        // As IonQ answered: it does not say whose fault it is, and neither do we.
+        assert!(explain_failure(&json!({"code": "SimulationError", "message": "could not execute simulation"})).contains("gives no reason"));
         assert_eq!(explain_failure(&json!({"code": "PreflightError", "message": "Unknown gate: ccx"})), "IonQ reported: Unknown gate: ccx (PreflightError)");
         assert!(explain_http(401, "{\"statusCode\":401}").contains("API key"));
     }
