@@ -212,6 +212,38 @@ def usable_without_a_mouse_or_without_seeing_the_drawings(ide):
     ide.wait("document.getElementById('announcer').textContent.includes('compiles again')", what="the announced recovery")
 
 
+@test
+def fits_small_windows_and_phones(ide):
+    inside = """(() => { const W = innerWidth; return [...document.querySelectorAll('header *, .panel-head *, #ibm:not([hidden]) .help-box *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > W + 1 || r.left < -1); }).map(e => e.id || e.className || e.tagName).join(', '); })()"""
+    try:
+        # A small laptop window: everything fits without scrolling the page.
+        ide.resize(1024, 700)
+        ide.open("02_bell_y_colapso_fantasmal")
+        check(ide.js("document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth"), "at 1024×700 the page should not scroll")
+        check(ide.js(inside) == "", f"at 1024×700 these fall off the window: {ide.js(inside)}")
+        # A phone: one column, nothing wider than the screen, the qubits before the editor.
+        ide.resize(390, 800)
+        ide.open("02_bell_y_colapso_fantasmal")
+        ide.wait("document.querySelector('.zone[data-zone=center]').parentElement.firstElementChild.dataset.zone === 'center'", what="the single-column layout")
+        check(ide.js("document.documentElement.scrollWidth") <= 390, "on a phone the page must not scroll sideways")
+        check(ide.js(inside) == "", f"on a phone these fall off the screen: {ide.js(inside)}")
+        qubits, editor = ide.rect("[data-panel=qubits]")[1], ide.rect("[data-panel=editor]")[1]
+        check(qubits < editor and qubits < 400, f"the qubits should come first and be visible without scrolling (qubits at {qubits}, editor at {editor})")
+        # The run controls stay on screen while reading further down.
+        ide.js("scrollTo(0, 600)")
+        ide.wait("scrollY > 300", what="the page to scroll")
+        top = ide.rect("#btn-run")[1]
+        check(0 <= top < 200, f"the Run button should stay in view after scrolling (at {top})")
+        # Dialogs use the whole screen and nothing in them is cut off.
+        ide.click("#btn-ibm")
+        ide.wait("!document.getElementById('ibm-send').disabled", what="the IBM dialog")
+        check(ide.js(inside) == "", f"in the IBM dialog these fall off the screen: {ide.js(inside)}")
+        check(ide.rect("#ibm .help-box")[2] >= 388, "on a phone a dialog should use the full width")
+        ide.key("Escape", vk=27)
+    finally:
+        ide.resize(1600, 1000)
+
+
 def main():
     wanted = sys.argv[1:]
     chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]

@@ -132,8 +132,17 @@
   }
 
   // ── Render ────────────────────────────────────────────────────────────
+  /** En pantallas angostas todo va en una columna: primero lo que se mira
+   *  (qubits y circuito), después el editor. Se mueve sólo la zona central. */
+  function orderZones() {
+    const row = dock.zones.center.parentElement, first = row.firstElementChild === dock.zones.center;
+    if (narrow.matches && !first) row.prepend(dock.zones.center);
+    else if (!narrow.matches && first) row.insertBefore(dock.zones.center, dock.splits.right);
+  }
+
   function render() {
     const st = dock.state;
+    orderZones();
     for (const z of ZONES) {
       // Los paneles ocultos (sin contenido, o fuera del modo de vista) no ocupan lugar.
       const zone = dock.zones[z], ids = st.zones[z].filter((id) => !dock.hidden[id]);

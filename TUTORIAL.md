@@ -286,6 +286,10 @@ Move the mouse over the title bar of a panel and three small buttons appear at i
 
 You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the Project menu, restores the original arrangement.
 
+In a narrow window (a tablet, a phone, or half of your screen) the panels stack in a single column: the qubits first, then the circuit, then the editor. The run controls stay at the top while you scroll, and the dialogs use the whole screen.
+
+<img src="docs/img/29-phone.png" alt="The Bell lesson on a phone-sized window: run controls, then the two qubits" width="300">
+
 ## 15. Help inside the IDE
 
 The `?` button at the right of the top bar (or `F1`) opens the built-in help. It has four tabs:
