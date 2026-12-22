@@ -472,6 +472,72 @@ fn many_runs_can_be_stopped() {
     session.join().unwrap();
 }
 
+/// Somebody who presses every button in any order, on every backend: the session
+/// answers each time, never fails on the inside, and still gives the right result.
+#[test]
+fn any_order_of_commands_leaves_the_session_healthy() {
+    let source = "qreg q[4]; creg c[4]; int k = 0;\nx q[0];\ncnot q[0], q[1];\nbreakpoint \"here\";\nh q[2];\nmeasure q[2] -> c[2];\nif (c[2] == 1) { x q[2]; k = k + 1; }\nwhile (k < 3) { x q[3]; k = k + 1; }\nmeasure_reset q[2] -> c[2];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];\n";
+    let rounds = std::env::var("FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+    std::thread::scope(|scope| {
+        for (i, backend) in ["exact", "metal", "fp16", "hybrid", "mps", "camps", "clifford"].into_iter().enumerate() {
+            if backend == "metal" && !qr2_engine::metal_available() {
+                continue;
+            }
+            scope.spawn(move || {
+                let mut rng = Rng64::new(1000 + i as u64);
+                let mut c = Client::new();
+                let compile = |fusion: &str| json!({"cmd": "compile", "source": source, "backend": backend, "engine": {"fusion": fusion, "fusion_global": fusion == "4q"}});
+                for round in 0..rounds {
+                    let mut trace = Vec::new();
+                    c.send(compile(["off", "1q", "2q", "4q"][rng.next_u64() as usize % 4]));
+                    for _ in 0..rng.next_u64() % 14 {
+                        let cmd = match rng.next_u64() % 13 {
+                            0 | 1 => json!({"cmd": "step"}),
+                            2 | 3 => json!({"cmd": "step_back"}),
+                            4 => json!({"cmd": "run"}),
+                            5 => json!({"cmd": "run", "delay_ms": 1}),
+                            6 => json!({"cmd": "pause"}),
+                            7 => json!({"cmd": "reset"}),
+                            8 => json!({"cmd": "collapse", "qubit": rng.next_u64() % 6}),
+                            9 => json!({"cmd": "next_breakpoint"}),
+                            10 => json!({"cmd": "prev_breakpoint"}),
+                            11 => json!({"cmd": "shots", "id": "s", "count": 1 + rng.next_u64() % 50}),
+                            _ => json!({"cmd": "compile", "source": "qreg q[1]; oops", "backend": backend}),
+                        };
+                        trace.push(cmd.to_string());
+                        c.send(cmd);
+                    }
+                    // Everything before this mark has been answered.
+                    c.send(json!({"cmd": "call", "id": "mark", "fn": "factors_from_period", "args": [7, 4, 15]}));
+                    loop {
+                        match c.rx.blocking_recv().expect("the session was closed") {
+                            Outgoing::Frame(_) => {}
+                            Outgoing::Json(text) => {
+                                let v: Value = serde_json::from_str(&text).unwrap();
+                                assert!(v["lost"] != json!(true), "{backend}, round {round}: {text}\n{trace:?}");
+                                if v["id"] == json!("mark") {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    c.send(compile("2q"));
+                    assert_eq!(c.wait("compiled")["ok"], json!(true));
+                    c.send(json!({"cmd": "shots", "id": "last", "count": 20}));
+                    let r = loop {
+                        let r = c.wait("result");
+                        if r["id"] == json!("last") {
+                            break r;
+                        }
+                    };
+                    let results = r["value"]["results"].as_array().unwrap_or_else(|| panic!("{backend}, round {round}: {r}\n{trace:?}"));
+                    assert!(results.iter().all(|r| r["cregs"]["c"] == json!(3)), "{backend}, round {round}: {r}\n{trace:?}");
+                }
+            });
+        }
+    });
+}
+
 /// Many runs of a program that fits only once in the memory allowed.
 #[test]
 fn many_runs_respect_the_ram_guard() {

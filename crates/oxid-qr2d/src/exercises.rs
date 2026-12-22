@@ -19,7 +19,7 @@
 //!
 //! | Check | It passes when |
 //! |---|---|
-//! | `state` | from `|0…0>` it leaves the same state as the solution |
+//! | `state` | from the initial state it leaves the same state as the solution |
 //! | `unitary` | it does the same as the solution to every basis state and to entangled inputs |
 //! | `outputs` | in every `case`, with several measurement seeds, all its conditions hold |
 //!

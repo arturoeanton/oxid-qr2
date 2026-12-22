@@ -270,7 +270,7 @@ impl Machine {
     /// Enables (or disables, with `None`) the noise model. Every gate is a place
     /// where an error can occur; as long as the draw yields none, gates keep
     /// being executed in batches (see
-    /// [`Machine::exec_batch`]).
+    /// `exec_batch`).
     pub fn set_noise(&mut self, noise: Option<NoiseModel>) {
         self.noise = noise.filter(|n| !n.is_ideal());
     }

@@ -94,6 +94,8 @@ fn row_major(m: &DMatrix<C>) -> Vec<C> {
 /// returns factors that do not multiply back to `M`. So the result is checked,
 /// and in that case computed again with [`svd_jacobi`].
 fn svd_sorted(m: DMatrix<C>) -> (DMatrix<C>, Vec<f64>, DMatrix<C>) {
+    // The library would iterate forever: better an error that can be read.
+    assert!(m.iter().all(|x| x.re.is_finite() && x.im.is_finite()), "the state has values that are not numbers");
     let original = m.clone();
     let svd = m.svd(true, true);
     let (Some(u), Some(vt)) = (svd.u, svd.v_t) else { return svd_jacobi(original) };

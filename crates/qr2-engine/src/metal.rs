@@ -29,7 +29,7 @@
 //! ## Norm drift
 //! Metal has no `double`: the kernel does the products in `f32` (the CPU uses
 //! intermediate `f64`). Mitigations: (1) matrices are fused in `f64` and
-//! rounded only once; (2) every [`RENORM_EVERY`] gates `||ψ||²` is measured on
+//! rounded only once; (2) every `RENORM_EVERY` gates `||ψ||²` is measured on
 //! the CPU with `f64` accumulators and, if it has moved away from 1, the state
 //! is rescaled; (3) the residual drift is reported in the telemetry.
 
