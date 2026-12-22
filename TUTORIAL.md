@@ -498,7 +498,7 @@ Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the 
 
 If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next. If the list of devices cannot be loaded, **Try again** asks IBM once more.
 
-Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
+Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time can be sent too: lesson 3's corrections (`if (mx[0] == 1) x bob[0];`) reach the device as `if` blocks, and the line under the program says how many decisions the circuit takes. The device cannot run loops or one `if` inside another, so a `while`, an `int` variable or nested decisions are refused with the reason. For these circuits IBM uses neither twirling nor dynamical decoupling, and the job says so.
 
 ## 21. Quick reference
 

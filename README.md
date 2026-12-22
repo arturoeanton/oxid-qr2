@@ -169,7 +169,8 @@ What to know:
 - **Runs use your IBM compute time.** The free plan gives ten minutes per month; the dialog shows how much is left, every job carries a time limit after which IBM cancels it, and each finished job shows the time it used.
 - **Only IBM receives data:** the translated circuit and the number of shots. Not the source code, not the comments.
 - **Errors are explained.** When IBM refuses or fails a job, the dialog says what happened and what to do (out of device time, device reserved, key revoked, too many requests…) instead of a raw error code. Anything it does not recognise is shown with IBM's own code.
-- **Limits for now:** devices whose native gates include `cz` (the Heron family), programs without run-time decisions (`if` / `while` on measured bits), and at most 64 classical bits.
+- **Decisions at run time go as dynamic circuits.** An `if` / `else` on measured bits becomes an OpenQASM 3 `if` block, written the way Qiskit writes it, for devices that list dynamic circuits. Qubits are never moved inside a decision. IBM does not run loops or nested decisions on hardware, so `while`, `int` variables and an `if` inside another are refused with the reason, and twirling and dynamical decoupling are left out for these circuits.
+- **Limits for now:** devices whose native gates include `cz` (the Heron family), and at most 64 classical bits.
 
 ## Performance
 

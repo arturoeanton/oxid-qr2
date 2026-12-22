@@ -599,6 +599,16 @@ def ibm_local_work_can_be_stopped(ide):
 
 
 @test
+def ibm_says_when_a_program_decides_while_it_runs(ide):
+    ide.open("03_quantum_teleportation")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate')", what="the translation summary")
+    check("decides while it runs: 2 if blocks" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
+    check(not ide.js("document.getElementById('ibm-send').disabled"), "a dynamic circuit can be sent")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")

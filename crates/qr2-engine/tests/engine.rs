@@ -1748,11 +1748,73 @@ fn native_circuit_gives_the_same_state() {
     for src in programs {
         native_matches(src);
     }
-    // What the hardware cannot do yet is rejected with a clear message.
-    let dynamic = compile("qreg q[1]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c == 1) { x q[0]; }", &opts).unwrap();
-    assert!(to_isa(&dynamic, &Target::line(4), true, true).unwrap_err().contains("run"));
     let silent = compile("qreg q[1]; h q[0];", &opts).unwrap();
     assert!(to_isa(&silent, &Target::line(4), true, true).unwrap_err().contains("measure"));
+}
+
+/// Counts of the program's own bits (`c` in the translated circuit), whatever
+/// hidden registers the reading back adds (`_reset`).
+fn counts_of(program: &qr2_lang::Program, shots: u64) -> std::collections::BTreeMap<u64, u64> {
+    let (start, size) = program.cregs.iter().find(|r| r.name == "c").map_or((0, program.n_clbits as u32), |r| (r.start, r.size));
+    let report = qr2_engine::run_shots(&std::sync::Arc::new(program.clone()), BackendKind::ExactSoa, &EngineConfig::default(), None, 5, shots, 0, 1 << 30).unwrap();
+    let mut out = std::collections::BTreeMap::new();
+    for (bits, n) in report.counts {
+        *out.entry((bits >> start) & ((1u64 << size) - 1)).or_insert(0) += n;
+    }
+    out
+}
+
+/// Decisions at run time reach the device as `if` blocks. Simulated again,
+/// the translated circuit gives the same distribution as the program, and
+/// what IBM's hardware does not run is refused with the reason.
+#[test]
+fn decisions_at_run_time_survive_the_translation() {
+    use qr2_lang::isa::{to_isa, Target};
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let programs = [
+        // Teleportation with its corrections: the last bit is always 0.
+        "qreg q[3]; creg c[3]; ry(1.1) q[0]; h q[1]; cnot q[1], q[2]; cnot q[0], q[1]; h q[0]; measure q[0] -> c[0]; measure q[1] -> c[1]; if (c[1] == 1) { x q[2]; } if (c[0] == 1) { z q[2]; } ry(-1.1) q[2]; measure q[2] -> c[2];",
+        // A decided `cnot` between qubits that are apart on the row.
+        "qreg q[4]; creg c[4]; h q[0]; measure q[0] -> c[0]; x q[3]; if (c[0] == 1) { cnot q[0], q[3]; } h q[1]; measure q -> c;",
+        // `if / else` on the whole register.
+        "qreg q[2]; creg c[2]; h q; measure q -> c; if (c == 3) { x q[0]; } else { x q[1]; h q[0]; } measure q -> c;",
+        // Two registers, a test on part of the bits, a reset, and a bit that is 0.
+        "qreg q[3]; creg a[1]; creg b[2]; h q[0]; h q[1]; measure q[0] -> a[0]; measure_reset q[1] -> b[0]; if (b == 1) { x q[2]; } else { h q[2]; } if (a == 0) { x q[1]; } measure q[2] -> b[1];",
+    ];
+    for src in programs {
+        let program = compile(src, &opts).unwrap();
+        let isa = to_isa(&program, &Target::line(program.n_qubits), false, true).unwrap_or_else(|e| panic!("`{src}`: {e}"));
+        assert!(isa.conditionals > 0 && isa.qasm.contains("if ("), "{}", isa.qasm);
+        // Nothing moves inside a decision.
+        let mut depth = 0;
+        for line in isa.qasm.lines() {
+            depth += line.matches('{').count() as i32 - line.matches('}').count() as i32;
+            assert!(depth <= 1, "nested block in\n{}", isa.qasm);
+        }
+        let native = compile(&isa.qasm, &CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() }).unwrap_or_else(|e| panic!("{}\n{}", e.msg, isa.qasm));
+        let shots = 6000;
+        let (want, got) = (counts_of(&program, shots), counts_of(&native, shots));
+        let keys: std::collections::BTreeSet<u64> = want.keys().chain(got.keys()).copied().collect();
+        let distance: f64 = keys.iter().map(|k| (*want.get(k).unwrap_or(&0) as f64 - *got.get(k).unwrap_or(&0) as f64).abs()).sum::<f64>() / (2.0 * shots as f64);
+        assert!(distance < 0.04, "`{src}`: distributions differ by {distance}: {want:?} vs {got:?}\n{}", isa.qasm);
+    }
+    // Teleportation always delivers the state: the last bit is never 1.
+    let teleport = compile(programs[0], &opts).unwrap();
+    let isa = to_isa(&teleport, &Target::line(3), false, true).unwrap();
+    assert!(isa.qasm.contains("if (c[1]) {") && isa.qasm.contains("if (c[0]) {"), "{}", isa.qasm);
+    let native = compile(&isa.qasm, &CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() }).unwrap();
+    assert!(counts_of(&native, 2000).keys().all(|bits| bits >> 2 == 0));
+    // Written as Qiskit writes them.
+    let whole = to_isa(&compile(programs[2], &opts).unwrap(), &Target::line(2), true, true).unwrap();
+    assert!(whole.qasm.contains("if (c == 3) {") && whole.qasm.contains("} else {") && whole.qasm.contains("\n  x $"), "{}", whole.qasm);
+    let parts = to_isa(&compile(programs[3], &opts).unwrap(), &Target::line(3), true, true).unwrap();
+    assert!(parts.qasm.contains("if (c[1] && !c[2]) {") && parts.qasm.contains("if (!c[0]) {"), "{}", parts.qasm);
+    // What the hardware does not run.
+    let refused = |src: &str| to_isa(&compile(src, &opts).unwrap(), &Target::line(4), true, true).unwrap_err();
+    assert!(refused("qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c == 1) { x q[0]; measure q[0] -> c[0]; }").contains("loop"));
+    assert!(refused("qreg q[2]; creg c[2]; measure q -> c; if (c[0] == 1) { x q[0]; } else { if (c[1] == 1) { x q[1]; } } measure q -> c;").contains("inside another"));
+    assert!(refused("qreg q[1]; creg c[1]; int n = 0; measure q[0] -> c[0]; n = n + 1; measure q[0] -> c[0];").contains("int"));
+    assert!(refused("qreg q[4]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { h q[1]; cnot q[0], q[3]; } else { x q[1]; } measure q[3] -> c[1];").contains("neighbours"));
 }
 
 /// With noise, running in batches gives exactly the same run as executing

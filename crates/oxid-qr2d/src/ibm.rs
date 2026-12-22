@@ -25,7 +25,14 @@
 //! ## Error mitigation
 //! Two Sampler options, chosen in the dialog: Pauli twirling (of the gates
 //! and of the readouts) and dynamical decoupling. What a circuit cannot take
-//! is left out and said: readout twirling with measurements in the middle.
+//! is left out and said: readout twirling with measurements in the middle,
+//! and both for circuits that decide while they run.
+//!
+//! ## Dynamic circuits
+//! A program with `if` on measured bits goes as OpenQASM 3 `if` / `else`
+//! blocks (see [`qr2_lang::isa`]), to devices whose configuration lists
+//! `if_else` or the `dynamic_circuits` feature. Their `conditional` field is
+//! not used: on Heron devices it says `false` while they run them.
 
 use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -405,12 +412,35 @@ pub fn devices() -> Result<Value, String> {
 
 // ───────────────────────── Prepare and submit ─────────────────────────
 
-/// Connectivity of each device already queried (it does not change between calibrations).
-static TARGETS: Mutex<Option<HashMap<String, Arc<Target>>>> = Mutex::new(None);
+/// What a device can do that does not change between calibrations.
+#[derive(Clone)]
+struct Device {
+    target: Arc<Target>,
+    /// It runs `if` blocks on measured bits (dynamic circuits).
+    dynamic: bool,
+}
 
-fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> {
-    if let Some(t) = TARGETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(backend)) {
-        return Ok(Arc::clone(t));
+/// Devices already queried.
+static TARGETS: Mutex<Option<HashMap<String, Device>>> = Mutex::new(None);
+
+/// Does this configuration say that the device runs dynamic circuits?
+fn runs_decisions(config: &Value) -> bool {
+    let lists = |key: &str, item: &str| config[key].as_array().is_some_and(|a| a.iter().any(|v| v == item));
+    lists("supported_instructions", "if_else") || lists("supported_features", "dynamic_circuits")
+}
+
+/// Translates for `device`, and refuses a circuit with decisions where they cannot run.
+fn translate_for(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, physical: bool) -> Result<IsaCircuit, String> {
+    let isa = to_isa_with(program, &device.target, quality, physical, true)?;
+    if isa.conditionals > 0 && !device.dynamic {
+        return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device."));
+    }
+    Ok(isa)
+}
+
+fn target_of(creds: &Credentials, backend: &str) -> Result<Device, String> {
+    if let Some(d) = TARGETS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(backend)) {
+        return Ok(d.clone());
     }
     if backend.is_empty() || !backend.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err("Unknown device name.".into());
@@ -421,9 +451,9 @@ fn target_of(creds: &Credentials, backend: &str) -> Result<Arc<Target>, String> 
         return Err(format!("{backend} does not offer the `{missing}` gate. Only devices with native cz, rz, sx and x are supported for now."));
     }
     let edges = config["coupling_map"].as_array().map(|pairs| pairs.iter().filter_map(|p| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32))).collect()).unwrap_or_default();
-    let target = Arc::new(Target { n_qubits: config["n_qubits"].as_u64().unwrap_or(0) as usize, edges });
-    TARGETS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(backend.to_string(), Arc::clone(&target));
-    Ok(target)
+    let device = Device { target: Arc::new(Target { n_qubits: config["n_qubits"].as_u64().unwrap_or(0) as usize, edges }), dynamic: runs_decisions(&config) };
+    TARGETS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(backend.to_string(), device.clone());
+    Ok(device)
 }
 
 /// The latest calibration of a device, qubit by qubit.
@@ -567,6 +597,7 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
         "swaps": isa.swaps,
         "measurements": isa.measurements,
         "mid_measurements": isa.mid_measurements,
+        "conditionals": isa.conditionals,
     })
 }
 
@@ -574,9 +605,9 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
     let creds = credentials()?;
     let program = compile_for_hardware(source, params)?;
-    let target = target_of(&creds, backend)?;
-    let cal = calibration_of(&creds, backend, target.n_qubits);
-    let isa = to_isa_with(&program, &target, cal.as_deref().map(|c| &c.quality), true, true)?;
+    let device = target_of(&creds, backend)?;
+    let cal = calibration_of(&creds, backend, device.target.n_qubits);
+    let isa = translate_for(&program, backend, &device, cal.as_deref().map(|c| &c.quality), true)?;
     let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
     Ok(out)
@@ -588,6 +619,23 @@ fn bit_string(value: u64, n: usize) -> String {
 }
 
 /// Would repeating the whole simulation `shots` times take too long?
+/// The program's own bits in a run of its translated circuit read back:
+/// each `reset` there adds a hidden register (`_reset`) before the array `c`.
+fn program_bits(native: &Program) -> impl Fn(u64) -> u64 {
+    let (start, size) = native.cregs.iter().find(|r| r.name == "c").map_or((0, 64), |r| (r.start, r.size));
+    let mask = u64::MAX.checked_shr(64 - size.min(64)).unwrap_or(0);
+    move |bits| (bits >> start) & mask
+}
+
+/// Adds up the counts of outcomes that became the same once hidden bits were dropped.
+fn merge(counts: impl Iterator<Item = (String, u64)>) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for (bits, n) in counts {
+        *out.entry(bits).or_insert(0) += n;
+    }
+    out
+}
+
 fn too_much_work(program: &Program, shots: u64) -> bool {
     (program.ops.len() as f64) * (shots as f64) * (1u64 << program.n_qubits.min(40)) as f64 > 4e10
 }
@@ -634,8 +682,9 @@ fn model_counts(program: &Program, isa_virtual: &str, rates: (f64, f64), shots: 
         return BTreeMap::new();
     }
     let n = program.n_clbits;
+    let read = program_bits(&native);
     let report = qr2_engine::run_shots_unless(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), Some(noise), 11, shots, 0, crate::system::default_guard_bytes(), stop);
-    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+    report.map(|r| merge(r.counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count)))).unwrap_or_default()
 }
 
 /// The noise of each operation of the native circuit, according to the
@@ -717,8 +766,9 @@ fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, cal: &DeviceCa
     }
     let sites = model_sites(&native, &isa_virtual.physical, cal);
     let n = program.n_clbits;
+    let read = program_bits(&native);
     let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
-    report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
+    report.map(|r| merge(r.counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count)))).unwrap_or_default()
 }
 
 /// Seconds since 1970 as an ISO-8601 date (UTC), without dependencies.
@@ -803,14 +853,14 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     if program.n_clbits > 64 {
         return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
     }
-    let target = target_of(&creds, backend)?;
-    let cal = calibration_of(&creds, backend, target.n_qubits);
+    let device = target_of(&creds, backend)?;
+    let cal = calibration_of(&creds, backend, device.target.n_qubits);
     let quality = cal.as_deref().map(|c| &c.quality);
-    let isa = to_isa_with(&program, &target, quality, true, true)?;
+    let isa = translate_for(&program, backend, &device, quality, true)?;
     // The same circuit with `q[i]` names, to simulate it here with noise.
     // With per-qubit calibration, the model uses the rates of the chosen
     // qubits; if IBM did not provide it, the chip medians.
-    let virtual_isa = if program.n_qubits <= 24 { to_isa_with(&program, &target, quality, false, true).ok() } else { None };
+    let virtual_isa = if program.n_qubits <= 24 { translate_for(&program, backend, &device, quality, false).ok() } else { None };
     let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
     let (model, rates, calibrated) = match (&virtual_isa, cal.as_deref()) {
         (Some(v), Some(cal)) => {
@@ -890,10 +940,17 @@ fn job_body(backend: &str, qasm: &str, shots: u64, max_seconds: u64, options: Va
 }
 
 /// The Sampler options for what was asked, and in words what was applied.
-/// Readouts in the middle of a circuit cannot be twirled: then only the gates are.
+/// Readouts in the middle of a circuit cannot be twirled: then only the gates
+/// are. A circuit that decides while it runs takes neither option.
 fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) {
     let mut options = serde_json::Map::new();
     let mut applied = Vec::new();
+    if isa.conditionals > 0 {
+        if asked.twirling || asked.dd {
+            applied.push("none (IBM applies neither twirling nor dynamical decoupling to circuits that decide while they run)".into());
+        }
+        return (Value::Object(options), applied);
+    }
     if asked.twirling {
         let measure = !isa.mid_measurements;
         options.insert("twirling".into(), json!({"enable_gates": true, "enable_measure": measure}));
@@ -1151,6 +1208,36 @@ mod tests {
         assert!(again.mid_measurements);
         assert_eq!(sampler_options(both, &again).0["twirling"]["enable_measure"], json!(false));
         assert!(isa("qreg q[1]; creg c[2]; h q[0]; measure_reset q[0] -> c[0]; measure q[0] -> c[1];").mid_measurements);
+    }
+
+    /// A circuit that decides while it runs takes no mitigation, and says why.
+    #[test]
+    fn decisions_take_no_mitigation() {
+        let program = compile_for_hardware("qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { x q[1]; } measure q[1] -> c[1];", &[]).unwrap();
+        let device = Device { target: Arc::new(Target::line(4)), dynamic: true };
+        let isa = translate_for(&program, "ibm_x", &device, None, true).unwrap();
+        assert_eq!(isa.conditionals, 1);
+        let (options, applied) = sampler_options(Mitigation { twirling: true, dd: true }, &isa);
+        assert_eq!(options, json!({}));
+        assert!(applied[0].starts_with("none"), "{applied:?}");
+        let old = Device { target: Arc::new(Target::line(4)), dynamic: false };
+        assert!(translate_for(&program, "ibm_old", &old, None, true).unwrap_err().contains("does not run circuits that decide"));
+        assert!(runs_decisions(&json!({"conditional": false, "supported_instructions": ["cz", "if_else"]})));
+        assert!(runs_decisions(&json!({"supported_features": ["qasm3", "dynamic_circuits"]})));
+        assert!(!runs_decisions(&json!({"conditional": true, "supported_instructions": ["cz"]})));
+    }
+
+    /// Each `reset` read back adds a hidden register before `c`: the model
+    /// must still count the program's own bits.
+    #[test]
+    fn the_local_model_counts_the_programs_bits() {
+        let source = "qreg q[2]; creg c[2]; x q[0]; measure_reset q[0] -> c[0]; x q[1]; measure q[1] -> c[1];";
+        let program = compile_for_hardware(source, &[]).unwrap();
+        let device = Device { target: Arc::new(Target::line(2)), dynamic: true };
+        let isa = translate_for(&program, "ibm_x", &device, None, false).unwrap();
+        assert!(isa.qasm.contains("reset"), "{}", isa.qasm);
+        let counts = model_counts(&program, &isa.qasm, (0.0, 0.0), 50, &AtomicBool::new(false));
+        assert_eq!(counts, [("11".to_string(), 50u64)].into_iter().collect());
     }
 
     #[test]

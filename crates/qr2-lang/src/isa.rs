@@ -20,11 +20,19 @@
 //! A `swap` next to another gate on the same pair shares its `cz`, and when two
 //! distant qubits must meet, the gates that come next decide which one moves.
 //!
+//! **Decisions at run time** become OpenQASM 3 `if` / `else` blocks, written
+//! the way Qiskit writes them (`if (c[0])`, `if (!c[1])`, `if (c == 3)`),
+//! which is what IBM's dynamic circuits accept. Qubits are never moved inside
+//! a block: the placement would then depend on what was measured. A simple
+//! `if (creg == v) gate;` on qubits that are apart has them brought together
+//! just before the `if`. IBM runs no loops and no nested `if`s on hardware,
+//! so `while`, `int` variables and an `if` inside another are refused.
+//!
 //! It is a deliberately simple transpiler: correct and predictable, not
 //! optimal. Routing on a row spends more `swap`s than routing that exploits the
 //! chip's whole grid, and on hardware every extra `cz` is extra noise.
 
-use crate::ir::{OpKind, Program};
+use crate::ir::{CExpr, Cond, Flow, OpKind, Program};
 use crate::math::*;
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::fmt::Write;
@@ -171,6 +179,8 @@ pub struct IsaCircuit {
     /// Some qubit is measured and then used again (or reset): IBM does not
     /// randomize those readouts (measurement twirling).
     pub mid_measurements: bool,
+    /// `if` blocks: the circuit decides while it runs (a dynamic circuit).
+    pub conditionals: usize,
     /// Final position in the row of each logical qubit (after placement and routing).
     pub final_positions: Vec<usize>,
 }
@@ -317,9 +327,51 @@ struct Builder {
     one_qubit_pulses: usize,
     swaps: usize,
     measurements: usize,
+    /// Inside an `if` block, from this line of `body` on.
+    block: Option<usize>,
+    conditionals: usize,
 }
 
 impl Builder {
+    /// Everything pending is written out, and no `cz` cancels across this
+    /// point: what follows may run or not, depending on a measurement.
+    fn settle(&mut self) {
+        for i in 0..self.pending.len() {
+            self.flush(i);
+        }
+        self.last_cz.iter_mut().for_each(|c| *c = None);
+    }
+
+    /// Indents what was written inside the current block, Qiskit's way.
+    fn indent_block(&mut self) {
+        if let Some(start) = self.block {
+            for line in self.body[start..].iter_mut().filter(|l| !l.is_empty()) {
+                line.insert_str(0, "  ");
+            }
+        }
+    }
+
+    fn open_if(&mut self, condition: &str) {
+        self.settle();
+        self.body.push(format!("if ({condition}) {{"));
+        self.block = Some(self.body.len());
+        self.conditionals += 1;
+    }
+
+    fn else_branch(&mut self) {
+        self.settle();
+        self.indent_block();
+        self.body.push("} else {".into());
+        self.block = Some(self.body.len());
+    }
+
+    fn close_if(&mut self) {
+        self.settle();
+        self.indent_block();
+        self.body.push("}".into());
+        self.block = None;
+    }
+
     fn name(&self, i: usize) -> String {
         if self.physical_names { format!("${}", self.line[i]) } else { format!("q[{i}]") }
     }
@@ -520,6 +572,62 @@ impl Builder {
     }
 }
 
+/// A simple condition (`creg == v`, or one bit) in OpenQASM 3, as Qiskit
+/// writes it. All the program's bits are the array `c`.
+fn cond_qasm(cond: &Cond, n_clbits: usize) -> String {
+    let whole = cond.bits.len() > 1 && cond.bits.len() == n_clbits && cond.bits.iter().enumerate().all(|(i, b)| *b as usize == i);
+    if whole {
+        return format!("c == {}", cond.value);
+    }
+    bit_tests(&cond.bits, cond.value)
+}
+
+/// `c[2] && !c[3]`: each bit compared with its bit of `value`.
+fn bit_tests(bits: &[u32], value: u64) -> String {
+    let tests: Vec<String> = bits.iter().enumerate().map(|(i, b)| if (value >> i) & 1 == 1 { format!("c[{b}]") } else { format!("!c[{b}]") }).collect();
+    tests.join(" && ")
+}
+
+/// The condition of an `if { } else { }` in OpenQASM 3: measured bits,
+/// constants, comparisons and `!`, `&&`, `||`. Anything with `int` variables
+/// or arithmetic cannot run on the device.
+fn cexpr_qasm(e: &CExpr, n_clbits: usize) -> Result<String, String> {
+    let refused = || "this condition uses `int` variables or arithmetic; IBM's hardware can only decide on measured bits and constants.".to_string();
+    // Parentheses only around what is not a single term.
+    let term = |e: &CExpr| -> Result<String, String> {
+        let text = cexpr_qasm(e, n_clbits)?;
+        Ok(if matches!(e, CExpr::Bits { .. } | CExpr::Const(_) | CExpr::Not(_)) { text } else { format!("({text})") })
+    };
+    let whole = |start: u32, size: u32| start == 0 && size as usize == n_clbits;
+    match e {
+        CExpr::Const(v) => Ok(v.to_string()),
+        CExpr::Bits { start, size: 1 } => Ok(format!("c[{start}]")),
+        CExpr::Bits { start, size } if whole(*start, *size) => Ok("c".into()),
+        CExpr::Bits { .. } => Err("this condition reads part of the classical bits as a number; compare it with a value (`creg == 3`), which the device can check bit by bit.".into()),
+        CExpr::Not(a) => Ok(format!("!{}", term(a)?)),
+        CExpr::Bin(op @ ("&&" | "||"), a, b) => Ok(format!("{} {op} {}", term(a)?, term(b)?)),
+        CExpr::Bin(op @ ("==" | "!="), a, b) => {
+            // Part of the bits against a constant: one test per bit.
+            let split = match (&**a, &**b) {
+                (CExpr::Bits { start, size }, CExpr::Const(v)) | (CExpr::Const(v), CExpr::Bits { start, size }) if !whole(*start, *size) && *size > 1 => Some((*start, *size, *v)),
+                _ => None,
+            };
+            match split {
+                Some((start, size, v)) => {
+                    if v < 0 || (size < 64 && v >> size != 0) {
+                        return Ok(if *op == "==" { "false".into() } else { "true".into() });
+                    }
+                    let tests = bit_tests(&(start..start + size).collect::<Vec<_>>(), v as u64);
+                    Ok(if *op == "==" { tests } else { format!("!({tests})") })
+                }
+                None => Ok(format!("{} {op} {}", term(a)?, term(b)?)),
+            }
+        }
+        CExpr::Bin(op @ ("<" | "<=" | ">" | ">="), a, b) => Ok(format!("{} {op} {}", term(a)?, term(b)?)),
+        _ => Err(refused()),
+    }
+}
+
 /// Translates `program` to native gates on `target`.
 ///
 /// The program must be compiled WITHOUT fusion and with `arity2` (everything in
@@ -644,27 +752,84 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         one_qubit_pulses: 0,
         swaps: 0,
         measurements: 0,
+        block: None,
+        conditionals: 0,
     };
+    let n_clbits = program.n_clbits;
+    // The condition of the `if` block that is open, when it is a simple one
+    // (attached to each operation): consecutive operations share the block.
+    let mut open: Option<&Cond> = None;
+    // Inside an `if { } else { }` written with jumps.
+    let mut in_flow = false;
     for op in &program.ops {
-        if op.cond.is_some() {
-            return Err(format!("Line {}: this program decides while it runs (`if` on a measured bit). Sending run-time decisions to hardware is not supported yet.", op.line));
+        if open.is_some() && open != op.cond.as_ref() {
+            b.close_if();
+            open = None;
+        }
+        if let Some(cond) = &op.cond {
+            if in_flow {
+                return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one.", op.line));
+            }
+            // Two qubits that are apart are brought together before the `if`: inside, nothing may move.
+            if let OpKind::Gate { target, controls, .. } = &op.kind {
+                if let [c] = controls.as_slice() {
+                    let (cw, tw) = (wire[*c as usize], wire[*target as usize]);
+                    if b.pos[cw].abs_diff(b.pos[tw]) > 1 {
+                        if open.take().is_some() {
+                            b.close_if();
+                        }
+                        b.bring_together(cw, tw);
+                        b.met -= 1; // the gate itself counts this meeting, below
+                    }
+                }
+            }
+            if open.is_none() {
+                b.open_if(&cond_qasm(cond, n_clbits));
+                open = Some(cond);
+            }
         }
         if let OpKind::Gate { target, controls, .. } = &op.kind {
             mid_measurements |= std::iter::once(target).chain(controls).any(|q| measured[wire[*q as usize]]);
         }
         match &op.kind {
             OpKind::Breakpoint { .. } => {}
-            OpKind::Flow { .. } | OpKind::Assign { .. } => {
-                return Err(format!("Line {}: this program uses run-time control flow (`while`, `if`, `int`). Sending that to hardware is not supported yet.", op.line));
+            OpKind::Flow { kind: Flow::If, cond, .. } => {
+                if in_flow || open.is_some() {
+                    return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one.", op.line));
+                }
+                let condition = cond.as_ref().ok_or_else(|| format!("Line {}: internal error, an `if` without a condition.", op.line))?;
+                let text = cexpr_qasm(condition, n_clbits).map_err(|why| format!("Line {}: {why}", op.line))?;
+                b.open_if(&text);
+                in_flow = true;
+            }
+            OpKind::Flow { kind: Flow::Else, .. } => b.else_branch(),
+            OpKind::Flow { kind: Flow::EndIf, .. } => {
+                b.close_if();
+                in_flow = false;
+            }
+            OpKind::Flow { .. } => {
+                return Err(format!("Line {}: a `while` loop. IBM's hardware runs no loops that depend on measurements; a `for` with a fixed count works.", op.line));
+            }
+            OpKind::Assign { .. } => {
+                return Err(format!("Line {}: an `int` variable changed at run time. IBM's hardware can only decide on measured bits.", op.line));
             }
             OpKind::Gate { m, target: t, controls, .. } => match controls.as_slice() {
                 [] => {
                     let p = b.pos[wire[*t as usize]];
                     b.push_1q(p, m);
                 }
-                [c] => b.controlled(wire[*c as usize], wire[*t as usize], m),
+                [c] => {
+                    let (cw, tw) = (wire[*c as usize], wire[*t as usize]);
+                    if b.block.is_some() && b.pos[cw].abs_diff(b.pos[tw]) > 1 {
+                        return Err(format!("Line {}: inside an `if` block, a two-qubit gate between qubits that are not neighbours on the chip. Nothing can be moved inside a decision: write that gate before the `if`, or as a one-line `if (creg == value) gate;`.", op.line));
+                    }
+                    b.controlled(cw, tw, m)
+                }
                 _ => return Err(format!("Line {}: internal error, a gate with {} controls reached the hardware translator.", op.line, controls.len())),
             },
+            OpKind::Swap { .. } if b.block.is_some() => {
+                return Err(format!("Line {}: a `swap` inside an `if`. It only renames qubits, and that cannot depend on a measurement: write it before or after the `if`.", op.line));
+            }
             OpKind::Swap { a, b: other, controls } if controls.is_empty() => {
                 // A `swap` needs no gates: it is enough to note that the
                 // two logical qubits changed places. Everything that follows (and
@@ -686,6 +851,9 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
             }
             _ => return Err(format!("Line {}: this operation cannot be translated to hardware gates.", op.line)),
         }
+    }
+    if open.is_some() {
+        b.close_if();
     }
     if b.measurements == 0 {
         if require_measure {
@@ -725,6 +893,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         two_qubit_depth: layer.iter().copied().max().unwrap_or(0),
         measurements: b.measurements,
         mid_measurements,
+        conditionals: b.conditionals,
         final_positions: wire.iter().map(|w| b.pos[*w]).collect(),
     })
 }

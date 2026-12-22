@@ -43,7 +43,7 @@
     if (path === 'devices') return ok({ devices, usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
       if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
-      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
+      return ok({ qubits: 2, physical: [24, 23], two_qubit_gates: 1, two_qubit_depth: 1, swaps: 0, one_qubit_pulses: 4, conditionals: /if\s*\(/.test(body.source) ? 2 : 0, qasm: circuit.replaceAll('$0', '$24').replaceAll('$1', '$23'),
         quality: { cz_error: 0.0016, readout_error: 0.0038, device_cz_error: 0.0025, device_readout_error: 0.0107, calibrated: new Date(Date.now() - 3 * 3600e3).toISOString() } });
     }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
