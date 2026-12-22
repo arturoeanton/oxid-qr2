@@ -24,6 +24,7 @@ use crate::rng::Rng64;
 use crate::{BackendKind, EngineError};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Result of a batch of shots.
@@ -55,6 +56,13 @@ pub fn terminal_measurements(program: &Program) -> Option<usize> {
 /// `max_threads = 0` uses all the cores (bounded by memory: each thread needs
 /// its own state, and `ram_budget` is the total allowed).
 pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64) -> Result<ShotsReport, EngineError> {
+    run_shots_unless(program, kind, cfg, noise, seed, shots, max_threads, ram_budget, &AtomicBool::new(false))
+}
+
+/// Like [`run_shots`], but another thread can stop it: the runs of a program
+/// with an endless `while` would never finish.
+#[allow(clippy::too_many_arguments)]
+pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
     let noise = noise.filter(|n| !n.is_ideal());
     noise.map_or(Ok(()), |n| n.check_backend(kind))?;
     // Clifford: one reference run and 64 runs per word (see `frames`).
@@ -65,7 +73,7 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
     }
     if noise.is_none() {
         if let Some(first) = terminal_measurements(program) {
-            if let Some(report) = crate::sized_for(program.n_qubits, || sampled(program, kind, cfg, seed, shots, first))? {
+            if let Some(report) = crate::sized_for(program.n_qubits, || sampled(program, kind, cfg, seed, shots, first, stop))? {
                 return Ok(report);
             }
         }
@@ -88,7 +96,7 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
         let (mut counts, mut events) = (BTreeMap::new(), 0);
         for _ in 0..count {
             m.reset();
-            m.run_to_end()?;
+            m.run_unless(stop)?;
             *counts.entry(m.clbits).or_default() += 1;
             events += m.noise_events;
         }
@@ -114,10 +122,13 @@ pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, 
 }
 
 /// One simulation + K draws. `None` if the backend cannot sample.
-fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: u64, shots: u64, first: usize) -> Result<Option<ShotsReport>, EngineError> {
+fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: u64, shots: u64, first: usize, stop: &AtomicBool) -> Result<Option<ShotsReport>, EngineError> {
     let backend = create_backend(kind, program.n_qubits, cfg)?;
     let mut m = Machine::new(Arc::clone(program), backend, Some(seed));
     while m.pc < first {
+        if stop.load(Ordering::Relaxed) {
+            return Err(EngineError("stopped".into()));
+        }
         if m.exec_batch(first - m.pc, None)? == 0 {
             m.exec_next()?;
         }

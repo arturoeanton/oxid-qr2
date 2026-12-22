@@ -89,7 +89,7 @@ function drawShots(ctx, w, h, mono) {
     return;
   }
   const M = 2 ** reg.size;
-  const xOf = (y) => pad.l + ((y + 0.5) / M) * plotW;
+  const xOf = (y) => pad.l + ((Number(y) + 0.5) / M) * plotW;
   ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(pad.l, pad.t + plotH); ctx.lineTo(w - pad.r, pad.t + plotH); ctx.stroke();
   const counts = new Map();
@@ -110,7 +110,11 @@ function drawShots(ctx, w, h, mono) {
 
 export function cregValues(clbits) {
   const out = {};
-  for (const r of app.compiled?.cregs || []) out[r.name] = Number((clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n));
+  for (const r of app.compiled?.cregs || []) {
+    // Past 53 bits a number is not exact: like the server, those go as text.
+    const v = (clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
+    out[r.name] = v <= Number.MAX_SAFE_INTEGER ? Number(v) : String(v);
+  }
   return out;
 }
 export function renderCregs(f = app.frame) {

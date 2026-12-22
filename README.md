@@ -300,7 +300,10 @@ The compiler is also tested against damaged programs: every lesson and exercise,
 
 ```bash
 FUZZ_ROUNDS=300000 cargo test --release -p qr2-lang --test fuzz
+FUZZ_ROUNDS=300000 cargo test --release -p qr2-engine --test fuzz
 ```
+
+The second one executes the damaged programs that still compile on every engine, with the same random draws: all of them must measure the same bits and leave the same state, and going back and forward must change nothing.
 
 The IDE tests open every lesson, run, step and step back, break and fix a program, use Help, the command palette and the engine drawer, run a lesson panel, and go through the whole IBM Quantum dialog. They start their own server on a free port with an empty settings folder and answer every IBM request inside the page, so they never see a stored API key and cannot send a job to a real device. The assistant is tested against a stand-in for each kind of provider (`tools/ui/fake_model.py`), so no test needs an account or a network.
 

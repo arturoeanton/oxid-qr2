@@ -1030,6 +1030,14 @@ h q[0];";
     assert!(m.run_to_end().unwrap_err().to_string().contains("line 2"));
     let mut m = machine("qreg q[1]; int z = 0; int w = 0;\nw = 7 / z;", BackendKind::ExactSoa, 1);
     assert!(m.run_to_end().unwrap_err().to_string().contains("division by zero"));
+    // Running again finds the same error: the failed statement is not skipped.
+    let at = (m.pc, m.ticks);
+    assert!(m.run_to_end().unwrap_err().to_string().contains("division by zero"));
+    assert_eq!((m.pc, m.ticks), at);
+    // The one division whose result does not fit in 64 bits.
+    let mut m = machine("qreg q[1]; int a = 1; int b = 0; int c = 0;\na = a << 63; b = a / (0 - 1); c = a % (0 - 1);", BackendKind::ExactSoa, 1);
+    m.run_to_end().unwrap();
+    assert_eq!(m.vars, [i64::MIN, i64::MIN, 0]);
 }
 
 #[test]

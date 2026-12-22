@@ -14,7 +14,8 @@ use qr2_engine::{create_backend, estimate_bytes, BackendKind, EngineConfig, Even
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -234,6 +235,8 @@ pub struct Session {
     machine: Option<Machine>,
     /// What the current machine was created with: `shots` needs it to create more like it.
     shots_ctx: Option<(BackendKind, EngineConfig, Option<qr2_engine::NoiseModel>, u64)>,
+    /// Commands that arrived while many runs were being computed.
+    inbox: VecDeque<String>,
     mode: Mode,
     state: u8,
     next_tick: Instant,
@@ -263,6 +266,7 @@ impl Session {
             tx,
             machine: None,
             shots_ctx: None,
+            inbox: VecDeque::new(),
             mode: Mode::Idle,
             state: STATE_IDLE,
             next_tick: now,
@@ -290,6 +294,7 @@ impl Session {
     pub fn run(mut self, rx: Receiver<String>) {
         loop {
             let msg = match self.mode {
+                _ if !self.inbox.is_empty() => self.inbox.pop_front(),
                 Mode::Idle => match rx.recv() {
                     Ok(m) => Some(m),
                     Err(_) => return,
@@ -313,7 +318,7 @@ impl Session {
             };
             match msg {
                 Some(text) => match serde_json::from_str::<Command>(&text) {
-                    Ok(cmd) => self.handle(cmd),
+                    Ok(cmd) => self.handle(cmd, &rx),
                     Err(e) => self.error(format!("invalid command: {e}")),
                 },
                 None => self.advance(),
@@ -321,8 +326,9 @@ impl Session {
         }
     }
 
-    fn handle(&mut self, cmd: Command) {
+    fn handle(&mut self, cmd: Command, rx: &Receiver<String>) {
         match cmd {
+            Command::Shots { id, count } => self.shots(id, count, rx),
             Command::Compile { source, backend, engine, params, assets } => self.compile(&source, &backend, &engine, params, &assets),
             Command::Run { delay_ms } => self.start(false, Duration::from_millis(delay_ms.min(2000))),
             Command::NextBreakpoint => self.start(true, Duration::ZERO),
@@ -392,29 +398,6 @@ impl Session {
                     Err(d) => self.send(json!({"type": "estimated", "ok": false, "error": {"line": d.line, "col": d.col, "msg": d.msg}})),
                 }
             }
-            Command::Shots { id, count } => {
-                let (Some(m), Some((kind, config, noise, budget))) = (self.machine.as_ref(), self.shots_ctx) else {
-                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "there is no compiled program"}));
-                };
-                if count == 0 || count > 1_000_000 {
-                    return self.send(json!({"type": "result", "id": id, "ok": false, "error": "`shots` must be between 1 and 1,000,000"}));
-                }
-                let program = Arc::clone(&m.program);
-                let t0 = Instant::now();
-                match qr2_engine::run_shots(&program, kind, &config, noise, self.rng.next_u64(), count, 0, budget) {
-                    Ok(r) => {
-                        let results: Vec<Value> = r.counts.iter().map(|(bits, n)| {
-                            let cregs: serde_json::Map<String, Value> = program.cregs.iter().map(|c| (c.name.clone(), json!(program.creg_value(&c.name, *bits)))).collect();
-                            json!({"cregs": cregs, "count": n})
-                        }).collect();
-                        self.send(json!({"type": "result", "id": id, "ok": true, "value": {
-                            "shots": count, "strategy": r.strategy, "threads": r.threads, "noise_events": r.noise_events,
-                            "elapsed_ms": t0.elapsed().as_secs_f64() * 1e3, "results": results,
-                        }}));
-                    }
-                    Err(e) => self.send(json!({"type": "result", "id": id, "ok": false, "error": e.to_string()})),
-                }
-            }
             Command::Call { id, name, args } => {
                 // The server does not interpret the request: it dispatches it by name.
                 let rng = &mut self.rng;
@@ -433,12 +416,12 @@ impl Session {
             ev.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
             ev
         };
-        let Some(kind) = resolve_backend(backend, settings) else { return self.error(format!("unknown backend `{backend}`")) };
+        let Some(kind) = resolve_backend(backend, settings) else { return self.send(fail(1, 1, format!("unknown backend `{backend}`"), Value::Null)) };
         let t0 = Instant::now();
         let options = compile_options(kind, settings);
         let params: Vec<(String, f64)> = params.into_iter().collect();
         if edited.len() > MAX_EDITED_ASSETS || edited.values().any(|html| html.len() > MAX_ASSET_BYTES) {
-            return self.error("too many edited panel files, or one of them is too large");
+            return self.send(fail(1, 1, "too many edited panel files, or one of them is too large".into(), Value::Null));
         }
         // First what was edited in the IDE; otherwise, the embedded file or the one on disk.
         let load = |path: &str| edited.get(path).cloned().or_else(|| crate::examples::panel_asset(path));
@@ -497,6 +480,56 @@ impl Session {
                 self.perf();
             }
             Err(e) => self.send(fail(1, 1, e.to_string(), json!({"ram": ram}))),
+        }
+    }
+
+    /// Many runs in one go, on another thread: `pause`, `reset` or closing the
+    /// page stop them. Any other command waits for its turn.
+    fn shots(&mut self, id: Value, count: u64, rx: &Receiver<String>) {
+        let (Some(m), Some((kind, config, noise, budget))) = (self.machine.as_ref(), self.shots_ctx) else {
+            return self.send(json!({"type": "result", "id": id, "ok": false, "error": "there is no compiled program"}));
+        };
+        if count == 0 || count > 1_000_000 {
+            return self.send(json!({"type": "result", "id": id, "ok": false, "error": "`shots` must be between 1 and 1,000,000"}));
+        }
+        let program = Arc::clone(&m.program);
+        let seed = self.rng.next_u64();
+        let t0 = Instant::now();
+        let stop = AtomicBool::new(false);
+        let outcome = std::thread::scope(|scope| {
+            let work = scope.spawn(|| qr2_engine::run_shots_unless(&program, kind, &config, noise, seed, count, 0, budget, &stop));
+            // Short waits at first: most requests take less than a millisecond.
+            let mut wait = Duration::from_micros(50);
+            while !work.is_finished() {
+                wait = (wait * 2).min(Duration::from_millis(5));
+                match rx.recv_timeout(wait) {
+                    Ok(text) => {
+                        if matches!(serde_json::from_str(&text), Ok(Command::Pause | Command::Reset)) {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                        self.inbox.push_back(text);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+            }
+            work.join().unwrap_or_else(|_| Err(qr2_engine::EngineError("the simulation failed".into())))
+        });
+        match outcome {
+            Ok(r) => {
+                let results: Vec<Value> = r.counts.iter().map(|(bits, n)| {
+                    let cregs: serde_json::Map<String, Value> = program.cregs.iter().map(|c| (c.name.clone(), program.creg_value(&c.name, *bits).map_or(Value::Null, exact))).collect();
+                    json!({"cregs": cregs, "count": n})
+                }).collect();
+                self.send(json!({"type": "result", "id": id, "ok": true, "value": {
+                    "shots": count, "strategy": r.strategy, "threads": r.threads, "noise_events": r.noise_events,
+                    "elapsed_ms": t0.elapsed().as_secs_f64() * 1e3, "results": results,
+                }}));
+            }
+            Err(e) => self.send(json!({"type": "result", "id": id, "ok": false, "error": e.to_string()})),
         }
     }
 
@@ -588,7 +621,7 @@ impl Session {
             Event::Breakpoint { msg, line } => self.send(json!({"type": "breakpoint", "line": line, "msg": msg})),
             Event::Finished => {
                 let Some(m) = self.machine.as_ref() else { return };
-                let cregs: Value = m.program.cregs.iter().map(|r| (r.name.clone(), json!(m.creg(&r.name)))).collect::<serde_json::Map<_, _>>().into();
+                let cregs: Value = m.program.cregs.iter().map(|r| (r.name.clone(), m.creg(&r.name).map_or(Value::Null, exact))).collect::<serde_json::Map<_, _>>().into();
                 let ops = m.ops_done.saturating_sub(self.run_ops);
                 self.send(json!({
                     "type": "finished",
@@ -628,7 +661,7 @@ impl Session {
         if let Some(m) = self.machine.as_ref().filter(|m| !m.program.vars.is_empty()) {
             let values: Vec<Value> = m.program.vars.iter().map(|v| {
                 let cells = &m.vars[v.slot as usize..(v.slot + v.len) as usize];
-                if v.array { json!({"name": v.name, "values": cells}) } else { json!({"name": v.name, "value": cells[0]}) }
+                if v.array { json!({"name": v.name, "values": cells.iter().map(|c| exact(*c)).collect::<Vec<_>>()}) } else { json!({"name": v.name, "value": exact(cells[0])}) }
             }).collect();
             self.send(json!({"type": "vars", "vars": values}));
         }
@@ -654,6 +687,16 @@ impl Session {
         self.perf_busy = Duration::ZERO;
         self.perf_sent = Instant::now();
         self.send(json!({"type": "perf", "memory_bytes": memory, "gates_per_s": gates_per_s, "gb_per_s": gb_per_s}));
+    }
+}
+
+/// An integer for JavaScript, which only has 53 exact bits: the ones that do
+/// not fit travel as text.
+fn exact(v: impl Into<i128>) -> Value {
+    let v: i128 = v.into();
+    match i64::try_from(v) {
+        Ok(small) if small.unsigned_abs() < 1 << 53 => json!(small),
+        _ => json!(v.to_string()),
     }
 }
 

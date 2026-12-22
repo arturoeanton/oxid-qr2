@@ -418,6 +418,43 @@ fn session_compiles_with_parameters_runs_and_dispatches_calls() {
     assert!(ev["ok"] == json!(false) && ev["error"]["msg"].as_str().unwrap().contains("param M"));
 }
 
+/// A program that never ends must not leave the session deaf.
+#[test]
+fn many_runs_can_be_stopped() {
+    let mut c = Client::new();
+    c.send(json!({"cmd": "compile", "backend": "exact", "source": "qreg q[1]; creg c[1]; int n = 0;\nwhile (n < 1) { n = 0; }\nmeasure q -> c;"}));
+    assert_eq!(c.wait("compiled")["ok"], json!(true));
+    c.send(json!({"cmd": "shots", "id": 1, "count": 1000}));
+    c.send(json!({"cmd": "call", "id": 2, "fn": "factors_from_period", "args": [7, 4, 15]}));
+    c.send(json!({"cmd": "pause"}));
+    let r = c.wait("result");
+    assert_eq!((&r["id"], &r["ok"], &r["error"]), (&json!(1), &json!(false), &json!("stopped")));
+    // What arrived in the meantime is answered afterwards, in order.
+    assert_eq!(c.wait("result")["id"], json!(2));
+    // Closing the page stops the computation too: the thread ends.
+    let (tx, cmd_rx) = std::sync::mpsc::channel::<String>();
+    let (out_tx, _out) = tokio::sync::mpsc::unbounded_channel();
+    let session = std::thread::spawn(move || Session::new(out_tx).run(cmd_rx));
+    tx.send(json!({"cmd": "compile", "backend": "exact", "source": "qreg q[1]; int n = 0;\nwhile (n < 1) { n = 0; }"}).to_string()).unwrap();
+    tx.send(json!({"cmd": "shots", "count": 10}).to_string()).unwrap();
+    drop(tx);
+    session.join().unwrap();
+}
+
+/// JavaScript rounds integers past 53 bits, so those are sent as text.
+#[test]
+fn wide_registers_arrive_exact() {
+    let mut c = Client::new();
+    c.send(json!({"cmd": "compile", "backend": "clifford", "source": "qreg q[60]; creg c[60]; creg few[2]; int n = 1;\nx q; measure q -> c; measure q[0..2] -> few; n = n << 62;"}));
+    assert_eq!(c.wait("compiled")["ok"], json!(true));
+    c.send(json!({"cmd": "shots", "id": 1, "count": 5}));
+    let all = json!({"c": ((1u64 << 60) - 1).to_string(), "few": 3});
+    assert_eq!(c.wait("result")["value"]["results"], json!([{"cregs": all, "count": 5}]));
+    c.send(json!({"cmd": "run"}));
+    assert_eq!(c.wait("finished")["cregs"], all);
+    while c.wait("vars")["vars"][0]["value"] != json!((1u64 << 62).to_string()) {}
+}
+
 #[test]
 fn session_adjusts_the_engine_on_the_fly_and_respects_the_ram_guard() {
     let mut c = Client::new();

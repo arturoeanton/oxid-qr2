@@ -390,7 +390,7 @@ measure q -> c;         // measure both qubits</pre>
         <h4>Debugging and forms</h4>
         <table>
           <tr><td><code>breakpoint "message";</code></td><td>Pause here and show the message. <code>\n</code> starts a new line.</td></tr>
-          <tr><td><code>ui panel = html "file.html";</code><br><code>ui panel = html """ … """;</code></td><td>Attach an HTML form to the program. Inside it, the <code>qr2</code> object can set parameters, compile, run, and ask for many runs at once with <code>qr2.shots(n)</code>.</td></tr>
+          <tr><td><code>ui panel = html "file.html";</code><br><code>ui panel = html """ … """;</code></td><td>Attach an HTML form to the program. Inside it, the <code>qr2</code> object can set parameters, compile, run, and ask for many runs at once with <code>qr2.shots(n)</code> (Pause stops them). A register or an <code>int</code> past 53 bits arrives as text, because JavaScript would round it.</td></tr>
         </table>
 
         <h4>OpenQASM</h4>

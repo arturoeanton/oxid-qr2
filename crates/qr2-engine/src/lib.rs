@@ -37,7 +37,7 @@ pub use frames::run_frames;
 pub use metal::MetalZeroCopyBackend;
 pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};
 pub use mps::MpsSvdBackend;
-pub use shots::{run_shots, run_shots_sites, ShotsReport, SiteNoise};
+pub use shots::{run_shots, run_shots_unless, run_shots_sites, ShotsReport, SiteNoise};
 pub use soa::{CpuSoaBackend, HybridOracleBackend};
 pub use telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 

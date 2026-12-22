@@ -72,7 +72,7 @@ impl CExpr {
                     "*" => x.wrapping_mul(y),
                     "/" | "%" if y == 0 => return Err("division by zero".into()),
                     "/" => x.wrapping_div(y),
-                    "%" => x.rem_euclid(y),
+                    "%" => x.wrapping_rem_euclid(y),
                     "<<" => x.wrapping_shl(y.clamp(0, 63) as u32),
                     ">>" => x.wrapping_shr(y.clamp(0, 63) as u32),
                     "&" => x & y,

@@ -9,6 +9,7 @@ use crate::rng::Rng64;
 use crate::{BackendKind, CpuSoaBackend, EngineError, HybridOracleBackend, MpsSvdBackend, StateBackend};
 use qr2_lang::math::{gate_x, mat2_mul, C64};
 use qr2_lang::{Cond, OpKind, Program};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,6 +229,8 @@ struct Recorded {
 
 /// Cap on the operations of a run without pauses: cuts off infinite loops.
 pub const MAX_TICKS: u64 = 2_000_000_000;
+/// Same for the measurements: each one is remembered, to be able to go back.
+pub const MAX_MEASUREMENTS: usize = 20_000_000;
 
 impl Machine {
     pub fn new(program: Arc<Program>, backend: Box<dyn StateBackend>, seed: Option<u64>) -> Self {
@@ -357,6 +360,9 @@ impl Machine {
     /// happened, the same outcome comes out (but the generator advances anyway, so
     /// that whatever follows uses the same sequence).
     fn collapse_recorded(&mut self, q: usize, reset: bool, manual: bool) -> Result<u8, EngineError> {
+        if self.journal.len() >= MAX_MEASUREMENTS {
+            return Err(EngineError(format!("the run exceeded {MAX_MEASUREMENTS} measurements: probably a `while` that never ends")));
+        }
         let tick = self.ticks;
         let replayed = match self.forced.front() {
             Some(r) if r.tick == tick && r.manual == manual && r.q == q as u32 => self.forced.pop_front(),
@@ -471,23 +477,32 @@ impl Machine {
             return Err(EngineError(format!("the run exceeded {MAX_TICKS} operations: probably a `while` that never ends")));
         }
         let at = self.pc;
-        self.pc += 1;
-        self.ops_done += 1;
         self.last_line = op.line;
+        let outcome = self.exec_op(op, at);
+        // An operation that failed was not executed: the machine stays before
+        // it, so running again reports the same error instead of skipping it.
+        match outcome {
+            Ok(_) => {
+                self.ops_done += 1;
+                self.ticks += 1;
+            }
+            Err(_) => self.pc = at,
+        }
+        outcome
+    }
+
+    fn exec_op(&mut self, op: &qr2_lang::Op, at: usize) -> Result<Event, EngineError> {
+        self.pc = at + 1;
         // Classical control: the op only runs if the measured bits match.
         if !self.cond_holds(&op.cond) {
-            self.ticks += 1;
             return Ok(Event::Advanced);
         }
         if op.is_classical() {
             // Control flow and assignments: they only change the classical state.
             self.pc = classical_step(op, at, &mut self.clbits, &mut self.vars).map_err(|msg| EngineError(format!("line {}: {msg}", op.line)))?;
-            self.ticks += 1;
             return Ok(Event::Advanced);
         }
-        let event = self.exec_quantum(op)?;
-        self.ticks += 1;
-        Ok(event)
+        self.exec_quantum(op)
     }
 
     fn exec_quantum(&mut self, op: &qr2_lang::Op) -> Result<Event, EngineError> {
@@ -659,7 +674,15 @@ impl Machine {
 
     /// Runs the whole program, ignoring breakpoints.
     pub fn run_to_end(&mut self) -> Result<(), EngineError> {
+        self.run_unless(&AtomicBool::new(false))
+    }
+
+    /// Like [`Machine::run_to_end`], but another thread can stop it.
+    pub fn run_unless(&mut self, stop: &AtomicBool) -> Result<(), EngineError> {
         while !self.finished() {
+            if stop.load(Ordering::Relaxed) {
+                return Err(EngineError("stopped".into()));
+            }
             if self.exec_batch(64, None)? == 0 {
                 self.exec_next()?;
             }
