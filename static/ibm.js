@@ -268,8 +268,54 @@ function chip(job) {
   return `<span class="ibm-chip" data-kind="${kind}">${esc(job.status)}</span>`;
 }
 
+/** The instance's jobs at IBM, to bring in those made elsewhere (Qiskit, scripts, another computer). */
+async function loadRemote(offset = 0) {
+  const box = ibmEl('ibm-remote');
+  box.hidden = false;
+  box.innerHTML = '<p class="ibm-muted">Asking IBM for the jobs of this instance…</p>';
+  try {
+    ibm.remote = await ibmCall('remote/' + offset);
+    renderRemote();
+  } catch (e) {
+    box.innerHTML = `<p class="ibm-warn">${esc(e.message)}</p>`;
+  }
+}
+
+function renderRemote() {
+  const r = ibm.remote, box = ibmEl('ibm-remote');
+  if (!r) return;
+  const rows = r.jobs.map((j) => `<tr>
+      <td><code>${esc(j.id)}</code></td><td>${esc(j.backend)}</td><td>${esc(j.program)}</td>
+      <td>${esc(j.status)}${j.used_seconds != null ? ` <span class="ibm-muted">· ${clock(j.used_seconds)}</span>` : ''}</td><td class="ibm-muted">${ago(j.created)}</td>
+      <td>${j.known ? '<span class="ibm-muted">in the list</span>' : j.importable ? `<button class="ibm-link" data-import="${esc(j.id)}">Bring in</button>` : '<span class="ibm-muted" title="Only Sampler and Estimator jobs can be read here.">not readable</span>'}</td>
+    </tr>`).join('');
+  const last = r.offset + r.jobs.length;
+  box.innerHTML = `<div class="ibm-remote-head"><b>Jobs at IBM</b><span class="ibm-muted">${r.count ? `${r.offset + 1}–${last} of ${r.count}, newest first.` : 'This instance has no jobs.'} Jobs made with Qiskit or on another computer can be brought into this list; it uses no device time.</span><button class="ibm-link" id="ibm-remote-close">Close</button></div>` +
+    (r.jobs.length ? `<table class="ibm-values ibm-remote-table"><thead><tr><th>Job</th><th>Device</th><th>Primitive</th><th>Status</th><th>Made</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '') +
+    `<div class="ibm-remote-pages">${r.offset > 0 ? '<button class="ibm-link" data-page="-1">Newer</button>' : ''}${last < r.count ? '<button class="ibm-link" data-page="1">Older</button>' : ''}</div>`;
+  ibmEl('ibm-remote-close').onclick = () => { box.hidden = true; ibm.remote = null; };
+  box.querySelectorAll('[data-page]').forEach((b) => (b.onclick = () => loadRemote(Math.max(0, r.offset + +b.dataset.page * r.limit))));
+  box.querySelectorAll('[data-import]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    b.textContent = 'Bringing in…';
+    try {
+      const job = await ibmCall(`jobs/${encodeURIComponent(b.dataset.import)}/import`, {});
+      ibm.jobs = [job, ...ibm.jobs.filter((x) => x.id !== job.id)];
+      ibm.open = job.id;
+      r.jobs.find((x) => x.id === job.id).known = true;
+      renderRemote();
+      renderJobs();
+    } catch (e) {
+      b.disabled = false;
+      b.textContent = 'Bring in';
+      ibmError(e.message);
+    }
+  }));
+}
+
 function renderJobs() {
   const list = ibmEl('ibm-joblist');
+  ibmEl('ibm-remote-open').hidden = !ibm.status?.connected;
   if (!ibm.jobs.length) {
     list.innerHTML = '<div class="ibm-empty"><b>No jobs yet</b><span>Runs on a device and local simulations are kept here with their results. Pick a device in <b>Run</b> and send the open program, or try <b>Simulate here first</b>: it uses no IBM time.</span></div>';
     return;
@@ -278,7 +324,7 @@ function renderJobs() {
     <div class="ibm-job${j.id === ibm.open ? ' open' : ''}">
       <button class="ibm-job-head" data-job="${esc(j.id)}">
         ${chip(j)}<span class="ibm-job-title">${esc(j.title)}</span>
-        <span class="ibm-muted">${esc(j.backend)} · ${j.sweep ? `${esc(j.sweep.name)} at ${j.sweep.points.length} values · ` : ''}${j.estimator ? `expectation values · ${j.estimator.rows.length} observable${j.estimator.rows.length === 1 ? '' : 's'} · ` : ''}${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
+        <span class="ibm-muted">${esc(j.backend)} · ${j.sweep ? (j.imported ? `${j.sweep.points.length} circuits · ` : `${esc(j.sweep.name)} at ${j.sweep.points.length} values · `) : ''}${j.estimator ? `expectation values · ${j.estimator.rows.length} observable${j.estimator.rows.length === 1 ? '' : 's'} · ` : ''}${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
       </button>
       ${j.id === ibm.open ? jobDetail(j) : ''}
     </div>`).join('');
@@ -321,13 +367,13 @@ function jobDetail(j) {
           <span class="ibm-count">${[j.local ? '' : num('device', r.device), j.has_model ? num('model', r.model) : '', j.has_ideal ? num('ideal', r.ideal) : ''].filter(Boolean).join(' ')}</span>
         </div>`).join('') + '</div>' +
       (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
-      (j.local ? '' : `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`) +
+      mitigationNote(j) +
       (j.has_model ? `<p class="ibm-muted">${j.model_calibrated
         ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.'
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
   }
   return `<div class="ibm-job-body">${body}
-    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'}${j.fractional_gates ? ` (${j.fractional_gates} rzz)` : ''} in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
+    <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'}${j.fractional_gates ? ` (${j.fractional_gates} rzz)` : ''}${j.imported ? '' : ` in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'}`} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
       ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
 }
 
@@ -344,8 +390,15 @@ function valuesDetail(j) {
     rows.map((r) => `<tr><td><code>${esc(r.observable)}</code></td><td>${v(r.exact)}</td>${hasModel ? `<td class="model">${v(r.model)}</td>` : ''}${hasCorrected ? `<td class="model">${v(r.corrected)}</td>` : ''}${j.local ? '' : `<td class="device">${v(r.device)}${r.std != null ? ` <span class="ibm-muted">± ${v(r.std)}</span>` : ''}</td>`}</tr>`).join('') + '</tbody></table>';
   return head + table +
     (hasCorrected ? `<p class="ibm-muted">Corrected here with ${esc(e.corrections.join(' and '))}: what the same corrections should do on the device.</p>` : '') +
-    (j.local ? '' : `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`) +
+    mitigationNote(j) +
     (hasModel ? '<p class="ibm-muted">The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.</p>' : '');
+}
+
+/** What the device was asked for, or for a job made elsewhere, where it came from. */
+function mitigationNote(j) {
+  if (j.local) return '';
+  if (j.imported) return `<p class="ibm-muted">Made outside oxid-qr2 and brought in from IBM${j.mitigation?.length ? `: ${esc(j.mitigation.join(', '))}` : ''}. ${j.has_ideal || j.sweep?.points.some((p) => p.has_ideal) || j.estimator?.rows.some((r) => r.exact != null) ? 'The ideal result was simulated here from its circuit.' : ''}</p>`;
+  return `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`;
 }
 
 /** A line chart over the swept values. `series`: {cls, ys, dots?, errs?}. */
@@ -404,9 +457,9 @@ function sweepDetail(j) {
       points.map((p) => `<tr><td>${short(p.value)}</td><td>${pct3(share(p, 'ideal'))}</td><td class="model">${pct3(share(p, 'model'))}</td>${j.local ? '' : `<td class="device">${p.has_counts ? pct3(share(p, 'device')) : '–'}</td><td>${p.fidelity != null ? pct3(p.fidelity) : '–'}</td>`}</tr>`).join('') + '</tbody></table>';
   }
   const legend = `<div class="ibm-legend"><span><i class="ibm-bar-ideal"></i>${j.estimator ? 'exact' : 'ideal'}</span><span><i class="ibm-line-model"></i>model, with the device's noise</span>${series.some((s) => s.cls === 'corrected') ? '<span><i class="ibm-line-corrected"></i>model, corrected</span>' : ''}${j.local ? '' : `<span><i class="ibm-bar-device"></i>${esc(j.backend)}</span>`}</div>`;
-  return `<div class="ibm-sweep-head"><span>${j.estimator ? 'Observable' : 'Probability of'}</span> ${pickHtml} <span>as ${esc(sw.name)} goes from ${short(Math.min(...xs))} to ${short(Math.max(...xs))}, ${points.length} values in one job${j.local ? ', simulated here' : ''}</span></div>` +
+  return `<div class="ibm-sweep-head"><span>${j.estimator ? 'Observable' : 'Probability of'}</span> ${pickHtml} <span>${j.imported ? `in each of the ${points.length} circuits of the job` : `as ${esc(sw.name)} goes from ${short(Math.min(...xs))} to ${short(Math.max(...xs))}, ${points.length} values in one job${j.local ? ', simulated here' : ''}`}</span></div>` +
     legend + lineChart(xs, series) + table +
-    (j.local ? '' : `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`);
+    mitigationNote(j);
 }
 
 async function jobAction(id, action) {
@@ -496,6 +549,7 @@ const saveSweep = () => {
 };
 for (const id of ['ibm-sweep-on', 'ibm-sweep-param']) ibmEl(id).onchange = saveSweep;
 ibmEl('ibm-sweep-values').oninput = saveSweep;
+ibmEl('ibm-remote-open').onclick = () => loadRemote(0);
 ibmEl('ibm-kind').querySelectorAll('button').forEach((b) => (b.onclick = () => {
   if (ibm.kind === b.dataset.kind) return;
   ibm.kind = b.dataset.kind;

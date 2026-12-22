@@ -873,6 +873,31 @@ def ibm_sweep_in_one_job(ide):
 
 
 @test
+def ibm_jobs_made_elsewhere(ide):
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-main').hidden", what="the IBM dialog")
+    ide.click("[data-ibm-tab=jobs]")
+    ide.wait("!document.getElementById('ibm-remote-open').hidden", what="the Jobs at IBM button")
+    ide.click("#ibm-remote-open")
+    ide.wait("!!document.querySelector('[data-import=\"qiskit-job-1\"]')", what="the jobs at IBM")
+    box = ide.text("#ibm-remote")
+    check("not readable" in box and "Jobs made with Qiskit" in box, box[:400])
+    ide.click("[data-import=\"qiskit-job-1\"]")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-job-title')?.textContent === 'Sampler job made elsewhere'", what="the job brought in, open")
+    body = ide.text(".ibm-job.open")
+    check("98.2" in body and "Made outside oxid-qr2" in body and "simulated here from its circuit" in body, body[:500])
+    check("layer" not in ide.text(".ibm-job.open .ibm-job-foot"), ide.text(".ibm-job.open .ibm-job-foot"))
+    check("in the list" in ide.text("#ibm-remote"), "marked as brought in")
+    # One that cannot be read says why.
+    ide.click("[data-import=\"qiskit-job-2\"]")
+    ide.wait("(document.getElementById('ibm-error')?.textContent || '').includes('observables')", what="the reason it cannot be brought in")
+    ide.click("#ibm-remote-close")
+    check(ide.js("document.getElementById('ibm-remote').hidden"), "the list closes")
+    ide.js("window.__ibm.jobs = window.__ibm.jobs.filter((j) => j.id !== 'qiskit-job-1')")
+    ide.click("#ibm-close")
+
+
+@test
 def ibm_refuses_programs_without_measure(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")

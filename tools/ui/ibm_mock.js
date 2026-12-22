@@ -97,6 +97,24 @@
       state.jobs.unshift(made);
       return ok(made);
     }
+    // Jobs at IBM: two made with Qiskit, and the ones sent from here.
+    const elsewhere = [
+      { id: 'qiskit-job-1', backend: 'ibm_example_a', created: new Date(Date.now() - 3600e3).toISOString(), program: 'sampler', status: 'Completed', used_seconds: 2, reason: null, importable: true },
+      { id: 'qiskit-job-2', backend: 'ibm_example_a', created: new Date(Date.now() - 7200e3).toISOString(), program: 'estimator', status: 'Completed', used_seconds: 4, reason: null, importable: true },
+      { id: 'runner-job', backend: 'ibm_example_a', created: new Date(Date.now() - 9000e3).toISOString(), program: 'circuit-runner', status: 'Completed', used_seconds: 1, reason: null, importable: false },
+    ];
+    if (path.startsWith('remote/')) {
+      const all = [...state.jobs.filter((j) => !j.local).map((j) => ({ id: j.id, backend: j.backend, created: j.created, program: j.estimator ? 'estimator' : 'sampler', status: j.status, used_seconds: j.used_seconds, importable: true })), ...elsewhere];
+      return ok({ jobs: all.map((j) => ({ ...j, known: state.jobs.some((k) => k.id === j.id) })), count: all.length, offset: 0, limit: 20 });
+    }
+    if (path === 'jobs/qiskit-job-1/import') {
+      const made = { id: 'qiskit-job-1', title: 'Sampler job made elsewhere', backend: 'ibm_example_a', created: elsewhere[0].created, shots: 1000, status: 'Completed', final: true, error: null, imported: true,
+        qubits: 2, physical: [12, 13], two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, has_ideal: true, has_counts: true, has_model: false, local: false,
+        rows: [row('00', 488, 0, 500), row('11', 476, 0, 500), row('01', 21, 0, 0), row('10', 15, 0, 0)], hidden_rows: 0, fidelity: 0.982, used_seconds: 2, mitigation: [] };
+      state.jobs.unshift(made);
+      return ok(made);
+    }
+    if (path === 'jobs/qiskit-job-2/import') return fail('The observables of this job are in a form this version does not read.');
     const [, id, action] = path.split('/');
     const found = state.jobs.find((j) => j.id === decodeURIComponent(id));
     if (!found) return fail('That job is not in the list any more.');

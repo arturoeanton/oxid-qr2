@@ -178,7 +178,7 @@ def post_quantum(ide):
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
 
-@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values", "39-ibm-sweep")
+@shot("26-ibm-connect", "37-ibm-practice", "27-ibm-run", "28-ibm-results", "38-ibm-expectation-values", "39-ibm-sweep", "40-ibm-jobs-elsewhere")
 def ibm(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("window.__ibm.connected = false")
@@ -217,6 +217,15 @@ def ibm(ide):
     ide.wait("document.querySelector('.ibm-job.open .ibm-chip')?.textContent === 'Completed' && !!document.querySelector('.ibm-job.open .ibm-chart circle')", what="the swept job")
     ide.js("{ const s = document.querySelector('.ibm-job.open [data-pick]'); s.value = '11'; s.dispatchEvent(new Event('change')) }")
     save(ide, "39-ibm-sweep")
+    # Jobs made elsewhere, brought into the list.
+    ide.click("[data-ibm-tab=jobs]")
+    ide.click("#ibm-remote-open")
+    ide.wait("!!document.querySelector('[data-import=qiskit-job-1]')", what="the jobs at IBM")
+    ide.click("[data-import=qiskit-job-1]")
+    ide.wait("document.querySelector('.ibm-job.open .ibm-job-title')?.textContent === 'Sampler job made elsewhere'", what="the job brought in")
+    save(ide, "40-ibm-jobs-elsewhere")
+    ide.click("#ibm-remote-close")
+    ide.js("window.__ibm.jobs = window.__ibm.jobs.filter((j) => j.id !== 'qiskit-job-1')")
     ide.click("[data-ibm-tab=run]")
     ide.js("{ document.getElementById('ibm-sweep-on').checked = false; document.getElementById('ibm-sweep-on').dispatchEvent(new Event('change')) }")
     ide.key("Escape", vk=27)

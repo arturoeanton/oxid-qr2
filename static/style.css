@@ -470,6 +470,13 @@ body[data-mode="lab"] .say { display: none; }
 .ibm-program .seg button { height: 24px; }
 #ibm .ibm-prep label.ibm-fractional { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 6px; margin: 6px 0 0; font-size: 12px; color: var(--soft); cursor: pointer; text-align: left; }
 #ibm .ibm-prep label.ibm-fractional input { margin: 0; width: auto; }
+.ibm-jobs-bar { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+.ibm-remote { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; background: var(--sunken); font-size: 12px; }
+.ibm-remote-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.ibm-remote-head .ibm-muted { flex: 1 1 300px; }
+.ibm-remote-head .ibm-link { margin-left: auto; align-self: flex-start; }
+.ibm-remote-table td:first-child { font-size: 11px; }
+.ibm-remote-pages { display: flex; gap: 12px; justify-content: flex-end; margin-top: 6px; }
 .ibm-sweep { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 10px 0 0; font-size: 12px; color: var(--soft); }
 .ibm-sweep label { display: flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer; }
 .ibm-sweep select, .ibm-sweep input:not([type]) { padding: 5px 8px; background: var(--sunken); border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-family: var(--mono); font-size: 12px; }

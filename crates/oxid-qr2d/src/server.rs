@@ -91,6 +91,8 @@ pub fn router() -> Router {
         .route("/api/ibm/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::stop(text(b, "ticket")), b)))
         .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
+        .route("/api/ibm/remote/{offset}", get(|h: HeaderMap, Path(offset): Path<u64>| guarded(h, |o| crate::ibm::remote_jobs(o.as_u64().unwrap_or(0)), json!(offset))))
+        .route("/api/ibm/jobs/{id}/import", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::import(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/forget", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| Ok(crate::ibm::forget(text(id, "id"))), json!({"id": id}))))
         .route("/api/ionq/status", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::status()), Value::Null)))
         .route("/api/ionq/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::connect(text(b, "api_key")), b)))

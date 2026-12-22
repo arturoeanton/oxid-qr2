@@ -546,6 +546,12 @@ When both use the same rates, IonQ and your computer should agree except for cha
 
 IonQ does not run programs that decide while they run: teleportation with its corrections, or any `if` or `while` on measured bits, is refused with the reason before sending. Programs that measure in the middle work on `ideal`; IonQ's noisy simulator failed with all the ones we sent, so for those use **Simulate here first**, which runs them with noise.
 
+**Jobs made elsewhere.** In the **Jobs** tab, **Jobs at IBM…** asks IBM for the jobs of this instance, newest first, twenty at a time. Jobs sent from here say *in the list*; the others, made with Qiskit, a script or another computer, have **Bring in**. It reads the job's circuits and results and adds it to the list, without using device time; a job still in the queue is followed like the ones sent from here. A job with several circuits is shown like a sweep, one point per circuit.
+
+![Jobs at IBM, and a job made with Qiskit brought into the list](docs/img/40-ibm-jobs-elsewhere.png)
+
+When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), they are simulated here, so the ideal result, or the exact expectation values, appears next to the device's. Qiskit sends circuits as QPY, a binary format this version does not read: those jobs show the device's results only. Only Sampler and Estimator jobs can be read.
+
 ## 21. Quick reference
 
 | Control | What it does |

@@ -51,6 +51,11 @@
 //! gate of a circuit with any fractional gate, so they are used only where
 //! they save two-qubit gates or layers.
 //!
+//! ## Jobs made elsewhere
+//! [`remote_jobs`] lists the instance's jobs and [`import`] brings one into the
+//! local list: OpenQASM circuits are simulated here for the ideal result
+//! (their `$n` qubits renumbered from 0); QPY, which Qiskit sends, is not read.
+//!
 //! ## Sweeps
 //! A `param` run at several values travels as one job with one pub per value
 //! (up to [`MAX_SWEEP`]): the queue is waited for once, which is what a batch
@@ -184,6 +189,9 @@ pub struct JobRecord {
     /// A parameter run at several values in this same job.
     #[serde(default)]
     pub sweep: Option<Sweep>,
+    /// Made outside oxid-qr2 (Qiskit, another program) and brought into the list.
+    #[serde(default)]
+    pub imported: bool,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -1300,6 +1308,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         mitigation: applied,
         estimator: None,
         sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
+        imported: false,
     };
     store_new(&record, local)?;
     Ok(job_json(&record))
@@ -1569,6 +1578,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
             device_std: None,
         }),
         sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
+        imported: false,
     };
     store_new(&record, local)?;
     Ok(job_json(&record))
@@ -1661,7 +1671,7 @@ fn job_json_one(job: &JobRecord) -> Value {
         "rows": rows, "hidden_rows": list.len() - shown, "fidelity": fidelity,
         "local": job.local, "model_calibrated": job.model_calibrated, "has_model": !job.model.is_empty(), "model_fidelity": model_fidelity, "model_vs_device": model_vs_device,
         "model_rates": job.model_rates.map(|(two, read)| json!({"two_qubit": two, "readout": read})),
-        "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds, "mitigation": job.mitigation,
+        "imported": job.imported, "max_seconds": (job.max_seconds > 0).then_some(job.max_seconds), "used_seconds": job.used_seconds, "estimated_seconds": job.estimated_seconds, "mitigation": job.mitigation,
         "estimator": job.estimator.as_ref().map(|e| {
             let at = |v: &Vec<f64>, k: usize| v.get(k).copied();
             json!({
@@ -1711,6 +1721,7 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     // What was billed is in the job's metrics, once the device is done with it.
     let used = if is_final(&status) { api(&creds, "GET", &format!("/v1/jobs/{id}/metrics"), None).ok().and_then(|m| used_seconds(&m)) } else { None };
     let (mut counts, mut values) = (Vec::new(), Vec::new());
+    let mut found_registers = Vec::new();
     if status == "Completed" {
         let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
         let unknown = || "IBM returned results in a format this version does not understand.".to_string();
@@ -1718,6 +1729,12 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         for k in 0..known.sweep.as_ref().map_or(1, |s| s.points.len()) {
             if known.estimator.is_some() {
                 values.push(decode_values(&results, k).ok_or_else(unknown)?);
+            } else if known.imported {
+                let registers = result_registers(&results, k, &known.cregs);
+                counts.push(decode_registers(&results, k, &registers).ok_or_else(unknown)?);
+                if k == 0 {
+                    found_registers = registers;
+                }
             } else {
                 counts.push(decode_samples(&results, known.n_clbits, k).ok_or_else(unknown)?);
             }
@@ -1734,6 +1751,13 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         };
         if used.is_some() {
             job.used_seconds = used;
+        }
+        if !found_registers.is_empty() {
+            job.n_clbits = found_registers.iter().map(|r| r.2 as usize).sum();
+            job.cregs = found_registers.clone();
+            if job.estimator.is_none() {
+                job.shots = counts.first().map_or(job.shots, |c| c.values().sum());
+            }
         }
         if estimate.is_some() {
             job.estimated_seconds = estimate;
@@ -1776,6 +1800,241 @@ pub fn cancel(id: &str) -> Result<Value, String> {
     let creds = credentials()?;
     api(&creds, "POST", &format!("/v1/jobs/{id}/cancel"), None)?;
     update_job(id, |job| job.status = "Cancelled".into()).map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
+}
+
+// ─────────────────────── Jobs made elsewhere ───────────────────────
+
+/// One page of the jobs of the instance at IBM, newest first, with those
+/// already in the local list marked.
+pub fn remote_jobs(offset: u64) -> Result<Value, String> {
+    let creds = credentials()?;
+    let page = api(&creds, "GET", &format!("/v1/jobs?limit={REMOTE_PAGE}&offset={offset}&exclude_params=true"), None)?;
+    let known: std::collections::HashSet<String> = load_jobs().into_iter().map(|j| j.id).collect();
+    let jobs: Vec<Value> = page["jobs"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(|j| {
+        let id = j["id"].as_str().unwrap_or_default();
+        let status = j["state"]["status"].as_str().or(j["status"].as_str()).unwrap_or("Queued");
+        json!({
+            "id": id, "backend": j["backend"], "created": j["created"], "program": j["program"]["id"], "status": status,
+            "used_seconds": used_seconds(j), "reason": j["state"]["reason"].as_str().map(|r| explain(j["state"]["reason_code"].as_i64(), 0, r)),
+            "known": known.contains(id), "importable": matches!(j["program"]["id"].as_str(), Some("sampler" | "estimator")),
+        })
+    }).collect();
+    Ok(json!({"jobs": jobs, "count": page["count"], "offset": offset, "limit": REMOTE_PAGE}))
+}
+
+/// Jobs listed per page of [`remote_jobs`].
+const REMOTE_PAGE: u64 = 20;
+
+/// Brings a job made outside oxid-qr2 into the local list: its status and,
+/// once finished, its results. Circuits in OpenQASM are also simulated here,
+/// to give the ideal result (or the exact values) next to the device's.
+pub fn import(id: &str) -> Result<Value, String> {
+    if load_jobs().iter().any(|j| j.id == id) {
+        return Err("That job is already in the list.".into());
+    }
+    let creds = credentials()?;
+    let detail = api(&creds, "GET", &format!("/v1/jobs/{id}"), None)?;
+    let status = detail["state"]["status"].as_str().or(detail["status"].as_str()).unwrap_or("Queued");
+    let results = if status == "Completed" { Some(api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?) } else { None };
+    let used = if is_final(status) { api(&creds, "GET", &format!("/v1/jobs/{id}/metrics"), None).ok().and_then(|m| used_seconds(&m)) } else { None };
+    let record = imported_record(&detail, results.as_ref(), used, &AtomicBool::new(false))?;
+    store_new(&record, false)?;
+    Ok(job_json(&record))
+}
+
+/// `$143`, `$142`… renumbered `$0`, `$1`… in order of appearance, so that
+/// a circuit for a 156-qubit device can be simulated here; and which
+/// device qubit each new number stands for.
+fn compact_physical(qasm: &str) -> (String, Vec<u32>) {
+    let (mut out, mut physical) = (String::with_capacity(qasm.len()), Vec::<u32>::new());
+    let mut chars = qasm.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let digits: String = if c == '$' { qasm[i + 1..].chars().take_while(char::is_ascii_digit).collect() } else { String::new() };
+        match digits.parse::<u32>() {
+            Ok(q) => {
+                let k = physical.iter().position(|&p| p == q).unwrap_or_else(|| { physical.push(q); physical.len() - 1 });
+                out.push_str(&format!("${k}"));
+                for _ in 0..digits.len() { chars.next(); }
+            }
+            Err(_) => out.push(c),
+        }
+    }
+    (out, physical)
+}
+
+/// Observables of an Estimator pub as IBM keeps them: a label, `{label: coefficient}`,
+/// or a list of those. Each becomes (text with device qubits, terms).
+fn pub_observables(v: &Value) -> Option<Vec<Vec<(f64, String)>>> {
+    let one = |v: &Value| -> Option<Vec<(f64, String)>> {
+        match v {
+            Value::String(label) => Some(vec![(1.0, label.clone())]),
+            Value::Object(map) => map.iter().map(|(label, c)| Some((c.as_f64().or_else(|| c.get(0).and_then(Value::as_f64))?, label.clone()))).collect(),
+            _ => None,
+        }
+    };
+    match v {
+        Value::Array(items) => items.iter().map(one).collect(),
+        other => one(other).map(|o| vec![o]),
+    }
+}
+
+/// A Pauli label (qubit 0 on the right) written with its qubits, as `0.5 Z142 Z143`.
+/// `rename` maps a qubit to the number it is written with (`None`: not in the circuit).
+fn pauli_text(terms: &[(f64, String)], rename: impl Fn(u32) -> Option<u32>) -> Option<String> {
+    let mut out = String::new();
+    for (k, (c, label)) in terms.iter().enumerate() {
+        let letters: Vec<String> = label.chars().rev().enumerate().filter(|(_, l)| *l != 'I').map(|(q, l)| rename(q as u32).map(|q| format!("{l}{q}"))).collect::<Option<_>>()?;
+        let sign = if *c < 0.0 { "- " } else if k > 0 { "+ " } else { "" };
+        let size = if (c.abs() - 1.0).abs() < 1e-12 && !letters.is_empty() { String::new() } else { format!("{} ", c.abs()) };
+        out.push_str(&format!("{sign}{size}{} ", letters.join(" ")));
+    }
+    Some(out.trim().to_string())
+}
+
+/// Classical registers of a Sampler result, as (name, first bit, size): in the
+/// order the circuit declares them when known, else as IBM lists them.
+fn result_registers(results: &Value, pub_index: usize, declared: &[(String, u32, u32)]) -> Vec<(String, u32, u32)> {
+    let Some(data) = results["results"][pub_index]["data"].as_object() else { return Vec::new() };
+    if !declared.is_empty() && declared.iter().all(|(name, ..)| data.contains_key(name)) {
+        return declared.to_vec();
+    }
+    let mut start = 0;
+    data.iter().filter_map(|(name, reg)| {
+        let size = reg["num_bits"].as_u64()? as u32;
+        let r = (name.clone(), start, size);
+        start += size;
+        Some(r)
+    }).collect()
+}
+
+/// Counts of a Sampler result with one or more registers, each placed at its first bit.
+fn decode_registers(results: &Value, pub_index: usize, registers: &[(String, u32, u32)]) -> Option<BTreeMap<String, u64>> {
+    let data = results["results"][pub_index]["data"].as_object()?;
+    let n: u32 = registers.iter().map(|r| r.2).sum();
+    if n > 64 || registers.is_empty() {
+        return None;
+    }
+    let columns: Vec<(&Vec<Value>, u32)> = registers.iter().map(|(name, start, _)| Some((data.get(name)?["samples"].as_array()?, *start))).collect::<Option<_>>()?;
+    let mut counts = BTreeMap::new();
+    for shot in 0..columns[0].0.len() {
+        let mut value = 0u64;
+        for (samples, start) in &columns {
+            value |= u64::from_str_radix(samples.get(shot)?.as_str()?.trim_start_matches("0x"), 16).ok()? << start;
+        }
+        *counts.entry(bit_string(value, n as usize)).or_insert(0) += 1;
+    }
+    Some(counts)
+}
+
+/// What the local list keeps of a job made elsewhere, from IBM's detail of it
+/// (with its pubs) and, once it has finished, its results.
+fn imported_record(detail: &Value, results: Option<&Value>, used: Option<f64>, stop: &AtomicBool) -> Result<JobRecord, String> {
+    let program = detail["program"]["id"].as_str().unwrap_or_default();
+    if !matches!(program, "sampler" | "estimator") {
+        return Err(format!("Only Sampler and Estimator jobs can be brought in; this one ran `{program}`."));
+    }
+    let pubs = detail["params"]["pubs"].as_array().filter(|p| !p.is_empty()).ok_or("IBM gave no circuits for this job.")?;
+    if pubs.len() > MAX_SWEEP * 4 {
+        return Err(format!("This job has {} circuits; at most {} can be brought in.", pubs.len(), MAX_SWEEP * 4));
+    }
+    let estimator = program == "estimator";
+    let options = &detail["params"]["options"];
+    let default_shots = options["default_shots"].as_u64().or(detail["params"]["shots"].as_u64());
+    let status = detail["state"]["status"].as_str().or(detail["status"].as_str()).unwrap_or("Queued").to_string();
+    let mut points = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    let (mut shots, mut qubits, mut readable) = (0, 0, 0);
+    let mut cregs = Vec::new();
+    for (k, pub_) in pubs.iter().enumerate() {
+        // A circuit as text is OpenQASM; Qiskit sends QPY, which this version cannot read.
+        let qasm = pub_[0].as_str();
+        let compact = qasm.map(compact_physical);
+        let parsed = compact.as_ref().and_then(|(text, _)| {
+            let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
+            compile_with(text, &options, CompileEnv { params: &[], assets: Some(&no_panel) }).ok()
+        });
+        let physical = compact.as_ref().map(|c| c.1.clone()).unwrap_or_default();
+        let two_qubit_gates = qasm.map_or(0, |q| q.split(';').filter(|l| ["cz ", "ecr ", "cx ", "rzz("].iter().any(|g| l.trim_start().starts_with(g))).count());
+        let mut point = SweepPoint { value: (k + 1) as f64, physical: physical.clone(), two_qubit_gates, ..Default::default() };
+        if parsed.is_some() {
+            readable += 1;
+        }
+        if estimator {
+            let obs = pub_observables(&pub_[1]).ok_or("The observables of this job are in a form this version does not read.")?;
+            let rename = |q: u32| if physical.is_empty() { Some(q) } else { physical.iter().position(|&p| p == q).map(|i| i as u32) };
+            if texts.is_empty() {
+                texts = obs.iter().map(|o| pauli_text(o, Some).unwrap_or_default()).collect();
+            }
+            if let (Some(program), Some(local)) = (parsed.as_ref(), obs.iter().map(|o| pauli_text(o, rename)).collect::<Option<Vec<_>>>()) {
+                let bare = crate::estimator::without_measurements(program).ok();
+                let parsed_obs = bare.as_ref().and_then(|b| local.iter().map(|t| crate::estimator::parse(t, b.n_qubits).ok().and_then(|mut v| v.pop())).collect::<Option<Vec<_>>>());
+                if let (Some(b), Some(o)) = (bare, parsed_obs) {
+                    if b.n_qubits <= 20 {
+                        point.exact = crate::estimator::exact(&b, &o);
+                    }
+                }
+            }
+            if let Some((evs, stds)) = results.and_then(|r| decode_values(r, k)) {
+                point.device = Some(evs);
+                point.device_std = stds;
+            }
+        } else {
+            let pub_shots = pub_.get(2).and_then(Value::as_u64).or(default_shots);
+            let declared: Vec<(String, u32, u32)> = parsed.as_ref().map(|p| p.cregs.iter().map(|r| (r.name.clone(), r.start, r.size)).collect()).unwrap_or_default();
+            let registers = results.map(|r| result_registers(r, k, &declared)).unwrap_or(declared);
+            if let Some(counts) = results.and_then(|r| decode_registers(r, k, &registers)) {
+                shots = shots.max(counts.values().sum());
+                point.counts = Some(counts);
+            }
+            let s = pub_shots.unwrap_or(shots).max(1);
+            shots = shots.max(s);
+            if let (Some((text, _)), Some(_)) = (compact.as_ref(), parsed.as_ref()) {
+                point.ideal = ideal_counts(text, &[], s, stop);
+            }
+            if k == 0 {
+                cregs = registers;
+            }
+        }
+        qubits = qubits.max(parsed.as_ref().map_or(physical.len(), |p| p.n_qubits));
+        points.push(point);
+    }
+    let n_clbits = cregs.iter().map(|r| r.2 as usize).sum();
+    let p0 = points[0].clone();
+    let single = points.len() == 1;
+    let mut mitigation = Vec::new();
+    if readable < pubs.len() {
+        mitigation.push(format!("{} of {} circuits are not in OpenQASM (Qiskit sends QPY): no ideal result for them", pubs.len() - readable, pubs.len()));
+    }
+    Ok(JobRecord {
+        id: detail["id"].as_str().ok_or("IBM gave no identifier for this job.")?.to_string(),
+        backend: detail["backend"].as_str().unwrap_or_default().to_string(),
+        title: format!("{} job made elsewhere", if estimator { "Estimator" } else { "Sampler" }),
+        created: detail["created"].as_str().unwrap_or_default().chars().take(19).collect(),
+        shots: if estimator { options["default_shots"].as_u64().unwrap_or(0) } else { shots },
+        n_clbits,
+        cregs,
+        qubits,
+        physical: p0.physical.clone(),
+        two_qubit_gates: p0.two_qubit_gates,
+        status,
+        ideal: if single { p0.ideal.clone() } else { BTreeMap::new() },
+        counts: if single && !estimator { p0.counts.clone() } else { None },
+        error: detail["state"]["reason"].as_str().map(|r| explain(detail["state"]["reason_code"].as_i64(), 0, r)),
+        max_seconds: detail["cost"].as_u64().unwrap_or(0),
+        used_seconds: used,
+        estimated_seconds: detail["estimated_running_time_seconds"].as_f64(),
+        mitigation,
+        estimator: estimator.then(|| EstimatorJob {
+            observables: texts,
+            exact: if single { p0.exact.clone() } else { Vec::new() },
+            device: if single { p0.device.clone() } else { None },
+            device_std: if single { p0.device_std.clone() } else { None },
+            ..Default::default()
+        }),
+        sweep: (!single).then(|| Sweep { name: "circuit".into(), points }),
+        imported: true,
+        ..Default::default()
+    })
 }
 
 /// Removes a job from the local history (does not delete it from IBM).
@@ -1825,6 +2084,7 @@ mod tests {
             two_qubit_gates: 0, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
+            imported: false,
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -1843,6 +2103,7 @@ mod tests {
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
             status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
+            imported: false,
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -2067,6 +2328,51 @@ mod tests {
         let results = json!({"results": [{"data": {"c": {"samples": ["0x0", "0x0"]}}}, {"data": {"c": {"samples": ["0x3"]}}}]});
         assert_eq!(decode_samples(&results, 2, 1).unwrap().get("11"), Some(&1));
         assert_eq!(decode_values(&json!({"results": [{"data": {"evs": [1.0]}}, {"data": {"evs": [0.2, 0.3]}}]}), 1), Some((vec![0.2, 0.3], None)));
+    }
+
+    /// Jobs made elsewhere: their circuits, registers and observables are read
+    /// as IBM keeps them, and OpenQASM circuits are simulated for the ideal.
+    #[test]
+    fn jobs_made_elsewhere_are_brought_in() {
+        let (text, physical) = compact_physical("cz $142, $143; c[0] = measure $142; barrier $155;");
+        assert_eq!((text.as_str(), physical), ("cz $0, $1; c[0] = measure $0; barrier $2;", vec![142, 143, 155]));
+        let stop = AtomicBool::new(false);
+        // Two circuits on one line each, as Qiskit writes them; two registers in the first.
+        let bell = "OPENQASM 3.0; include \"stdgates.inc\"; bit[1] a; bit[1] b; rz(pi/2) $7; sx $7; rz(pi/2) $7; rz(pi/2) $8; sx $8; rz(pi/2) $8; cz $7, $8; rz(pi/2) $8; sx $8; rz(pi/2) $8; a[0] = measure $7; b[0] = measure $8;";
+        let detail = json!({"id": "d1", "backend": "ibm_fez", "created": "2026-12-22T10:00:00.5Z", "program": {"id": "sampler"}, "state": {"status": "Completed"}, "cost": 60,
+            "params": {"pubs": [[bell, null, 4], [{"__type__": "QuantumCircuit", "__value__": "UVBZ"}, null, 4]], "options": {}}});
+        let results = json!({"results": [
+            {"data": {"b": {"samples": ["0x1", "0x0", "0x1", "0x0"], "num_bits": 1}, "a": {"samples": ["0x1", "0x0", "0x1", "0x1"], "num_bits": 1}}},
+            {"data": {"meas": {"samples": ["0x2", "0x2", "0x2", "0x0"], "num_bits": 2}}}]});
+        let job = imported_record(&detail, Some(&results), Some(3.0), &stop).unwrap();
+        assert!(job.imported && job.estimator.is_none());
+        assert_eq!((job.shots, job.used_seconds, job.two_qubit_gates), (4, Some(3.0), 1));
+        assert_eq!(job.cregs, vec![("a".to_string(), 0, 1), ("b".to_string(), 1, 1)], "in the order the circuit declares them");
+        let sweep = job.sweep.as_ref().unwrap();
+        assert_eq!((sweep.name.as_str(), sweep.points.len()), ("circuit", 2));
+        let first = sweep.points[0].counts.as_ref().unwrap();
+        assert_eq!((first.get("11"), first.get("00"), first.get("01")), (Some(&2), Some(&1), Some(&1)));
+        assert_eq!(sweep.points[0].ideal.values().sum::<u64>(), 4, "{:?}", sweep.points[0].ideal);
+        assert!(sweep.points[0].ideal.keys().all(|k| k == "00" || k == "11"));
+        assert!(sweep.points[1].ideal.is_empty(), "QPY is not read here");
+        assert_eq!(sweep.points[1].counts.as_ref().unwrap().get("10"), Some(&3));
+        assert!(job.mitigation[0].contains("1 of 2 circuits"), "{:?}", job.mitigation);
+        // An Estimator job: device-wide labels, written with the device's qubits.
+        let label = |zs: &[usize]| (0..10).rev().map(|q| if zs.contains(&q) { 'Z' } else { 'I' }).collect::<String>();
+        let est = json!({"id": "d2", "backend": "ibm_fez", "program": {"id": "estimator"}, "state": {"status": "Completed"},
+            "params": {"pubs": [[bell.replace("a[0] = measure $7; b[0] = measure $8;", ""), [{label(&[7, 8]): 1.0}, {label(&[7]): 0.5, label(&[8]): -0.5}]]], "options": {}}});
+        let values = json!({"results": [{"data": {"evs": [0.97, 0.01], "stds": [0.01, 0.01]}}]});
+        let job = imported_record(&est, Some(&values), None, &stop).unwrap();
+        let e = job.estimator.unwrap();
+        assert_eq!(e.observables, vec!["Z7 Z8".to_string(), "0.5 Z7 - 0.5 Z8".to_string()]);
+        assert!((e.exact[0] - 1.0).abs() < 1e-9 && e.exact[1].abs() < 1e-9, "{:?}", e.exact);
+        assert_eq!(e.device, Some(vec![0.97, 0.01]));
+        // What cannot be brought in.
+        let other = imported_record(&json!({"program": {"id": "circuit-runner"}}), None, None, &stop).err().unwrap();
+        assert!(other.contains("Only Sampler and Estimator"), "{other}");
+        // Still waiting: no results yet, the registers come from the circuit.
+        let waiting = imported_record(&json!({"id": "d3", "program": {"id": "sampler"}, "state": {"status": "Queued"}, "params": {"pubs": [[bell, null, 100]]}}), None, None, &stop).unwrap();
+        assert_eq!((waiting.status.as_str(), waiting.counts.is_none(), waiting.n_clbits, waiting.shots), ("Queued", true, 2, 100));
     }
 
     /// A snapshot written and read back gives the same device.
