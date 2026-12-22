@@ -18,9 +18,12 @@ use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// What is left out on each provider, and why: only what does not fit.
-const IBM_LEAVES_OUT: [&str; 1] = ["06b_clifford_200_qubits"];
-const IONQ_LEAVES_OUT: [&str; 3] = ["06_mps_60_qubits", "06b_clifford_200_qubits", "11_rsa_vault"];
+/// Does the lesson's header (`//! devices:`) say it fits this provider? The IDE
+/// marks the lessons with it, so the survey below checks it against the translators.
+fn goes_to(lesson: &examples::Example, provider: &str) -> bool {
+    lesson.devices.iter().any(|d| d == provider)
+}
+
 /// Its translation for an IBM chip takes about a minute and a half (14-bit Shor:
 /// more than two million two-qubit gates): it goes to IBM, but it is checked
 /// only when asked, with `ALL_LESSONS=1`.
@@ -45,11 +48,11 @@ fn lessons_on_practice_copies() {
         let ionq = ionq::prepare(&lesson.source, &[], "fake_forte");
         on_ibm += ibm.is_ok() as usize;
         on_ionq += ionq.is_ok() as usize;
-        for (r, out, who) in [(&ibm, &IBM_LEAVES_OUT[..], "IBM"), (&ionq, &IONQ_LEAVES_OUT[..], "IonQ")] {
+        for (r, marked, who) in [(&ibm, goes_to(lesson, "ibm"), "IBM"), (&ionq, goes_to(lesson, "ionq"), "IonQ")] {
             match r {
-                Ok(_) => assert!(!out.contains(&lesson.id.as_str()), "{} now goes to {who}: take it off the list", lesson.id),
+                Ok(_) => assert!(marked, "{} now goes to {who}: change its `//! devices:`", lesson.id),
                 Err(e) => {
-                    assert!(out.contains(&lesson.id.as_str()), "{} no longer goes to {who}: {e}", lesson.id);
+                    assert!(!marked, "{} no longer goes to {who}: {e}", lesson.id);
                     assert!(e.contains("qubits"), "{} is left out of {who} for something other than its size: {e}", lesson.id);
                 }
             }
@@ -93,7 +96,7 @@ fn rewritten_lessons_keep_their_ideal_result() {
     let shots = 3000;
     let mut rows = Vec::new();
     for lesson in examples::all() {
-        if IONQ_LEAVES_OUT.contains(&lesson.id.as_str()) {
+        if !goes_to(&lesson, "ionq") {
             continue;
         }
         let program = for_hardware(&lesson.source);
@@ -138,10 +141,10 @@ fn lessons_on_practice_copies_with_noise() {
             Ok(j) => j["model_fidelity"].as_f64().map_or("no model".to_string(), |f| format!("{:.1} %", 100.0 * f)),
             Err(e) => format!("no: {}", short(&e)),
         };
-        let ibm = if IBM_LEAVES_OUT.contains(&lesson.id.as_str()) { "-".into() } else {
+        let ibm = if !goes_to(&lesson, "ibm") { "-".into() } else {
             agreement(ibm::submit_with_ticket(&lesson.source, &[], "fake_kingston", 1000, 60, Default::default(), &lesson.id, true, "t-ibm", "", None))
         };
-        let ionq = if IONQ_LEAVES_OUT.contains(&lesson.id.as_str()) { "-".into() } else {
+        let ionq = if !goes_to(&lesson, "ionq") { "-".into() } else {
             agreement(ionq::submit(&lesson.source, &[], "fake_forte", 1000, &lesson.id, true, "t-ionq"))
         };
         rows.push(format!("| {} | {ibm} | {ionq} |", lesson.id));

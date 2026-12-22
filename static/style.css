@@ -103,6 +103,8 @@ kbd { color: var(--dim); margin-left: 10px; }
 .seg button { padding: 3px 10px; }
 #btn-engine { font-size: 15px; padding: 2px 8px; }
 #btn-engine.active { border-color: var(--accent); color: var(--accent); }
+.chip-btn[hidden] { display: none; }
+span.chip-btn { border: 1px solid; white-space: nowrap; }
 .chip-btn { border-radius: 999px; padding: 1px 10px; font-size: 11px; color: var(--warn); border-color: var(--warn); background: transparent; }
 
 /* ── Drop-down menu ── */

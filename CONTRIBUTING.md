@@ -26,7 +26,7 @@ tools/check.sh
 
 ## Lessons and exercises
 
-- A lesson is one `.qr2` file in `crates/oxid-qr2d/examples_qr2/`. Its first lines (`//! title`, `backend`, `card`, `next`) are what the IDE shows. Copy a short one and change it.
+- A lesson is one `.qr2` file in `crates/oxid-qr2d/examples_qr2/`. Its first lines (`//! title`, `backend`, `card`, `next`) are what the IDE shows. If it does not fit every remote device, add `//! devices: ibm | why` (or `none | why`): a test checks it. Copy a short one and change it.
 - An exercise is graded by running the answer, never by comparing text. Look at the ones in `crates/oxid-qr2d/exercises/`.
 
 By contributing you agree that your work is published under the [MIT license](LICENSE).

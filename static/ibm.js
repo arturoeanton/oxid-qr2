@@ -4,7 +4,7 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
-import { rewrites } from './js/remote.js';
+import { programTitle as ibmTitle, rewrites } from './js/remote.js';
 import { RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
@@ -63,7 +63,6 @@ const form = new RemoteForm({
 /** 754 → "12 min 34 s". */
 const clock = (s) => { s = Math.round(s); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`; };
 const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
-const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
 function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 90) return 'just now';

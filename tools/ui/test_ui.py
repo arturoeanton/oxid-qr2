@@ -983,6 +983,21 @@ def remote_dialog_without_a_form_shows_the_parameters(ide):
 
 
 @test
+def lessons_that_fit_no_device_are_marked(ide):
+    option = lambda: ide.js("document.getElementById('sel-example').selectedOptions[0].textContent")
+    ide.open("06b_clifford_200_qubits")
+    check("simulator only" in option() and ide.text("#st-devices") == "simulator only", option())
+    check("200 qubits" in ide.js("document.getElementById('st-devices').title"), "the mark says why")
+    ide.click("#btn-ibm")
+    check(ide.text("#ibm-program") == "6b · Clifford: 200 qubits in a tableau", "the mark is not part of the name of a job")
+    ide.click("#ibm-close")
+    ide.open("11_rsa_vault")
+    check("not on IonQ" in option() and ide.text("#st-devices") == "not on IonQ", option())
+    ide.open("02_bell_and_spooky_collapse")
+    check(ide.js("document.getElementById('st-devices').hidden") and "·" not in option().split("·", 1)[1], "nothing to say of a lesson that fits everywhere")
+
+
+@test
 def ibm_measures_programs_that_measure_nothing(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "qreg q[1];\nh q[0];\n")

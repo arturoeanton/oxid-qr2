@@ -281,6 +281,12 @@ def ionq_rewritten(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("43-simulator-only")
+def simulator_only(ide):
+    ide.open("06b_clifford_200_qubits")
+    save(ide, "43-simulator-only")
+
+
 @shot("30-next-lesson")
 def next_lesson(ide):
     ide.open("01_superposition_and_phase")

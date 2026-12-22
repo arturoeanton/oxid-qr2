@@ -69,7 +69,15 @@ function askName(message, suggestion, taken, valid = NAME_RE, rule = 'letters, d
 }
 
 /** What is open, as the selector names it. */
-export const whatIsOpen = () => ($('sel-example').selectedOptions[0]?.textContent || app.docs[0].name).replace(/✓\s*$/, '').trim();
+export const whatIsOpen = () => $('sel-example').selectedOptions[0]?.dataset.name || app.docs[0].name;
+
+/** What a lesson that some device cannot take says next to its title, or nothing. */
+const PROVIDERS = { ibm: 'IBM', ionq: 'IonQ' };
+function deviceMark(lesson) {
+  const missing = Object.keys(PROVIDERS).filter((p) => !(lesson?.devices || Object.keys(PROVIDERS)).includes(p));
+  if (!missing.length) return '';
+  return missing.length === Object.keys(PROVIDERS).length ? 'simulator only' : `not on ${missing.map((p) => PROVIDERS[p]).join(', ')}`;
+}
 
 export function refreshSelector(selected) {
   const sel = $('sel-example');
@@ -79,20 +87,33 @@ export function refreshSelector(selected) {
     if (!entries.length) return;
     const g = document.createElement('optgroup');
     g.label = label;
-    for (const [value, text] of entries) g.append(new Option(text, value));
+    for (const [value, name, mark = ''] of entries) {
+      const o = new Option(name + mark, value);
+      o.dataset.name = name; // without the marks: it names jobs and keys
+      g.append(o);
+    }
     sel.append(g);
   };
   const names = Object.keys(all).sort((x, y) => x.localeCompare(y));
   group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
   const done = lessonsDone();
-  group('Lessons', app.examples.map((e) => [e.id, done.has(e.id) ? `${e.title}  ✓` : e.title]));
+  group('Lessons', app.examples.map((e) => [e.id, e.title, (deviceMark(e) && `  · ${deviceMark(e)}`) + (done.has(e.id) ? '  ✓' : '')]));
   for (const topic of new Set(app.exercises.map((e) => e.topic))) {
-    group(`Exercises · ${topic}`, app.exercises.filter((e) => e.topic === topic).map((e) => [`e:${e.id}`, exerciseDone(e.id) ? `${e.title}  ✓` : e.title]));
+    group(`Exercises · ${topic}`, app.exercises.filter((e) => e.topic === topic).map((e) => [`e:${e.id}`, e.title, exerciseDone(e.id) ? '  ✓' : '']));
   }
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
   // A file from the disk is in no list: it goes first, with its own name.
-  if (!selected) sel.prepend(new Option(app.docs[0].name, ''));
+  if (!selected) {
+    const o = new Option(app.docs[0].name, '');
+    o.dataset.name = app.docs[0].name;
+    sel.prepend(o);
+  }
   sel.value = selected || '';
+  const lesson = app.examples.find((e) => e.id === selected), mark = deviceMark(lesson);
+  const chip = $('st-devices');
+  chip.hidden = !mark;
+  chip.textContent = mark;
+  chip.title = mark ? `As written, this lesson does not run on every remote device. ${lesson.devices_why}` : '';
   const p = app.project && all[app.project];
   $('btn-archive').hidden = $('btn-delete').hidden = !p;
   $('btn-reload').hidden = !!app.project || !app.lesson;
@@ -337,8 +358,10 @@ function loadExample(id) {
   const card = $('lesson-card');
   card.innerHTML = '';
   const h = document.createElement('h4'); h.textContent = ex.title;
-  card.append(h, document.createTextNode(ex.card));
-  say(ex.title, ex.card);
+  const mark = deviceMark(ex);
+  const text = mark ? `${ex.card} On remote devices: ${mark}. ${ex.devices_why}` : ex.card;
+  card.append(h, document.createTextNode(text));
+  say(ex.title, text);
   $('log').innerHTML = '';
   if (edited) log('info', 'lesson', 'This is the lesson with your changes. Project ▾ → Restore the original lesson brings back the first version.');
   setSpecMode('state');

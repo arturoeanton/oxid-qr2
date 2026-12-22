@@ -9,6 +9,7 @@
 //! //! noise: 0.04 0 0          (optional: 1 qubit, 2 qubits, readout and, if wanted, damping)
 //! //! card: Text shown in the log when the lesson opens.
 //! //! next: Why the next lesson follows this one.
+//! //! devices: ibm | Why not everywhere.   (optional: the providers whose devices it fits, or `none`)
 //! ```
 //!
 //! and a lesson's own interface (if it has one) is declared with `ui` in the
@@ -30,7 +31,21 @@ pub struct Example {
     pub card: String,
     /// The thread of the path: what was learnt and why the next lesson follows.
     pub next: String,
+    /// Providers whose devices can take the lesson as it is written.
+    pub devices: Vec<String>,
+    /// Why some provider is missing from `devices` (empty if none is).
+    pub devices_why: String,
     pub source: String,
+}
+
+/// The providers of the remote devices dialog.
+pub const PROVIDERS: [&str; 2] = ["ibm", "ionq"];
+
+/// `//! devices: ibm | reason` → the providers and the reason; without the line, all of them.
+fn devices(source: &str) -> (Vec<String>, String) {
+    let Some(text) = header(source, "devices") else { return (PROVIDERS.map(String::from).to_vec(), String::new()) };
+    let (names, why) = text.split_once('|').unwrap_or((&text, ""));
+    (names.split_whitespace().filter(|n| *n != "none").map(String::from).collect(), why.trim().to_string())
 }
 
 /// Reads `//! key: value` from a lesson's header.
@@ -47,6 +62,7 @@ pub fn all() -> Vec<Example> {
         .iter()
         .filter_map(|(name, source)| {
             let id = name.strip_suffix(".qr2").or_else(|| name.strip_suffix(".qasm"))?;
+            let (devices, devices_why) = devices(source);
             Some(Example {
                 id: id.to_string(),
                 file: name.to_string(),
@@ -55,6 +71,8 @@ pub fn all() -> Vec<Example> {
                 noise: header(source, "noise").and_then(|text| noise_numbers(text.split_whitespace())),
                 card: header(source, "card").unwrap_or_default(),
                 next: header(source, "next").unwrap_or_default(),
+                devices,
+                devices_why,
                 source: source.to_string(),
             })
         })
@@ -111,6 +129,8 @@ mod tests {
             assert!(e.title != e.id, "{}: missing `//! title:`", e.file);
             assert!(e.card.len() > 40, "{}: missing `//! card:`", e.file);
             assert!(e.next.len() > 40 && e.next.ends_with('.'), "{}: missing `//! next:`", e.file);
+            assert!(e.devices.iter().all(|d| super::PROVIDERS.contains(&d.as_str())), "{}: unknown provider in `//! devices:`", e.file);
+            assert!((e.devices.len() == super::PROVIDERS.len()) == e.devices_why.is_empty(), "{}: `//! devices:` leaves a provider out and must say why", e.file);
         }
     }
 

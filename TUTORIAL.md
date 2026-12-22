@@ -600,7 +600,12 @@ Programs that measure in the middle and decide nothing are sent as they are; the
 | Left out | 6b: 200 qubits, and the device has 156 | 6 and 6b: 60 and 200 qubits, for 36. 11, the vault: its phase estimation decides on 28 measured bits, which written out need 58 qubits |
 | Rewritten | 10 (measured at the end), 13 and 14 (loops and `int` written out) | 3, 9, 12, 13, 14, 16 (controlled gates), 5 and 14b (a bit measured twice), 10 (measured at the end) |
 
+The lessons left out say so before you open the dialog: the list and a mark at the top read **simulator only** (6b) or **not on IonQ** (6 and 11), and the lesson's message says why. The marks are for the lesson as written: with `let n = 20;` lesson 6 fits everywhere.
+
+![Lesson 6b, marked as simulator only](docs/img/43-simulator-only.png)
+
 On IBM there is a limit before the 156 qubits: the translator seats a program on one row of neighbouring qubits, and the longest one it finds without the broken parts is around 110 qubits on `fake_kingston` and 90 on `fake_fez`. The dialog says so when a program does not fit.
+
 `cargo test --release -p oxid-qr2d --test lessons_on_devices -- --nocapture` prints this table and checks that every rewritten lesson, simulated without noise, gives the same distribution as the lesson itself.
 
 **Jobs made elsewhere.** In the **Jobs** tab, **Jobs at IBM…** asks IBM for the jobs of this instance, newest first, twenty at a time. Jobs sent from here say *in the list*; the others, made with Qiskit, a script or another computer, have **Bring in**. It reads the job's circuits and results and adds it to the list, without using device time; a job still in the queue is followed like the ones sent from here. A job with several circuits is shown like a sweep, one point per circuit.

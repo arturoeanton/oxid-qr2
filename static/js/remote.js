@@ -19,8 +19,8 @@ export function rewrites(p) {
     `<ul>${p.rewrites.map((n) => `<li>${note(n)}</li>`).join('')}</ul>` +
     '<span class="ibm-muted">The results are read back into the program\'s own registers, as here.</span></div>';
 }
-/** The open program, without the tick of a solved exercise. */
-export const programTitle = () => ($('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
+/** The open program, without the marks of the list. */
+export const programTitle = () => $('sel-example').selectedOptions[0]?.dataset.name || 'Untitled program';
 
 export function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
