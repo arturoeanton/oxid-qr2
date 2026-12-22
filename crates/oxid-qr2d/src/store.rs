@@ -64,7 +64,7 @@ pub fn load(dir: &Path) -> Result<Value, String> {
 
 pub fn put(dir: &Path, name: &str, key: &str, value: &Value) -> Result<(), String> {
     let table = table(name)?;
-    if key.is_empty() || key.len() > MAX_KEY {
+    if key.is_empty() || key.chars().count() > MAX_KEY {
         return Err(format!("the name must have between 1 and {MAX_KEY} characters"));
     }
     let sql = format!("INSERT INTO {table} (key, value, updated_at) VALUES (?1, ?2, datetime('now')) ON CONFLICT (key) DO UPDATE SET value = ?2, updated_at = datetime('now')");

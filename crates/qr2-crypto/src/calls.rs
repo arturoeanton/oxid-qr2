@@ -382,6 +382,30 @@ mod tests {
         assert!(run("does_not_exist", json!([])).unwrap_err().contains("unknown function"));
     }
 
+    /// Whatever a form sends, the answer is a value or a message.
+    #[test]
+    fn arbitrary_arguments_never_panic() {
+        let mut seed = 7u64;
+        let mut dice = move |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        fn value(dice: &mut impl FnMut(usize) -> usize, depth: usize) -> Value {
+            let numbers = [json!(0), json!(1), json!(2), json!(3), json!(4), json!(5), json!(7), json!(8), json!(15), json!(16), json!(17), json!(21), json!(26), json!(62), json!(257), json!(8191), json!(65536), json!(1u64 << 31), json!(u64::MAX), json!(i64::MIN), json!(-1), json!(0.5), json!(1e300), json!(-1e300)];
+            match dice(if depth == 0 { 9 } else { 14 }) {
+                0..=6 => numbers[dice(numbers.len())].clone(),
+                7 => json!(["", "a", "00", "00112233445566778899aabbccddeeff", "ñ€"][dice(5)]),
+                8 => json!(null),
+                _ => (0..[0, 1, 2, 2, 4, 8, 17][dice(7)]).map(|_| value(dice, depth - 1)).collect(),
+            }
+        }
+        for round in 0..60_000 {
+            let name = CATALOG[round % CATALOG.len()].0;
+            let args = Value::Array((0..dice(6)).map(|_| value(&mut dice, 3)).collect());
+            let _ = run(name, args);
+        }
+    }
+
     #[test]
     fn full_attack_by_name() {
         // All of Shor's post-processing on N = 15, a = 7, y = 192/256 = 3/4.

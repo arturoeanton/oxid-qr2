@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -318,11 +319,27 @@ impl Session {
             };
             match msg {
                 Some(text) => match serde_json::from_str::<Command>(&text) {
-                    Ok(cmd) => self.handle(cmd, &rx),
+                    Ok(cmd) => {
+                        let compiling = matches!(cmd, Command::Compile { .. });
+                        self.guarded(compiling, |s| s.handle(cmd, &rx));
+                    }
                     Err(e) => self.error(format!("invalid command: {e}")),
                 },
-                None => self.advance(),
+                None => self.guarded(false, Self::advance),
             }
+        }
+    }
+
+    /// A mistake of the simulator must not close the session: the machine is
+    /// dropped (its state may be half done) and the user can compile again.
+    fn guarded(&mut self, compiling: bool, work: impl FnOnce(&mut Self)) {
+        if std::panic::catch_unwind(AssertUnwindSafe(|| work(self))).is_err() {
+            self.mode = Mode::Idle;
+            self.machine = None;
+            self.shots_ctx = None;
+            let msg = "the simulator failed: this is a bug, please report it with the program. Compile to continue";
+            // Every `compile` is answered by a `compiled`.
+            self.send(if compiling { json!({"type": "compiled", "ok": false, "error": {"line": 1, "col": 1, "msg": msg}}) } else { json!({"type": "error", "msg": msg, "lost": true}) });
         }
     }
 

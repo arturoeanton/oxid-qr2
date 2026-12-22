@@ -3,26 +3,24 @@ use std::net::SocketAddr;
 #[tokio::main]
 async fn main() {
     // Port: `--port N`, the PORT variable, or 9000 by default.
-    let args: Vec<String> = std::env::args().collect();
-    // Subcommands without the IDE: `export` (→ OpenQASM 3) and `run` (result as JSON).
-    match args.get(1).map(String::as_str) {
-        Some(command @ ("export" | "run" | "estimate" | "exercises" | "check")) => match oxid_qr2d::cli::run(command, &args[2..]) {
-            Ok(text) => return println!("{text}"),
-            Err(msg) => {
-                eprintln!("error: {msg}");
-                std::process::exit(1);
-            }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let port = match words[..] {
+        // Subcommands without the IDE: `export` (→ OpenQASM 3), `run` (result as JSON)…
+        [command @ ("export" | "run" | "estimate" | "exercises" | "check"), ..] => match oxid_qr2d::cli::run(command, &args[1..]) {
+            Ok(text) => return print(&text),
+            Err(msg) => fail(&msg),
         },
-        Some("--help" | "-h" | "help") => return println!("{}", oxid_qr2d::cli::USAGE),
-        _ => {}
-    }
-    let port = args
-        .iter()
-        .position(|a| a == "--port")
-        .and_then(|i| args.get(i + 1).cloned())
-        .or_else(|| std::env::var("PORT").ok())
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(9000);
+        ["--help" | "-h" | "help", ..] => return print(oxid_qr2d::cli::USAGE),
+        ["--version" | "-V"] => return print(concat!("oxid-qr2d ", env!("CARGO_PKG_VERSION"))),
+        [] => std::env::var("PORT").ok(),
+        ["--port", port] => Some(port.to_string()),
+        _ => fail(&format!("I do not understand `{}`. To run a program: oxid-qr2d run <file>\n\n{}", args.join(" "), oxid_qr2d::cli::USAGE)),
+    };
+    let port = match port {
+        None => 9000,
+        Some(text) => text.parse::<u16>().unwrap_or_else(|_| fail(&format!("the port must be a number from 0 to 65535, not `{text}`"))),
+    };
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
@@ -31,6 +29,8 @@ async fn main() {
             std::process::exit(1);
         }
     };
+    // Port 0 asks the system for a free one.
+    let port = listener.local_addr().map_or(port, |a| a.port());
     println!("oxid-qr2d — quantum lab ready at  http://localhost:{port}");
     println!(
         "  simulation threads: {}   ·   default RAM Guard: {:.1} GB   ·   Metal GPU: {}",
@@ -45,4 +45,15 @@ async fn main() {
 
 fn rayon_threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+}
+
+/// Like `println!`, but a reader that leaves early (`| head`) is not an error.
+fn print(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+fn fail(msg: &str) -> ! {
+    eprintln!("error: {msg}");
+    std::process::exit(1);
 }

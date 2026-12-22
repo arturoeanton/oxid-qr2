@@ -159,7 +159,8 @@ pub fn factors_from_period(a: u64, r: u64, n: u64) -> FactorOutcome {
         return FactorOutcome::OddPeriod;
     }
     let root = pow_mod(a, r / 2, n);
-    if root == n - 1 || root == 1 {
+    // 0 happens when `a` and `n` share a factor: `r` was not a period.
+    if root == n - 1 || root <= 1 {
         return FactorOutcome::TrivialRoot;
     }
     let p = gcd(root - 1, n);

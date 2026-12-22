@@ -298,6 +298,14 @@ fn command_line_exports_and_runs() {
     assert_eq!((est["t_count"].clone(), est["census"]["clifford_2q"].clone(), est["census"]["logical_qubits"].clone()), (json!(0), json!(2), json!(3)));
     assert_eq!(est["assumptions"]["physical_error_rate"], json!(1e-4));
     assert!(est["physical_qubits"].as_f64().unwrap() > 50.0 && est["feasible"] == json!(true));
+    // Impossible requests are refused before allocating anything.
+    for (options, why) in [(&["--shots", "0"][..], "between 1"), (&["--shots", "9999999999999"], "between 1"), (&["--shots", "5", "--amplitudes"], "cannot be combined"), (&["--param", "n=34"], "GB of memory"), (&["--error-rate", "-1"], "between 0 and 1"), (&["--param", "n=22", "--amplitudes"], "up to 20 qubits")] {
+        if why == "GB of memory" && oxid_qr2d::system::default_guard_bytes() >> 30 >= 128 {
+            continue;
+        }
+        let err = oxid_qr2d::cli::run("run", &args(options)).unwrap_err();
+        assert!(err.contains(why), "{options:?}: {err}");
+    }
     // Errors: with file, line and column.
     std::fs::write(&file, "qreg q[1];\n  zz q[0];").unwrap();
     let err = oxid_qr2d::cli::run("run", &args(&[])).unwrap_err();

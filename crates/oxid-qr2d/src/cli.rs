@@ -23,6 +23,7 @@ usage:
   oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
   oxid-qr2d exercises [id]                   lists the exercises, or writes the starting code of one
   oxid-qr2d check <id> <file>                grades an answer; the exit code is 0 only if it is correct
+  oxid-qr2d --version
 
 <file> can be .qr2 or OpenQASM (2.0 / 3.x).
 
@@ -30,8 +31,8 @@ options:
   --param name=value      injects a `param` / `input` (repeatable)
   --backend name          exact (default), metal, fp16, hybrid, mps, camps, clifford
   --seed N                measurement seed (default 1)
-  --shots K               repeats K times and counts the classical results
-  --amplitudes            includes the final state vector (up to 20 qubits)
+  --shots K               repeats K times (up to 100 million) and counts the classical results
+  --amplitudes            includes the final state vector (up to 20 qubits; not with --shots)
   --fusion LEVEL          run: gate fusion: off, 1q, 2q, 4q (default: the backend's)
   --threads N             run: number of compute threads (default: all cores)
   --timing                run: adds compile_ms and run_ms (simulation time) to the result
@@ -39,6 +40,9 @@ options:
                           and optionally amplitude damping: probability that |1> decays during a gate
   --error-rate P          estimate: error per physical operation (default 1e-3)
   --budget E              estimate: tolerated total failure probability (default 1e-2)";
+
+/// Each sampled run takes 16 bytes while it is computed.
+const MAX_SHOTS: u64 = 100_000_000;
 
 struct Args {
     file: String,
@@ -86,6 +90,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if out.file.is_empty() {
         return Err("missing program file".into());
+    }
+    if out.shots.is_some_and(|k| !(1..=MAX_SHOTS).contains(&k)) {
+        return Err(format!("`--shots` must be between 1 and {MAX_SHOTS}"));
+    }
+    if out.shots.is_some() && out.amplitudes {
+        return Err("`--amplitudes` shows the state after one run: it cannot be combined with `--shots`".into());
+    }
+    if out.error_rate.is_some_and(|p| !(p > 0.0 && p < 1.0)) || out.budget.is_some_and(|b| !(b > 0.0 && b < 1.0)) {
+        return Err("`--error-rate` and `--budget` must be between 0 and 1".into());
     }
     Ok(out)
 }
@@ -166,12 +179,17 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let t_compile = std::time::Instant::now();
     let program = Arc::new(compile_with(&source, &compile_options(kind, &settings), env).map_err(located)?);
     let compile_ms = t_compile.elapsed().as_secs_f64() * 1e3;
-    let backend = create_backend(kind, program.n_qubits, &engine_config(&settings)).map_err(|e| e.to_string())?;
-    let mut machine = Machine::new(Arc::clone(&program), backend, Some(args.seed));
-    machine.set_noise(crate::session::noise_model(&settings));
     let cregs = |clbits: u64| -> Value { program.cregs.iter().map(|r| (r.name.clone(), json!(program.creg_value(&r.name, clbits)))).collect::<Map<_, _>>().into() };
 
     let ram_budget = crate::system::default_guard_bytes();
+    let needed = qr2_engine::estimate_bytes(kind, program.n_qubits, &engine_config(&settings));
+    if needed > ram_budget {
+        let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
+        return Err(format!("{} qubits on `{}` need {:.1} GB of memory and the limit is {:.1} GB (75 % of this computer). Try `--backend fp16` (half the memory) or `--backend mps`", program.n_qubits, args.backend, gb(needed), gb(ram_budget)));
+    }
+    if args.amplitudes && program.n_qubits > 20 {
+        return Err(format!("`--amplitudes` supports up to 20 qubits (the program has {})", program.n_qubits));
+    }
     let mut result = json!({ "qubits": program.n_qubits, "ops": program.ops.len() });
     let t_run = std::time::Instant::now();
     match args.shots {
@@ -180,6 +198,9 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             let report = qr2_engine::run_shots(&program, kind, &engine_config(&settings), crate::session::noise_model(&settings), args.seed, shots, 0, ram_budget)
                 .map_err(|e| e.to_string())?;
             let counts = report.counts;
+            if args.timing {
+                result["run_ms"] = json!(t_run.elapsed().as_secs_f64() * 1e3);
+            }
             result["shots"] = json!(shots);
             result["strategy"] = json!(report.strategy);
             result["threads"] = json!(report.threads);
@@ -187,28 +208,31 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
             result["layout"] = program.cregs.iter().map(|r| json!({"name": r.name, "start": r.start, "size": r.size})).collect();
         }
         None => {
+            let backend = create_backend(kind, program.n_qubits, &engine_config(&settings)).map_err(|e| e.to_string())?;
+            let mut machine = Machine::new(Arc::clone(&program), backend, Some(args.seed));
+            machine.set_noise(crate::session::noise_model(&settings));
+            let t_run = std::time::Instant::now();
             qr2_engine::sized_for(program.n_qubits, || machine.run_to_end()).map_err(|e| e.to_string())?;
             result["cregs"] = cregs(machine.clbits);
             if !program.vars.is_empty() {
                 result["vars"] = program.vars.iter().map(|v| (v.name.clone(), if v.array { json!(machine.vars[v.slot as usize..(v.slot + v.len) as usize]) } else { json!(machine.vars[v.slot as usize]) })).collect::<Map<_, _>>().into();
             }
+            if args.timing {
+                result["run_ms"] = json!(t_run.elapsed().as_secs_f64() * 1e3);
+            }
+            if args.amplitudes {
+                // Basis index: qubit 0 (the first declared) is the least significant bit.
+                result["amplitudes"] = (0..1u64 << program.n_qubits)
+                    .map(|i| {
+                        let a = machine.backend.amplitude(i);
+                        json!([a.re, a.im])
+                    })
+                    .collect();
+            }
         }
     }
     if args.timing {
         result["compile_ms"] = json!(compile_ms);
-        result["run_ms"] = json!(t_run.elapsed().as_secs_f64() * 1e3);
-    }
-    if args.amplitudes {
-        if program.n_qubits > 20 {
-            return Err(format!("`--amplitudes` supports up to 20 qubits (the program has {})", program.n_qubits));
-        }
-        // Basis index: qubit 0 (the first declared) is the least significant bit.
-        result["amplitudes"] = (0..1u64 << program.n_qubits)
-            .map(|i| {
-                let a = machine.backend.amplitude(i);
-                json!([a.re, a.im])
-            })
-            .collect();
     }
     Ok(result.to_string())
 }

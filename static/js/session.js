@@ -192,6 +192,7 @@ function onEvent(ev) {
     }
     case 'collapsed': return log('info', 'manual collapse', `${app.compiled?.qubits[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
     case 'error':
+      if (ev.lost) app.compiled = null;   // the next command compiles again
       toPanels('error', { msg: ev.msg });
       return log('err', 'error', ev.msg);
   }
