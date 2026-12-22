@@ -189,6 +189,20 @@ def ibm(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("29-phone")
+def phone(ide):
+    try:
+        ide.resize(390, 800)
+        ide.open("02_bell_y_colapso_fantasmal")
+        ide.click("#btn-next")
+        ide.wait("document.getElementById('st-state').dataset.state === 'paused'")
+        ide.click("#btn-next")
+        time.sleep(1.2)
+        save(ide, "29-phone")
+    finally:
+        ide.resize(1600, 1000)
+
+
 def main():
     wanted = sys.argv[1:]
     ide = Ide()
