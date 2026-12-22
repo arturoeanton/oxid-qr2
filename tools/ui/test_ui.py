@@ -830,8 +830,9 @@ def assistant_connects_to_every_provider(ide):
             ide.key("Enter", vk=13)
             ide.click("#ai-save")
             ide.wait("document.getElementById('ai-dialog').hidden && document.getElementById('ai-model-btn').textContent === 'example-coder'", what="the saved model")
-            headers = {k.lower(): v for k, v in fake.requests[-1][1].items()}
-            check((headers.get("x-api-key") if provider == "anthropic" else headers.get("authorization")) in (key, f"Bearer {key}"), f"{provider}: the key should reach the provider")
+            # The address and the key were typed at once: two requests, in any order.
+            headers = [{k.lower(): v for k, v in r[1].items()} for r in fake.requests]
+            check(any(h.get("x-api-key" if provider == "anthropic" else "authorization") in (key, f"Bearer {key}") for h in headers), f"{provider}: the key should reach the provider")
             fake.script = [{"text": "Hello from the model.", "tools": [("inspect_state", {})]}, {"text": "Everything is **fine**."}]
             ask(ide, "Is it fine?")
             check("Hello from the model." in ide.text("#ai-chat") and "Everything is fine." in ide.text("#ai-chat"), f"{provider}: {ide.text('#ai-chat')}")
