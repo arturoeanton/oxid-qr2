@@ -184,8 +184,7 @@ impl Census {
 
     /// Gate `m` with one control.
     fn add_controlled(&mut self, m: &Mat2) {
-        let pauli = |p: Mat2| (0..2).all(|r| (0..2).all(|c| (m[r][c] - p[r][c]).norm_sqr() < EPS));
-        if pauli(crate::math::gate_x()) || pauli(crate::math::gate_y()) || pauli(crate::math::gate_z()) {
+        if is_pauli(m) {
             self.clifford_2q += 1; // CNOT, CY, CZ
             return;
         }
@@ -201,8 +200,8 @@ impl Census {
             _ => {
                 // The k controls are condensed into one ancilla with a ladder of
                 // Toffolis (which is then undone), and that ancilla controls the gate.
-                let pauli_x = (m[0][0].norm_sqr() < EPS) && (m[1][1].norm_sqr() < EPS) && (m[0][1] - m[1][0]).norm_sqr() < EPS;
-                if pauli_x {
+                // X, Y and Z only differ in Clifford gates on the target.
+                if is_pauli(m) {
                     self.toffolis += 2 * k as u64 - 3;
                     self.multi_control_ancillas = self.multi_control_ancillas.max(k - 2);
                 } else {
@@ -213,6 +212,11 @@ impl Census {
             }
         }
     }
+}
+
+fn is_pauli(m: &Mat2) -> bool {
+    let same = |p: Mat2| (0..2).all(|r| (0..2).all(|c| (m[r][c] - p[r][c]).norm_sqr() < EPS));
+    same(crate::math::gate_x()) || same(crate::math::gate_y()) || same(crate::math::gate_z())
 }
 
 /// Census of a program **already lowered to gates** (without fusion).
@@ -327,6 +331,21 @@ mod tests {
         let phase = C64::from_polar(1.0, 0.7);
         let general = gate_u(0.3, 0.5, 0.9).map(|row| row.map(|x| x * phase));
         assert_eq!(cost_controlled(&general), Cost { t: 0, rotations: 6 });
+    }
+
+    /// X, Y and Z with the same controls only differ in Clifford gates.
+    #[test]
+    fn controlled_paulis_cost_the_same() {
+        for k in 2..6 {
+            let count = |m: &Mat2| {
+                let mut c = Census::default();
+                c.add_gate(m, k);
+                (c.toffolis, c.multi_control_ancillas, c.t_gates, c.rotations)
+            };
+            let x = count(&gate_x());
+            assert_eq!(x, (2 * k as u64 - 3, k - 2, 0, 0));
+            assert_eq!((count(&gate_y()), count(&gate_z())), (x, x));
+        }
     }
 
     #[test]
