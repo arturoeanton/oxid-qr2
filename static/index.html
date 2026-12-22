@@ -525,6 +525,12 @@ measure q -> c;         // measure both qubits</pre>
             <p class="ibm-muted">A Pauli label with one letter per qubit and qubit 0 on the right (<code>ZZ</code>, as in Qiskit), or the qubits by number (<code>0.5 X0 X1 - Z1</code>). The program's final measurements are left out: the device measures the observables instead.</p>
           </div>
           <div class="ibm-prep" id="ibm-prep"></div>
+          <div class="ibm-sweep" id="ibm-sweep" hidden>
+            <label title="Runs the program at several values of one of its parameters, all in one job: one circuit per value, so the queue is waited for only once."><input type="checkbox" id="ibm-sweep-on"> Sweep</label>
+            <select id="ibm-sweep-param" aria-label="Parameter to sweep"></select>
+            <input id="ibm-sweep-values" spellcheck="false" placeholder="0:pi:8" aria-label="Values of the parameter" title="Values separated by commas (0, 0.5, 1), or start:stop:count for evenly spaced values (0:pi:8). pi or π can be used, as in pi/2.">
+            <span class="ibm-muted" id="ibm-sweep-note"></span>
+          </div>
           <div class="ibm-send-row">
             <label>Shots <input id="ibm-shots" type="number" min="1" max="100000" value="1024"></label>
             <label id="ibm-limit-label" title="IBM cancels the job if the device works on it for longer than this. A typical small job uses a few seconds.">Time limit, seconds <input id="ibm-limit" type="number" min="1" max="10800" value="60"></label>

@@ -83,7 +83,7 @@ pub fn router() -> Router {
         .route("/api/ibm/devices", get(|h: HeaderMap| guarded(h, |_| crate::ibm::devices(), Value::Null)))
         .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true, b["fractional"] == true), b)))
         .route("/api/ibm/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true, fractional: b["mitigation"]["fractional"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables")), b)
+            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true, fractional: b["mitigation"]["fractional"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables"), sweep(b)), b)
         }))
         .route("/api/ibm/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::stop(text(b, "ticket")), b)))
         .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
@@ -98,6 +98,14 @@ fn text<'a>(body: &'a Value, key: &str) -> &'a str {
 }
 
 /// `{"params": {"name": 1.5}}` → the program's parameter list.
+/// `{"sweep": {"name": "theta", "values": [0, 0.5, …]}}`, when the job sweeps a parameter.
+fn sweep(body: &Value) -> Option<(String, Vec<f64>)> {
+    let s = &body["sweep"];
+    let name = s["name"].as_str()?.to_string();
+    let values = s["values"].as_array()?.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect();
+    Some((name, values))
+}
+
 fn params(body: &Value) -> Vec<(String, f64)> {
     body["params"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()).unwrap_or_default()
 }

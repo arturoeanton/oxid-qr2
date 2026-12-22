@@ -518,6 +518,12 @@ Each run uses the compute time of your IBM instance (ten minutes per month on th
 
 For each observable the job shows its exact value, what this computer gets with the device's noise, the same with the corrections you chose, and what the device returned with its standard error. The local corrections use the calibration (the readout errors of the chosen qubits, and each `cz` repeated 3 and 5 times), so on a practice copy you can see what TREX and ZNE would do before spending device time.
 
+**Sweep a parameter.** A program with a `param` (lesson 8 has one, `param theta = 1.0;`) can be run at several values of it in one job. Under the program summary, tick **Sweep**, pick the parameter and write the values: separated by commas (`0, pi/2, pi`), or as `start:stop:count` (`0:pi:9` gives nine evenly spaced values). The line next to it says how it reads them. Every value becomes one circuit of the same job, so the device's queue is waited for only once (up to 25 values).
+
+![A parameter swept in one job: the device, the local model and the ideal along theta](docs/img/39-ibm-sweep.png)
+
+The job shows a curve along the parameter: for counts, the probability of one outcome (pick it in the list; it starts with the most frequent one); for expectation values, one observable. The ideal (or exact) line, the local model with the device's noise and the device's points are drawn together, and the table under the chart gives the numbers, with the agreement of each value's result with the ideal. **Simulate here first** does the same on this computer.
+
 ## 21. Quick reference
 
 | Control | What it does |

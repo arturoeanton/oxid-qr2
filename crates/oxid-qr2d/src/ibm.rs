@@ -49,6 +49,12 @@
 //! circuit keeps `cz`, or the gates are not twirled, and the job says so. The
 //! local model uses each coupling's calibrated `rzz` error.
 //!
+//! ## Sweeps
+//! A `param` run at several values travels as one job with one pub per value
+//! (up to [`MAX_SWEEP`]): the queue is waited for once, which is what a batch
+//! would give, and the free plan allows it (it has no sessions). The results
+//! come back one per pub, in order.
+//!
 //! ## Practice devices
 //! `fake_kingston` and its siblings are copies of real devices: their
 //! connections and one day's calibration, kept in `practice/*.json` (written
@@ -173,6 +179,9 @@ pub struct JobRecord {
     /// An Estimator job (expectation values) instead of a Sampler one.
     #[serde(default)]
     pub estimator: Option<EstimatorJob>,
+    /// A parameter run at several values in this same job.
+    #[serde(default)]
+    pub sweep: Option<Sweep>,
 }
 
 pub(crate) fn config_dir() -> PathBuf {
@@ -859,6 +868,8 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
     let mut out = summary(&program, &isa, backend, cal.as_deref());
     out["qasm"] = json!(isa.qasm);
     out["fractional_offered"] = json!(offered.fractional);
+    // What can be swept: the program's `param`s and the value each has now.
+    out["params"] = json!(program.params.iter().map(|p| json!({"name": p.name, "value": p.value})).collect::<Vec<_>>());
     Ok(out)
 }
 
@@ -1092,24 +1103,94 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 /// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
 /// With `observables`, an Estimator job: their expectation values.
 #[allow(clippy::too_many_arguments)]
-pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str) -> Result<Value, String> {
+/// With `sweep` (a `param` name and its values), one circuit per value travels in the same job.
+#[allow(clippy::too_many_arguments)]
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str, sweep: Option<(String, Vec<f64>)>) -> Result<Value, String> {
     let work = Arc::new(Work::default());
     WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
     // Also after a panic: the ticket must not outlive the work.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if observables.trim().is_empty() {
-            submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work)
+            submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work, sweep.as_ref())
         } else {
-            submit_estimator(source, params, backend, shots, max_seconds, mitigation, title, local, &work, observables)
+            submit_estimator(source, params, backend, shots, max_seconds, mitigation, title, local, &work, observables, sweep.as_ref())
         }
     }));
     WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
     outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
 }
 
+/// One value of the swept parameter (or the only one, without a sweep): what
+/// was sent for it and what is known about it.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SweepPoint {
+    pub value: f64,
+    pub physical: Vec<u32>,
+    pub two_qubit_gates: usize,
+    pub two_qubit_depth: usize,
+    #[serde(default)]
+    pub fractional_gates: usize,
+    pub swaps: usize,
+    /// Counts: ideal, the local model, and the device once it has finished.
+    #[serde(default)]
+    pub ideal: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub model: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub counts: Option<BTreeMap<String, u64>>,
+    /// Expectation values, one per observable: exact, the model, corrected, and the device.
+    #[serde(default)]
+    pub exact: Vec<f64>,
+    #[serde(default)]
+    pub model_values: Vec<f64>,
+    #[serde(default)]
+    pub model_corrected: Vec<f64>,
+    #[serde(default)]
+    pub device: Option<Vec<f64>>,
+    #[serde(default)]
+    pub device_std: Option<Vec<f64>>,
+}
+
+/// A parameter of the program run at several values, all in one job: one
+/// circuit (a "pub") per value, so the queue is waited for once.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Sweep {
+    pub name: String,
+    pub points: Vec<SweepPoint>,
+}
+
+/// The most values one sweep may have.
+pub const MAX_SWEEP: usize = 25;
+
+/// The parameters for each value of a sweep (or just `params`, without one).
+fn sweep_params(source: &str, params: &[(String, f64)], sweep: Option<&(String, Vec<f64>)>) -> Result<Vec<(f64, Vec<(String, f64)>)>, String> {
+    let Some((name, values)) = sweep else { return Ok(vec![(f64::NAN, params.to_vec())]) };
+    if !(2..=MAX_SWEEP).contains(&values.len()) {
+        return Err(format!("A sweep takes between 2 and {MAX_SWEEP} values."));
+    }
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err("Every value of the sweep must be a number.".into());
+    }
+    let program = compile_for_hardware(source, params)?;
+    if !program.params.iter().any(|p| &p.name == name) {
+        return Err(format!("This program has no `param {name}` to sweep."));
+    }
+    Ok(values.iter().map(|&v| {
+        let mut at: Vec<(String, f64)> = params.iter().filter(|(k, _)| k != name).cloned().collect();
+        at.push((name.clone(), v));
+        (v, at)
+    }).collect())
+}
+
+fn local_id() -> String {
+    format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+}
+
 /// Submits the program to `backend` (uses up the instance's compute time)
 /// or, with `local`, only simulates it here with that device's noise.
-fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work) -> Result<Value, String> {
+/// With a `sweep`, one circuit per value travels in the same job.
+#[allow(clippy::too_many_arguments)]
+fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work, sweep: Option<&(String, Vec<f64>)>) -> Result<Value, String> {
     if practice(backend).is_some() && !local {
         return Err(format!("{backend} is a practice copy of a real device: it can only be simulated here. Connect an IBM account to run on the real one."));
     }
@@ -1121,51 +1202,77 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     if !(1..=MAX_SECONDS).contains(&max_seconds) {
         return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
     }
-    let program = compile_for_hardware(source, params)?;
-    if program.n_clbits > 64 {
-        return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
-    }
+    let runs = sweep_params(source, params, sweep)?;
     let (device, cal) = device_for(backend)?;
     let device = device.with_fractional(mitigation.fractional);
     let quality = cal.as_deref().map(|c| &c.quality);
-    let isa = translate_for(&program, backend, &device, quality, true)?;
-    // The same circuit with `q[i]` names, to simulate it here with noise.
-    // With per-qubit calibration, the model uses the rates of the chosen
-    // qubits; if IBM did not provide it, the chip medians.
-    let virtual_isa = if program.n_qubits <= 24 { translate_for(&program, backend, &device, quality, false).ok() } else { None };
-    let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
-    let (model, rates, calibrated) = match (&virtual_isa, cal.as_deref()) {
-        (Some(v), Some(cal)) => {
-            let two = mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect());
-            let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
-            (calibrated_counts(&program, v, cal, shots, &work.stop), read.map(|r| (two.unwrap_or(0.0), r)), true)
+    let mut first: Option<(Program, IsaCircuit)> = None;
+    let mut points = Vec::new();
+    let mut circuits = Vec::new();
+    let (mut rates, mut calibrated) = (None, false);
+    for (value, at) in &runs {
+        let program = compile_for_hardware(source, at)?;
+        if program.n_clbits > 64 {
+            return Err("Programs with more than 64 classical bits cannot be sent yet.".into());
         }
-        (Some(v), None) => {
-            let rates = creds.as_ref().and_then(|creds| device_rates(creds, backend));
-            (rates.map(|r| model_counts(&program, &v.qasm, r, shots, &work.stop)).unwrap_or_default(), rates, false)
+        if let Some((p, _)) = &first {
+            if p.n_clbits != program.n_clbits {
+                return Err(format!("At {} = {value} the program has a different number of classical bits: every value of a sweep must measure the same bits.", sweep.map_or("", |s| &s.0)));
+            }
         }
-        _ => (BTreeMap::new(), None, false),
-    };
-    // Everything that takes time comes before the job is sent: from then on it
-    // costs money, and it has to be written down at once.
-    work.check()?;
-    let ideal = ideal_counts(source, params, shots, &work.stop);
+        let isa = translate_for(&program, backend, &device, quality, true)?;
+        // The same circuit with `q[i]` names, to simulate it here with noise.
+        // With per-qubit calibration, the model uses the rates of the chosen
+        // qubits; if IBM did not provide it, the chip medians.
+        let virtual_isa = if program.n_qubits <= 24 { translate_for(&program, backend, &device, quality, false).ok() } else { None };
+        let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
+        let model = match (&virtual_isa, cal.as_deref()) {
+            (Some(v), Some(cal)) => {
+                let two = mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect());
+                let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
+                rates = read.map(|r| (two.unwrap_or(0.0), r));
+                calibrated = true;
+                calibrated_counts(&program, v, cal, shots, &work.stop)
+            }
+            (Some(v), None) => {
+                let median = creds.as_ref().and_then(|creds| device_rates(creds, backend));
+                rates = median;
+                median.map(|r| model_counts(&program, &v.qasm, r, shots, &work.stop)).unwrap_or_default()
+            }
+            _ => BTreeMap::new(),
+        };
+        // Everything that takes time comes before the job is sent: from then on it
+        // costs money, and it has to be written down at once.
+        work.check()?;
+        let ideal = ideal_counts(source, at, shots, &work.stop);
+        work.check()?;
+        points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, ideal, model, ..Default::default() });
+        circuits.push(isa.clone());
+        if first.is_none() {
+            first = Some((program, isa));
+        }
+    }
+    let (program, isa) = first.ok_or("Nothing to send.")?;
     work.commit()?;
-    let (options, applied) = sampler_options(if local { Mitigation::default() } else { mitigation }, &isa);
+    // What the circuits cannot take is left out of them all.
+    let worst = circuits.iter().max_by_key(|c| (c.conditionals, c.fractional_gates, c.mid_measurements)).unwrap_or(&isa).clone();
+    let (options, applied) = sampler_options(if local { Mitigation::default() } else { mitigation }, &IsaCircuit { mid_measurements: circuits.iter().any(|c| c.mid_measurements), ..worst });
     let id = if local {
-        if model.is_empty() {
+        if points.iter().any(|p| p.model.is_empty()) {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
         }
-        format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+        local_id()
     } else {
-        let body = job_body(backend, &isa.qasm, shots, max_seconds, options);
+        let pubs: Vec<Value> = circuits.iter().map(|c| json!([c.qasm, Value::Null, shots])).collect();
+        let body = job_body(backend, pubs, max_seconds, options);
         let creds = creds.as_ref().ok_or("Connect an IBM account first.")?;
         let answer = api(creds, "POST", "/v1/jobs", Some(&body))?;
         answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
     };
+    let single = sweep.is_none();
     let record = JobRecord {
         id: id.clone(),
-        model,
+        model: if single { points[0].model.clone() } else { BTreeMap::new() },
         model_rates: rates,
         model_calibrated: calibrated,
         local,
@@ -1181,7 +1288,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         fractional_gates: isa.fractional_gates,
         two_qubit_depth: isa.two_qubit_depth,
         swaps: isa.swaps,
-        ideal,
+        ideal: if single { points[0].ideal.clone() } else { BTreeMap::new() },
         status: if local { "Simulated".into() } else { "Queued".into() },
         counts: None,
         error: None,
@@ -1190,27 +1297,36 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         estimated_seconds: None,
         mitigation: applied,
         estimator: None,
+        sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
     };
-    {
-        let _guard = locked(&STORE);
-        let mut jobs = load_jobs();
-        jobs.insert(0, record.clone());
-        jobs.truncate(MAX_JOBS);
-        if let (Err(e), false) = (save_jobs(&jobs), local) {
-            return Err(format!("The job is running at IBM as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform."));
-        }
-    }
+    store_new(&record, local)?;
     Ok(job_json(&record))
+}
+
+/// Writes a new job at the top of the list. A job already at IBM that could not be written down is reported with its id.
+fn store_new(record: &JobRecord, local: bool) -> Result<(), String> {
+    // The unit tests simulate on practice devices: they never touch the user's list.
+    if cfg!(test) {
+        return Ok(());
+    }
+    let _guard = locked(&STORE);
+    let mut jobs = load_jobs();
+    jobs.insert(0, record.clone());
+    jobs.truncate(MAX_JOBS);
+    if let (Err(e), false) = (save_jobs(&jobs), local) {
+        return Err(format!("The job is running at IBM as {}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform.", record.id));
+    }
+    Ok(())
 }
 
 /// What is posted to IBM for one job. `cost` is the time limit: IBM cancels
 /// the job if the device works on it for longer.
-fn job_body(backend: &str, qasm: &str, shots: u64, max_seconds: u64, options: Value) -> Value {
+fn job_body(backend: &str, pubs: Vec<Value>, max_seconds: u64, options: Value) -> Value {
     json!({
         "program_id": "sampler",
         "backend": backend,
         "cost": max_seconds,
-        "params": {"pubs": [[qasm, Value::Null, shots]], "options": options, "version": 2},
+        "params": {"pubs": pubs, "options": options, "version": 2},
     })
 }
 
@@ -1346,7 +1462,7 @@ fn estimator_options(asked: Mitigation, shots: u64, isa: &IsaCircuit) -> (Value,
 
 /// Like [`submit`], for the expectation values of `observables` (IBM's Estimator).
 #[allow(clippy::too_many_arguments)]
-fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work, observables: &str) -> Result<Value, String> {
+fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, work: &Work, observables: &str, sweep: Option<&(String, Vec<f64>)>) -> Result<Value, String> {
     if practice(backend).is_some() && !local {
         return Err(format!("{backend} is a practice copy of a real device: it can only be simulated here. Connect an IBM account to run on the real one."));
     }
@@ -1357,48 +1473,69 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
     if !(1..=MAX_SECONDS).contains(&max_seconds) {
         return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
     }
-    let program = compile_for_hardware(source, params)?;
-    let bare = crate::estimator::without_measurements(&program)?;
-    let parsed = crate::estimator::parse(observables, bare.n_qubits)?;
+    let runs = sweep_params(source, params, sweep)?;
     let (device, cal) = device_for(backend)?;
     // Zero-noise extrapolation repeats the `cz`: it is done without fractional gates.
     let device = device.with_fractional(mitigation.fractional && !mitigation.zne);
     let quality = cal.as_deref().map(|c| &c.quality);
-    let isa = to_isa_with(&bare, &device.target, quality, true, false)?;
-    let (model, model_corrected, corrections) = match cal.as_deref() {
-        Some(cal) => model_values(&bare, backend, &device, cal, &parsed, mitigation, shots, &work.stop),
-        None => (Vec::new(), Vec::new(), Vec::new()),
-    };
-    work.check()?;
-    let exact = crate::estimator::exact(&bare, &parsed);
+    let mut parsed = Vec::new();
+    let mut corrections = Vec::new();
+    let mut points = Vec::new();
+    let mut circuits: Vec<(IsaCircuit, usize)> = Vec::new();
+    for (value, at) in &runs {
+        let program = compile_for_hardware(source, at)?;
+        let bare = crate::estimator::without_measurements(&program)?;
+        if parsed.is_empty() {
+            parsed = crate::estimator::parse(observables, bare.n_qubits)?;
+        } else if circuits.first().is_some_and(|(_, n)| *n != bare.n_qubits) {
+            return Err("Every value of a sweep must give a program with the same number of qubits.".into());
+        }
+        let isa = to_isa_with(&bare, &device.target, quality, true, false)?;
+        let (model, model_corrected, words) = match cal.as_deref() {
+            Some(cal) => model_values(&bare, backend, &device, cal, &parsed, mitigation, shots, &work.stop),
+            None => (Vec::new(), Vec::new(), Vec::new()),
+        };
+        corrections = words;
+        work.check()?;
+        let exact = crate::estimator::exact(&bare, &parsed);
+        work.check()?;
+        points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, exact, model_values: model, model_corrected, ..Default::default() });
+        circuits.push((isa, bare.n_qubits));
+    }
     work.commit()?;
-    let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots, &isa);
+    let (isa, n_qubits) = circuits[0].clone();
+    let worst = circuits.iter().map(|(c, _)| c).max_by_key(|c| c.fractional_gates).unwrap_or(&isa);
+    let (options, applied) = estimator_options(if local { Mitigation::default() } else { mitigation }, shots, worst);
     let id = if local {
-        if model.is_empty() {
+        if points.iter().any(|p| p.model_values.is_empty()) {
             return Err("This program is too large to simulate here with the device's noise (more than 24 qubits). Try fewer qubits.".into());
         }
-        format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+        local_id()
     } else {
         let n = device.target.n_qubits;
-        let at: Vec<u32> = isa.final_positions.iter().map(|&row| isa.physical[row]).collect();
-        let terms: Vec<Value> = parsed.iter().map(|o| Value::Object(crate::estimator::device_terms(o, &at, n))).collect();
-        // A barrier on the last qubit: the circuit is as wide as the device, like the labels.
-        let qasm = format!("{}barrier ${};\n", isa.qasm, n.saturating_sub(1));
+        let pubs: Vec<Value> = circuits.iter().map(|(c, _)| {
+            let at: Vec<u32> = c.final_positions.iter().map(|&row| c.physical[row]).collect();
+            let terms: Vec<Value> = parsed.iter().map(|o| Value::Object(crate::estimator::device_terms(o, &at, n))).collect();
+            // A barrier on the last qubit: the circuit is as wide as the device, like the labels.
+            json!([format!("{}barrier ${};\n", c.qasm, n.saturating_sub(1)), terms])
+        }).collect();
         let body = json!({
             "program_id": "estimator",
             "backend": backend,
             "cost": max_seconds,
-            "params": {"pubs": [[qasm, terms]], "options": options, "version": 2},
+            "params": {"pubs": pubs, "options": options, "version": 2},
         });
         let creds = creds.as_ref().ok_or("Connect an IBM account first.")?;
         let answer = api(creds, "POST", "/v1/jobs", Some(&body))?;
         answer["id"].as_str().ok_or("IBM accepted the job but returned no identifier.")?.to_string()
     };
+    let p0 = points[0].clone();
+    let single = sweep.is_none();
     let record = JobRecord {
         id: id.clone(),
         model: BTreeMap::new(),
         model_rates: None,
-        model_calibrated: !model.is_empty(),
+        model_calibrated: !p0.model_values.is_empty(),
         local,
         backend: backend.to_string(),
         title: title.chars().take(80).collect(),
@@ -1406,7 +1543,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         shots,
         n_clbits: 0,
         cregs: Vec::new(),
-        qubits: bare.n_qubits,
+        qubits: n_qubits,
         physical: isa.physical.clone(),
         two_qubit_gates: isa.two_qubit_gates,
         fractional_gates: isa.fractional_gates,
@@ -1420,17 +1557,18 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         used_seconds: None,
         estimated_seconds: None,
         mitigation: applied,
-        estimator: Some(EstimatorJob { observables: parsed.iter().map(|o| o.text.clone()).collect(), exact, model, model_corrected, corrections, device: None, device_std: None }),
+        estimator: Some(EstimatorJob {
+            observables: parsed.iter().map(|o| o.text.clone()).collect(),
+            exact: if single { p0.exact } else { Vec::new() },
+            model: if single { p0.model_values } else { Vec::new() },
+            model_corrected: if single { p0.model_corrected } else { Vec::new() },
+            corrections,
+            device: None,
+            device_std: None,
+        }),
+        sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
     };
-    {
-        let _guard = locked(&STORE);
-        let mut jobs = load_jobs();
-        jobs.insert(0, record.clone());
-        jobs.truncate(MAX_JOBS);
-        if let (Err(e), false) = (save_jobs(&jobs), local) {
-            return Err(format!("The job is running at IBM as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform."));
-        }
-    }
+    store_new(&record, local)?;
     Ok(job_json(&record))
 }
 
@@ -1444,9 +1582,9 @@ fn numbers(v: &Value) -> Option<Vec<f64>> {
     }
 }
 
-/// `evs` and `stds` of the first result of an Estimator job.
-fn decode_values(results: &Value) -> Option<(Vec<f64>, Option<Vec<f64>>)> {
-    let data = &results["results"][0]["data"];
+/// `evs` and `stds` of result `pub_index` of an Estimator job.
+fn decode_values(results: &Value, pub_index: usize) -> Option<(Vec<f64>, Option<Vec<f64>>)> {
+    let data = &results["results"][pub_index]["data"];
     Some((numbers(&data["evs"])?, numbers(&data["stds"])))
 }
 
@@ -1456,8 +1594,31 @@ fn is_final(status: &str) -> bool {
     matches!(status, "Completed" | "Failed" | "Simulated") || status.starts_with("Cancelled")
 }
 
-/// A job as the IDE sees it: with the histogram rows already built.
+/// A job as the IDE sees it: with the histogram rows already built, and for
+/// a sweep, each value as a job of its own (`sweep.points`).
 fn job_json(job: &JobRecord) -> Value {
+    let mut out = job_json_one(job);
+    if let Some(sweep) = &job.sweep {
+        let points: Vec<Value> = sweep.points.iter().map(|p| {
+            let mut one = job.clone();
+            one.sweep = None;
+            (one.physical, one.two_qubit_gates, one.two_qubit_depth, one.fractional_gates, one.swaps) = (p.physical.clone(), p.two_qubit_gates, p.two_qubit_depth, p.fractional_gates, p.swaps);
+            (one.ideal, one.model, one.counts) = (p.ideal.clone(), p.model.clone(), p.counts.clone());
+            if let Some(e) = one.estimator.as_mut() {
+                (e.exact, e.model, e.model_corrected, e.device, e.device_std) = (p.exact.clone(), p.model_values.clone(), p.model_corrected.clone(), p.device.clone(), p.device_std.clone());
+            }
+            let mut v = job_json_one(&one);
+            v["value"] = json!(p.value);
+            v
+        }).collect();
+        let done = sweep.points.iter().all(|p| p.counts.is_some() || p.device.is_some());
+        out["has_counts"] = json!(done && job.estimator.is_none());
+        out["sweep"] = json!({"name": sweep.name, "points": points});
+    }
+    out
+}
+
+fn job_json_one(job: &JobRecord) -> Value {
     // Per outcome: (device, ideal, local model with noise).
     let mut rows: BTreeMap<&str, (u64, u64, u64)> = BTreeMap::new();
     for (bits, n) in job.counts.iter().flatten() {
@@ -1517,9 +1678,9 @@ pub fn jobs() -> Value {
     json!(load_jobs().iter().map(job_json).collect::<Vec<_>>())
 }
 
-/// Sampler samples: one hexadecimal string per shot (`"0x3"`).
-fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u64>> {
-    let data = results["results"][0]["data"].as_object()?;
+/// Sampler samples of result `pub_index`: one hexadecimal string per shot (`"0x3"`).
+fn decode_samples(results: &Value, n_clbits: usize, pub_index: usize) -> Option<BTreeMap<String, u64>> {
+    let data = results["results"][pub_index]["data"].as_object()?;
     let samples = data.get("c").or_else(|| data.values().next())?["samples"].as_array()?;
     let mut counts = BTreeMap::new();
     for s in samples {
@@ -1532,7 +1693,10 @@ fn decode_samples(results: &Value, n_clbits: usize) -> Option<BTreeMap<String, u
 /// Queries the status of a job at IBM and, if it has finished, fetches the results.
 pub fn refresh(id: &str) -> Result<Value, String> {
     let known = load_jobs().into_iter().find(|j| j.id == id).ok_or("That job is not in the local history.")?;
-    let done = known.counts.is_some() || known.estimator.as_ref().is_some_and(|e| e.device.is_some());
+    let done = match &known.sweep {
+        Some(sw) => sw.points.iter().all(|p| p.counts.is_some() || p.device.is_some()),
+        None => known.counts.is_some() || known.estimator.as_ref().is_some_and(|e| e.device.is_some()),
+    };
     if known.local || (is_final(&known.status) && (done || known.status != "Completed")) {
         return Ok(job_json(&known));
     }
@@ -1544,13 +1708,17 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     let estimate = remote["estimated_running_time_seconds"].as_f64();
     // What was billed is in the job's metrics, once the device is done with it.
     let used = if is_final(&status) { api(&creds, "GET", &format!("/v1/jobs/{id}/metrics"), None).ok().and_then(|m| used_seconds(&m)) } else { None };
-    let (mut counts, mut values) = (None, None);
+    let (mut counts, mut values) = (Vec::new(), Vec::new());
     if status == "Completed" {
         let results = api(&creds, "GET", &format!("/v1/jobs/{id}/results"), None)?;
-        if known.estimator.is_some() {
-            values = Some(decode_values(&results).ok_or("IBM returned results in a format this version does not understand.")?);
-        } else {
-            counts = Some(decode_samples(&results, known.n_clbits).ok_or("IBM returned results in a format this version does not understand.")?);
+        let unknown = || "IBM returned results in a format this version does not understand.".to_string();
+        // One result per circuit: one, or one per value of a sweep.
+        for k in 0..known.sweep.as_ref().map_or(1, |s| s.points.len()) {
+            if known.estimator.is_some() {
+                values.push(decode_values(&results, k).ok_or_else(unknown)?);
+            } else {
+                counts.push(decode_samples(&results, known.n_clbits, k).ok_or_else(unknown)?);
+            }
         }
     }
     let updated = update_job(id, |job| {
@@ -1568,12 +1736,22 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         if estimate.is_some() {
             job.estimated_seconds = estimate;
         }
-        if counts.is_some() {
-            job.counts = counts.clone();
-        }
-        if let (Some((evs, stds)), Some(est)) = (values.clone(), job.estimator.as_mut()) {
-            est.device = Some(evs);
-            est.device_std = stds;
+        if let Some(sweep) = job.sweep.as_mut() {
+            for (point, c) in sweep.points.iter_mut().zip(&counts) {
+                point.counts = Some(c.clone());
+            }
+            for (point, (evs, stds)) in sweep.points.iter_mut().zip(&values) {
+                point.device = Some(evs.clone());
+                point.device_std = stds.clone();
+            }
+        } else {
+            if let Some(c) = counts.first() {
+                job.counts = Some(c.clone());
+            }
+            if let (Some((evs, stds)), Some(est)) = (values.first().cloned(), job.estimator.as_mut()) {
+                est.device = Some(evs);
+                est.device_std = stds;
+            }
         }
     });
     updated.map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
@@ -1644,6 +1822,7 @@ mod tests {
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
             two_qubit_gates: 0, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
+            sweep: None,
         };
         // As text: JavaScript would round it.
         assert_eq!(job_json(&job)["rows"][0]["cregs"][0]["value"], json!(u64::MAX.to_string()));
@@ -1652,7 +1831,7 @@ mod tests {
     #[test]
     fn samples_are_counted_and_split_into_registers() {
         let results = json!({"results": [{"data": {"c": {"samples": ["0x3", "0x0", "0x3", "0x5"], "num_bits": 3}}}]});
-        let counts = decode_samples(&results, 3).unwrap();
+        let counts = decode_samples(&results, 3, 0).unwrap();
         assert_eq!(counts.get("011"), Some(&2));
         assert_eq!(counts.get("101"), Some(&1));
         let job = JobRecord {
@@ -1661,6 +1840,7 @@ mod tests {
             two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
             status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
+            sweep: None,
         };
         let view = job_json(&job);
         let row = view["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "101").unwrap();
@@ -1682,7 +1862,7 @@ mod tests {
 
     #[test]
     fn every_job_carries_a_time_limit() {
-        let body = job_body("ibm_x", "OPENQASM 3.0;", 100, 60, json!({}));
+        let body = job_body("ibm_x", vec![json!(["OPENQASM 3.0;", Value::Null, 100])], 60, json!({}));
         assert_eq!(body["cost"], json!(60));
         assert_eq!(body["params"]["pubs"][0][2], json!(100));
         // As ibm_kingston answered on 2026-12-22 (trimmed).
@@ -1767,7 +1947,7 @@ mod tests {
         let counts = calibrated_counts(&program, &isa, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
-        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "").unwrap_err();
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "", None).unwrap_err();
         assert!(refused.contains("practice copy"), "{refused}");
     }
 
@@ -1795,13 +1975,13 @@ mod tests {
         let (options, applied) = estimator_options(asked, 500, &isa);
         assert_eq!((options["resilience"]["measure_mitigation"].clone(), options["twirling"]["enable_measure"].clone(), options["default_shots"].clone()), (json!(true), json!(true), json!(500)));
         assert_eq!(applied.len(), 2);
-        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII").unwrap_err();
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII", None).unwrap_err();
         assert!(refused.contains("practice copy"), "{refused}");
-        let wrong = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "estimator-test", "ZZ").unwrap_err();
+        let wrong = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "estimator-test", "ZZ", None).unwrap_err();
         assert!(wrong.contains("4 qubits"), "{wrong}");
         let results = json!({"results": [{"data": {"evs": [0.9, -0.1], "stds": [0.01, 0.02]}}]});
-        assert_eq!(decode_values(&results), Some((vec![0.9, -0.1], Some(vec![0.01, 0.02]))));
-        assert_eq!(decode_values(&json!({"results": [{"data": {"evs": {"__type__": "ndarray", "__value__": [[0.5]]}}}]})), Some((vec![0.5], None)));
+        assert_eq!(decode_values(&results, 0), Some((vec![0.9, -0.1], Some(vec![0.01, 0.02]))));
+        assert_eq!(decode_values(&json!({"results": [{"data": {"evs": {"__type__": "ndarray", "__value__": [[0.5]]}}}]}), 0), Some((vec![0.5], None)));
     }
 
     /// On a device that offers them, `rzz` and `rx` replace pairs of `cz` and
@@ -1851,6 +2031,40 @@ mod tests {
         // Without the device's offer, nothing changes.
         let old = Device { target: Arc::new(Target::line(4)), dynamic: true, fractional: false }.with_fractional(true);
         assert!(!old.target.fractional);
+    }
+
+    /// A sweep: one circuit per value in the same job, each with its own
+    /// ideal result and model; expectation values too. Results come back one per circuit.
+    #[test]
+    fn a_parameter_swept_in_one_job() {
+        let source = "param theta = 0.5;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n";
+        let values = vec![0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
+        let ask = Some(("theta".to_string(), values.clone()));
+        let job = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation::default(), "sweep", true, "sweep-test", "", ask.clone()).unwrap();
+        let points = job["sweep"]["points"].as_array().unwrap();
+        assert_eq!((job["sweep"]["name"].as_str(), points.len()), (Some("theta"), 3));
+        let share = |p: &Value, bits: &str, series: &str| p["rows"].as_array().unwrap().iter().find(|r| r["bits"] == bits).map_or(0.0, |r| r[series].as_f64().unwrap() / 2000.0);
+        assert_eq!((share(&points[0], "00", "ideal"), share(&points[2], "11", "ideal")), (1.0, 1.0));
+        assert!((share(&points[1], "11", "ideal") - 0.5).abs() < 0.05);
+        assert!(share(&points[2], "11", "model") > 0.9 && share(&points[2], "11", "model") < 1.0, "the model has noise");
+        assert_eq!(points[1]["value"], json!(std::f64::consts::FRAC_PI_2));
+        // Expectation values along the sweep: ⟨ZZ⟩ = 1 always, ⟨ZI⟩ = cos θ.
+        let est = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation { trex: true, ..Default::default() }, "sweep", true, "sweep-test", "ZZ\nIZ", ask).unwrap();
+        let points = est["sweep"]["points"].as_array().unwrap();
+        for (p, theta) in points.iter().zip(&values) {
+            let rows = p["estimator"]["rows"].as_array().unwrap();
+            assert!((rows[1]["exact"].as_f64().unwrap() - theta.cos()).abs() < 1e-6, "{p}");
+            assert!((rows[0]["corrected"].as_f64().unwrap() - 1.0).abs() < 0.08, "{p}");
+        }
+        // What is refused, and why.
+        let few = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("theta".into(), vec![1.0]))).unwrap_err();
+        assert!(few.contains("between 2 and"), "{few}");
+        let none = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("phi".into(), vec![1.0, 2.0]))).unwrap_err();
+        assert!(none.contains("no `param phi`"), "{none}");
+        // One result per circuit, in order.
+        let results = json!({"results": [{"data": {"c": {"samples": ["0x0", "0x0"]}}}, {"data": {"c": {"samples": ["0x3"]}}}]});
+        assert_eq!(decode_samples(&results, 2, 1).unwrap().get("11"), Some(&1));
+        assert_eq!(decode_values(&json!({"results": [{"data": {"evs": [1.0]}}, {"data": {"evs": [0.2, 0.3]}}]}), 1), Some((vec![0.2, 0.3], None)));
     }
 
     /// A snapshot written and read back gives the same device.
