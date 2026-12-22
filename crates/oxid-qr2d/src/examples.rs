@@ -36,6 +36,7 @@ pub struct Example {
 /// Reads `//! key: value` from a lesson's header.
 pub(crate) fn header(source: &str, key: &str) -> Option<String> {
     source
+        .trim_start_matches('\u{feff}')
         .lines()
         .take_while(|l| l.starts_with("//!"))
         .find_map(|l| l[3..].trim().strip_prefix(key)?.trim_start().strip_prefix(':').map(|v| v.trim().to_string()))

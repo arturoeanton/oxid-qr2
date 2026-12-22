@@ -11,6 +11,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - `.qr2`: registers, gates, `ctrl` / `inv`, `compute … action … uncompute`, parameters, breakpoints with a message, and modular arithmetic.
 - Decisions at run time: `while`, `if / else`, `switch`, `int` variables and arrays, and `def` subroutines.
 - OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
+- Files written by Windows editors work too (byte order mark, CRLF).
 - A resource estimator, and error messages that suggest the closest valid name.
 - A command line: `run`, `export`, `estimate`, `exercises` and `check`. `run` uses the simulator that the file asks for.
 

@@ -121,6 +121,8 @@ pub fn estimate_resources(src: &str, env: CompileEnv, assumptions: resources::As
 
 /// Like [`compile`], with injected parameters and access to panel files.
 pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result<Program, Diag> {
+    // Some Windows editors start every file with this invisible mark.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     // Two input languages, one pipeline: OpenQASM is translated to the same AST.
     let ast = if qasm::is_qasm(src) { qasm::parse(src)? } else { parser::Parser::new(lexer::lex(src)?).program()? };
     let mut el = elab::Elab::new(env);
@@ -502,6 +504,9 @@ mod tests {
 
     #[test]
     fn qasm_is_detected_by_its_header() {
+        for src in ["\u{feff}qreg q[1];\r\nh q[0];\r\n", "\u{feff}OPENQASM 3.0;\r\nqubit q;\r\nh q;\r\n"] {
+            assert_eq!(compile(src, &CompileOptions::exact()).unwrap().n_qubits, 1);
+        }
         assert!(qasm::is_qasm("// hello\n/* block */\nOPENQASM 3.0;\nqubit q;"));
         assert!(!qasm::is_qasm("qreg q[1]; // OPENQASM"));
     }
