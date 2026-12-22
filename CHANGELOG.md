@@ -20,6 +20,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Noise: depolarizing errors, amplitude damping and readout errors.
 - Many runs in one go: sampling, Pauli frames or parallel trajectories, chosen automatically.
 - Exact step back on every backend.
+- Vector kernels for every pair of qubits.
 
 ### The IDE
 

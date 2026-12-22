@@ -26,6 +26,7 @@ pub mod pairs;
 pub mod pauli;
 pub mod rng;
 pub mod shots;
+pub(crate) mod simd;
 pub mod soa;
 pub mod telemetry;
 

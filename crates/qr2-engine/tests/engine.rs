@@ -269,8 +269,8 @@ fn fusion_does_not_change_the_state() {
 
 #[test]
 fn tiled_cache_blocking_matches_the_reference() {
-    // Same random circuit, delivered as a batch to a backend with 2^10 tiles.
-    for (n, tile) in [(16u32, 10usize), (18, 12)] {
+    // Same random circuit, delivered in batches, with buffers for 1, 3 and 7 high qubits.
+    for (n, tile) in [(16u32, 10usize), (18, 12), (18, 16)] {
         let ops = random_ops(n, 200, 7 + n as u64);
         let mut tiled = CpuSoaBackend::new(n as usize, tile).unwrap();
         let mut slow = Naive::new(n as usize);
@@ -280,6 +280,46 @@ fn tiled_cache_blocking_matches_the_reference() {
         }
         ops.iter().for_each(|op| slow.apply(op));
         let worst = slow.0.iter().enumerate().map(|(i, s)| (tiled.amplitude(i as u64) - *s).abs()).fold(0f64, f64::max);
+        assert!(worst < 2e-5, "n={n}: maximum difference {worst}");
+    }
+}
+
+/// Every pair of qubits (each distance has its own vector code) with every shape
+/// of matrix, from states too small for a vector on.
+#[test]
+fn every_position_and_shape_of_a_gate() {
+    let mut rng = Rng64::new(3);
+    let id = [[C64::ONE, C64::ZERO], [C64::ZERO, C64::ONE]];
+    for n in [2usize, 3, 4, 5, 7, 15] {
+        let mut fast = CpuSoaBackend::new(n, 0).unwrap();
+        let mut slow = Naive::new(n);
+        let mut both = |op: OpKind| {
+            fast.apply(&op).unwrap();
+            slow.apply(&op);
+        };
+        (0..n as u32).for_each(|q| both(OpKind::Gate { name: "u", m: random_u(&mut rng), target: q, controls: vec![] }));
+        let near = |q: usize| n < 15 || q < 5 || q > 12;
+        for a in (0..n).filter(|&q| near(q)) {
+            let real = gate_ry(rng.next_f64() * 6.0);
+            let zero_one = mat2_mul(&gate_x(), &gate_rz(1.0));
+            for m in [random_u(&mut rng), real, gate_rz(0.7), gate_z(), gate_x(), zero_one] {
+                both(OpKind::Gate { name: "g", m, target: a as u32, controls: vec![] });
+                for b in (0..n).filter(|&q| q != a && near(q)) {
+                    both(OpKind::Gate { name: "g", m, target: a as u32, controls: vec![b as u32] });
+                }
+            }
+            for b in (0..n).filter(|&q| q != a && near(q)) {
+                let (u, v) = (random_u(&mut rng), random_u(&mut rng));
+                let (on_a, on_b) = (mat4_embed_1q(&u, false), mat4_embed_1q(&v, true));
+                let entangled = mat4_mul(&mat4_controlled(&u, true), &mat4_mul(&on_a, &on_b));
+                let diagonal = mat4_mul(&mat4_controlled(&gate_rz(0.4), true), &mat4_embed_1q(&gate_rz(1.1), false));
+                for m in [entangled, diagonal, on_a, on_b, mat4_controlled(&v, true), mat4_controlled(&v, false), mat4_embed_1q(&id, false)] {
+                    both(OpKind::Gate2 { a: a as u32, b: b as u32, m: Box::new(m) });
+                }
+                both(OpKind::Swap { a: a as u32, b: b as u32, controls: vec![] });
+            }
+        }
+        let worst = slow.0.iter().enumerate().map(|(i, s)| (fast.amplitude(i as u64) - *s).abs()).fold(0f64, f64::max);
         assert!(worst < 2e-5, "n={n}: maximum difference {worst}");
     }
 }
