@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oxid-qr2"
+version = "0.1.0"
+description = "Run Qiskit circuits on the oxid-qr2 quantum simulators (BackendV2 and SamplerV2)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = ["qiskit>=1.3", "numpy"]
+
+[tool.setuptools]
+packages = ["oxid_qr2"]
