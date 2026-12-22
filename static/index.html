@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<button class="skip-link" id="skip-editor" type="button">Skip to the editor</button>
 <header class="topbar">
   <div class="bar-group">
     <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
@@ -28,7 +29,7 @@
         <button id="btn-ibm-menu" role="menuitem" title="Send this program to a real quantum computer and compare the result with the simulation">Run on IBM Quantum…</button>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
       </div>
-      <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" hidden>
+      <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" aria-label="Open a file from disk" hidden>
     </div>
   </div>
   <div class="bar-group transport" role="toolbar" aria-label="Execution">
@@ -44,7 +45,7 @@
     <span class="pill" id="st-state" data-state="off">disconnected</span>
     <span class="metric"><b id="m-qubits">–</b> qubits</span>
     <span class="metric">op <b id="m-pc">–</b></span>
-    <button class="chip-btn" id="st-noise" title="A noise model is active: click to change it" hidden></button>
+    <button class="chip-btn" id="st-noise" title="A noise model is active: click to change it" aria-label="Noise model active: change it" hidden></button>
   </div>
   <div class="bar-group right">
     <select id="sel-backend" title="Simulation backend" aria-label="Backend">
@@ -66,6 +67,7 @@
 </header>
 
 <main id="dock"></main>
+<div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
 <!-- Los paneles se declaran acá y layout.js los acomoda en zonas. -->
 <div id="panel-store" hidden>
@@ -98,7 +100,7 @@
       </span>
     </div>
     <div class="panel-body">
-      <div class="say" id="say" hidden></div>
+      <div class="say" id="say" role="status" hidden></div>
       <div class="canvas-wrap"><canvas id="cv-qubits"></canvas><div class="tooltip" id="tip" hidden></div></div>
       <div class="creg-line" id="creg-line"></div>
     </div>
@@ -138,7 +140,7 @@
     <div class="panel-body">
       <div class="out-page scroll" id="out-log">
         <div class="card" id="lesson-card"></div>
-        <div class="log" id="log"></div>
+        <div class="log" id="log" role="log" aria-label="Log"></div>
       </div>
       <div class="out-page" id="out-spectrum" hidden>
         <div class="canvas-wrap"><canvas id="cv-spec"></canvas><div class="tooltip" id="tip2" hidden></div></div>
@@ -343,7 +345,8 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint</td></tr>
           <tr><td><kbd>⏸</kbd></td><td>Pause a run</td></tr>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
-          <tr><td>Click on a qubit</td><td>Measure it by hand</td></tr>
+          <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
+          <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>
           <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
           <tr><td><kbd>IBM</kbd></td><td>Run the open program on a real quantum computer, and see past jobs</td></tr>
@@ -351,6 +354,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>Esc</kbd></td><td>Close a dialog, the drawer or a maximized panel</td></tr>
           <tr><td>Double-click a panel title</td><td>Maximize the panel</td></tr>
         </table>
+        <p>Everything can be done from the keyboard. For screen readers, the drawings carry a text description that follows the program (which qubits are 0, 1, in superposition or entangled), and compile errors and the end of a run are announced.</p>
         <h4>Project menu</h4>
         <table>
           <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored in this browser.</td></tr>
@@ -388,7 +392,7 @@ measure q -> c;         // measure both qubits</pre>
       <div><button class="ibm-link" id="ibm-disconnect" hidden>Disconnect</button><button id="ibm-close" title="Close (Esc)" aria-label="Close">✕</button></div>
     </div>
     <div class="help-body ibm-body">
-      <p class="ibm-error" id="ibm-error" hidden></p>
+      <p class="ibm-error" id="ibm-error" role="alert" hidden></p>
 
       <form id="ibm-signin" autocomplete="off" hidden>
         <div id="ibm-form-wrap">
@@ -399,7 +403,7 @@ measure q -> c;         // measure both qubits</pre>
           <label for="ibm-crn">Instance CRN</label>
           <input id="ibm-crn" type="text" placeholder="crn:v1:bluemix:public:quantum-computing:…" spellcheck="false" autocomplete="off" required>
           <div class="ibm-form-row">
-            <select id="ibm-region" title="Where your instance lives"><option value="us">Region: US</option><option value="eu-de">Region: EU (Frankfurt)</option></select>
+            <select id="ibm-region" title="Where your instance lives" aria-label="Region of your instance"><option value="us">Region: US</option><option value="eu-de">Region: EU (Frankfurt)</option></select>
             <button id="ibm-connect" class="primary" type="submit">Connect</button>
           </div>
           <p class="ibm-muted">The key is checked with IBM and then stored only on this computer, in a file that only your user can read (<code id="ibm-where"></code>). It is sent to IBM and nowhere else, and it is never shown again.</p>
@@ -447,5 +451,6 @@ measure q -> c;         // measure both qubits</pre>
 <script src="/layout.js"></script>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/ibm.js"></script>
+<script type="module" src="/a11y.js"></script>
 </body>
 </html>

@@ -689,7 +689,7 @@ function drawQubits(time) {
   ctx.clearRect(0, 0, w, h);
   const f = app.frame;
   if (!f || !f.n) {
-    ctx.fillStyle = '#45505e'; ctx.font = '13px ui-monospace, Menlo, monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#7b8794'; ctx.font = '13px ui-monospace, Menlo, monospace'; ctx.textAlign = 'center';
     ctx.fillText('Compile a program to see its qubits', w / 2, h / 2);
     layout = null;
     return;
@@ -771,7 +771,7 @@ function drawQubits(time) {
     // Etiquetas.
     if (showText) {
       ctx.textAlign = 'center'; ctx.font = `${Math.min(12, Math.max(9, R * 0.3))}px ui-monospace, Menlo, monospace`;
-      ctx.fillStyle = labels[k]?.startsWith('anc[') ? '#5c6b7a' : '#9fb0c3';
+      ctx.fillStyle = labels[k]?.startsWith('anc[') ? '#8291a1' : '#9fb0c3';
       ctx.fillText(labels[k] || `q${k}`, cx, cy - R - Math.max(7, R * 0.2));
       if (R >= 24) { ctx.fillStyle = '#6b7a8c'; ctx.fillText(`P₁ ${(p1 * 100).toFixed(1)}%`, cx, cy + R + Math.max(15, R * 0.42)); }
     }
@@ -869,7 +869,7 @@ function drawShots(ctx, w, h, mono) {
   // Se grafica el registro clásico más ancho del programa.
   const reg = [...(app.compiled?.cregs || [])].sort((a, b) => b.size - a.size)[0];
   if (!reg || !app.shots.length) {
-    ctx.fillStyle = '#45505e'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#7b8794'; ctx.textAlign = 'center';
     ctx.fillText(reg ? 'Run the program several times: the measurement histogram builds up here' : 'The program declares no creg', w / 2, h / 2);
     return;
   }
@@ -967,7 +967,7 @@ function drawCircuit() {
   const c = app.circ;
   const mono = 'ui-monospace, Menlo, monospace';
   if (!c || !app.compiled) {
-    ctx.fillStyle = '#45505e'; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
+    ctx.fillStyle = '#7b8794'; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
     ctx.fillText('Compile a program to see its circuit', w / 2, h / 2);
     return;
   }
@@ -1171,6 +1171,8 @@ function commands() {
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
     ['Compile now', () => send(compileCmd())],
+    // Lo mismo que hacer click sobre un qubit del visor.
+    ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
     ['New project…', click('btn-new')],
     ['Save a copy as my project…', click('btn-copy')],
     ['Open file from disk…', click('btn-open')],

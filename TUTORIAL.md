@@ -248,6 +248,8 @@ Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K
 
 The palette lists every action of the IDE (run, step, export, resources, noise, reset layout, the view modes, the backends) and every lesson and project, so you can also use it to jump to a lesson by typing part of its name.
 
+The palette is also the keyboard way to do what the mouse does on the drawings: type `measure by hand` to collapse a qubit without clicking on it. The whole IDE works from the keyboard (**Tab** moves between controls, **Esc** closes a dialog and returns to where you were), and people using a screen reader get a text description of the qubits and of the circuit that follows the program.
+
 ## 13. Backends and engine settings
 
 The backend selector in the top bar changes the simulator without touching the program:

@@ -72,6 +72,8 @@
     section.classList.add('panel');
     const head = el('div', 'panel-head');
     const title = el('span', 'panel-title', section.dataset.title || id);
+    title.setAttribute('role', 'heading'); title.setAttribute('aria-level', '2');
+    section.setAttribute('aria-label', title.textContent);
     head.append(title);
     const tools = section.querySelector(':scope > .panel-tools');
     if (tools) head.append(tools);

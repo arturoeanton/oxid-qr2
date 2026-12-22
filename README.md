@@ -19,6 +19,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **OpenQASM in and out** — it opens OpenQASM 2.0 and 3.x files directly, and exports any program to standard OpenQASM 3 so you can take it to Qiskit, Cirq or Braket.
 - **Seven simulation backends** behind one interface, selectable live from the IDE.
 - **A web IDE** with an editor, live Bloch spheres, a circuit diagram that follows the execution, an amplitude spectrum, a measurement histogram and a log. A Learn view shows only the essentials and a Lab view shows everything; engine settings live in a side drawer, a command palette (Ctrl+K) reaches every action, and a built-in help (F1) explains the controls and the language. Panels can be collapsed, moved, resized and maximized.
+- **Usable from the keyboard and with a screen reader** — every control has a name, dialogs keep the focus and give it back, the qubit and circuit drawings carry a text description that follows the program, compile errors are announced, and text meets the WCAG AA contrast ratio.
 - **A debugger that goes backwards** — step back one statement or jump to the previous breakpoint, on every backend. Measurements keep the outcome they had.
 - **A noise model** — depolarizing errors after gates and readout errors, sampled run by run, so you can see why error correction is needed.
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.

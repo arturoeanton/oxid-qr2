@@ -15,6 +15,7 @@ const STYLE_CSS: &str = include_str!("../../../static/style.css");
 const LAYOUT_JS: &str = include_str!("../../../static/layout.js");
 const APP_JS: &str = include_str!("../../../static/app.js");
 const IBM_JS: &str = include_str!("../../../static/ibm.js");
+const A11Y_JS: &str = include_str!("../../../static/a11y.js");
 
 pub fn router() -> Router {
     Router::new()
@@ -23,6 +24,7 @@ pub fn router() -> Router {
         .route("/layout.js", get(|| async { asset("text/javascript; charset=utf-8", LAYOUT_JS) }))
         .route("/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
         .route("/ibm.js", get(|| async { asset("text/javascript; charset=utf-8", IBM_JS) }))
+        .route("/a11y.js", get(|| async { asset("text/javascript; charset=utf-8", A11Y_JS) }))
         .route("/api/examples", get(examples))
         .route("/api/system", get(|| async { Json(crate::system::info()) }))
         .route("/ws", get(upgrade))

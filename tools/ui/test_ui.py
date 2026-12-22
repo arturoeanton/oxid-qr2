@@ -166,6 +166,52 @@ def ibm_refuses_programs_without_measure(ide):
     check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled when the program cannot be sent")
 
 
+@test
+def usable_without_a_mouse_or_without_seeing_the_drawings(ide):
+    ide.open("02_bell_y_colapso_fantasmal")
+    # Every control has a name a screen reader can say.
+    unnamed = ide.js(r"""(() => {
+      const name = e => (e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].textContent) || (e.matches('button, a, [role]') ? e.textContent : '') || '').trim();
+      return [...document.querySelectorAll('button, select, input, textarea, a[href], [role=button], [role=tab]')].filter(e => !/[A-Za-z]{2}/.test(name(e))).map(e => e.id || e.className || e.tagName).join(', ');
+    })()""")
+    check(unnamed == "", f"controls without an accessible name: {unnamed}")
+    # The drawings are described in text, and the text follows the program.
+    ide.wait("(document.getElementById('cv-qubits').getAttribute('aria-label') || '').includes('alice[0] is 0')", what="the description of the qubits")
+    check(ide.js("document.getElementById('cv-qubits').getAttribute('role')") == "img", "the qubit drawing should be exposed as an image")
+    ide.click("#btn-next")
+    ide.wait("window.qr2ide.app.frame.pc > 0 && document.getElementById('st-state').dataset.state === 'paused'", what="the first breakpoint")
+    ide.click("#btn-next")
+    ide.wait("document.getElementById('cv-qubits').getAttribute('aria-label').includes('alice[0] has a 50% chance of 1')", what="the description after the Hadamard")
+    check("Circuit diagram" in ide.js("document.getElementById('cv-circ').getAttribute('aria-label')"), "the circuit should have a description")
+    # A qubit can be measured by hand from the keyboard (same as clicking it).
+    ide.key("k", "KeyK", modifiers=4 if sys.platform == "darwin" else 2, vk=75)
+    ide.wait("!document.getElementById('palette').hidden", what="the command palette")
+    ide.js("const i = document.getElementById('palette-input'); i.value = 'measure by hand alice'; i.dispatchEvent(new Event('input'))")
+    check(ide.js("document.querySelectorAll('#palette-list button').length") == 1, "the palette should offer to measure alice[0] by hand")
+    ide.key("Enter", vk=13)
+    ide.wait("/alice\\[0\\] is [01]/.test(document.getElementById('cv-qubits').getAttribute('aria-label'))", what="alice[0] collapsed from the keyboard")
+    # Dialogs: focus goes in, Tab stays in, Escape closes and focus returns.
+    ide.js("document.getElementById('btn-help').focus()")
+    ide.click("#btn-help")
+    ide.wait("!document.getElementById('help').hidden && document.getElementById('help').contains(document.activeElement)", what="focus inside Help")
+    check(ide.js("document.querySelector('#help [role=dialog]').getAttribute('aria-modal')") == "true", "Help should be a modal dialog")
+    for _ in range(40):
+        ide.key("Tab", vk=9)
+    check(ide.js("document.getElementById('help').contains(document.activeElement)"), "Tab must not leave an open dialog")
+    ide.key("Tab", vk=9, modifiers=8)
+    check(ide.js("document.getElementById('help').contains(document.activeElement)"), "Shift+Tab must not leave an open dialog")
+    ide.key("Escape", vk=27)
+    ide.wait("document.getElementById('help').hidden && document.activeElement.id === 'btn-help'", what="focus back on the Help button")
+    # A compile error is announced once the person stops typing; so is the recovery.
+    set_source(ide, "qreg q[2];\ncnto q[0], q[1];\n")
+    compile_now(ide)
+    ide.wait("document.getElementById('announcer').textContent.includes('cnot')", what="the announced compile error")
+    check(ide.js("document.getElementById('announcer').getAttribute('aria-live')") == "polite", "announcements should not interrupt")
+    set_source(ide, "qreg q[2];\ncnot q[0], q[1];\n")
+    compile_now(ide)
+    ide.wait("document.getElementById('announcer').textContent.includes('compiles again')", what="the announced recovery")
+
+
 def main():
     wanted = sys.argv[1:]
     chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]

@@ -98,7 +98,11 @@ select, input[type="text"], input[type="number"] {
 }
 input[type="range"] { accent-color: var(--accent); width: 100%; margin: 2px 0; }
 input[type="checkbox"] { accent-color: var(--accent); }
-select:focus-visible, input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+select:focus-visible, input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+[role=dialog]:focus { outline: none; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link { position: absolute; left: 8px; top: -48px; z-index: 100; padding: 8px 12px; border-radius: 6px; background: var(--accent); color: #04110f; font-weight: 600; border: 0; cursor: pointer; }
+.skip-link:focus { top: 8px; }
 button {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px;
   padding: 4px 10px; font: inherit; cursor: pointer; white-space: nowrap;
@@ -195,7 +199,7 @@ button.mini { padding: 0 7px; font-size: 11px; }
 .ln::before {
   content: counter(line); position: sticky; left: 0; float: left;
   width: var(--gutter); margin-left: calc(-1 * var(--gutter) - 8px); padding-right: 8px;
-  text-align: right; color: #45505e; background: #0c1118; border-right: 1px solid var(--line);
+  text-align: right; color: #707c89; background: #0c1118; border-right: 1px solid var(--line);
   user-select: none; white-space: nowrap;
 }
 .ln.active { background: rgba(55, 224, 200, .10); }
@@ -209,7 +213,7 @@ button.mini { padding: 0 7px; font-size: 11px; }
   background: transparent; color: transparent; caret-color: var(--accent); outline: none !important;
 }
 #src::selection { background: rgba(55, 224, 200, .25); }
-.tk-com { color: #5c6b7a; font-style: italic; }
+.tk-com { color: #8291a1; font-style: italic; }
 .tk-kw { color: var(--accent-2); font-weight: 600; }
 .tk-gate { color: var(--accent); }
 .tk-meas { color: var(--warn); font-weight: 600; }
