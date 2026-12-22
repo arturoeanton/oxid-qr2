@@ -74,6 +74,13 @@ impl Calibration {
     }
 }
 
+/// The device without its broken couplings and qubits.
+fn healthy(target: &Target, cal: &Calibration) -> Target {
+    let alive = |q: u32| cal.readout(q).is_none_or(|e| e < UNUSABLE);
+    let edges = target.edges.iter().copied().filter(|&(a, b)| alive(a) && alive(b) && cal.cz(a, b).is_none_or(|e| e < UNUSABLE)).collect();
+    Target { n_qubits: target.n_qubits, edges }
+}
+
 /// The row of `n` neighbouring qubits with the lowest total error. Depth-first
 /// search with pruning (a branch is abandoned once it already costs more than the
 /// best known row), trying the healthiest neighbours first. On small chips
@@ -527,10 +534,12 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
     if n > target.n_qubits {
         return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
     }
-    let line = calibration
-        .and_then(|cal| find_best_line(target, n, cal))
-        .or_else(|| find_line(target, n))
-        .ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?;
+    let line = match calibration {
+        Some(cal) => find_best_line(target, n, cal)
+            .or_else(|| find_line(&healthy(target, cal), n))
+            .ok_or_else(|| format!("The last calibration of this device leaves no row of {n} connected qubits that work. Pick another device, or use fewer qubits."))?,
+        None => find_line(target, n).ok_or_else(|| format!("Could not find a row of {n} connected qubits on this device."))?,
+    };
     // Where to seat each logical qubit in the row: we try the order in which
     // they were declared and one that brings together those that interact most, each
     // with several ways of routing, and keep the one with fewer two-qubit gates.
@@ -787,6 +796,19 @@ mod tests {
 
     /// With calibration, the chosen row is the one with the lowest error: compared
     /// against exhaustive search on small chips with random errors.
+    #[test]
+    fn a_broken_coupling_is_never_used() {
+        use crate::{compile, CompileOptions, Fusion};
+        let target = Target { n_qubits: 3, edges: vec![(0, 1), (1, 2)] };
+        let mut cal = Calibration::default();
+        cal.cz_error.insert((0, 1), 1.0);
+        let program = |n: usize| compile(&format!("qreg q[{n}]; creg c[{n}]; h q[0]; cnot q[0], q[{}]; measure q -> c;", n - 1), &CompileOptions { arity2: true, fusion: Fusion::Off, ..CompileOptions::exact() }).unwrap();
+        let two = to_isa_with(&program(2), &target, Some(&cal), true, true).unwrap();
+        assert!(!two.qasm.contains("$0"), "{}", two.qasm);
+        let e = to_isa_with(&program(3), &target, Some(&cal), true, true).err().expect("there is no healthy row of three");
+        assert!(e.contains("calibration"), "{e}");
+    }
+
     #[test]
     fn with_calibration_it_picks_the_best_row() {
         let mut seed = 0x2545_F491_4F6C_DD1Du64;
