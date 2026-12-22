@@ -76,7 +76,13 @@ async function encrypt() {
 }
 
 $('generate').onclick = async () => {
-  const k = await qr2.call('rsa_keygen', +$('bits').value);
+  let k;
+  try {
+    k = await qr2.call('rsa_keygen', +$('bits').value);
+  } catch (e) {
+    $('key').textContent = '✗ ' + e.message;
+    return;
+  }
   key = { ...k, ciphertext: null };
   $('key').innerHTML = `Public key (${k.bits} bits):  N = <b>${k.n}</b>   e = <b>${k.e}</b>\nThe private key was discarded on the server: only Shor can recover it.`;
   $('steps').innerHTML = '';
@@ -88,6 +94,12 @@ $('msg').onchange = encrypt;
 async function shor(N, fixedA) {
   if (!(N >= 15) || N % 2 === 0) throw new Error(`N = ${N} must be odd and ≥ 15 (an even N already has 2 as a trivial factor).`);
   if (await qr2.call('is_prime', N)) throw new Error(`N = ${N} is prime: there is nothing to factor.`);
+  // Powers of a prime have no useful square roots of 1, so the circuit can never
+  // split them; Shor's algorithm rules them out first, with ordinary arithmetic.
+  for (let k = Math.floor(Math.log2(N)); k >= 2; k--) {
+    const root = Math.round(N ** (1 / k));
+    if (root ** k === N) throw new Error(`N = ${N} is ${root} to the power of ${k}: an ordinary root finds that factor, and the circuit is not needed. Choose an N with two different factors.`);
+  }
   let measurements = 0;
   for (let attempt = 1; attempt <= 12; attempt++) {
     // Classical step: choose the base. If gcd(a, N) > 1 it would already be a "lucky" factor.

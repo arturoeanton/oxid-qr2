@@ -31,7 +31,7 @@ const SHOTS = 2000;
 $('go').onclick = async () => {
   $('go').disabled = true;
   try {
-    const bits = Math.max(2, Math.min(9, +$('bits').value)), N = 2 ** bits;
+    const bits = Math.max(2, Math.min(9, Math.round(+$('bits').value) || 5)), N = 2 ** bits;
     const key = Math.floor(N * 0.61), ideal = Math.PI / 4 * Math.sqrt(N), limit = Math.ceil(2.2 * ideal) + 1;
     const pts = [];
     const X = (v) => 24 + 286 * v / limit, Y = (p) => 118 - 104 * p;

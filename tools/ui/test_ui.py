@@ -153,6 +153,17 @@ def a_form_always_gets_an_answer(ide):
 
 
 @test
+def rsa_panel_factors_and_explains_what_it_cannot(ide):
+    ide.open("09_rsa_cracker")
+    panel = ide.panel()
+    panel.wait("typeof shor === 'function'", what="the script of the form")
+    for n, expected in [(81, "3 to the power of 4"), (21, "N = 3 × 7|N = 7 × 3")]:
+        panel.js(f"document.getElementById('own-n').value = {n}; document.getElementById('factor').click()")
+        panel.wait(f"/{expected}/.test(document.getElementById('steps').textContent) && !busy", timeout=60, what=f"the answer for {n}")
+    panel.close()
+
+
+@test
 def surface_code_panel_shows_the_threshold(ide):
     ide.open("14b_surface_code")
     panel = ide.panel()
