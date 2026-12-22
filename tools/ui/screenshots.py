@@ -88,6 +88,15 @@ def teleportation(ide):
     ide.key("Escape", vk=27)
     ide.click("[data-mode=learn]")
 
+@shot("35-many-runs")
+def many_runs(ide):
+    ide.open("05_qft_waves_of_colour")
+    ide.click("#btn-many")
+    ide.wait("window.qr2ide.app.runs.total === 1000", what="the thousand runs")
+    time.sleep(1)
+    save(ide, "35-many-runs")
+    ide.click("[data-mode=learn]")
+
 @shot("05-resources")
 def resources(ide):
     ide.open("07_shor_n15_pure_gates")

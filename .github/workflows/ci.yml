@@ -31,6 +31,18 @@ jobs:
           path: target/release/oxid-qr2d
           retention-days: 1
 
+  linux:
+    name: Tests on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Licenses of the libraries are up to date
+        run: python3 tools/notices.py --check
+      - name: Unit and end-to-end tests
+        run: cargo test --workspace --locked
+
   qiskit:
     name: Agreement with Qiskit
     needs: test

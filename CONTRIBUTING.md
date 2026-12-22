@@ -21,6 +21,7 @@ tools/check.sh
 - A bug fix comes with a test that fails without it.
 - A change to a simulator must leave every backend measuring the same: the fuzz tests check it.
 - The web IDE has no build step and no dependencies: plain JavaScript modules in `static/js/`.
+- If you add or update a dependency, run `python3 tools/notices.py`.
 - Never commit a key. Tests must not need an account or a network.
 
 ## Lessons and exercises

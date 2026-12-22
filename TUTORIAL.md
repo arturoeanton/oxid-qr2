@@ -203,7 +203,7 @@ With every value at 0 the simulation is ideal. Lesson 14 turns the noise on for 
 
 ![Lesson 14: an unprotected qubit against three qubits with error correction](docs/img/08-noise.png)
 
-The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 20,000 times (it takes about a second: the runs are spread over all the processor cores) and counts how often each copy was ruined. In the screenshot the single qubit failed in 11.7 % of the runs and the protected one in 3.4 %. Your numbers will differ a little, because the errors are random.
+The lesson stores a 1 in two ways: in a single qubit, and spread over three qubits that are checked and corrected on every round. The panel runs the program 20,000 times (it takes about a second: the runs are spread over all the processor cores) and counts how often each copy was ruined. In the screenshot the single qubit failed in about 12 % of the runs and the protected one in a little over 3 %. Your numbers will differ a little, because the errors are random.
 
 Then experiment:
 
@@ -262,6 +262,8 @@ The tabs of the Output panel:
 
 One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and the button turns into **■ Stop** while it works. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
 
+![A thousand runs of the Fourier transform lesson: only multiples of 32 come out](docs/img/35-many-runs.png)
+
 Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
 
 ![The command palette filtered by the word "show"](docs/img/13-palette.png)
@@ -281,6 +283,7 @@ The backend selector in the top bar changes the simulator without touching the p
 | Block-FP16 | The same state in less memory, with a small loss of precision |
 | Hybrid Oracle | Shor's algorithm without helper qubits |
 | MPS | Many qubits with little entanglement (lesson 6 uses 60) |
+| CAMPS | The same, for circuits made mostly of Clifford gates (the ones that entangle without cost) and a few others |
 | Clifford | Hundreds of qubits, if the circuit uses only Clifford gates (lesson 6b uses 200) |
 
 The gear `⚙` opens the **Engine** drawer, with the settings an expert would want to touch. `Esc` or `✕` closes it.

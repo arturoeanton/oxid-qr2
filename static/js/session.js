@@ -275,10 +275,11 @@ function onCompiled(ev) {
   const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
   info.className = 'compile-info';
   info.innerHTML = [
-    `✓ <b>${ev.qubits.length}</b> qubits${anc ? ` (${anc} compiler ancillas)` : ''} · RAM <b>${fmtBytes(ev.memory_bytes)}</b> · ${fmtMs(ev.compile_ms)}`,
+    `✓ <b>${ev.qubits.length}</b> qubit${ev.qubits.length === 1 ? '' : 's'}${anc ? ` (${anc} compiler ancillas)` : ''} · RAM <b>${fmtBytes(ev.memory_bytes)}</b> · ${fmtMs(ev.compile_ms)}`,
     `HIR <b>${s.hir_ops}</b> → gates <b>${s.lowered_ops}</b> → QBC <b>${s.final_ops}</b> · depth <b>${s.depth}</b>`,
   ].join('<br>');
   $('m-qubits').textContent = ev.qubits.length;
+  $('m-qubits-word').textContent = ev.qubits.length === 1 ? 'qubit' : 'qubits';
   $('m-ram').textContent = fmtBytes(ev.memory_bytes);
   const e = ev.engine;
   const level = e.fuse_max_qubits === 0 ? 'off' : e.fuse_max_qubits >= 3 ? `up to ${e.fuse_max_qubits}Q` : `${e.fuse_max_qubits}Q`;

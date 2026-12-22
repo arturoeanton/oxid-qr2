@@ -48,7 +48,7 @@ Then open <http://localhost:9000>. Use `--port N` to pick another port.
 
 New to the IDE? The [tutorial](TUTORIAL.md) walks through it with screenshots.
 
-It is developed and tested on macOS with Apple Silicon. The Metal backend only exists on macOS; the other backends are portable Rust.
+It is developed on macOS with Apple Silicon, and continuous integration also runs the tests on Linux. The Metal backend only exists on macOS; the other backends are portable Rust.
 
 ## A first program
 
@@ -289,6 +289,7 @@ If you find a security problem, please report it privately to the maintainer rat
 | `static/` | The web IDE: `app.js` wires it up, `js/` has one module per part (session, editor, qubit viewer, circuit, spectrum, panels, projects…) |
 | `tools/` | Cross-validation against Qiskit, the benchmark script, and the IDE tests (`tools/ui/`) |
 | `docs/img/` | Screenshots used by the tutorial |
+| `CHANGELOG.md`, `THIRD_PARTY_NOTICES.txt` | What changed, and the licenses of the libraries (written by `tools/notices.py`) |
 
 ## Tests
 
@@ -309,7 +310,7 @@ python3 tools/ui/screenshots.py
 tools/check.sh
 ```
 
-All three run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests, the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.
+They run on every push and pull request (see `.github/workflows/ci.yml`): the unit and end-to-end tests (on macOS and on Linux), the comparison of state vectors and measurement statistics against Qiskit, and the IDE tests.
 
 The compiler is also tested against damaged programs: every lesson and exercise, cut and shuffled at random, plus nesting taken to absurd lengths. Each one must end in a program or in an error message, quickly. A longer hunt than the usual one:
 
@@ -334,4 +335,4 @@ The IDE tests open every lesson, run, step and step back, break and fix a progra
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The libraries inside the binary keep their own licenses, which are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt): include that file when you distribute the binary. What changed in each version is in [CHANGELOG.md](CHANGELOG.md), and how to cite the project in [CITATION.cff](CITATION.cff).

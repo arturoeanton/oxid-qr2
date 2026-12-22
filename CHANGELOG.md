@@ -1,0 +1,30 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+Everything below is what the first release, 0.1.0, will contain.
+
+### The language and its tools
+
+- `.qr2`: registers, gates, `ctrl` / `inv`, `compute … action … uncompute`, parameters, breakpoints with a message, and modular arithmetic.
+- Decisions at run time: `while`, `if / else`, `switch`, `int` variables and arrays, and `def` subroutines.
+- OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
+- A resource estimator, and error messages that suggest the closest valid name.
+- A command line: `run`, `export`, `estimate`, `exercises` and `check`.
+
+### The simulators
+
+- Seven backends: state vector (CPU and Metal), compressed state vector, hybrid oracle, MPS, CAMPS and Clifford tableau.
+- Noise: depolarizing errors, amplitude damping and readout errors.
+- Many runs in one go: sampling, Pauli frames or parallel trajectories, chosen automatically.
+- Exact step back on every backend.
+
+### The IDE
+
+- Live Bloch spheres, circuit, spectrum, histogram of many runs, breakpoints, projects, and programs with their own form.
+- 25 lessons and 31 exercises with a grader, which also works from the command line.
+- An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
+- Programs on IBM Quantum devices, next to a local prediction with the device's noise.
+- Works from the keyboard, with a screen reader, and on a narrow screen.
