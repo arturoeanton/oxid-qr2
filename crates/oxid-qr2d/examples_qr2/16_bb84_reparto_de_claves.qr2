@@ -1,6 +1,7 @@
 //! titulo: 16 · BB84: repartir una clave que no se puede espiar
 //! backend: exact
 //! tarjeta: Criptografía cuántica en vez de criptografía contra lo cuántico: Alice le manda fotones a Bob y, si alguien mira en el camino, se nota. Cada corrida es UN fotón. Avanzá con ⏭ para seguirlo, y usá el panel para mandar miles con y sin espía.
+//! sigue: De la criptografía a la física: el uso para el que se pensaron estas máquinas es simular materia cuántica. Empezamos por una cadena de imanes.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 16 — BB84 (Bennett y Brassard, 1984)
 //  "Mirar deja huella"

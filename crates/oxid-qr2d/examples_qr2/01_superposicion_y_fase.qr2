@@ -1,6 +1,7 @@
 //! titulo: 1 · Superposición y fase
 //! backend: exact
 //! tarjeta: La esfera de Bloch y la interferencia. Dos experimentos (H→Z→H y H→S→H) muestran que un 50/50 cuántico esconde una fase que decide el resultado final. Avanzá con «Próximo breakpoint» y mirá el color de la aguja.
+//! sigue: Ya viste que un qubit guarda una fase además de una probabilidad. Con dos qubits aparece algo nuevo: un estado que ninguno de los dos tiene por separado.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 1 — Superposición, fase e interferencia
 //  "Una probabilidad 50/50 cuántica NO es tirar una moneda"

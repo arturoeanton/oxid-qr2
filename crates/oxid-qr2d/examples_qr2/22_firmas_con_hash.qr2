@@ -1,6 +1,7 @@
 //! titulo: 22 · Post-cuántica: firmas que sólo necesitan un hash
 //! backend: exact
 //! tarjeta: Shor también rompe las firmas digitales de hoy (RSA, ECDSA). El reemplazo más conservador, SLH-DSA (SPHINCS+, FIPS 205), se apoya sólo en una función hash. El circuito muestra lo máximo que una computadora cuántica le hace a un hash (Grover: raíz cuadrada). El panel arma una firma de Lamport y un árbol de Merkle.
+//! sigue: Falta el cifrado simétrico. ¿Grover rompe AES? La última lección lo mide y cierra con cuándo conviene migrar.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 22 — Firmas con hash: Lamport (1979) y Merkle (1979)
 //  "Si tu hash es bueno, tu firma es buena. Nada más que creer."

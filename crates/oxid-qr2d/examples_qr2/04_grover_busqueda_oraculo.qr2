@@ -1,6 +1,7 @@
 //! titulo: 4 · Grover: búsqueda con oráculo
 //! backend: exact
 //! tarjeta: Amplificación de amplitud en 6 qubits (64 candidatos). Oráculo y difusor escritos con bloques compute / action / uncompute. En cada breakpoint la barra del secreto crece en el histograma: 1.6% → 99.7% en 6 iteraciones.
+//! sigue: Grover da una ventaja cuadrática. La ventaja exponencial de Shor sale de otra herramienta, la transformada de Fourier cuántica: es la que sigue.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 4 — Algoritmo de Grover: amplificación de amplitud
 // ═══════════════════════════════════════════════════════════════════════

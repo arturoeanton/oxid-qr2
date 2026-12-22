@@ -1,6 +1,7 @@
 //! titulo: 13 · Decidir sobre la marcha
 //! backend: exact
 //! tarjeta: Control de flujo en ejecución. Un `for` se desenrolla al compilar; un `while` no: da tantas vueltas como digan las mediciones. Acá se "repite hasta que salga" un estado difícil de preparar, contando los intentos en una variable `int`. Usá «Step» y «Back» y mirá el panel Circuit.
+//! sigue: Decidir según una medición es justo lo que hace falta para lo que sigue: detectar errores y corregirlos mientras el programa corre.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 13 — Decidir sobre la marcha: while, if/else, switch, def, int
 //  "El programa mira lo que midió y recién ahí elige qué hacer"

@@ -1,6 +1,7 @@
 //! titulo: 3 · Teleportación cuántica
 //! backend: exact
 //! tarjeta: Un estado con ángulo y fase arbitrarios se destruye en msg[0] y reaparece intacto en bob[0] usando un par de Bell y dos bits clásicos (control clásico con `if`). Ilustra el teorema de no-clonación.
+//! sigue: Hasta acá, piezas sueltas. Ahora el primer algoritmo: encontrar una aguja en un pajar con muchas menos preguntas que una computadora clásica.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 3 — Teleportación cuántica y teorema de no-clonación
 // ═══════════════════════════════════════════════════════════════════════

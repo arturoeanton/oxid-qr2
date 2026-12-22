@@ -1,6 +1,7 @@
 //! titulo: 21 · Post-cuántica: ML-KEM (Kyber) en miniatura
 //! backend: exact
 //! tarjeta: El estándar que ya reemplaza a RSA y a las curvas elípticas para acordar claves (FIPS 203), reducido a 8 coeficientes para que entre en pantalla. El circuito sólo tira 8 monedas cuánticas: ése es el secreto a compartir. Seguí los tres botones del panel, en orden.
+//! sigue: Acordar una clave no alcanza: también hay que firmar. Las firmas que siguen se apoyan sólo en una función hash.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 21 — ML-KEM paso a paso
 //  "LWE, pero con polinomios para que sea chico y rápido"

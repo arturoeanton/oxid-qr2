@@ -1,6 +1,7 @@
 //! titulo: 8 · Hola formulario (`param` + `ui`)
 //! backend: exact
 //! tarjeta: Un programa .qr2 puede traer su propia interfaz. `param` declara una constante que un formulario puede cambiar sin tocar el código, y `ui` declara un panel de HTML puro que el IDE muestra aislado en un iframe. Mové el ángulo en el «Panel del programa» y medí 50 veces.
+//! sigue: Con formularios y paneles, Shor deja de ser un circuito fijo: en la próxima cifrás un mensaje con RSA y rompés la clave.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 8 — Hola formulario: un panel propio en 15 líneas de HTML
 // ═══════════════════════════════════════════════════════════════════════

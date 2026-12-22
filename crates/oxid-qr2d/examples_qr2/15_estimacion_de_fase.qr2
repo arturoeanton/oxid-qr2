@@ -1,6 +1,7 @@
 //! titulo: 15 · Estimación de fase
 //! backend: exact
 //! tarjeta: La pieza que comparten Shor, la química cuántica y casi todo algoritmo con ventaja exponencial: leer una fase como si fuera un número. Avanzá con ⏩ y mirá cómo el registro de conteo pasa de «todas las fases a la vez» a un solo valor. Después cambiá la fase en el panel.
+//! sigue: Un cambio de tema: usar la física cuántica para proteger información en vez de romperla. BB84 reparte una clave que no se puede espiar.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 15 — Estimación de fase (QPE)
 //  "Convertir un color en un número"

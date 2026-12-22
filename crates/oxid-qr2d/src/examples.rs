@@ -7,6 +7,7 @@
 //! //! titulo: 2 · Bell y colapso fantasmal
 //! //! backend: exact
 //! //! tarjeta: Texto que se muestra en la bitácora al abrir la lección.
+//! //! sigue: Por qué la próxima lección viene después de ésta.
 //! ```
 //!
 //! y la interfaz propia de una lección (si la tiene) se declara con `ui` en el
@@ -26,6 +27,8 @@ pub struct Example {
     pub noise: Option<[f64; 3]>,
     /// Tarjeta explicativa que se muestra en la bitácora.
     pub card: String,
+    /// El hilo del recorrido: qué se aprendió y por qué sigue la próxima lección.
+    pub next: String,
     pub source: String,
 }
 
@@ -52,6 +55,7 @@ pub fn all() -> Vec<Example> {
                     <[f64; 3]>::try_from(v).ok()
                 }),
                 card: header(source, "tarjeta").unwrap_or_default(),
+                next: header(source, "sigue").unwrap_or_default(),
                 source: source.to_string(),
             })
         })
@@ -69,4 +73,20 @@ pub fn panel_asset(path: &str) -> Option<String> {
     }
     let base = std::env::var("OXID_UI_DIR").unwrap_or_else(|_| ".".into());
     std::fs::read_to_string(std::path::Path::new(&base).join(path)).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    /// El recorrido no tiene huecos: cada lección tiene título, tarjeta y
+    /// la frase que la une con la siguiente.
+    #[test]
+    fn cada_leccion_dice_que_sigue() {
+        let all = super::all();
+        assert!(all.len() >= 24);
+        for e in &all {
+            assert!(!e.title.is_empty() && e.title != e.id, "{}: falta `//! titulo:`", e.file);
+            assert!(e.card.len() > 40, "{}: falta `//! tarjeta:`", e.file);
+            assert!(e.next.len() > 40 && e.next.ends_with('.'), "{}: falta `//! sigue:`", e.file);
+        }
+    }
 }

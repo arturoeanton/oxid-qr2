@@ -1,6 +1,7 @@
 //! titulo: 9 · RSA Cracker Live (Shor semiclásico)
 //! backend: hybrid
 //! tarjeta: Cifrá un mensaje con una clave RSA real de 8, 12 o 16 bits y rompela con el algoritmo de Shor corriendo en el motor Rust. Todo el ataque se maneja desde el «Panel del programa»: el formulario inyecta N y la base `a` en este mismo código, lo corre, y hace el post-procesamiento clásico (fracciones continuas, gcd, clave privada). También podés correrlo a mano paso a paso con los valores por defecto (N = 15).
+//! sigue: Rompiste una clave de pocos bits. ¿Cuánto falta para una de 2048? La próxima lección mide cómo crece el circuito y qué lo reemplaza.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 9 — Romper RSA: Shor con QFT semiclásica (Griffiths–Niu)
 // ═══════════════════════════════════════════════════════════════════════

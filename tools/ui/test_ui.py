@@ -291,6 +291,36 @@ def loading_empty_and_offline_states(ide):
     ide.wait("document.getElementById('offline').hidden && !document.getElementById('btn-run').disabled", what="the notice to go away on reconnection")
 
 
+@test
+def lessons_lead_to_the_next_one(ide):
+    ide.open("01_superposicion_y_fase")
+    check(ide.js("document.getElementById('next-lesson').hidden"), "the next-lesson strip should wait until the lesson has been run")
+    ide.click("#btn-run")
+    ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip after the run")
+    check("dos qubits" in ide.text("#next-why"), f"the strip should say why the next lesson follows: {ide.text('#next-why')}")
+    check(ide.text("#btn-next-lesson").startswith("Next: 2 · Bell"), f"the button should name lesson 2: {ide.text('#btn-next-lesson')}")
+    check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "a finished lesson should be ticked in the selector")
+    ide.click("#btn-next-lesson")
+    ide.wait("document.getElementById('sel-example').value === '02_bell_y_colapso_fantasmal' && !!window.qr2ide.app.compiled", what="lesson 2 to open")
+    check(ide.js("document.getElementById('next-lesson').hidden"), "the strip should go away when a lesson opens")
+    check(ide.js("location.hash") == "#02_bell_y_colapso_fantasmal", "the address should follow the lesson")
+    # The tick survives a reload; the IBM dialog shows the title without it.
+    ide.open("01_superposicion_y_fase")
+    check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "the tick should be remembered")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('ibm-program').textContent.includes('Superposición')", what="the program title in the IBM dialog")
+    check("✓" not in ide.text("#ibm-program"), "the tick is not part of the program's title")
+    ide.key("Escape", vk=27)
+    # The last lesson closes the tour and points to making a project.
+    last = ide.js("window.qr2ide.app.examples[window.qr2ide.app.examples.length - 1].id")
+    ide.open(last)
+    ide.click("#btn-run")
+    ide.wait("!document.getElementById('next-lesson').hidden", what="the closing strip on the last lesson")
+    check(ide.text("#btn-next-lesson") == "New project…", "the last lesson should offer to start a project")
+    # A project of one's own is not part of the tour.
+    ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
+
+
 def main():
     wanted = sys.argv[1:]
     chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]

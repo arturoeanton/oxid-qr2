@@ -1,6 +1,7 @@
 //! titulo: 11 · La bóveda: RSA de hasta 26 bits
 //! backend: hybrid
 //! tarjeta: El mismo algoritmo de Shor de la lección 9, llevado al límite de esta máquina: módulos de hasta 26 bits (N ≈ 67 millones) con 27 qubits y 2 GB de estado. El récord de Shor en hardware cuántico real es N = 21. Escribí un secreto, cerrá la bóveda y mirá cómo los bits de la fase caen uno por uno hasta que aparece el mensaje. Al final, la escalera de costos muestra por qué simular no alcanza para RSA-2048.
+//! sigue: Los programas no viven sólo acá. La próxima lección abre un circuito escrito en OpenQASM, el formato que entienden Qiskit y el hardware real.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 11 — La bóveda: Shor a escala (y por qué simular no escala)
 // ═══════════════════════════════════════════════════════════════════════

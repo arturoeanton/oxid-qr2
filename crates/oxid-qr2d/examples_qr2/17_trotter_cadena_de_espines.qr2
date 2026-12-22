@@ -1,6 +1,7 @@
 //! titulo: 17 · Simular un material: una cadena de imanes
 //! backend: exact
 //! tarjeta: Para esto se pensaron las computadoras cuánticas: simular materia cuántica. Seis imanes atómicos en fila, cada uno empujado por sus vecinos y por un campo externo. Avanzá con ⏩: cada parada es un instante de tiempo, y las agujas son los imanes.
+//! sigue: Simular es una aplicación; optimizar es otra. QAOA combina un circuito corto con una computadora clásica que ajusta sus perillas.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 17 — Evolución en el tiempo por pasos (Trotter)
 //  "La naturaleza no es clásica; si querés simularla, hacelo cuántico"

@@ -88,6 +88,10 @@ The other transport buttons:
 - `⏸` (**pause**) interrupts a long run.
 - `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
 
+When the program reaches the end, a line under the banner says what the lesson was about and why the next one follows, with a **Next: …** button that opens it. A lesson you have finished gets a tick (✓) in the selector, so you can see how far you are.
+
+![After running lesson 1: the line that leads to lesson 2 and its button](docs/img/30-next-lesson.png)
+
 ## 4. Step forward, step back, and read the circuit
 
 1. Choose **3 · Teleportación cuántica**. This lesson moves the state of one qubit onto another using an entangled pair and two classical bits.

@@ -18,7 +18,7 @@ async function ibmCall(path, body, method) {
 }
 const ibmEl = (id) => document.getElementById(id);
 const pct = (x, digits = 2) => (x == null ? '–' : (100 * x).toFixed(digits) + '\u00a0%');
-const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').trim();
+const ibmTitle = () => (ibmEl('sel-example').selectedOptions[0]?.textContent || 'Untitled program').replace(/✓\s*$/, '').trim();
 function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 90) return 'just now';

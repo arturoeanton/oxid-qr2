@@ -189,6 +189,16 @@ def ibm(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("30-next-lesson")
+def next_lesson(ide):
+    ide.open("01_superposicion_y_fase")
+    ide.click("#btn-run")
+    ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip")
+    time.sleep(1.0)
+    save(ide, "30-next-lesson")
+    ide.js("localStorage.removeItem('oxid-qr2.lessons-done')")
+
+
 @shot("29-phone")
 def phone(ide):
     try:

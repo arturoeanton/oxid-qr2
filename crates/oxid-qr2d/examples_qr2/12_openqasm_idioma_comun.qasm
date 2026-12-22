@@ -1,6 +1,7 @@
 //! titulo: 12 · OpenQASM: el idioma común
 //! backend: exact
 //! tarjeta: Este programa NO está escrito en .qr2 sino en OpenQASM 3, el formato que entienden Qiskit, Cirq, Braket y casi todo el ecosistema. El IDE lo corre igual: mismo motor, mismos breakpoints, mismos visores. Al revés también funciona: abrí cualquier lección y usá «Exportar QASM» para llevarla a otra herramienta o a hardware real.
+//! sigue: Hasta ahora los circuitos eran una lista fija de compuertas. Los que siguen deciden qué hacer según lo que miden.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 12 — Teleportación, escrita en OpenQASM 3
 // ═══════════════════════════════════════════════════════════════════════

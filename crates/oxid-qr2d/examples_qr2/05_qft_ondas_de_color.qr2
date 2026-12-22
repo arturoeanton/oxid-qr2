@@ -1,6 +1,7 @@
 //! titulo: 5 · QFT: ondas de color
 //! backend: exact
 //! tarjeta: La Transformada Cuántica de Fourier en 8 qubits. Un pico se convierte en una onda arcoíris de fases y vuelve; después una señal periódica revela su período como picos en múltiplos de 2^n / r. Usá «Step» para ver la QFT compuerta por compuerta.
+//! sigue: Ocho qubits entran cómodos en memoria; sesenta no. Lo que sigue muestra cómo simular muchos qubits cuando están poco entrelazados.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 5 — Transformada Cuántica de Fourier: ondas de color
 // ═══════════════════════════════════════════════════════════════════════

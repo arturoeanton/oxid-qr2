@@ -1,6 +1,7 @@
 //! titulo: 20 · Post-cuántica: retículos y el problema LWE
 //! backend: exact
 //! tarjeta: Por qué Shor no puede con la criptografía nueva. El circuito muestra lo que la QFT «escucha»: con `ruido = 0` una señal periódica da picos limpios; con `ruido = 1` no queda nada. El panel te deja jugar con el problema en el que se apoya ML-KEM: ecuaciones lineales con un poquito de error.
+//! sigue: LWE es el problema; ML-KEM es el estándar construido sobre él. La próxima lección lo arma en miniatura, paso a paso.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 20 — Retículos y "Learning With Errors" (Regev, 2005)
 //  "Un sistema de ecuaciones, pero mal copiado a propósito"

@@ -1,6 +1,7 @@
 //! titulo: 2 · Bell y colapso fantasmal
 //! backend: exact
 //! tarjeta: Entrelazamiento en 2 qubits. La pureza individual cae de 1.0 a 0.5 tras H + CNOT. Hacé click sobre un qubit del visor para colapsarlo a mano y mirá cómo el otro queda definido al instante.
+//! sigue: El entrelazamiento parece una curiosidad hasta que se usa: en la próxima lección mueve un estado de un qubit a otro sin copiarlo.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 2 — Par de Bell (EPR) y colapso "fantasmal"
 // ═══════════════════════════════════════════════════════════════════════

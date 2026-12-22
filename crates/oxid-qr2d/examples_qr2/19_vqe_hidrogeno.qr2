@@ -1,6 +1,7 @@
 //! titulo: 19 · Química: la energía de la molécula de hidrógeno (VQE)
 //! backend: exact
 //! tarjeta: La molécula más simple que existe, H₂, en dos qubits. Un circuito con una sola perilla (θ) prepara un candidato a estado de los electrones; midiendo se calcula su energía; una computadora clásica gira la perilla hasta encontrar la más baja. Usá el panel: «Barrer θ» dibuja la curva y «Optimizar» baja por ella.
+//! sigue: Quedan las cuatro lecciones de criptografía post-cuántica: qué se usa cuando Shor deja de ser un ejercicio. Primero, el problema en el que se apoya: LWE.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 19 — VQE (Peruzzo y otros, 2014)
 //  "La naturaleza siempre busca la energía más baja. Nosotros también."

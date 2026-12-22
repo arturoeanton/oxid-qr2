@@ -1,6 +1,7 @@
 //! titulo: 6b · Clifford: 200 qubits en un tableau
 //! backend: clifford
 //! tarjeta: El teorema de Gottesman–Knill: un circuito de H, S y CNOT se simula siguiendo 2n operadores de Pauli en vez de 2^n amplitudes. Un GHZ de 200 qubits ocupa ~25 KB. Probá agregar una compuerta `t`: el tableau la rechaza; cambiá a «MPS / CAMPS» con «Absorber Cliffords» y vuelve a correr.
+//! sigue: Con interferencia, entrelazamiento y la QFT en la mano, ya se puede armar el algoritmo de Shor completo y factorizar 15.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 6b — Estabilizadores: cuando el entrelazamiento sale gratis
 // ═══════════════════════════════════════════════════════════════════════

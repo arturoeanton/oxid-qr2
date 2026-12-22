@@ -1,6 +1,7 @@
 //! titulo: 18 · Optimización: QAOA sobre MaxCut
 //! backend: exact
 //! tarjeta: Partir una red en dos equipos cortando la mayor cantidad posible de conexiones. Un circuito con dos perillas (γ y β) y una computadora clásica que las ajusta. En el panel, «Explorar» pinta qué tan bien corta cada par de perillas.
+//! sigue: La misma receta (un circuito con perillas y un optimizador clásico) sirve para química: calcular la energía de una molécula.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 18 — QAOA (Farhi, Goldstone y Gutmann, 2014)
 //  "Un circuito con perillas y alguien que las gira"

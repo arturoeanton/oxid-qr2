@@ -153,6 +153,7 @@ function onEvent(ev) {
       const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
       const noise = ev.noise_events != null ? ` · ${ev.noise_events} noise error${ev.noise_events === 1 ? '' : 's'}` : '';
       say('Run finished', `${regs}${noise}`);
+      lessonDone();
       return logRun(`${fmtMs(ev.elapsed_ms)}${rate}${noise}${regs ? '\n' + regs : ''}`);
     }
     case 'perf': return onPerf(ev);
@@ -1188,6 +1189,8 @@ function commands() {
     ['Pause', click('btn-pause')],
     ['Reset the qubits', click('btn-reset')],
     ['Compile now', () => send(compileCmd())],
+    ...(lessonThread().next ? [['Next lesson', () => openEntry(lessonThread().next.id)]] : []),
+    ...(lessonThread().previous ? [['Previous lesson', () => openEntry(lessonThread().previous.id)]] : []),
     // Lo mismo que hacer click sobre un qubit del visor.
     ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
     ['New project…', click('btn-new')],
@@ -1352,7 +1355,8 @@ function refreshSelector(selected) {
   };
   const names = Object.keys(all).sort((x, y) => x.localeCompare(y));
   group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
-  group('Lessons', app.examples.map((e) => [e.id, e.title]));
+  const done = lessonsDone();
+  group('Lessons', app.examples.map((e) => [e.id, done.has(e.id) ? `${e.title}  ✓` : e.title]));
   group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
   if (selected) sel.value = selected;
   const p = app.project && all[app.project];
@@ -1372,6 +1376,7 @@ function openProject(name) {
   const p = loadProjects()[name];
   if (!p) return loadExample(app.examples[0].id);
   app.project = name;
+  showNextLesson(false);
   setSource(p.main, p.files[p.main] ?? '');
   for (const [file, text] of Object.entries(p.files)) {
     if (file !== p.main) app.docs.push({ kind: 'html', local: true, name: file, panel: file.replace(/\.html$/, ''), text, original: text });
@@ -1522,10 +1527,46 @@ function deleteProject() {
   openEntry(app.examples[0].id);
 }
 
+// ── El hilo entre lecciones ──────────────────────────────────────────────
+const DONE_KEY = 'oxid-qr2.lessons-done';
+function lessonsDone() {
+  try { return new Set(JSON.parse(localStorage.getItem(DONE_KEY) || '[]')); } catch { return new Set(); }
+}
+/** La lección abierta (o `null` si es un proyecto) y la que le sigue. */
+function lessonThread() {
+  const i = app.project ? -1 : app.examples.findIndex((e) => e.id === app.lesson);
+  return { current: app.examples[i] || null, previous: app.examples[i - 1] || null, next: i >= 0 ? app.examples[i + 1] || null : null };
+}
+/** Muestra (o esconde) la franja «qué sigue» bajo el mensaje de la lección. */
+function showNextLesson(show) {
+  const { current, next } = lessonThread();
+  const box = $('next-lesson');
+  box.hidden = !show || !current || !current.next;
+  if (box.hidden) return;
+  $('next-why').textContent = current.next;
+  const b = $('btn-next-lesson');
+  b.textContent = next ? `Next: ${next.title} →` : 'New project…';
+  b.onclick = () => (next ? openEntry(next.id) : $('btn-new').click());
+}
+/** Una corrida terminó: la lección queda marcada como hecha y aparece la siguiente. */
+function lessonDone() {
+  const { current } = lessonThread();
+  if (!current) return;
+  const done = lessonsDone();
+  if (!done.has(current.id)) {
+    done.add(current.id);
+    try { localStorage.setItem(DONE_KEY, JSON.stringify([...done])); } catch { /* sin almacenamiento */ }
+    refreshSelector(current.id);
+  }
+  showNextLesson(true);
+}
+
 function loadExample(id) {
   const ex = app.examples.find((e) => e.id === id);
   if (!ex) return;
   app.project = null;
+  app.lesson = id;
+  showNextLesson(false);
   refreshSelector(id);
   setSource(ex.file, ex.source);
   // `camps` es el backend MPS con el interruptor «Absorber Cliffords» encendido.
@@ -1643,6 +1684,8 @@ function init() {
     if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
     saveProject();
     app.project = null;
+    app.lesson = null;                // un archivo del disco no es parte del recorrido
+    showNextLesson(false);
     refreshSelector('');
     setSource(file.name, await file.text());
     app.params = {};

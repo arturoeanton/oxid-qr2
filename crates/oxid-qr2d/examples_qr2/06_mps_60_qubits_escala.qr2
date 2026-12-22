@@ -1,6 +1,7 @@
 //! titulo: 6 · MPS: 60 qubits
 //! backend: mps
 //! tarjeta: 2^60 amplitudes serían ~9 exabytes. Con Matrix Product States un GHZ de 60 qubits ocupa unos KB. Mirá los puentes de entropía entre qubits vecinos, el espectro de valores singulares λ_i, y cómo χ crece con una evolución tipo Ising.
+//! sigue: Otra forma de llegar lejos: si el circuito sólo usa H, S y CNOT, se pueden simular cientos de qubits sin guardar amplitudes.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 6 — 60 qubits en milisegundos: Matrix Product States
 //  (seleccioná el backend "MPS Eigenvalue Compression")

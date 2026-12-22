@@ -1,6 +1,7 @@
 //! titulo: 23 · Post-cuántica: Grover contra AES y cuándo migrar
 //! backend: exact
 //! tarjeta: ¿Las computadoras cuánticas rompen el cifrado simétrico (AES)? No: lo debilitan a la mitad de los bits, y se arregla usando claves de 256. Acá Grover busca una clave de pocos bits; el panel mide cuántas vueltas hacen falta, lo extrapola a AES y termina con la pregunta práctica: ¿cuándo hay que migrar?
+//! sigue: Terminaste el recorrido. Ahora escribí lo tuyo: «New project…» en el menú Project crea un programa propio, y el botón IBM lo corre en una computadora cuántica real.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 23 — Grover contra una clave simétrica
 //  "Raíz cuadrada no es lo mismo que romper"

@@ -1,6 +1,7 @@
 //! titulo: 7 · Shor N=15 (compuertas puras)
 //! backend: exact
 //! tarjeta: Factorización cuántica de 15 con registro de conteo completo, en 4 etapas: superposición, exponenciación modular, QFT inversa y medición. Con «CPU SoA» el multiplicador modular se descompone en ~800 compuertas elementales por llamada (18 qubits con ancillas); con «Hybrid Oracle» es un oráculo (12 qubits).
+//! sigue: Antes de atacar claves más grandes, una pausa práctica: cómo darle a un programa su propio formulario para cambiar valores sin tocar el código.
 // ═══════════════════════════════════════════════════════════════════════
 //  LECCIÓN 7a — Algoritmo de Shor: factorizar N = 15 con compuertas puras
 // ═══════════════════════════════════════════════════════════════════════
