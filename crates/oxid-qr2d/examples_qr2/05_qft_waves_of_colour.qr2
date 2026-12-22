@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: The Quantum Fourier Transform on 8 qubits. A peak turns into a rainbow wave of phases and back; then a periodic signal reveals its period as peaks at multiples of 2^n / r. Use "Step" to watch the QFT gate by gate.
 //! next: Eight qubits fit comfortably in memory; sixty do not. What follows shows how to simulate many qubits when they are only lightly entangled.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 5 — Quantum Fourier Transform: waves of colour
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // The QFT is the change of basis
 //      |x>  →  (1/√M) Σ_k  e^{2πi·x·k/M} |k>          (M = 2^n)

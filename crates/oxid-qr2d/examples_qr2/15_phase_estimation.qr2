@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: The piece shared by Shor, quantum chemistry and almost every algorithm with an exponential advantage: reading a phase as if it were a number. Advance with ⏩ and watch the counting register go from "all phases at once" to a single value. Then change the phase in the panel.
 //! next: A change of subject: using quantum physics to protect information instead of breaking it. BB84 distributes a key that cannot be eavesdropped.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 15 — Phase estimation (QPE)
 //  "Turning a colour into a number"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // In lesson 1 you saw that a phase is a "colour" of the needle: it does not
 // change the probabilities, so measuring does not show it. This algorithm

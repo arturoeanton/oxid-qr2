@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Do quantum computers break symmetric encryption (AES)? No: they weaken it to half the bits, and the fix is to use 256-bit keys. Here Grover searches for a key of a few bits; the panel measures how many iterations it takes, extrapolates that to AES and ends with the practical question: when do you have to migrate?
 //! next: You have finished the path. Now write something of your own: "New project…" in the Project menu creates your own program, and the IBM button runs it on a real quantum computer.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 23 — Grover against a symmetric key
 //  "A square root is not the same as breaking it"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Shor destroys RSA and elliptic curves: it goes from "impossible" to
 // "hours". Against symmetric encryption (AES, ChaCha20) there is nothing

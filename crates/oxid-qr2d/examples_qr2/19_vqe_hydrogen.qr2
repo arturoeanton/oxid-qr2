@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: The simplest molecule there is, H₂, in two qubits. A circuit with a single knob (θ) prepares a candidate state for the electrons; measuring gives its energy; a classical computer turns the knob until it finds the lowest one. Use the panel: “Sweep θ” draws the curve and “Optimise” walks down it.
 //! next: What remains are the four lessons on post-quantum cryptography: what is used once Shor stops being an exercise. First, the problem it rests on: LWE.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 19 — VQE (Peruzzo et al., 2014)
 //  "Nature always seeks the lowest energy. So do we."
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // THE QUESTION. What energy do the two electrons of a hydrogen molecule
 // have in their most stable state? From that number come the bond

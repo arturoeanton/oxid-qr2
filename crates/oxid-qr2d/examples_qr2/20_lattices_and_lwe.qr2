@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Why Shor cannot touch the new cryptography. The circuit shows what the QFT "hears": with `noise = 0` a periodic signal gives clean peaks; with `noise = 1` nothing is left. The panel lets you play with the problem ML-KEM rests on: linear equations with a little bit of error.
 //! next: LWE is the problem; ML-KEM is the standard built on top of it. The next lesson assembles it in miniature, step by step.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 20 — Lattices and "Learning With Errors" (Regev, 2005)
 //  "A system of equations, but copied out wrong on purpose"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // REMINDER (lessons 5, 7 and 15). Shor breaks RSA because a^x mod N
 // REPEATS with an exact period, and the QFT turns an exact repetition

@@ -2,9 +2,9 @@
 //! backend: clifford
 //! card: The Gottesman–Knill theorem: a circuit of H, S and CNOT is simulated by tracking 2n Pauli operators instead of 2^n amplitudes. A 200-qubit GHZ takes ~25 KB. Try adding a `t` gate: the tableau rejects it; switch to "MPS / CAMPS" with "Absorb Cliffords (CAMPS)" and it runs again.
 //! next: With interference, entanglement and the QFT in hand, you can now build the complete Shor algorithm and factor 15.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 6b — Stabilisers: when entanglement comes for free
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // An MPS pays for entanglement with χ. A stabiliser TABLEAU never pays
 // for it… as long as the circuit is Clifford (H, S, CNOT and whatever is

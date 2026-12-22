@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: Amplitude amplification on 6 qubits (64 candidates). Oracle and diffuser written with compute / action / uncompute blocks. At each breakpoint the bar of the secret grows in the histogram: 1.6% → 99.7% in 6 iterations.
 //! next: Grover gives a quadratic advantage. Shor's exponential advantage comes from another tool, the quantum Fourier transform: that is the next one.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 4 — Grover's algorithm: amplitude amplification
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Problem: among 2^n = 64 candidates ONE is marked. Classically you need
 // ~32 queries on average. Grover finds it with ~(π/4)·√64 ≈ 6.
@@ -34,7 +34,7 @@ h q;
 breakpoint "Uniform superposition: 64 states with P = 1/64 each.\nAll the qubits are in |+> (equator, red, pure).";
 
 for it in 0..iterations {
-  // ── ORACLE ───────────────────────────────────────────────────────────
+  // ── ORACLE ────────────────────────────────────────────────────
   // We want phase −1 only when q == secret. Standard trick:
   //   compute:   X on the bits where the secret has a 0, so that the
   //              secret is mapped to |111111>.

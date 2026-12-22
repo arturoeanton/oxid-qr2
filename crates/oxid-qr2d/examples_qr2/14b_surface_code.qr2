@@ -3,10 +3,10 @@
 //! noise: 0.002 0.002 0.002
 //! card: The code Google and IBM build on: data qubits on a grid, watched by X and Z stabilizers. With little noise a bigger code makes fewer mistakes; with a lot of noise it makes more. The crossing point is the threshold. The panel runs distance 3 and 5 tens of thousands of times in milliseconds (Pauli frames) and decodes every run. Change the noise in ⚙ → "Noise model" and compare again.
 //! next: Now you have seen why one logical qubit needs so many physical ones. Back to algorithms: phase estimation is the piece shared by Shor and quantum chemistry.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 14b — Surface code: the threshold
 //  "More qubits help… only if each one is good enough"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Lesson 14 protected a bit against one kind of error (X) with three
 // qubits. A real qubit suffers both X and Z, so both must be watched. The

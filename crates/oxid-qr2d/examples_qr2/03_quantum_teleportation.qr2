@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: A state with an arbitrary angle and phase is destroyed in msg[0] and reappears intact in bob[0], using a Bell pair and two classical bits (classical control with `if`). It illustrates the no-cloning theorem.
 //! next: So far, separate pieces. Now the first algorithm: finding a needle in a haystack with far fewer questions than a classical computer.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 3 — Quantum teleportation and the no-cloning theorem
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Goal: move an UNKNOWN state |ψ> from the qubit `msg` to the qubit `bob`
 // using only a shared Bell pair and 2 classical bits.

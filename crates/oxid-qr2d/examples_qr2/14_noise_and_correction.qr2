@@ -3,10 +3,10 @@
 //! noise: 0.04 0 0
 //! card: A real qubit makes mistakes. This lesson switches on a noise model (see "Noise model" in the engine settings, ⚙ button: 4 % per 1-qubit gate) and compares an unprotected qubit with one encoded in three, watched and corrected on every round. Press "Compare" in the panel.
 //! next: Three qubits stop one kind of error. The next lesson protects against all of them with a surface code, and shows when a bigger code is worth it.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 14 — Noise and error correction
 //  "Three bad qubits can make one good qubit"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // So far we simulated perfect qubits. Real ones are not: every gate, and
 // every moment of waiting, has a small probability of ruining the state.

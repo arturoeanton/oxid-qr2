@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: The standard that is already replacing RSA and elliptic curves for key agreement (FIPS 203), cut down to 8 coefficients so that it fits on screen. The circuit only tosses 8 quantum coins: that is the secret to be shared. Follow the three buttons in the panel, in order.
 //! next: Agreeing on a key is not enough: you also need to sign. The signatures that follow rest on nothing but a hash function.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 21 — ML-KEM step by step
 //  "LWE, but with polynomials so that it is small and fast"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // WHAT A KEM IS. A "key encapsulation mechanism": Alice wants herself and
 // Bob to end up with the same secret number, talking over a channel that

@@ -2,9 +2,9 @@
 //! backend: hybrid
 //! card: Encrypt a message with a real 8, 12 or 16-bit RSA key and break it with Shor's algorithm running on the Rust engine. The whole attack is driven from the "Program panel": the form injects N and the base `a` into this very code, runs it, and does the classical post-processing (continued fractions, gcd, private key). You can also run it by hand, step by step, with the default values (N = 15).
 //! next: You broke a key of a few bits. How far is a 2048-bit one? The next lesson measures how the circuit grows and what replaces it.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 9 — Breaking RSA: Shor with a semiclassical QFT (Griffiths–Niu)
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // RSA is safe as long as factoring N = p·q is hard. Shor reduces
 // factoring to finding the PERIOD r of  f(x) = a^x mod N:

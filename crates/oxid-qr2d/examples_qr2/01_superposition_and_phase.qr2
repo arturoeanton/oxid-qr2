@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: The Bloch sphere and interference. Two experiments (H→Z→H and H→S→H) show that a quantum 50/50 hides a phase that decides the final result. Move on with "Next breakpoint" and watch the colour of the needle.
 //! next: You have seen that a qubit stores a phase as well as a probability. With two qubits something new appears: a state that neither of them has on its own.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 1 — Superposition, phase and interference
 //  "A quantum 50/50 probability is NOT a coin toss"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // A qubit is a vector  |ψ> = α|0> + β|1>  with complex α, β and
 // |α|² + |β|² = 1. Measuring gives 0 with probability |α|² and 1 with

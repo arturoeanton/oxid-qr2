@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Split a network into two teams, cutting as many connections as possible. A circuit with two knobs (γ and β) and a classical computer that tunes them. In the panel, “Explore” paints how well each pair of knob settings cuts.
 //! next: The same recipe (a circuit with knobs and a classical optimiser) works for chemistry: computing the energy of a molecule.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 18 — QAOA (Farhi, Goldstone and Gutmann, 2014)
 //  "A circuit with knobs and someone to turn them"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // THE PROBLEM (MaxCut). There is a network of nodes joined by edges. You
 // have to paint each node in one of two colours so that as many edges as

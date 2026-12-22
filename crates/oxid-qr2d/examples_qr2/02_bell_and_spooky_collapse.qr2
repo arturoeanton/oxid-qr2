@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: Entanglement with 2 qubits. The purity of each qubit drops from 1.0 to 0.5 after H + CNOT. Click a qubit in the viewer to collapse it by hand and watch the other one become definite at the same instant.
 //! next: Entanglement looks like a curiosity until it is put to work: in the next lesson it moves a state from one qubit to another without copying it.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 2 — Bell pair (EPR) and "spooky" collapse
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Two qubits can be in a state that CANNOT be written as
 // "Alice's state" × "Bob's state". That is entanglement.

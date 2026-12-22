@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Run-time control flow. A `for` is unrolled at compile time; a `while` is not: it loops as many times as the measurements say. Here a state that is hard to prepare is "repeated until it comes out", counting the attempts in an `int` variable. Use ⏭ "Step" and ⏮ "Step back" and watch the Circuit panel.
 //! next: Deciding according to a measurement is exactly what the next topic needs: detecting errors and correcting them while the program runs.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 13 — Deciding on the fly: while, if/else, switch, def, int
 //  "The program looks at what it measured and only then chooses what to do"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Up to here every circuit was a fixed list of gates: the compiler knew
 // all of it before running. That is enough for Grover or Shor, but not for

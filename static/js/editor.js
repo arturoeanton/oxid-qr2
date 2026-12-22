@@ -127,10 +127,29 @@ export function syncDocs(ui) {
   else { app.doc = at; renderTabs(); }
 }
 
+/** Redraws only the lines that changed: a long program costs the same per key as a short one. */
+let painted = [];
+function paintLines(hl, lines) {
+  const row = (html) => `<div class="ln">${html}</div>`;
+  let from = 0, same = 0;
+  const most = Math.min(painted.length, lines.length);
+  while (from < most && painted[from] === lines[from]) from++;
+  while (same < most - from && painted[painted.length - 1 - same] === lines[lines.length - 1 - same]) same++;
+  if (from + same < most / 2) hl.innerHTML = lines.map(row).join('');
+  else {
+    const after = hl.children[painted.length - same] || null;
+    for (let n = painted.length - same - from; n > 0; n--) hl.children[from].remove();
+    const fresh = document.createElement('template');
+    fresh.innerHTML = lines.slice(from, lines.length - same).map(row).join('');
+    hl.insertBefore(fresh.content, after);
+  }
+  painted = lines;
+}
+
 export function refreshEditor() {
   const hl = $('hl');
   const lines = curDoc().kind === 'html' ? highlightHtml($('src').value) : highlightLines($('src').value);
-  hl.innerHTML = lines.map((html) => `<div class="ln">${html}</div>`).join('');
+  paintLines(hl, lines);
   app.lineEls = hl.children;
   // Width of the number column according to the number of lines.
   $('editor').style.setProperty('--gutter', `${Math.max(3, String(app.lineEls.length).length + 1)}ch`);

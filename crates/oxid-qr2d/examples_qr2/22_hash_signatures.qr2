@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Shor also breaks today's digital signatures (RSA, ECDSA). The most conservative replacement, SLH-DSA (SPHINCS+, FIPS 205), rests on nothing but a hash function. The circuit shows the most a quantum computer can do to a hash (Grover: square root). The panel builds a Lamport signature and a Merkle tree.
 //! next: Symmetric encryption is still missing. Does Grover break AES? The last lesson measures it and closes with when it is time to migrate.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 22 — Hash-based signatures: Lamport (1979) and Merkle (1979)
 //  "If your hash is good, your signature is good. Nothing else to trust."
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // A HASH is a blender: any text goes in, a number of fixed size comes
 // out, and there is no known way back other than trying inputs until

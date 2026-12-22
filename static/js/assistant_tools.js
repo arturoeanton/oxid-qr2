@@ -20,7 +20,7 @@ const panel = (id) => () => { if (id === 'output') setMode('lab'); if (Dock.isCo
 const button = (id) => () => $(id);
 const TARGETS = {
   selector: button('sel-example'), project_menu: () => document.querySelector('#menu-project .menu-btn'),
-  run: button('btn-run'), step: button('btn-step'), step_back: button('btn-back'), next_breakpoint: button('btn-next'), previous_breakpoint: button('btn-prev'), reset: button('btn-reset'),
+  run: button('btn-run'), many_runs: button('btn-many'), step: button('btn-step'), step_back: button('btn-back'), next_breakpoint: button('btn-next'), previous_breakpoint: button('btn-prev'), reset: button('btn-reset'),
   backend: button('sel-backend'), view_mode: button('mode-switch'), ibm: button('btn-ibm'), help: button('btn-help'), engine_settings: button('btn-engine'),
   noise: () => { toggleDrawer(true); return $('eng-n1').closest('fieldset'); },
   editor: panel('editor'), qubits: panel('qubits'), circuit: panel('circuit'), form: panel('ui'),

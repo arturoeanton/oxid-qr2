@@ -2,11 +2,11 @@
 //! backend: exact
 //! card: This is what quantum computers were conceived for: simulating quantum matter. Six atomic magnets in a row, each one pushed by its neighbours and by an external field. Move forward with ⏩: each stop is an instant of time, and the needles are the magnets.
 //! next: Simulation is one application; optimisation is another. QAOA combines a short circuit with a classical computer that tunes its knobs.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 17 — Time evolution in steps (Trotter)
 //  "Nature isn't classical, dammit, and if you want to make a
 //   simulation of nature, you'd better make it quantum mechanical" — R. Feynman, 1981
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // THE MATERIAL. A chain of spins (one-atom magnets). Two forces:
 //

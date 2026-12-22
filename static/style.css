@@ -128,6 +128,11 @@ button.mini { padding: 0 7px; font-size: 11px; }
 .zone[data-zone="left"], .zone[data-zone="right"], .zone[data-zone="center"] { flex-direction: column; }
 .zone[data-zone="center"] { flex: 1 1 0; }
 .zone[data-zone="bottom"] { flex-direction: row; }
+/* With the assistant open the panels share what is left: none becomes useless. */
+@media (min-width: 901px) {
+  .zone[data-zone="left"]:not(.empty, .rail) { min-width: min(300px, 40%); }
+  .zone[data-zone="right"]:not(.empty, .rail) { min-width: min(260px, 32%); }
+}
 .zone.empty { flex: 0 0 0 !important; display: none; }
 #dock.dragging .zone.empty { display: flex; }
 .zone.rail { flex: 0 0 34px !important; }

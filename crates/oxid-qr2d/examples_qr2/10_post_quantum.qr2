@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: Shor works because a^x mod N is periodic and the QFT turns that period into peaks. Here you measure how the circuit grows with the key size, extrapolate it to RSA-2048 and compare it with ML-KEM (lattices), which has no periodicity at all for the QFT to "hear".
 //! next: Before leaving RSA: how far this machine can go. The vault takes the same attack to 26-bit keys.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 10 — The cost of Shor and why lattices hold
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Shor solves the "abelian hidden subgroup problem": factoring (RSA),
 // discrete logarithm (DH) and elliptic curves (ECDH) share an exact

@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: Quantum factoring of 15 with a full counting register, in 4 stages: superposition, modular exponentiation, inverse QFT and measurement. With "CPU SoA (f32)" the modular multiplier is decomposed into ~800 elementary gates per call (18 qubits with ancillas); with "Hybrid Oracle" it is an oracle (12 qubits).
 //! next: Before attacking bigger keys, a practical break: how to give a program its own form for changing values without touching the code.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 7a — Shor's algorithm: factoring N = 15 with pure gates
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Factoring N reduces to finding the PERIOD r of the function
 //        f(x) = a^x mod N            (f(x + r) = f(x))

@@ -49,6 +49,9 @@ export async function runMany() {
   }
 }
 
+/** What a run measured, with the registers in the order the program declares them. */
+export const inOrder = (cregs) => (app.compiled?.cregs || []).filter((r) => r.name !== '_reset' && r.name in cregs).map((r) => [r.name, cregs[r.name]]);
+
 /** Adds `count` runs that measured `cregs` to the ones since the last compilation. */
 export function addRuns(cregs, count = 1) {
   const key = JSON.stringify(cregs), row = app.runs.seen.get(key);
@@ -64,7 +67,7 @@ export function clearRuns() {
 /** One row per outcome: a column per register, how many runs and what fraction. */
 export function runsAsCsv() {
   const rows = [...app.runs.seen.values()].sort((a, b) => b.count - a.count);
-  const names = Object.keys(rows[0]?.cregs || {});
+  const names = inOrder(rows[0]?.cregs || {}).map(([name]) => name);
   return [[...names, 'count', 'fraction'].join(','), ...rows.map((r) => [...names.map((n) => r.cregs[n]), r.count, r.count / app.runs.total].join(','))].join('\n') + '\n';
 }
 const downloadCsv = () => saveFile(`${app.docs[0].name.replace(/\.[^.]*$/, '')}.runs.csv`, runsAsCsv(), 'text/csv');

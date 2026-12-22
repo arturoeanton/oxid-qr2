@@ -1,6 +1,7 @@
 // Amplitude spectrum and measurement histogram.
 import { $, app } from './state.js';
 import { esc } from './editor.js';
+import { inOrder } from './runs.js';
 import { fitCanvas, phaseColor } from './qubits.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -108,7 +109,7 @@ function drawShots(ctx, w, h, mono) {
   }
   const counts = new Map();
   for (const { cregs, count } of seen.values()) {
-    const y = reg.all ? Object.entries(cregs).filter(([k]) => k !== '_reset').map(([k, v]) => `${k}=${v}`).join(' ') : cregs[reg.name];
+    const y = reg.all ? inOrder(cregs).map(([k, v]) => `${k}=${v}`).join(' ') : cregs[reg.name];
     if (y != null) counts.set(y, (counts.get(y) || 0) + count);
   }
   const maxC = Math.max(...counts.values());
@@ -118,9 +119,9 @@ function drawShots(ctx, w, h, mono) {
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
     ctx.fillStyle = '#56657a'; ctx.fillText(`${pct >= 10 ? pct.toFixed(0) : pct ? pct.toPrecision(2) : 0}%`, pad.l - 4, y + 3);
   }
-  // A register is drawn over all its values; combinations, the most frequent first.
+  // A register is drawn over all its values; combinations, in order if they fit and else the most frequent.
   const M = reg.all ? Math.min(counts.size, 64) : 2 ** reg.size;
-  const shown = reg.all ? [...counts].sort((a, b) => b[1] - a[1]).slice(0, 64) : [...counts];
+  const shown = reg.all ? [...counts].sort(counts.size > 16 ? (a, b) => b[1] - a[1] : ([a], [b]) => (a < b ? -1 : 1)).slice(0, 64) : [...counts];
   const slot = plotW / M, bw = Math.max(3, Math.min(40, slot - 2));
   shown.forEach(([y, c], i) => {
     const x = pad.l + ((reg.all ? i : Number(y)) + 0.5) * slot, bh = (c / maxC) * plotH, p = c / total;

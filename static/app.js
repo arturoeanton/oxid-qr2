@@ -106,7 +106,7 @@ function init() {
     else if (ev.key === 'Enter' && ev.shiftKey) { ev.preventDefault(); $('btn-run').click(); }
   });
   initTyping();
-  setWrap(setting('wrap', false));
+  setWrap(setting('wrap', true));
   $('chk-wrap').onchange = (ev) => setWrap(ev.target.checked);
 
   $('btn-run').onclick = () => exec({ cmd: 'run', delay_ms: $('chk-anim').checked ? 90 : 0 });

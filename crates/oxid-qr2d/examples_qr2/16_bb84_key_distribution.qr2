@@ -2,10 +2,10 @@
 //! backend: exact
 //! card: Quantum cryptography instead of cryptography against quantum: Alice sends photons to Bob and, if anyone looks on the way, it shows. Each run is ONE photon. Advance with ⏭ to follow it, and use the panel to send thousands with and without an eavesdropper.
 //! next: From cryptography to physics: the use these machines were conceived for is simulating quantum matter. We start with a chain of magnets.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 16 — BB84 (Bennett and Brassard, 1984)
 //  "Looking leaves a trace"
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // Alice and Bob want a shared secret key. All they have is a channel that
 // carries qubits (photons) and a public classical channel, which anyone
@@ -47,7 +47,7 @@ creg bit_e[1];           // what Eve read
 creg basis_b[1];         // Bob's basis
 creg bit_b[1];           // what Bob read
 
-// ── Alice ──────────────────────────────────────────────────────────────
+// ── Alice ────────────────────────────────────────────────────
 h coin[0];
 measure_reset coin[0] -> bit_a[0];
 h coin[0];
@@ -69,7 +69,7 @@ if (eve == 1) {
   breakpoint "Eve measured and resent. If her basis was not Alice's, the needle changed axis: that is the damage.";
 }
 
-// ── Bob ────────────────────────────────────────────────────────────────
+// ── Bob ────────────────────────────────────────────────────
 h coin[0];
 measure_reset coin[0] -> basis_b[0];
 if (basis_b == 1) { h photon[0]; }

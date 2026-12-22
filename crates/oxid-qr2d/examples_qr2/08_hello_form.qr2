@@ -2,9 +2,9 @@
 //! backend: exact
 //! card: A .qr2 program can bring its own interface. `param` declares a constant that a form can change without touching the code, and `ui` declares a panel of plain HTML that the IDE shows isolated in an iframe. Move the angle in the "Program panel" and measure 50 times.
 //! next: With forms and panels, Shor stops being a fixed circuit: in the next lesson you encrypt a message with RSA and break the key.
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //  LESSON 8 — Hello form: a panel of your own in 15 lines of HTML
-// ═══════════════════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════
 //
 // (1) `param` is a `let` that can be INJECTED from outside. If nobody
 //     touches it, it is worth what it says here; the form overrides it
