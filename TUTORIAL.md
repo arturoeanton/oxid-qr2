@@ -254,7 +254,7 @@ The backend selector in the top bar changes the simulator without touching the p
 | Backend | Use it for |
 |---|---|
 | CPU SoA | The default: exact, up to about 30 qubits |
-| Metal | Large state vectors on the GPU (macOS) |
+| Metal | State vector on the GPU (macOS). Experimental: slower than CPU SoA in our measurements |
 | Block-FP16 | The same state in less memory, with a small loss of precision |
 | Hybrid Oracle | Shor's algorithm without helper qubits |
 | MPS | Many qubits with little entanglement (lesson 6 uses 60) |

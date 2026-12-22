@@ -76,7 +76,7 @@ while (c[0] == 0) {
 | Backend | Qué es | Para qué sirve |
 |---|---|---|
 | CPU SoA (`exact`) | Vector de estado completo, multihilo | El predeterminado; exacto hasta unos 30 qubits |
-| Metal (`metal`) | Vector de estado en la GPU, sin copias | Vectores de estado grandes en Apple Silicon |
+| Metal (`metal`) | Vector de estado en la GPU, sin copias | Experimental. En la máquina que medimos es más lento que CPU SoA en todos los tamaños de 12 a 28 qubits (ver [BENCHMARKS.md](BENCHMARKS.md)); se mantiene para comparar y para seguir mejorándolo |
 | Block-FP16 (`fp16`) | Vector de estado comprimido | Cambiar un poco de fidelidad por memoria |
 | Hybrid Oracle (`hybrid`) | La multiplicación modular como una sola operación | El algoritmo de Shor sin qubits ancilla |
 | MPS (`mps`) | Estado de producto de matrices | Muchos qubits con entrelazamiento limitado |

@@ -49,7 +49,7 @@
   <div class="bar-group right">
     <select id="sel-backend" title="Simulation backend" aria-label="Backend">
       <option value="exact">CPU SoA (f32)</option>
-      <option value="metal">Metal Zero-Copy (GPU)</option>
+      <option value="metal" title="Experimental: in our measurements the CPU backend is faster at every size">Metal GPU (experimental)</option>
       <option value="fp16">Block-FP16 Compressed</option>
       <option value="hybrid">Hybrid Oracle</option>
       <option value="mps">MPS / CAMPS</option>
