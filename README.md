@@ -174,7 +174,7 @@ The number of threads follows the size of the state: two up to 16 qubits, four u
 
 ## Resource estimates
 
-`estimate` (or `Project ▾ → Estimate resources` in the IDE) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once.
+`estimate` (or `Project ▾ → Estimate resources` in the IDE) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once. A gate is charged for its Euler angles: multiples of π/2 are Clifford, multiples of π/4 are one T, and any other angle is a rotation to synthesize.
 
 ## OpenQASM compatibility
 

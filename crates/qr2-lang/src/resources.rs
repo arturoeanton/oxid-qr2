@@ -15,7 +15,9 @@
 //!    hardware.
 
 use crate::ir::{OpKind, Program};
-use crate::math::{gate_h, mat2_dagger, mat2_mul, Mat2};
+use crate::isa::zyz;
+use crate::math::{mat2_dagger, mat2_mul, Mat2};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 /// What the program contains, counted over elementary gates.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,15 +93,31 @@ pub struct Estimate {
     pub feasible: bool,
 }
 
-// ── Classification of 1-qubit gates ────────────────────────────────────────
+// ── Cost of a gate ─────────────────────────────────────────────────────────
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Class {
-    Clifford,
-    /// Equivalent to a T up to Clifford gates.
-    T,
-    /// Needs `n` arbitrary-angle rotations.
-    Rotations(u64),
+/// What a gate costs apart from its Clifford part.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Cost {
+    /// Gates equivalent to a T up to Clifford gates.
+    t: u64,
+    /// Rotations by any other angle.
+    rotations: u64,
+}
+
+impl Cost {
+    /// Rotations (or phases) by each of these angles. A multiple of π/2 is
+    /// Clifford, one of π/4 is a T, and any other has to be synthesized.
+    fn of(angles: &[f64]) -> Cost {
+        let mut cost = Cost::default();
+        for a in angles {
+            if is_multiple(*a, FRAC_PI_4) {
+                cost.t += !is_multiple(*a, FRAC_PI_2) as u64;
+            } else {
+                cost.rotations += 1;
+            }
+        }
+        cost
+    }
 }
 
 const EPS: f64 = 1e-9;
@@ -121,39 +139,50 @@ fn is_clifford(m: &Mat2) -> bool {
     pauli(&crate::math::gate_x()) && pauli(&crate::math::gate_z())
 }
 
-fn classify(m: &Mat2) -> Class {
+fn is_diagonal(m: &Mat2) -> bool {
+    m[0][1].norm_sqr() < EPS && m[1][0].norm_sqr() < EPS
+}
+
+/// A gate without controls: its Euler angles, `Rz(β)·Ry(γ)·Rz(δ)`. Rotations
+/// about X, Y or Z have a single angle that is not a multiple of π/2.
+fn cost_1q(m: &Mat2) -> Cost {
     if is_clifford(m) {
-        return Class::Clifford;
+        return Cost::default();
     }
-    // Rotation angle: the eigenvalues are e^{±iθ/2} up to a global phase.
-    let trace = m[0][0] + m[1][1];
-    let theta = 2.0 * (trace.abs() / 2.0).min(1.0).acos();
-    // Is it a rotation about a Z, X or Y axis? (a single rotation to synthesize)
-    let diagonal = |u: &Mat2| u[0][1].norm_sqr() < EPS && u[1][0].norm_sqr() < EPS;
-    let h = gate_h();
-    let around_x = diagonal(&mat2_mul(&mat2_mul(&h, m), &h));
-    // Y rotation: a real matrix up to a global phase.
-    let phase = if m[0][0].abs() > 1e-6 { m[0][0] } else { m[0][1] };
-    let unphase = phase.conj().scale(1.0 / phase.abs());
-    let around_y = (0..2).all(|r| (0..2).all(|c| (m[r][c] * unphase).im.abs() < 1e-7));
-    if diagonal(m) || around_x || around_y {
-        return if is_multiple(theta, std::f64::consts::FRAC_PI_4) { Class::T } else { Class::Rotations(1) };
+    if is_diagonal(m) {
+        return Cost::of(&[m[1][1].arg() - m[0][0].arg()]);
     }
-    // General unitary: three Euler rotations.
-    Class::Rotations(3)
+    let (_, beta, gamma, delta) = zyz(m);
+    Cost::of(&[beta, gamma, delta])
+}
+
+/// A gate with one control, besides its two CNOTs.
+fn cost_controlled(m: &Mat2) -> Cost {
+    if is_diagonal(m) {
+        // Rz(φ) = Rz(φ/2)·X·Rz(-φ/2)·X, and the common phase falls on the control.
+        let (a, b) = (m[0][0].arg(), m[1][1].arg());
+        return Cost::of(&[(b - a) / 2.0, (b - a) / 2.0, (a + b) / 2.0]);
+    }
+    // U = e^{iα}·A·X·B·X·C (Barenco et al., 1995), the one `isa` emits.
+    let (alpha, beta, gamma, delta) = zyz(m);
+    Cost::of(&[beta, gamma / 2.0, gamma / 2.0, (delta + beta) / 2.0, (delta - beta) / 2.0, alpha])
 }
 
 impl Census {
-    fn add_1q(&mut self, class: Class) {
-        match class {
-            Class::Clifford => self.clifford_1q += 1,
-            Class::T => self.t_gates += 1,
-            Class::Rotations(n) => self.rotations += n,
-        }
+    fn add_cost(&mut self, cost: Cost) {
+        self.t_gates += cost.t;
+        self.rotations += cost.rotations;
     }
 
-    /// Gate `m` with one control: two CNOTs and three 1-qubit gates.
-    /// For a controlled phase of angle φ these are three rotations of φ/2.
+    fn add_1q(&mut self, m: &Mat2) {
+        let cost = cost_1q(m);
+        if cost == Cost::default() {
+            self.clifford_1q += 1;
+        }
+        self.add_cost(cost);
+    }
+
+    /// Gate `m` with one control.
     fn add_controlled(&mut self, m: &Mat2) {
         let pauli = |p: Mat2| (0..2).all(|r| (0..2).all(|c| (m[r][c] - p[r][c]).norm_sqr() < EPS));
         if pauli(crate::math::gate_x()) || pauli(crate::math::gate_y()) || pauli(crate::math::gate_z()) {
@@ -161,27 +190,13 @@ impl Census {
             return;
         }
         self.clifford_2q += 2;
-        let diagonal = m[0][1].norm_sqr() < EPS && m[1][0].norm_sqr() < EPS;
-        if diagonal {
-            let half = (m[1][1].arg() - m[0][0].arg()) / 2.0;
-            for _ in 0..3 {
-                self.add_1q(if is_multiple(half, std::f64::consts::FRAC_PI_2) {
-                    Class::Clifford
-                } else if is_multiple(half, std::f64::consts::FRAC_PI_4) {
-                    Class::T
-                } else {
-                    Class::Rotations(1)
-                });
-            }
-        } else {
-            self.rotations += 3;
-        }
+        self.add_cost(cost_controlled(m));
     }
 
     /// `k` controls on a 1-qubit gate.
     fn add_gate(&mut self, m: &Mat2, k: usize) {
         match k {
-            0 => self.add_1q(classify(m)),
+            0 => self.add_1q(m),
             1 => self.add_controlled(m),
             _ => {
                 // The k controls are condensed into one ancilla with a ladder of
@@ -288,17 +303,30 @@ mod tests {
     use crate::math::*;
 
     #[test]
-    fn classifies_the_known_gates() {
-        for m in [gate_h(), gate_x(), gate_y(), gate_z(), gate_phase(std::f64::consts::FRAC_PI_2), gate_sx(), gate_rx(std::f64::consts::PI), mat2_identity()] {
-            assert_eq!(classify(&m), Class::Clifford);
+    fn counts_the_known_gates() {
+        use std::f64::consts::PI;
+        let (free, t, one) = (Cost::default(), Cost { t: 1, rotations: 0 }, Cost { t: 0, rotations: 1 });
+        for m in [gate_h(), gate_x(), gate_y(), gate_z(), gate_phase(FRAC_PI_2), gate_sx(), gate_rx(PI), mat2_identity()] {
+            assert_eq!(cost_1q(&m), free);
         }
-        for m in [gate_phase(std::f64::consts::FRAC_PI_4), gate_phase(-std::f64::consts::FRAC_PI_4), gate_rz(std::f64::consts::FRAC_PI_4), gate_rx(std::f64::consts::FRAC_PI_4), gate_ry(3.0 * std::f64::consts::FRAC_PI_4)] {
-            assert_eq!(classify(&m), Class::T);
+        for m in [gate_phase(FRAC_PI_4), gate_phase(-FRAC_PI_4), gate_rz(FRAC_PI_4), gate_rx(FRAC_PI_4), gate_ry(3.0 * FRAC_PI_4), gate_u(FRAC_PI_2, 0.0, FRAC_PI_4)] {
+            assert_eq!(cost_1q(&m), t);
         }
-        for m in [gate_phase(0.3), gate_rx(1.0), gate_ry(0.123), gate_rz(2.0)] {
-            assert_eq!(classify(&m), Class::Rotations(1));
+        // `U(θ, 0, π)` is a reflection (a rotation times Z): it has trace 0 but it is not a T.
+        for m in [gate_phase(0.3), gate_rx(1.0), gate_ry(0.123), gate_rz(2.0), gate_u(0.3, 0.0, PI)] {
+            assert_eq!(cost_1q(&m), one);
         }
-        assert_eq!(classify(&gate_u(0.3, 0.5, 0.9)), Class::Rotations(3));
+        assert_eq!(cost_1q(&gate_u(0.3, 0.5, 0.9)), Cost { t: 0, rotations: 3 });
+        // With one control: CH takes 2 T, CS takes 3, and a general gate six rotations.
+        assert_eq!(cost_controlled(&gate_h()), Cost { t: 2, rotations: 0 });
+        assert_eq!(cost_controlled(&gate_phase(FRAC_PI_2)), Cost { t: 3, rotations: 0 });
+        assert_eq!(cost_controlled(&gate_phase(0.3)), Cost { t: 0, rotations: 3 });
+        for m in [gate_rx(0.3), gate_ry(0.3), gate_rz(0.3)] {
+            assert_eq!(cost_controlled(&m), Cost { t: 0, rotations: 2 });
+        }
+        let phase = C64::from_polar(1.0, 0.7);
+        let general = gate_u(0.3, 0.5, 0.9).map(|row| row.map(|x| x * phase));
+        assert_eq!(cost_controlled(&general), Cost { t: 0, rotations: 6 });
     }
 
     #[test]

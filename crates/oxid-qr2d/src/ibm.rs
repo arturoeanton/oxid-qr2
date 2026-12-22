@@ -92,23 +92,24 @@ pub(crate) fn config_dir() -> PathBuf {
     base.join("oxid-qr2")
 }
 
-/// Writes a file that only its owner can read.
+/// Writes a file that only its owner can read. The new content replaces the old
+/// one in a single step: a power cut never leaves half a file.
 pub(crate) fn write_private(name: &str, content: &str) -> Result<(), String> {
     let dir = config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-    let path = dir.join(name);
+    let (path, new) = (dir.join(name), dir.join(format!("{name}.new")));
+    let _ = std::fs::remove_file(&new);
     #[cfg(unix)]
     {
         use std::io::Write;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+        let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
         file.write_all(content.as_bytes()).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        Ok(())
     }
     #[cfg(not(unix))]
-    std::fs::write(&path, content).map_err(|e| format!("Could not write {}: {e}", path.display()))
+    std::fs::write(&new, content).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    std::fs::rename(&new, &path).map_err(|e| format!("Could not write {}: {e}", path.display()))
 }
 
 pub fn load_credentials() -> Option<Credentials> {
@@ -832,6 +833,9 @@ pub fn refresh(id: &str) -> Result<Value, String> {
 pub fn cancel(id: &str) -> Result<Value, String> {
     if id.starts_with("local-") {
         return Err("A local simulation has nothing to cancel.".into());
+    }
+    if !load_jobs().iter().any(|j| j.id == id) {
+        return Err("That job is not in the local history.".into());
     }
     let creds = credentials()?;
     api(&creds, "POST", &format!("/v1/jobs/{id}/cancel"), None)?;

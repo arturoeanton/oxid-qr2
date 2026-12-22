@@ -167,7 +167,7 @@ pub struct IsaCircuit {
 
 /// ZYZ Euler angles: `u = e^{iα} · Rz(β) · Ry(γ) · Rz(δ)`,
 /// with `Rz(θ) = diag(e^{-iθ/2}, e^{iθ/2})`.
-fn zyz(u: &Mat2) -> (f64, f64, f64, f64) {
+pub(crate) fn zyz(u: &Mat2) -> (f64, f64, f64, f64) {
     let det = u[0][0] * u[1][1] - u[0][1] * u[1][0];
     let alpha = det.arg() / 2.0;
     let unphase = C64::from_polar(1.0, -alpha);

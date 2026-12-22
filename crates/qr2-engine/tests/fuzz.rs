@@ -6,6 +6,7 @@
 //!     FUZZ_ROUNDS=100000 cargo test --release -p qr2-engine --test fuzz
 
 use qr2_engine::{create_backend, BackendKind, EngineConfig, Machine};
+use qr2_lang::isa::{to_isa, Target};
 use qr2_lang::math::C64;
 use qr2_lang::{compile, CompileOptions, Fusion, OpKind};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,6 +120,8 @@ fn attempt(src: &str, seed: u64) -> Result<bool, String> {
         }
     }
 
+    native_agrees(src)?;
+
     // Back to a random moment, and forward again.
     let total = reference.ticks;
     let back = Rng(seed).next() % (total + 1);
@@ -131,6 +134,35 @@ fn attempt(src: &str, seed: u64) -> Result<bool, String> {
         return Err(format!("rewind to {back} of {total}: {why}"));
     }
     Ok(true)
+}
+
+/// The translation to the gates of a real chip prepares the same state.
+/// Measurements are taken out: only then is there a state to compare.
+fn native_agrees(src: &str) -> Result<(), String> {
+    let options = CompileOptions { arity2: true, max_qubits: QUBITS, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let Ok(mut program) = compile(src, &options) else { return Ok(()) };
+    program.ops.retain(|o| !matches!(o.kind, OpKind::Measure { .. }));
+    let n = program.n_qubits;
+    let Ok(isa) = to_isa(&program, &Target::line(n), false, false) else { return Ok(()) };
+    let native = compile(&isa.qasm, &options).map_err(|e| format!("native: line {}: {}", e.line, e.msg))?;
+    let run = |p| {
+        let backend = create_backend(BackendKind::ExactSoa, n, &EngineConfig::default()).map_err(|e| e.0)?;
+        let mut m = Machine::new(Arc::new(p), backend, Some(1));
+        while !m.finished() {
+            m.exec_next().map_err(|e| e.0)?;
+        }
+        Ok::<_, String>(state(&mut m))
+    };
+    let (want, got) = (run(program)?, run(native)?);
+    let place = |i: usize| (0..n).fold(0, |v, q| v | (i >> q & 1) << isa.final_positions[q]);
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, x) in want.iter().enumerate() {
+        let y = got[place(i)];
+        re += x.re * y.re + x.im * y.im;
+        im += x.re * y.im - x.im * y.re;
+    }
+    let fidelity = re * re + im * im;
+    if fidelity < 1.0 - 1e-4 { Err(format!("native gates: fidelity {fidelity:.6}")) } else { Ok(()) }
 }
 
 #[test]
