@@ -37,6 +37,9 @@
     }
     if (path === 'disconnect') { state.connected = false; return ok(status()); }
     if (!state.connected) return fail('Connect your IBM Quantum account first.');
+    // Tests can set `__ibm.devicesError` (a message) or `__ibm.noDevices` to see those states.
+    if (path === 'devices' && state.devicesError) return fail(state.devicesError);
+    if (path === 'devices' && state.noDevices) return ok({ devices: [], usage: { used_seconds: 0, limit_seconds: 600, limit_reached: false } });
     if (path === 'devices') return ok({ devices, usage: { used_seconds: 12, limit_seconds: 600, limit_reached: false } });
     if (path === 'prepare') {
       if (!/measure/.test(body.source)) return fail('This program never measures. Add a `measure` so the device has something to return.');
@@ -64,6 +67,8 @@
     const at = url.indexOf('/api/ibm/');
     if (at < 0) return real(input, init);
     const reply = answer(url.slice(at + 9), (init.method || 'GET').toUpperCase(), init.body ? JSON.parse(init.body) : {});
-    return Promise.resolve(new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    // `__ibm.delay` (ms) holds every answer back, so loading states can be seen.
+    const response = () => new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return state.delay ? new Promise((done) => setTimeout(() => done(response()), state.delay)) : Promise.resolve(response());
   };
 })();

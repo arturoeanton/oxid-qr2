@@ -244,6 +244,53 @@ def fits_small_windows_and_phones(ide):
         ide.resize(1600, 1000)
 
 
+@test
+def loading_empty_and_offline_states(ide):
+    ide.open("02_bell_y_colapso_fantasmal", mode="lab")
+    # An empty log says what will appear in it.
+    ide.click("#btn-log-clear")
+    hint = ide.js("getComputedStyle(document.getElementById('log'), '::before').content")
+    check("Nothing logged yet" in hint, f"an empty log should explain itself: {hint}")
+    # While IBM answers, the device list shows placeholders, not a blank box.
+    ide.js("window.__ibm.delay = 700")
+    ide.click("#btn-ibm")
+    ide.wait("document.querySelectorAll('#ibm-devices .ibm-skeleton').length === 2", what="the placeholders while devices load")
+    check(ide.js("document.getElementById('ibm-devices').getAttribute('aria-busy')") == "true", "the list should be marked busy while loading")
+    check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled until a device is chosen")
+    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 2", what="the devices")
+    ide.js("window.__ibm.delay = 0")
+    ide.key("Escape", vk=27)
+    # IBM fails: the reason and a way to try again.
+    ide.open("02_bell_y_colapso_fantasmal")
+    ide.js("window.__ibm.devicesError = 'IBM Quantum is having trouble right now.'")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.getElementById('ibm-retry')", what="the Try again button")
+    check("having trouble" in ide.text("#ibm-devices"), "a failed load should say why")
+    ide.js("window.__ibm.devicesError = ''")
+    ide.click("#ibm-retry")
+    ide.wait("document.querySelectorAll('.ibm-device[data-device]').length === 2", what="the devices after trying again")
+    ide.key("Escape", vk=27)
+    # An instance without devices, and an empty job list, explain what to do.
+    ide.open("02_bell_y_colapso_fantasmal")
+    ide.js("window.__ibm.noDevices = true")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('ibm-devices').textContent.includes('No devices in this instance')", what="the no-devices message")
+    ide.click("[data-ibm-tab=jobs]")
+    ide.wait("document.getElementById('ibm-joblist').textContent.includes('No jobs yet')", what="the empty job list")
+    ide.js("window.__ibm.noDevices = false")
+    ide.key("Escape", vk=27)
+    # The simulator goes away: a notice appears and the run controls switch off; both recover.
+    ide.js("window.qr2ide.app.ws.close()")
+    check(ide.js("document.getElementById('offline').hidden"), "a short cut should not flash a notice")
+    ide.wait("document.getElementById('st-state').dataset.state !== 'off' && document.getElementById('offline').hidden && !document.getElementById('btn-run').disabled", what="the reconnection")
+    ide.js("window.__realWS = window.WebSocket; window.WebSocket = function () { const w = { close() {} }; setTimeout(() => w.onclose && w.onclose(), 30); return w; }; window.qr2ide.app.ws.close()")
+    ide.wait("!document.getElementById('offline').hidden", what="the lost-connection notice")
+    check("Trying again" in ide.text("#offline-text"), "the notice should say it keeps trying")
+    check(ide.js("document.getElementById('btn-run').disabled"), "the run controls should be off while disconnected")
+    ide.js("window.WebSocket = window.__realWS")
+    ide.wait("document.getElementById('offline').hidden && !document.getElementById('btn-run').disabled", what="the notice to go away on reconnection")
+
+
 def main():
     wanted = sys.argv[1:]
     chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]

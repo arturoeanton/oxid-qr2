@@ -12,7 +12,11 @@
 //!   independientes entre sí, así que se reparten entre los núcleos: cada
 //!   hilo tiene su propio estado y su propio generador.
 //!
-//! Las dos estrategias producen la misma estadística que el bucle ingenuo
+//! * **Marcos de Pauli** — con el backend Clifford, si el programa no toma
+//!   decisiones en ejecución, se simula una corrida de referencia y las demás
+//!   se siguen como diferencias de Pauli, 64 por palabra ([`crate::frames`]).
+//!
+//! Las tres estrategias producen la misma estadística que el bucle ingenuo
 //! (lo verifican los tests); sólo cambia cuánto tardan.
 
 use crate::machine::{create_backend, estimate_bytes, EngineConfig, Machine, NoiseModel};
@@ -27,7 +31,7 @@ use std::sync::Arc;
 pub struct ShotsReport {
     /// Bits clásicos al final de la corrida (como entero) → cuántas veces salió.
     pub counts: BTreeMap<u64, u64>,
-    /// `"sampled"` o `"trajectories"`.
+    /// `"sampled"`, `"frames"` o `"trajectories"`.
     pub strategy: &'static str,
     /// Hilos usados.
     pub threads: usize,
@@ -52,6 +56,12 @@ pub fn terminal_measurements(program: &Program) -> Option<usize> {
 /// necesita su propio estado, y `ram_budget` es el total permitido).
 pub fn run_shots(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, ram_budget: u64) -> Result<ShotsReport, EngineError> {
     let noise = noise.filter(|n| !n.is_ideal());
+    // Clifford: una corrida de referencia y 64 corridas por palabra (ver `frames`).
+    if kind == BackendKind::Clifford {
+        if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads) {
+            return Ok(report);
+        }
+    }
     if noise.is_none() {
         if let Some(first) = terminal_measurements(program) {
             if let Some(report) = crate::sized_for(program.n_qubits, || sampled(program, kind, cfg, seed, shots, first))? {

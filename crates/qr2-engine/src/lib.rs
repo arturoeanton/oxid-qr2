@@ -16,6 +16,7 @@
 pub mod camps;
 pub mod clifford;
 pub mod fp16;
+pub mod frames;
 pub mod kernels;
 pub mod machine;
 #[cfg(target_os = "macos")]
@@ -30,6 +31,7 @@ pub mod telemetry;
 pub use camps::CampsBackend;
 pub use clifford::CliffordTableauBackend;
 pub use fp16::BlockFp16Backend;
+pub use frames::run_frames;
 #[cfg(target_os = "macos")]
 pub use metal::MetalZeroCopyBackend;
 pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};

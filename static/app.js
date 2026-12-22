@@ -79,12 +79,29 @@ function decodeFrame(buf) {
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { app.ws = ws; setState('idle'); app.dirty = true; };
-  ws.onclose = () => { app.ws = null; setState('off'); setTimeout(connect, 1200); };
+  ws.onopen = () => { app.ws = ws; app.everConnected = true; setState('idle'); app.dirty = true; setOffline(false); };
+  // Un corte breve (recarga, reinicio del servidor) no merece un cartel: se espera un momento.
+  ws.onclose = () => { app.ws = null; setState('off'); setOffline(true); setTimeout(connect, 1200); };
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') onEvent(JSON.parse(ev.data));
     else { const f = decodeFrame(ev.data); if (f) onFrame(f); }
   };
+}
+/** Cartel de «sin conexión con el simulador» y controles de ejecución apagados. */
+let offlineTimer = 0, offlineWanted = false;
+function setOffline(off) {
+  // Cada reintento fallido vuelve a pasar por acá: el reloj no se reinicia.
+  if (off === offlineWanted) return;
+  offlineWanted = off;
+  clearTimeout(offlineTimer);
+  const show = () => {
+    $('offline').hidden = !off;
+    $('offline-text').textContent = app.everConnected
+      ? 'Lost the connection to the simulator (oxid-qr2d). Your program is safe in this browser. Trying again…'
+      : 'Cannot reach the simulator (oxid-qr2d). Start it again in your terminal; this page will reconnect by itself.';
+    document.querySelectorAll('.transport button').forEach((b) => (b.disabled = off));
+  };
+  if (off) offlineTimer = setTimeout(show, 1500); else show();
 }
 function send(obj) { if (app.ws && app.ws.readyState === 1) app.ws.send(JSON.stringify(obj)); }
 
@@ -1684,6 +1701,9 @@ function init() {
       if (run) exec({ cmd: 'run', delay_ms: 0 });
     };
     start();
+  }).catch(() => {
+    $('sel-example').innerHTML = '<option>Lessons unavailable</option>';
+    say('Could not load the lessons.', 'The simulator (oxid-qr2d) did not answer. Check that it is still running, then reload this page.');
   });
 }
 init();

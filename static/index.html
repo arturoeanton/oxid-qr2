@@ -12,7 +12,7 @@
 <header class="topbar">
   <div class="bar-group">
     <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
-    <select id="sel-example" title="Project or lesson" aria-label="Project or lesson"></select>
+    <select id="sel-example" title="Project or lesson" aria-label="Project or lesson"><option>Loading lessons…</option></select>
     <div class="menu" id="menu-project">
       <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
       <div class="menu-list" role="menu" hidden>
@@ -65,6 +65,8 @@
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
   </div>
 </header>
+
+<div class="offline" id="offline" role="alert" hidden><i></i><span id="offline-text"></span></div>
 
 <main id="dock"></main>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
@@ -393,6 +395,7 @@ measure q -> c;         // measure both qubits</pre>
     </div>
     <div class="help-body ibm-body">
       <p class="ibm-error" id="ibm-error" role="alert" hidden></p>
+      <p class="ibm-muted ibm-working" id="ibm-checking" hidden>Checking your IBM Quantum connection…</p>
 
       <form id="ibm-signin" autocomplete="off" hidden>
         <div id="ibm-form-wrap">

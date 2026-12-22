@@ -6,7 +6,7 @@
 // the browser and never comes back.
 const { app, esc } = window.qr2ide;
 
-const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false };
+const ibm = { status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '' };
 
 async function ibmCall(path, body, method) {
   const opts = body === undefined ? { method: method || 'GET' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -37,20 +37,34 @@ async function openIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
+  // Todavía no se pidió la lista: es «cargando», no «no hay dispositivos».
+  ibm.loading = !ibm.devices.length; ibm.loadError = '';
+  renderIbm();
   try {
     ibm.status = await ibmCall('status');
     renderIbm();
     if (ibm.status.connected) await loadIbm();
-  } catch (e) { ibmError(e.message); }
+  } catch (e) { ibm.loading = false; ibm.loadError = e.message; renderIbm(); }
 }
 function closeIbm() {
   ibmEl('ibm').hidden = true;
   clearTimeout(ibm.timer);
 }
 async function loadIbm() {
-  ibm.jobs = await ibmCall('jobs');
+  ibm.loading = !ibm.devices.length; ibm.loadError = '';
   renderIbm();
-  const data = await ibmCall('devices');
+  let data;
+  try {
+    ibm.jobs = await ibmCall('jobs');
+    renderIbm();
+    data = await ibmCall('devices');
+  } catch (e) {
+    // Sin lista de dispositivos no hay nada que elegir: se explica y se ofrece reintentar.
+    ibm.loading = false; ibm.loadError = e.message;
+    renderIbm();
+    return;
+  }
+  ibm.loading = false;
   ibm.devices = data.devices;
   ibm.usage = data.usage;
   if (!ibm.devices.some((d) => d.name === ibm.device)) {
@@ -65,11 +79,13 @@ async function loadIbm() {
 // ── Rendering ──────────────────────────────────────────────────────────
 function renderIbm() {
   const s = ibm.status || {};
+  // Hasta que el servidor conteste no se sabe si hay cuenta: ni formulario ni dispositivos.
+  ibmEl('ibm-checking').hidden = !!ibm.status;
   ibmEl('ibm-dot').dataset.on = s.connected ? '1' : '';
   document.getElementById('btn-ibm').dataset.on = s.connected ? '1' : '';
-  ibmEl('ibm-account').textContent = s.connected ? `Connected · key ••••${s.key_hint} · instance …${s.instance}` : 'Not connected';
+  ibmEl('ibm-account').textContent = s.connected ? `Connected · key ••••${s.key_hint} · instance …${s.instance}` : ibm.status ? 'Not connected' : '';
   ibmEl('ibm-disconnect').hidden = !s.connected;
-  ibmEl('ibm-signin').hidden = !!s.connected;
+  ibmEl('ibm-signin').hidden = !ibm.status || !!s.connected;
   ibmEl('ibm-main').hidden = !s.connected;
   if (!s.connected) {
     ibmEl('ibm-where').textContent = s.stored_in || '';
@@ -90,12 +106,18 @@ function renderRun() {
       <span class="ibm-device-meta">${d.qubits} qubits · ${esc(d.processor)}</span>
       <span class="ibm-device-state"><i data-on="${d.online ? '1' : ''}"></i>${d.online ? (d.queue ? `${d.queue} jobs waiting` : 'no queue') : esc(d.reason || d.status || 'offline')}</span>
       <span class="ibm-device-meta">two-qubit error ${pct(d.two_qubit_error)} · readout ${pct(d.readout_error)}</span>
-    </button>`).join('') : '<p class="ibm-muted">Looking for devices…</p>';
+    </button>`).join('')
+    : ibm.loadError ? `<div class="ibm-empty"><b>Could not load the devices</b><span>${esc(ibm.loadError)}</span><button id="ibm-retry">Try again</button></div>`
+    : ibm.loading ? '<span class="sr-only">Looking for devices…</span>' + '<div class="ibm-device ibm-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>'.repeat(2)
+    : '<div class="ibm-empty"><b>No devices in this instance</b><span>The instance is connected but offers no quantum computers right now. Check its plan in IBM Quantum Platform, or connect a different instance.</span></div>';
+  ibmEl('ibm-devices').setAttribute('aria-busy', String(ibm.loading));
+  if (ibmEl('ibm-retry')) ibmEl('ibm-retry').onclick = () => loadIbm();
   ibmEl('ibm-devices').querySelectorAll('[data-device]').forEach((b) => (b.onclick = () => { ibm.device = b.dataset.device; renderRun(); prepareIbm(); }));
 
   ibmEl('ibm-program').textContent = ibmTitle();
   const p = ibm.prep, box = ibmEl('ibm-prep');
-  if (!p) box.innerHTML = '<span class="ibm-muted">Translating the program for this device…</span>';
+  if (!ibm.device) box.innerHTML = ibm.loading ? '<span class="ibm-muted">Waiting for the list of devices…</span>' : '<span class="ibm-muted">Pick a device to see how the program translates to it.</span>';
+  else if (!p) box.innerHTML = '<span class="ibm-muted ibm-working">Translating the program for this device…</span>';
   else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
   else {
     box.innerHTML = `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} on physical qubit${p.physical.length === 1 ? '' : 's'} ${p.physical.join(', ')}` +
@@ -142,7 +164,7 @@ function chip(job) {
 function renderJobs() {
   const list = ibmEl('ibm-joblist');
   if (!ibm.jobs.length) {
-    list.innerHTML = '<p class="ibm-muted">Nothing sent yet. Pick a device in <b>Run</b> and send the open program.</p>';
+    list.innerHTML = '<div class="ibm-empty"><b>No jobs yet</b><span>Runs on a device and local simulations are kept here with their results. Pick a device in <b>Run</b> and send the open program, or try <b>Simulate here first</b>: it uses no IBM time.</span></div>';
     return;
   }
   list.innerHTML = ibm.jobs.map((j) => `
@@ -239,7 +261,7 @@ ibmEl('ibm-signin').onsubmit = async (ev) => {
 };
 ibmEl('ibm-disconnect').onclick = async () => {
   if (!confirm('Forget the IBM Quantum API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.')) return;
-  try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
+  try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.device = null; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
 };
 const sendIbm = (local) => async () => {
   ibm.busy = local ? 'local' : 'send'; ibmError(''); renderRun();

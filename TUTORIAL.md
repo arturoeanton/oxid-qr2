@@ -41,6 +41,8 @@ cargo build --release
 
 Open <http://localhost:9000> in your browser. If the port is taken, start it with `--port 9100` and open that port instead.
 
+Keep that terminal open: the page talks to the server all the time. If you stop it, the page says so, switches the run controls off, and reconnects by itself when the server is back. What you wrote is kept in the browser meanwhile.
+
 ## 2. The window at a glance
 
 ![The IDE just after opening, with lesson 1 loaded](docs/img/01-overview.png)
@@ -384,7 +386,7 @@ A perfect Bell pair gives only `00` and `11`. The device also returned some `01`
 
 Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
 
-If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next.
+If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next. If the list of devices cannot be loaded, **Try again** asks IBM once more.
 
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan); the dialog shows how much is left. Programs that decide at run time (`if` or `while` on a measured bit) cannot be sent yet.
 

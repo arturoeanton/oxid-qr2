@@ -156,6 +156,19 @@ pub fn clifford_gates(op: &OpKind) -> Option<Vec<CliffGate>> {
     }
 }
 
+/// Si `op` es un Pauli de 1 qubit sin controles (`I`, `X`, `Y` o `Z`, salvo
+/// fase global): su qubit y sus bits `(x, z)`.
+pub fn single_pauli(op: &OpKind) -> Option<(u32, bool, bool)> {
+    let OpKind::Gate { m, target, controls, .. } = op else { return None };
+    if !controls.is_empty() {
+        return None;
+    }
+    [(mat2_identity(), false, false), (gate_x(), true, false), (gate_y(), true, true), (gate_z(), false, true)]
+        .into_iter()
+        .find(|(p, _, _)| equal_up_to_phase(m, p).is_some())
+        .map(|(_, x, z)| (*target, x, z))
+}
+
 /// Coeficientes de `M = Σ c_{xz} · X^x Z^z`, índice `x + 2z`.
 /// Los operadores literales son ortogonales bajo la traza: `c = tr(L†M)/2`.
 pub fn pauli_coeffs_1q(m: &Mat2) -> [C64; 4] {
