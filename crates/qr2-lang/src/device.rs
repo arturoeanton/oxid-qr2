@@ -729,6 +729,13 @@ fn deferred(unrolled: ForDevice, all: bool) -> Result<ForDevice, String> {
         }
     }
     let guarded: std::collections::HashSet<u32> = ops.iter().filter_map(|o| o.cond.as_ref()).flat_map(|c| c.bits.iter().copied()).collect();
+    // A measurement that several paths make is written once per path, into one bit.
+    let mut writes: HashMap<u32, u32> = HashMap::new();
+    for op in ops {
+        if let OpKind::Measure { c, .. } = op.kind {
+            *writes.entry(c).or_insert(0) += 1;
+        }
+    }
     let mut holder: HashMap<u32, u32> = HashMap::new();
     let mut at_end: Vec<(u32, u32)> = Vec::new();
     let mut next = n;
@@ -778,22 +785,28 @@ fn deferred(unrolled: ForDevice, all: bool) -> Result<ForDevice, String> {
                 OpKind::Swap { a, b, controls } => out.push(Op { kind: OpKind::Swap { a: *a, b: *b, controls: with(controls.clone()) }, cond: None, ..op.clone() }),
                 OpKind::Measure { q, c, reset } => {
                     let untouched = last_touch[*q as usize] == Some(k);
+                    let alone = writes[c] == 1;
                     // Resetting a qubit that is never used again changes nothing.
                     let reset = &(*reset && !untouched);
-                    if !reset && untouched {
+                    if !reset && untouched && alone {
                         holder.insert(*c, *q);
                         at_end.push((*q, *c));
                     } else if !all && control.is_none() && !guarded.contains(c) {
                         out.push(Op { cond: None, ..op.clone() });
                     } else {
-                        let a = next;
-                        next += 1;
+                        // Only one of the paths is taken, so they share the qubit that keeps it.
+                        let earlier = holder.get(c).copied();
+                        let a = earlier.unwrap_or(next);
                         out.push(gate(op, x, "x", a, with(vec![*q])));
                         if *reset {
-                            out.push(gate(op, x, "x", *q, vec![a]));
+                            // Another path may have left a 1 there: then this one corrects nothing.
+                            out.push(gate(op, x, "x", *q, if earlier.is_some() { with(vec![a]) } else { vec![a] }));
                         }
-                        holder.insert(*c, a);
-                        at_end.push((a, *c));
+                        if earlier.is_none() {
+                            next += 1;
+                            holder.insert(*c, a);
+                            at_end.push((a, *c));
+                        }
                     }
                 }
                 OpKind::Breakpoint { .. } => {}

@@ -2480,6 +2480,8 @@ fn rewrites_for_devices_keep_the_ideal_result() {
         "qreg q[3]; creg c[2]; creg d[1]; h q[0]; h q[1]; measure q[0] -> c[0]; measure q[1] -> c[1]; switch (c) { case 0 { x q[2]; } case 1, 2 { h q[2]; } default { } } measure q[2] -> d[0];",
         // An `int` that counts measured bits.
         "qreg q[4]; creg c[3]; creg d[1]; int ones = 0; h q[0]; h q[1]; h q[2]; for k in 0..3 { measure q[k] -> c[k]; if (c[k] == 1) { ones = ones + 1; } } if (ones >= 2) { x q[3]; } measure q[3] -> d[0];",
+        // Measured in more than one of the ways to get there: touched again, reset, and for the last time.
+        "qreg q[3]; creg a[2]; creg c[3]; h q[0]; h q[1]; ry(1.2) q[2]; measure q[0] -> a[0]; measure q[1] -> a[1]; if (a[0] == 1 || a[1] == 1) { measure q[2] -> c[0]; h q[2]; measure_reset q[2] -> c[1]; ry(0.8) q[2]; measure q[2] -> c[2]; }",
         // A two-qubit gate and a measurement under a decision of two bits.
         "qreg q[4]; creg c[3]; h q[0]; h q[1]; measure q[0] -> c[0]; measure q[1] -> c[1]; if (c[0] == 1 && c[1] == 1) { h q[2]; cnot q[2], q[3]; measure q[3] -> c[2]; }",
     ];
