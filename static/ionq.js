@@ -7,6 +7,7 @@
 // browser and never comes back.
 import { ago, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, wait } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
+import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
 
 const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false };
@@ -21,6 +22,7 @@ const form = new RemoteForm({
   outcomes: (id) => ask(`jobs/${encodeURIComponent(id)}/outcomes`),
   changed: () => { if (ionq.tab === 'run' && visible()) renderRun(); },
 });
+const translation = new Translation({ call: ask, box: el('prep'), again: () => prepare(), open: () => visible() });
 const visible = () => !document.getElementById('ibm').hidden && document.getElementById('ibm').dataset.provider === 'ionq';
 function fail(text) {
   el('error').hidden = !text;
@@ -34,6 +36,7 @@ async function openIonq(tab) {
   fail('');
   if (tab) ionq.tab = tab;
   ionq.prep = null;   // it may be of another program
+  translation.allowed.clear();
   ionq.loading = !ionq.devices.length; ionq.loadError = '';
   render();
   try {
@@ -122,20 +125,21 @@ function drawRun() {
   el('program').textContent = programTitle();
   const p = ionq.prep, d = chosen(), practice = d?.kind === 'practice';
   el('prep').innerHTML = !d ? '<span class="ibm-muted">Pick a simulator to see how the program translates to it.</span>'
-    : !p ? '<span class="ibm-muted ibm-working">Translating the program…</span>'
-    : p.error ? `<span class="ibm-warn">${esc(p.error)}</span>`
+    : !usable(p) ? translation.notice(p)
     : `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} · <b>${p.two_qubit_gates}</b> <code>${p.two_qubit_name}</code> gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'} · ${plural(p.one_qubit_gates, 'one-qubit pulse')} · every qubit reaches every other: no swaps` +
       `<div class="ibm-muted ibm-quality">${p.mid_measurements
         ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.' + (d.kind === 'simulator' && d.name !== 'ideal' ? '</div><div class="ibm-warn">IonQ\'s noisy simulators fail with programs that measure in the middle (seen in December 2026, also with IonQ\'s own example). Use <code>ideal</code>, or simulate it here with noise.' : '')
         : 'Sent in native gates, which IonQ runs as they are: what is simulated here and there is the same circuit.'}</div>` +
+      noiseLine(p) +
       rewrites(p) +
-      `<details><summary>${practice ? 'Circuit for this copy' : 'Circuit sent to IonQ'}</summary><pre>${esc(p.circuit)}</pre></details>`;
-  const ready = d && p && !p.error && !ionq.busy;
+      `<details><summary>${practice ? 'Circuit for this copy' : 'Circuit sent to IonQ'}</summary><pre>${esc(p.circuit)}</pre></details>` +
+      (ionq.busy ? translation.working(false) : '');
+  const ready = d && usable(p) && !ionq.busy;
   const send = el('send'), local = el('local');
   send.hidden = practice;
   send.disabled = !ready;
   send.textContent = ionq.busy === 'send' ? 'Sending…' : ionq.busy ? 'Simulating…' : 'Send to IonQ';
-  local.hidden = !ionq.busy && p && !p.error && !p.has_model;
+  local.hidden = !ionq.busy && usable(p) && !p.has_model;
   local.classList.toggle('primary', practice);
   local.disabled = ionq.busy ? ionq.stopping : !ready;
   local.textContent = !ionq.busy ? (practice ? `Simulate on ${ionq.device}` : 'Simulate here first') : ionq.stopping ? 'Stopping…' : '■ Stop';
@@ -144,7 +148,7 @@ function drawRun() {
     : practice ? 'Uses the rates of the noise model that IonQ documents for this machine. Nothing is sent.'
     : d.name === 'ideal' ? 'Exact probabilities, scaled to the shots you ask for. IonQ\'s simulators are free.'
     : d.name === 'forte-1' ? 'IonQ\'s simulators are free. Its Forte model changed in September 2025 and the new one is not documented: the local model uses the rates published before, so the two can differ.'
-    : p && !p.error && !p.has_model ? 'IonQ\'s simulators are free. IonQ publishes no rates for this model and this key cannot read the machine\'s characterization, so there is no local model to compare with.'
+    : usable(p) && !p.has_model ? 'IonQ\'s simulators are free. IonQ publishes no rates for this model and this key cannot read the machine\'s characterization, so there is no local model to compare with.'
     : d.name === 'forte-enterprise-1' ? 'IonQ\'s simulators are free. The local model uses the machine\'s current characterization: IonQ publishes no rates for this one.'
     : 'IonQ\'s simulators are free. The local model uses the same rates that IonQ documents.';
   form.sync(p);
@@ -157,8 +161,7 @@ async function translate() {
   const turn = ionq.turn = (ionq.turn || 0) + 1;
   ionq.prep = null;
   if (ionq.tab === 'run') renderRun();
-  let prep;
-  try { prep = await ask('prepare', { source: app.docs[0].text, params: app.params, backend: device }); } catch (e) { prep = { error: e.message }; }
+  const prep = await translation.prepare({ source: app.docs[0].text, params: app.params, backend: device });
   if (turn !== ionq.turn) return ionq.preparing;   // something changed meanwhile: the later answer counts
   ionq.prep = prep;
   if (ionq.tab === 'run') renderRun();
@@ -258,7 +261,7 @@ el('disconnect').onclick = async () => {
   try { ionq.status = await ask('disconnect', {}); ionq.devices = []; ionq.device = null; ionq.prep = null; ionq.practice = false; render(); } catch (e) { fail(e.message); }
 };
 async function send(local) {
-  ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = translation.follow();
   fail(''); renderRun();
   try {
     const key = jobKey();
@@ -270,6 +273,7 @@ async function send(local) {
     ionq.tab = form.guest ? 'run' : 'jobs';
   } catch (e) { fail(e.message); }
   ionq.busy = false;
+  translation.done(ionq.ticket);
   render();
   form.update(ionq.jobs);
   poll();

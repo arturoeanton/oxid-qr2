@@ -46,6 +46,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
     ("svg.js", include_str!("../../../static/js/svg.js")),
+    ("translation.js", include_str!("../../../static/js/translation.js")),
     ("typing.js", include_str!("../../../static/js/typing.js")),
     ("store.js", include_str!("../../../static/js/store.js")),
     ("theme.js", include_str!("../../../static/js/theme.js")),
@@ -88,10 +89,12 @@ pub fn router() -> Router {
         .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
         .route("/api/ibm/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
         .route("/api/ibm/devices", get(|h: HeaderMap| guarded(h, |_| crate::ibm::devices(), Value::Null)))
-        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true, b["fractional"] == true), b)))
+        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true, b["fractional"] == true, b["anyway"] == true, text(b, "ticket")), b)))
         .route("/api/ibm/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
             guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true, fractional: b["mitigation"]["fractional"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables"), sweep(b)), b)
         }))
+        .route("/api/ibm/progress", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| Ok(crate::work::progress(text(b, "ticket"))), b)))
+        .route("/api/ionq/progress", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| Ok(crate::work::progress(text(b, "ticket"))), b)))
         .route("/api/ibm/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::stop(text(b, "ticket")), b)))
         .route("/api/ibm/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::refresh(text(id, "id")), json!({"id": id}))))
         .route("/api/ibm/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ibm::cancel(text(id, "id")), json!({"id": id}))))
@@ -103,7 +106,7 @@ pub fn router() -> Router {
         .route("/api/ionq/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::connect(text(b, "api_key")), b)))
         .route("/api/ionq/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::disconnect()), Value::Null)))
         .route("/api/ionq/devices", get(|h: HeaderMap| guarded(h, |_| crate::ionq::devices(), Value::Null)))
-        .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare(text(b, "source"), &params(b), text(b, "backend")), b)))
+        .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["anyway"] == true, text(b, "ticket")), b)))
         .route("/api/ionq/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
             guarded(h, |b| crate::ionq::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket")), b)
         }))

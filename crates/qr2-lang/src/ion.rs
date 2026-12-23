@@ -25,7 +25,8 @@
 //! [`IonCircuit::native_program`] is the same native circuit as a [`Program`],
 //! to simulate exactly what is sent.
 
-use crate::isa::zyz;
+use crate::isa::{zyz, PULSE};
+use crate::watch::{Stage, Watch};
 use crate::math::*;
 use crate::{Op, OpKind, Program};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -108,13 +109,23 @@ pub(crate) fn diagonalize(u: &Mat2) -> (Mat2, f64, f64) {
 
 /// Translates a program compiled WITHOUT fusion and with `arity2`.
 pub fn to_ions(program: &Program, entangler: Entangler) -> Result<IonCircuit, String> {
+    to_ions_watched(program, entangler, &Watch::default())
+}
+
+/// Like [`to_ions`], followed and stopped through `watch`.
+pub fn to_ions_watched(program: &Program, entangler: Entangler, watch: &Watch) -> Result<IonCircuit, String> {
+    // Three passes over the program: written, simplified and in native pulses.
+    watch.begin(Stage::Writing, 1, 3 * program.ops.len() as u64);
     let n = program.n_qubits;
     let mut ion: Vec<u32> = (0..n as u32).collect();
     let mut steps = Vec::new();
     let mut measured = Vec::new();
     let mut read = vec![false; n];
     let mut mid_measurements = false;
-    for op in &program.ops {
+    for (k, op) in program.ops.iter().enumerate() {
+        if k % PULSE == PULSE - 1 {
+            watch.advance(PULSE as u64)?;
+        }
         if op.cond.is_some() || op.is_classical() {
             return Err(format!("Line {}: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Loops with a fixed count (`for`) are fine.", op.line));
         }
@@ -158,7 +169,9 @@ pub fn to_ions(program: &Program, entangler: Entangler) -> Result<IonCircuit, St
         return Err("Two measurements write the same classical bit, and IonQ keeps only one result per bit. Give each measurement its own bit.".into());
     }
     let steps = simplify(steps, n);
+    watch.advance(program.ops.len() as u64)?;
     let gates = emit(&steps, n, entangler);
+    watch.advance(program.ops.len() as u64)?;
     let mut layer = vec![0usize; n];
     let mut two_qubit_gates = 0;
     for g in &gates {

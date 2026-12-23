@@ -29,9 +29,10 @@ import { app } from './state.js';
 import { dropGuest, mountGuest, post } from './panel.js';
 import { compileNow, send } from './session.js';
 import { log } from './log.js';
+import { heldBecause } from './translation.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const short = (v) => (typeof v === 'number' ? (Math.abs(v) < 1e-12 ? '0' : Number(v.toPrecision(6)).toString()) : String(v));
+const short = (v) => (typeof v === 'number' ? (Number.isInteger(v) ? String(v) : Math.abs(v) < 1e-12 ? '0' : Number(v.toPrecision(6)).toString()) : String(v));
 
 // ── What a form asks for ─────────────────────────────────────────────────
 
@@ -220,6 +221,9 @@ export class RemoteForm {
         return Promise.all([compileNow().catch((e) => ({ ok: false, error: { line: 0, msg: e.message } })), this.prepare()]).then(([ev, p]) => {
           if (!ev.ok) return post(g, 'compiled', { ok: false, error: ev.error });
           const line = /^Line (\d+): ([\s\S]*)$/.exec(p?.error || '');
+          // Too large, or only noise: said to the form as an error, before anything is translated.
+          if (p?.held) return post(g, 'compiled', { ok: false, error: { line: 0, msg: heldBecause(p) } });
+          if (p?.stopped) return post(g, 'compiled', { ok: false, error: { line: 0, msg: 'The translation was stopped.' } });
           if (!p || p.error) return post(g, 'compiled', { ok: false, error: { line: line ? +line[1] : 0, msg: !p ? 'Choose a device first.' : line ? line[2] : p.error } });
           const s = ev.stats;
           post(g, 'compiled', { ok: true, ram: ev.ram, n_qubits: ev.qubits.length, ops: s.final_ops, qregs: ev.qregs, cregs: ev.cregs, params: ev.params, stats: s, backend: ev.backend,

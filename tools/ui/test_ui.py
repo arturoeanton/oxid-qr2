@@ -991,6 +991,72 @@ def remote_dialog_without_a_form_shows_the_parameters(ide):
 
 
 @test
+def a_translation_warns_shows_progress_and_can_be_cancelled(ide):
+    prep = lambda: ide.text("#ibm-prep")
+    ide.open("11_rsa_vault")
+    ide.js("window.__ibm.translate = true")
+    # Shor for a 14-bit key: it asks before spending the time.
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-prep .tr-held')", timeout=3, what="the warning, at once")
+    check("the answer would be noise" in prep() and "The useful limit is around 2,200" in prep(), prep())
+    check(ide.js("document.getElementById('ibm-send').disabled && document.getElementById('ibm-local').disabled"), "nothing to send yet")
+    # On purpose: with its progress in sight, and cancelled halfway.
+    ide.click("#ibm-prep [data-tr=anyway]")
+    ide.wait("/variant|native circuit|small gates/.test(document.querySelector('#ibm-prep .tr-stage')?.textContent || '') && parseFloat(document.querySelector('#ibm-prep .tr-bar i').style.width) > 0", what="the stage and how far it is")
+    ide.click("#ibm-prep [data-tr=cancel]")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('was stopped')", timeout=5, what="the end of the translation")
+    ide.click("#ibm-prep [data-tr=again]")
+    ide.wait("!!document.querySelector('#ibm-prep .tr-working')", what="the translation again, without asking")
+    # Closing the dialog stops it, and the next time it asks again.
+    ide.click("#ibm-close")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-prep .tr-held')", what="the warning again")
+    # A key that does not fit in memory: explained, and there is no way round it.
+    ide.click("#ibm-close")
+    ide.js("window.qr2ide.app.params = { N: 3734001, a: 2 }")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('Too large to translate')", timeout=3, what="the refusal, at once")
+    check("memory of this computer" in prep() and not ide.js("document.querySelector('#ibm-prep [data-tr=anyway]')"), prep())
+    check("N = 3734001" in ide.text("#ibm-form .rf-data"), "whole numbers are shown whole: " + ide.text("#ibm-form .rf-data"))
+    # Small programs: straight through, with a warning if their answer is noise.
+    ide.click("#ibm-close")
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ibm.translate = true")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('ibm-prep').textContent.includes('two-qubit gate') && !document.getElementById('ibm-send').disabled", what="a small program, as always")
+    check("noise" not in prep(), prep())
+    ide.click("#ibm-close")
+    ide.open("07_shor_n15_pure_gates")
+    ide.js("window.__ibm.translate = true")
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-prep .tr-noise')", what="translated, with a warning")
+    check(not ide.js("document.getElementById('ibm-local').disabled"), "it can still be simulated")
+    ide.click("#ibm-close")
+    ide.js("window.__ibm.translate = false")
+
+
+@test
+def a_form_hears_that_its_program_is_too_large_for_the_device(ide):
+    ide.open("08_hello_form")
+    ide.js("window.__ibm.translate = true")
+    # The test form asks for a compilation and writes down what it is told.
+    set_source(ide, """param n = 30000;
+qreg q[2]; creg c[1];
+for i in 0..n { cnot q[0], q[1]; h q[1]; }
+measure q[0] -> c[0];
+ui t = html \"\"\"
+<p id="out">asking</p>
+<script>qr2.compile().then(() => 'compiled', (e) => e.message || String(e)).then((t) => qr2.log('form was told: ' + t));</script>
+\"\"\";
+""")
+    ide.wait("window.qr2ide.app.panels[0]?.html.includes('form was told')", what="the test form")
+    ide.wait("document.getElementById('log').textContent.includes('form was told: compiled')", what="the form in its panel, which only simulates")
+    ide.click("#btn-ibm")
+    ide.wait("document.getElementById('log').textContent.includes('form was told: About 30,000 two-qubit gates: on this device the answer would be noise')", what="the warning, told to the form")
+    ide.click("#ibm-close")
+
+
+@test
 def lessons_that_fit_no_device_are_marked(ide):
     marks = lambda entry: ide.js(f"(document.getElementById('btn-choose').click(), [...document.querySelectorAll('.pick-card[data-entry=\"{entry}\"] .pick-mark:not(.now, .done)')].map(m => m.textContent).join())")
     ide.open("06b_clifford_200_qubits")

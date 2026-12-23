@@ -70,13 +70,15 @@
 //! their noise, exactly as "Simulate here first" does for the real device.
 
 use qr2_lang::device::{decides, defer, measure_everything, unroll, ForDevice, Readout};
-use qr2_lang::isa::{to_isa_with, Calibration, IsaCircuit, Target};
+use crate::work::{self, fits, with_ticket, Errors, Work};
+use qr2_lang::isa::{to_isa_watched, Calibration, IsaCircuit, Target};
+use qr2_lang::watch::{Stage, Watch};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -520,11 +522,11 @@ fn runs_decisions(config: &Value) -> bool {
 /// Translates for `device`, and refuses a circuit with decisions where they cannot run.
 /// IBM does not run fractional gates in a circuit that decides while it runs:
 /// such a circuit is translated with `cz` only.
-fn translate_for(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, physical: bool) -> Result<IsaCircuit, String> {
-    let mut isa = to_isa_with(program, &device.target, quality, physical, true)?;
-    if isa.conditionals > 0 && device.target.fractional {
-        isa = to_isa_with(program, &device.with_fractional(false).target, quality, physical, true)?;
-    }
+fn translate_for(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, physical: bool, watch: &Watch) -> Result<IsaCircuit, String> {
+    let simple = device.target.fractional && decides(program);
+    let plain;
+    let target = if simple { plain = device.with_fractional(false); &plain.target } else { &device.target };
+    let isa = to_isa_watched(program, target, quality, physical, true, watch)?;
     if isa.conditionals > 0 && !device.dynamic {
         return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device."));
     }
@@ -535,24 +537,24 @@ fn translate_for(program: &Program, backend: &str, device: &Device, quality: Opt
 /// as it is; otherwise its classical part worked out (and, on a device that
 /// decides nothing while the circuit runs, its decisions as controlled gates).
 /// See `qr2_lang::device`.
-fn for_device(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>) -> Result<(Program, IsaCircuit, Option<ForDevice>), String> {
-    let first = match translate_for(program, backend, device, quality, true) {
+fn for_device(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, watch: &Watch) -> Result<(Program, IsaCircuit, Option<ForDevice>), String> {
+    let first = match translate_for(program, backend, device, quality, true, watch) {
         Ok(isa) => return Ok((program.clone(), isa, None)),
         Err(e) => e,
     };
-    if !decides(program) {
+    if !decides(program) || watch.stopped() {
         return Err(first);
     }
     // When it is the classical part that does not fit, the rewrite says best why not.
     let classical = ["`int`", "`while`", "inside another `if`", "does not run circuits that decide"].iter().any(|w| first.contains(w));
     let unrolled = unroll(program).map_err(|why| if classical { why } else { first.clone() })?;
     if device.dynamic {
-        if let Ok(isa) = translate_for(&unrolled.program, backend, device, quality, true) {
+        if let Ok(isa) = translate_for(&unrolled.program, backend, device, quality, true, watch) {
             return Ok((unrolled.program.clone(), isa, Some(unrolled)));
         }
     }
     let deferred = defer(unrolled)?;
-    let isa = translate_for(&deferred.program, backend, device, quality, true)?;
+    let isa = translate_for(&deferred.program, backend, device, quality, true, watch)?;
     Ok((deferred.program.clone(), isa, Some(deferred)))
 }
 
@@ -871,7 +873,7 @@ fn device_for(backend: &str) -> Result<(Device, Option<Arc<DeviceCal>>), String>
 /// The `ui` panels of a program do not travel to the device, and the dialog
 /// only sends the `.qr2`: each file a panel asks for is a stand-in. It cannot
 /// be empty, because the compiler refuses a panel without HTML.
-fn no_panel(_: &str) -> Option<String> {
+pub(crate) fn no_panel(_: &str) -> Option<String> {
     Some("<!-- panels are not sent to the device -->".into())
 }
 
@@ -925,24 +927,62 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
     })
 }
 
+/// Median errors of `device`, or typical ones of today's chips if it does not say.
+fn errors_of(cal: Option<&DeviceCal>) -> Errors {
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v.get(v.len() / 2).copied()
+    };
+    let known = cal.and_then(|c| Some((median(c.quality.cz_error.values().copied().collect())?, median(c.quality.readout_error.clone())?)));
+    let (two, readout) = known.unwrap_or((0.003, 0.01));
+    Errors { two, readout, typical: known.is_none() }
+}
+
+/// Translates the program for `backend` without submitting it, however long it takes.
+pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool) -> Result<Value, String> {
+    prepare_with_ticket(source, params, backend, expectation, fractional, true, "")
+}
+
 /// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
 /// For `expectation` values, without its final measurements (the Estimator reads the observables).
 /// With `fractional`, `rzz` and `rx` are used where the device offers them.
-pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool) -> Result<Value, String> {
-    let mut program = compile_for_hardware(source, params)?;
+///
+/// First it is estimated. When it is long and its answer would be noise, it is
+/// not translated unless `anyway`: the answer is `{held: true, estimate, …}`.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool, anyway: bool, ticket: &str) -> Result<Value, String> {
+    with_ticket(ticket, qr2_lang::watch::STOPPED, |work| prepare_work(source, params, backend, expectation, fractional, anyway, work))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool, anyway: bool, work: &Work) -> Result<Value, String> {
+    let (size, listed) = work::measure(source, params)?;
     let (offered, cal) = device_for(backend)?;
+    if size.qubits > offered.target.n_qubits {
+        return Err(format!("The program needs {} qubits and this device has {}.", size.qubits, offered.target.n_qubits));
+    }
+    let errors = errors_of(cal.as_deref());
+    let readouts = if expectation { 0 } else { size.measurements };
+    let estimate = work::outlook(size.two_qubit_gates(false), readouts, Some(errors));
+    let too_long = fits(&size, 1).err();
+    if too_long.is_some() || (work::hold(&estimate) && !anyway) {
+        return Ok(json!({"held": true, "backend": backend, "qubits": size.qubits, "two_qubit_depth": size.depth, "estimate": estimate, "too_long": too_long, "params": listed}));
+    }
+    let _turn = work.turn(&size)?;
+    let watch = &work.watch;
+    let mut program = compile_for_hardware(source, params)?;
     let device = offered.with_fractional(fractional);
     let quality = cal.as_deref().map(|c| &c.quality);
     let (mut notes, mut rewrite) = (Vec::new(), None);
     let isa = if expectation {
         program = crate::estimator::without_measurements(&program)?;
-        to_isa_with(&program, &device.target, quality, true, false)?
+        to_isa_watched(&program, &device.target, quality, true, false, watch)?
     } else {
         notes.extend(measure_everything(&mut program));
         if program.n_clbits > 64 {
             return Err(TOO_MANY_BITS.into());
         }
-        let (sent, isa, r) = for_device(&program, backend, &device, quality)?;
+        let (sent, isa, r) = for_device(&program, backend, &device, quality, watch)?;
         rewrite = r;
         program.n_qubits = sent.n_qubits;
         isa
@@ -951,10 +991,13 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
     for (k, v) in rewrite_json(&notes, rewrite.as_ref()).as_object().into_iter().flatten() {
         out[k] = v.clone();
     }
-    out["qasm"] = json!(isa.qasm);
+    // Now with the swaps, and with the errors of the qubits chosen.
+    let two = cal.as_deref().and_then(|c| mean_cz(&isa, &c.quality)).unwrap_or(errors.two);
+    out["estimate"] = work::outlook(isa.two_qubit_gates as u64, if expectation { 0 } else { isa.measurements as u64 }, Some(Errors { two, ..errors }));
+    out["qasm"] = json!(work::excerpt(&isa.qasm));
     out["fractional_offered"] = json!(offered.fractional);
     // What can be swept: the program's `param`s and the value each has now.
-    out["params"] = json!(program.params.iter().map(|p| json!({"name": p.name, "value": p.value})).collect::<Vec<_>>());
+    out["params"] = listed;
     Ok(out)
 }
 
@@ -988,6 +1031,11 @@ fn merge(counts: impl Iterator<Item = (String, u64)>) -> BTreeMap<String, u64> {
 
 pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
     (program.ops.len() as f64) * (shots as f64) * (1u64 << program.n_qubits.min(40)) as f64 > 4e10
+}
+
+/// Too long to even translate again for a simulation that would not be done.
+fn hopeless(program: &Program, shots: u64) -> bool {
+    program.ops.len() > 200_000 && too_much_work(program, shots)
 }
 
 /// The same, on the ideal simulator: the reference the device is compared against.
@@ -1166,66 +1214,25 @@ pub(crate) fn iso_now() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-/// The part of a submission that happens on this computer, which can be stopped.
-#[derive(Default)]
-pub(crate) struct Work {
-    pub(crate) stop: AtomicBool,
-    /// From here on the job is on its way to IBM: too late to stop it here.
-    sent: Mutex<bool>,
-}
-
-/// Submissions under way, by the ticket the page gave them.
-static WORK: LazyLock<Mutex<HashMap<String, Arc<Work>>>> = LazyLock::new(Default::default);
 const STOPPED: &str = "Stopped. Nothing was sent to IBM.";
 
-impl Work {
-    pub(crate) fn check(&self) -> Result<(), String> {
-        if self.stop.load(Ordering::Relaxed) { Err(STOPPED.into()) } else { Ok(()) }
-    }
-    /// The last moment to stop. After `Ok`, [`Work::halt`] says no.
-    pub(crate) fn commit(&self) -> Result<(), String> {
-        let mut sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
-        self.check()?;
-        *sent = true;
-        Ok(())
-    }
-    pub(crate) fn halt(&self) -> bool {
-        let sent = self.sent.lock().unwrap_or_else(|e| e.into_inner());
-        if !*sent {
-            self.stop.store(true, Ordering::Relaxed);
-        }
-        !*sent
-    }
-}
-
-/// Stops the local part of the submission with that ticket.
+/// Stops the local part of the work with that ticket.
 pub fn stop(ticket: &str) -> Result<Value, String> {
-    let work = WORK.lock().unwrap_or_else(|e| e.into_inner()).get(ticket).cloned();
-    match work {
-        Some(work) if work.halt() => Ok(json!({"stopped": true})),
-        Some(_) => Err("Too late to stop it here: the job is already on its way to IBM. Cancel it from the list of jobs.".into()),
-        None => Err("There is nothing left to stop: it has just finished.".into()),
-    }
+    work::stop(ticket, "IBM")
 }
 
 /// [`submit`], in a way that [`stop`] can interrupt with the same `ticket`.
 /// With `observables`, an Estimator job: their expectation values.
-#[allow(clippy::too_many_arguments)]
 /// With `sweep` (a `param` name and its values), one circuit per value travels in the same job.
 #[allow(clippy::too_many_arguments)]
 pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str, sweep: Option<(String, Vec<f64>)>) -> Result<Value, String> {
-    let work = Arc::new(Work::default());
-    WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
-    // Also after a panic: the ticket must not outlive the work.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    with_ticket(ticket, STOPPED, |work| {
         if observables.trim().is_empty() {
-            submit(source, params, backend, shots, max_seconds, mitigation, title, local, &work, sweep.as_ref())
+            submit(source, params, backend, shots, max_seconds, mitigation, title, local, work, sweep.as_ref())
         } else {
-            submit_estimator(source, params, backend, shots, max_seconds, mitigation, title, local, &work, observables, sweep.as_ref())
+            submit_estimator(source, params, backend, shots, max_seconds, mitigation, title, local, work, observables, sweep.as_ref())
         }
-    }));
-    WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
-    outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
+    })
 }
 
 /// One value of the swept parameter (or the only one, without a sweep): what
@@ -1311,6 +1318,8 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
     }
     let runs = sweep_params(source, params, sweep)?;
+    let (size, _) = work::measure(source, &runs[0].1)?;
+    fits(&size, runs.len())?;
     let (device, cal) = device_for(backend)?;
     let device = device.with_fractional(mitigation.fractional);
     let quality = cal.as_deref().map(|c| &c.quality);
@@ -1324,7 +1333,8 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         if program.n_clbits > 64 {
             return Err(TOO_MANY_BITS.into());
         }
-        let (sent, isa, rewrite) = for_device(&program, backend, &device, quality)?;
+        let turn = work.turn(&size)?;
+        let (sent, isa, rewrite) = for_device(&program, backend, &device, quality, &work.watch)?;
         let readout = rewrite.map(|r| r.readout);
         if let Some((p, _, r)) = &first {
             if p.n_clbits != program.n_clbits {
@@ -1337,7 +1347,10 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         // The same circuit with `q[i]` names, to simulate it here with noise.
         // With per-qubit calibration, the model uses the rates of the chosen
         // qubits; if IBM did not provide it, the chip medians.
-        let virtual_isa = if sent.n_qubits <= 24 { translate_for(&sent, backend, &device, quality, false).ok() } else { None };
+        let virtual_isa = if sent.n_qubits <= 24 && !hopeless(&sent, shots) { translate_for(&sent, backend, &device, quality, false, &work.watch).ok() } else { None };
+        drop(turn);
+        work.check()?;
+        work.watch.begin(Stage::Simulating, 0, 0);
         let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
         let model = match (&virtual_isa, cal.as_deref()) {
             (Some(v), Some(cal)) => {
@@ -1345,19 +1358,19 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
                 let read = mean(isa.read.iter().filter_map(|q| cal.quality.readout(*q)).collect());
                 rates = read.map(|r| (two.unwrap_or(0.0), r));
                 calibrated = true;
-                calibrated_counts(&program, v, readout.as_ref(), cal, shots, &work.stop)
+                calibrated_counts(&program, v, readout.as_ref(), cal, shots, &work.watch.stop)
             }
             (Some(v), None) => {
                 let median = creds.as_ref().and_then(|creds| device_rates(creds, backend));
                 rates = median;
-                median.map(|r| model_counts(&program, &v.qasm, readout.as_ref(), r, shots, &work.stop)).unwrap_or_default()
+                median.map(|r| model_counts(&program, &v.qasm, readout.as_ref(), r, shots, &work.watch.stop)).unwrap_or_default()
             }
             _ => BTreeMap::new(),
         };
         // Everything that takes time comes before the job is sent: from then on it
         // costs money, and it has to be written down at once.
         work.check()?;
-        let ideal = ideal_counts(source, at, shots, &work.stop);
+        let ideal = ideal_counts(source, at, shots, &work.watch.stop);
         work.check()?;
         points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, ideal, model, ..Default::default() });
         circuits.push(isa.clone());
@@ -1483,7 +1496,7 @@ fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) 
 /// too large to simulate here or there is no calibration.
 fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal, observables: &[crate::estimator::Observable], asked: Mitigation, shots: u64, stop: &AtomicBool) -> (Vec<f64>, Vec<f64>, Vec<String>) {
     use crate::estimator::{extrapolate, fold, groups, mean_parity, measured_in, NOISE_FACTORS};
-    if bare.n_qubits > 24 {
+    if bare.n_qubits > 24 || hopeless(bare, shots) {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let (settings, which) = groups(observables, bare.n_qubits);
@@ -1492,7 +1505,7 @@ fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal,
     let mut runs = Vec::new();
     for setting in &settings {
         let read = measured_in(bare, setting);
-        let Ok(isa) = translate_for(&read, backend, device, Some(&cal.quality), false) else { return (Vec::new(), Vec::new(), Vec::new()) };
+        let Ok(isa) = translate_for(&read, backend, device, Some(&cal.quality), false, &Watch::default()) else { return (Vec::new(), Vec::new(), Vec::new()) };
         let at: Vec<u32> = isa.final_positions.iter().map(|&row| isa.physical[row]).collect();
         let mut counts = Vec::new();
         for &f in factors {
@@ -1589,6 +1602,8 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         return Err(format!("The time limit must be between 1 and {MAX_SECONDS} seconds."));
     }
     let runs = sweep_params(source, params, sweep)?;
+    let (size, _) = work::measure(source, &runs[0].1)?;
+    fits(&size, runs.len())?;
     let (device, cal) = device_for(backend)?;
     // Zero-noise extrapolation repeats the `cz`: it is done without fractional gates.
     let device = device.with_fractional(mitigation.fractional && !mitigation.zne);
@@ -1605,9 +1620,12 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         } else if circuits.first().is_some_and(|(_, n)| *n != bare.n_qubits) {
             return Err("Every value of a sweep must give a program with the same number of qubits.".into());
         }
-        let isa = to_isa_with(&bare, &device.target, quality, true, false)?;
+        let turn = work.turn(&size)?;
+        let isa = to_isa_watched(&bare, &device.target, quality, true, false, &work.watch)?;
+        drop(turn);
+        work.watch.begin(Stage::Simulating, 0, 0);
         let (model, model_corrected, words) = match cal.as_deref() {
-            Some(cal) => model_values(&bare, backend, &device, cal, &parsed, mitigation, shots, &work.stop),
+            Some(cal) => model_values(&bare, backend, &device, cal, &parsed, mitigation, shots, &work.watch.stop),
             None => (Vec::new(), Vec::new(), Vec::new()),
         };
         corrections = words;
@@ -2193,30 +2211,23 @@ mod tests {
     }
 
     use super::*;
+    use qr2_lang::isa::to_isa_with;
 
-    /// Stop ends the simulation at once, and after the last moment it says so
-    /// instead of pretending that nothing was sent.
+    /// Stop ends the simulation at once.
     #[test]
-    fn local_work_can_be_stopped_until_it_is_sent() {
+    fn local_work_can_be_stopped() {
         let source = "qreg q[12]; creg c[12]; for r in 0..40 { h q; for i in 0..11 { cnot q[i], q[i + 1]; } measure q[0] -> c[0]; } measure q -> c;";
-        let work = Arc::new(Work::default());
-        WORK.lock().unwrap().insert("test-ticket".into(), Arc::clone(&work));
+        let work = Work::default();
         let start = Instant::now();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(50));
-                assert!(stop("test-ticket").is_ok());
+                assert!(work.halt());
             });
-            assert!(ideal_counts(source, &[], 9000, &work.stop).is_empty());
+            assert!(ideal_counts(source, &[], 9000, &work.watch.stop).is_empty());
         });
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
-        assert_eq!(work.commit().unwrap_err(), STOPPED);
-        let sent = Arc::new(Work::default());
-        WORK.lock().unwrap().insert("test-sent".into(), Arc::clone(&sent));
-        sent.commit().unwrap();
-        assert!(stop("test-sent").unwrap_err().contains("already on its way"));
-        assert!(stop("test-unknown").is_err());
-        WORK.lock().unwrap().retain(|ticket, _| !ticket.starts_with("test-"));
+        assert!(work.commit().is_err());
     }
 
     #[test]
@@ -2309,13 +2320,13 @@ mod tests {
     fn decisions_take_no_mitigation() {
         let program = compile_for_hardware("qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { x q[1]; } measure q[1] -> c[1];", &[]).unwrap();
         let device = Device { target: Arc::new(Target::line(4)), dynamic: true, fractional: false };
-        let isa = translate_for(&program, "ibm_x", &device, None, true).unwrap();
+        let isa = translate_for(&program, "ibm_x", &device, None, true, &Watch::default()).unwrap();
         assert_eq!(isa.conditionals, 1);
         let (options, applied) = sampler_options(Mitigation { twirling: true, dd: true, ..Default::default() }, &isa);
         assert_eq!(options, json!({}));
         assert!(applied[0].starts_with("none"), "{applied:?}");
         let old = Device { target: Arc::new(Target::line(4)), dynamic: false, fractional: false };
-        assert!(translate_for(&program, "ibm_old", &old, None, true).unwrap_err().contains("does not run circuits that decide"));
+        assert!(translate_for(&program, "ibm_old", &old, None, true, &Watch::default()).unwrap_err().contains("does not run circuits that decide"));
         assert!(runs_decisions(&json!({"conditional": false, "supported_instructions": ["cz", "if_else"]})));
         assert!(runs_decisions(&json!({"supported_features": ["qasm3", "dynamic_circuits"]})));
         assert!(!runs_decisions(&json!({"conditional": true, "supported_instructions": ["cz"]})));
@@ -2328,7 +2339,7 @@ mod tests {
         let source = "qreg q[2]; creg c[2]; x q[0]; measure_reset q[0] -> c[0]; x q[1]; measure q[1] -> c[1];";
         let program = compile_for_hardware(source, &[]).unwrap();
         let device = Device { target: Arc::new(Target::line(2)), dynamic: true, fractional: false };
-        let isa = translate_for(&program, "ibm_x", &device, None, false).unwrap();
+        let isa = translate_for(&program, "ibm_x", &device, None, false, &Watch::default()).unwrap();
         assert!(isa.qasm.contains("reset"), "{}", isa.qasm);
         let counts = model_counts(&program, &isa.qasm, None, (0.0, 0.0), 50, &AtomicBool::new(false));
         assert_eq!(counts, [("11".to_string(), 50u64)].into_iter().collect());
@@ -2352,7 +2363,7 @@ mod tests {
         // The local model uses the copy's calibration: a Bell pair, a little noisy.
         let program = compile_for_hardware(source, &[]).unwrap();
         let (device, cal) = device_for("fake_kingston").unwrap();
-        let isa = translate_for(&program, "fake_kingston", &device, cal.as_deref().map(|c| &c.quality), false).unwrap();
+        let isa = translate_for(&program, "fake_kingston", &device, cal.as_deref().map(|c| &c.quality), false, &Watch::default()).unwrap();
         let counts = calibrated_counts(&program, &isa, None, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
@@ -2422,14 +2433,14 @@ mod tests {
         let mut seen = Vec::new();
         for wanted in [false, true] {
             let d = device.with_fractional(wanted);
-            let v = translate_for(&program, "fake_kingston", &d, Some(&cal.quality), false).unwrap();
+            let v = translate_for(&program, "fake_kingston", &d, Some(&cal.quality), false, &Watch::default()).unwrap();
             let m = calibrated_counts(&program, &v, None, &cal, 20_000, &stop);
             seen.push(agree(&m));
         }
         println!("agreement with the ideal: cz {:.4}, rzz {:.4}", seen[0], seen[1]);
         assert!(seen[1] > seen[0] - 0.002 && seen[1] > 0.95, "{seen:?}");
         // Twirling: readouts yes, gates no.
-        let isa = translate_for(&program, "fake_kingston", &device.with_fractional(true), Some(&cal.quality), true).unwrap();
+        let isa = translate_for(&program, "fake_kingston", &device.with_fractional(true), Some(&cal.quality), true, &Watch::default()).unwrap();
         let (options, applied) = sampler_options(Mitigation { twirling: true, ..Default::default() }, &isa);
         assert_eq!(options["twirling"], json!({"enable_gates": false, "enable_measure": true}));
         assert!(applied[0].contains("not twirled"), "{applied:?}");

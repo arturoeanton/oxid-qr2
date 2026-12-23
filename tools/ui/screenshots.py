@@ -284,6 +284,17 @@ def ionq_rewritten(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("45-noise-warning")
+def noise_warning(ide):
+    # The vault's circuit is far beyond any device: estimated, not translated.
+    ide.open("11_rsa_vault")
+    ide.js("window.__ibm.translate = true; window.openRemote('ibm', 'run')")
+    ide.wait("!!document.querySelector('#ibm-prep .tr-held')", what="the warning")
+    save(ide, "45-noise-warning")
+    ide.js("window.__ibm.translate = false")
+    ide.key("Escape", vk=27)
+
+
 @shot("43-simulator-only")
 def simulator_only(ide):
     ide.open("06b_clifford_200_qubits")

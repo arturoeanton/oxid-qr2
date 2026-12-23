@@ -496,6 +496,10 @@ The key is checked with IBM and then stored in a file on your computer that only
 
 - **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
 - **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
+- **Too many gates** is said before translating. Open lesson 11, whose circuit has about 900,000 two-qubit gates, and click `Devices`: the dialog counts them at once and answers that the result would be noise, because fewer than 1 run in 100 would end without an error. The useful limit it gives depends on the errors of the device. **Translate anyway** goes on: a line shows the stage (choosing qubits, *variant 2 of 6*…) and the time, and **Cancel** stops it. Smaller programs, like lesson 7, are translated straight away and carry the warning. With a key of 16 bits or more the circuit would not fit in the memory of your computer, and the dialog explains it instead of trying. A form that asks for such a program gets the same words as an error.
+
+![Lesson 11: estimated before translating, with the useful limit of the device](docs/img/45-noise-warning.png)
+
 - **Fractional gates** appears when the device can run `rzz(θ)` and `rx(θ)` directly, and is ticked by default. A controlled rotation then takes one `rzz` instead of two `cz` (the summary says how many of the two-qubit gates are `rzz`), and a one-qubit rotation one pulse instead of two. Try it with `ctrl(q[0]) ry(0.7) q[1];`: two `cz` become one `rzz`. Circuits that decide while they run, and expectation values with zero-noise extrapolation, keep `cz`; they are used only where they save two-qubit gates, because gates are not twirled in a circuit with any fractional gate.
 - **Shots** is how many times the device runs the circuit.
 - **Time limit** is the most device time the job may use, in seconds. If the device works on it for longer, IBM cancels it, so a mistake cannot use up your month. A small program like a Bell pair uses a few seconds; the dialog remembers the last limit you chose.
@@ -580,7 +584,7 @@ IonQ's computers hold each qubit in an ion, and any two ions can interact direct
 ![IonQ's simulators and the translated program](docs/img/40-ionq-run.png)
 
 - **IonQ's simulators** go from `ideal` (no noise) to the noise of each machine. **Quantum computers** are listed below with their state and queue, only to be seen.
-- **Program** shows the translation: how many two-qubit gates (`zz` for Forte, `ms` for Aria) in how many layers. There are no swaps to add. Compare it with the IBM tab in a program that joins distant qubits.
+- **Program** shows the translation: how many two-qubit gates (`zz` for Forte, `ms` for Aria) in how many layers. There are no swaps to add. A program with too many gates is estimated first, as with IBM. Compare it with the IBM tab in a program that joins distant qubits.
 - **Simulate here first** runs the same native circuit on your computer with the rates shown on the card. Nothing is sent.
 
 Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, this computer with noise, and the ideal result.

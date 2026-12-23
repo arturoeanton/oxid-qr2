@@ -6,6 +6,7 @@
 // the browser and never comes back.
 import { keepPlace, programTitle as ibmTitle, rewrites } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
+import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
 
 const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
@@ -33,7 +34,7 @@ function sweepValues(text) {
   return { values };
 }
 const sweepKey = () => 'qr2.ibm.sweep.' + ibmTitle();
-const short = (v) => (Math.abs(v) < 1e-12 ? '0' : Number(v.toPrecision(4)).toString());
+const short = (v) => (Number.isInteger(v) ? String(v) : Math.abs(v) < 1e-12 ? '0' : Number(v.toPrecision(4)).toString());
 /** The observables last written for this program. */
 const obsKey = () => 'qr2.ibm.obs.' + ibmTitle();
 /** Practice copies (`fake_kingston`…) are simulated here; they never reach IBM. */
@@ -79,6 +80,7 @@ async function openIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
+  translation.allowed.clear();
   // The translation and the observables belong to the program that is open now.
   ibm.prep = null;
   ibmEl('ibm-observables').value = localStorage.getItem(obsKey()) || '';
@@ -169,19 +171,20 @@ function drawRun() {
   ibmEl('ibm-observables-box').hidden = !estimating();
   const obs = ibmEl('ibm-observables');
   // A first guess for a program never sent this way: Z on every qubit.
-  if (estimating() && !obs.value.trim() && p && !p.error) obs.value = localStorage.getItem(obsKey()) || 'Z'.repeat(p.qubits);
+  if (estimating() && !obs.value.trim() && usable(p)) obs.value = localStorage.getItem(obsKey()) || 'Z'.repeat(p.qubits);
   if (!ibm.device) box.innerHTML = ibm.loading ? '<span class="ibm-muted">Waiting for the list of devices…</span>' : '<span class="ibm-muted">Pick a device to see how the program translates to it.</span>';
-  else if (!p) box.innerHTML = '<span class="ibm-muted ibm-working">Translating the program for this device…</span>';
-  else if (p.error) box.innerHTML = `<span class="ibm-warn">${esc(p.error)}</span>`;
+  else if (!usable(p)) box.innerHTML = translation.notice(p);
   else {
     box.innerHTML = `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} on physical qubit${p.physical.length === 1 ? '' : 's'} ${p.physical.join(', ')}` +
       ` · <b>${p.two_qubit_gates}</b> two-qubit gate${p.two_qubit_gates === 1 ? '' : 's'}${p.fractional_gates ? ` (${p.fractional_gates} of them <code>rzz</code>)` : ''} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'}` +
       (p.swaps ? ` · ${p.swaps} swap${p.swaps === 1 ? '' : 's'} added to bring distant qubits together` : '') +
       (p.conditionals ? ` · decides while it runs: ${p.conditionals} <code>if</code> block${p.conditionals === 1 ? '' : 's'} on measured bits (a dynamic circuit; twirling and dynamical decoupling do not apply)` : '') +
       qualityLine(p.quality, practice) +
+      noiseLine(p) +
       rewrites(p) +
       (p.fractional_offered ? `<label class="ibm-fractional" title="The device can run rzz(θ) and rx(θ) directly. A controlled rotation then takes one rzz instead of two cz, and a one-qubit rotation one pulse instead of two. Not used in circuits that decide while they run, nor with zero-noise extrapolation."><input type="checkbox" id="ibm-fractional"${ibm.fractional ? ' checked' : ''}><span>Fractional gates <code>rzz(θ)</code> and <code>rx(θ)</code>${ibm.fractional && !p.fractional_gates ? ' <span class="ibm-muted">(this program gains nothing from them)</span>' : ''}</span></label>` : '') +
-      `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>`;
+      `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>` +
+      (ibm.busy ? translation.working(false) : '');
   }
   renderSweepChoice(p);
   // Expectation values and sweeps give no counts for a form to read.
@@ -196,7 +199,7 @@ function drawRun() {
   ibmEl('ibm-twirl').parentElement.title = p?.mid_measurements
     ? 'This program measures in the middle: only its gates are twirled, not those readouts.'
     : 'Runs many randomized versions of the circuit that are equivalent to it, so that the device\'s systematic errors average out into random noise.';
-  const ready = p && !p.error && ibm.device && !ibm.busy;
+  const ready = usable(p) && ibm.device && !ibm.busy;
   // A practice copy is only simulated: no sending, no time limit, and of the
   // mitigation only what the local model can show (the corrections of expectation values).
   for (const id of ['ibm-send', 'ibm-limit-label']) ibmEl(id).hidden = practice;
@@ -226,7 +229,7 @@ function drawRun() {
 
 /** The sweep row: only for programs with a `param`. */
 function renderSweepChoice(p) {
-  const row = ibmEl('ibm-sweep'), params = p && !p.error ? p.params || [] : [];
+  const row = ibmEl('ibm-sweep'), params = usable(p) ? p.params || [] : [];
   row.hidden = !params.length;
   if (!params.length) return;
   const saved = JSON.parse(localStorage.getItem(sweepKey()) || 'null') || {};
@@ -266,16 +269,14 @@ function qualityLine(q, practice) {
   return `<div class="ibm-muted ibm-quality">Qubits picked from ${source}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
+const translation = new Translation({ call: ibmCall, box: ibmEl('ibm-prep'), again: () => prepareIbm(), open: () => !ibmEl('ibm').hidden && ibmEl('ibm').dataset.provider !== 'ionq' });
 function prepareIbm() { return (ibm.preparing = translateIbm()); }
 async function translateIbm() {
   if (!ibm.device || ibmEl('ibm').hidden) return;
   ibm.prep = null;
   if (ibm.tab === 'run') renderRun();
   const turn = ibm.turn = (ibm.turn || 0) + 1;
-  let prep;
-  try {
-    prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: ibm.device, estimator: estimating(), fractional: ibm.fractional });
-  } catch (e) { prep = { error: e.message }; }
+  const prep = await translation.prepare({ source: app.docs[0].text, params: app.params, backend: ibm.device, estimator: estimating(), fractional: ibm.fractional });
   if (turn !== ibm.turn) return ibm.preparing;   // something changed meanwhile: the later answer counts
   ibm.prep = prep;
   if (ibm.tab === 'run') renderRun();
@@ -538,7 +539,7 @@ ibmEl('ibm-disconnect').onclick = async () => {
   try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.device = null; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
 };
 const sendIbm = async (local) => {
-  ibm.busy = local ? 'local' : 'send'; ibm.stopping = false; ibm.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+  ibm.busy = local ? 'local' : 'send'; ibm.stopping = false; ibm.ticket = translation.follow();
   ibmError(''); renderRun();
   try {
     localStorage.setItem('qr2.ibm.limit', ibmEl('ibm-limit').value);
@@ -556,6 +557,7 @@ const sendIbm = async (local) => {
     ibm.tab = form.guest && !estimating() && !sweep ? 'run' : 'jobs';
   } catch (e) { ibmError(e.message); }
   ibm.busy = false;
+  translation.done(ibm.ticket);
   renderIbm();
   form.update(ibm.jobs);
   pollIbm();

@@ -10,6 +10,7 @@
 //! always the same ones, so a program always translates in the same way.
 
 use crate::isa::{Calibration, Target, UNUSABLE};
+use crate::watch::{Stage, Watch};
 use crate::{OpKind, Program};
 use std::collections::BTreeMap;
 
@@ -393,7 +394,7 @@ fn exchange(p: u32, q: u32, at: &mut [u32], holds: &mut [u32], partner: &mut [u3
 }
 
 /// Routes the circuit from `layout`, forwards or `backwards`. Steps are only kept when asked for.
-fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: bool, taste: Taste, dice: &mut Dice) -> Routed {
+fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: bool, taste: Taste, dice: &mut Dice, watch: &Watch) -> Routed {
     let nodes = &circuit.nodes;
     let (before, after): (fn(&Node) -> &Vec<u32>, fn(&Node) -> &Vec<u32>) = if backwards { (|n| &n.after, |n| &n.before) } else { (|n| &n.before, |n| &n.after) };
     let mut missing: Vec<u32> = nodes.iter().map(|n| before(n).len() as u32).collect();
@@ -411,7 +412,13 @@ fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: 
     let mut ahead: Vec<u32> = Vec::new();
     let mut mark = vec![0u32; nodes.len()];
     let mut stamp = 0u32;
+    let mut turns = 0usize;
     while !front.is_empty() {
+        turns += 1;
+        // Stopped: what is returned is not used.
+        if turns % 256 == 0 && watch.stopped() {
+            break;
+        }
         let mut ran = false;
         let mut k = 0;
         while k < front.len() {
@@ -648,7 +655,7 @@ pub(crate) fn side_by_side<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync)
 
 /// The best few plans for the program, the most promising first. Empty when it
 /// does not fit on the part of the chip that works.
-pub(crate) fn plans(program: &Program, circuit: &Circuit, chip: &Chip, keep: usize) -> Vec<Plan> {
+pub(crate) fn plans(program: &Program, circuit: &Circuit, chip: &Chip, keep: usize, watch: &Watch) -> Vec<Plan> {
     let n = circuit.n;
     if n == 0 || n > chip.size() {
         return Vec::new();
@@ -660,20 +667,28 @@ pub(crate) fn plans(program: &Program, circuit: &Circuit, chip: &Chip, keep: usi
     }
     // The work grows with the program: a large one gets fewer starts.
     let starts = (1_000_000 / circuit.len().max(1)).clamp(2, 150);
-    let mut found = side_by_side(starts, |k| {
+    watch.begin(Stage::Placing, starts as u64, 0);
+    let mut found: Vec<(f64, Plan)> = side_by_side(starts, |k| {
         // Each start has its own dice: the result does not depend on the threads.
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(2 * k as u64 + 1));
         let taste = Taste { ahead: [0.5, 0.8, 0.3][k % 3], share: [0.0, 0.5][k % 2] };
         let start = chip.alive[dice.roll(chip.alive.len())];
         let mut layout = first_layout(circuit, chip, start);
         for _ in 0..2 {
-            layout = route(circuit, chip, &layout, false, false, taste, &mut dice).end;
-            layout = route(circuit, chip, &layout, true, false, taste, &mut dice).end;
+            layout = route(circuit, chip, &layout, false, false, taste, &mut dice, watch).end;
+            layout = route(circuit, chip, &layout, true, false, taste, &mut dice, watch).end;
         }
-        let steps = route(circuit, chip, &layout, false, true, taste, &mut dice).steps;
+        let steps = route(circuit, chip, &layout, false, true, taste, &mut dice, watch).steps;
         let plan = Plan { layout, steps };
-        (weigh(circuit, chip, &plan, &of), plan)
-    });
+        if watch.stopped() {
+            return None;
+        }
+        watch.finish_one();
+        Some((weigh(circuit, chip, &plan, &of), plan))
+    }).into_iter().flatten().collect();
+    if watch.stopped() {
+        return Vec::new();
+    }
     found.sort_by(|x, y| x.0.total_cmp(&y.0));
     found.truncate(keep);
     found.into_iter().map(|(_, plan)| move_to_better(circuit, chip, plan, &of)).collect()

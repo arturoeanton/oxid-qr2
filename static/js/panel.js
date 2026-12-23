@@ -104,7 +104,7 @@ function panelBridge() {
     for (;;) {
       const m = await next(type, 'error', 'compiled');
       if (m.type === 'error') throw new Error(m.msg);
-      if (m.ok === false) throw new Error(`line ${m.error.line}: ${m.error.msg}`);
+      if (m.ok === false) throw new Error(`${m.error.line ? `line ${m.error.line}: ` : ''}${m.error.msg}`);
       if (m.type === type) return m;   // a run may have to compile first
     }
   };

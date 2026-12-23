@@ -24,7 +24,7 @@ fn goes_to(lesson: &examples::Example, provider: &str) -> bool {
     lesson.devices.iter().any(|d| d == provider)
 }
 
-/// Its translation for an IBM chip takes about a minute and a half (14-bit Shor:
+/// Its translation for an IBM chip is long without optimizations (14-bit Shor:
 /// more than two million two-qubit gates): it goes to IBM, but it is checked
 /// only when asked, with `ALL_LESSONS=1`.
 const SLOW_ON_IBM: &str = "11_rsa_vault";

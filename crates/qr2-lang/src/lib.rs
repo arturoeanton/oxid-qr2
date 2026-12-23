@@ -24,6 +24,8 @@ pub mod math;
 pub mod parser;
 pub mod qasm;
 pub mod resources;
+pub mod size;
+pub mod watch;
 
 pub use dag::Fusion;
 pub use ir::{CExpr, Cond, Dest, Flow, Op, OpKind, Param, Program, Reg, Stats, UiPanel, Var};
@@ -122,8 +124,8 @@ pub fn estimate_resources(src: &str, env: CompileEnv, assumptions: resources::As
     Ok(resources::estimate(census, assumptions))
 }
 
-/// Like [`compile`], with injected parameters and access to panel files.
-pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result<Program, Diag> {
+/// Text → operations of the language, still not lowered.
+pub(crate) fn front<'a>(src: &str, env: CompileEnv<'a>) -> Result<(elab::Elab<'a>, Vec<Op>), Diag> {
     // Some Windows editors start every file with this invisible mark.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     // Two input languages, one pipeline: OpenQASM is translated to the same AST.
@@ -133,6 +135,12 @@ pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result
     if el.nq == 0 {
         return Err(Diag { line: 1, col: 1, msg: "the program declares no `qreg`".into() });
     }
+    Ok((el, hir))
+}
+
+/// Like [`compile`], with injected parameters and access to panel files.
+pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result<Program, Diag> {
+    let (el, hir) = front(src, env)?;
     let hir_ops = hir.len();
     let circuit = ir::circuit_of(&hir, &el.cregs, &el.vars);
 

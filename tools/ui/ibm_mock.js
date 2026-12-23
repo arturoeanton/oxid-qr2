@@ -143,6 +143,13 @@
     const url = String(input.url || input);
     const at = url.indexOf('/api/ibm/');
     if (at < 0) return real(input, init);
+    // `__ibm.translate`: this computer's own server translates, for its practice
+    // copy of a real device. It needs no account and sends nothing.
+    const path = url.slice(at + 9);
+    if (state.translate && ['prepare', 'progress', 'stop'].includes(path)) {
+      const body = JSON.parse(init.body);
+      return real(input, { ...init, body: JSON.stringify({ ...body, backend: 'fake_kingston' }) });
+    }
     // `__ibm.slow`: a job takes forever, until it is stopped.
     if (state.slow && url.endsWith('/api/ibm/jobs') && init.body) {
       const { ticket } = JSON.parse(init.body);

@@ -44,6 +44,7 @@ use crate::ir::{CExpr, Cond, Flow, OpKind, Program};
 use crate::math::*;
 use std::f64::consts::{FRAC_PI_2, PI};
 use crate::route::{self, wires, Step};
+use crate::watch::{Stage, Watch};
 use std::fmt::Write;
 
 /// What we need to know about the device: how many qubits and which ones touch.
@@ -745,8 +746,12 @@ pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_
     to_isa_with(program, target, None, physical_names, require_measure)
 }
 
-/// Operations from which a program is long to translate.
+/// Operations from which a program is long to translate: fewer ways are tried.
 const LONG: usize = 50_000;
+/// And from here on, only one: along a row of neighbours, which needs no search.
+const VERY_LONG: usize = 200_000;
+/// How often a translation says how far it is, and looks at whether to stop.
+pub(crate) const PULSE: usize = 4096;
 
 /// One way to write the program: which qubits, who sits where, and how they move.
 struct Way {
@@ -760,6 +765,11 @@ struct Way {
 /// Like [`to_isa`], but if there is a calibration it picks the row with the lowest error
 /// (avoiding broken couplings and qubits) instead of the first one that turns up.
 pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Calibration>, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+    to_isa_watched(program, target, calibration, physical_names, require_measure, &Watch::default())
+}
+
+/// Like [`to_isa_with`], followed and stopped through `watch`.
+pub fn to_isa_watched(program: &Program, target: &Target, calibration: Option<&Calibration>, physical_names: bool, require_measure: bool, watch: &Watch) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
     if n > target.n_qubits {
         return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
@@ -787,10 +797,21 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
     // Ways to write it, from which the best is kept. A long program takes long to
     // write (and a lot of memory): fewer are tried.
     let long = program.ops.len() > LONG;
+    // Along a row of neighbours, swaps and gates share more `cz`.
+    let line = match calibration {
+        Some(cal) => find_best_line(target, n, cal).or_else(|| find_line(&healthy(target, cal), n)),
+        None => find_line(target, n),
+    };
+    let only_one = program.ops.len() > VERY_LONG;
+    let kinds = if only_one { &kinds[..1] } else { kinds };
     let mut ways: Vec<Way> = Vec::new();
     // First, anywhere on the chip.
-    let circuit = route::Circuit::new(program);
-    for plan in route::plans(program, &circuit, &chip, if long { 1 } else { 4 }) {
+    let plans = if only_one && line.is_some() { Vec::new() } else {
+        let circuit = route::Circuit::new(program);
+        route::plans(program, &circuit, &chip, if long { 1 } else { 4 }, watch)
+    };
+    watch.check()?;
+    for plan in plans {
         let mut used = plan.layout.clone();
         used.extend(plan.steps.iter().flat_map(|s| match *s {
             Step::Swap(p, q) => vec![p, q],
@@ -807,11 +828,7 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
             ways.push(Way { line: used.clone(), seats: (0..n).collect(), route: Route::Planned, steps: Some(steps.clone()), fractional });
         }
     }
-    // Then along a row of neighbours, where swaps and gates share more `cz`.
-    let line = match calibration {
-        Some(cal) => find_best_line(target, n, cal).or_else(|| find_line(&healthy(target, cal), n)),
-        None => find_line(target, n),
-    };
+    // Then along the row.
     if let Some(line) = line {
         // Where to seat each logical qubit in the row: the order in which they
         // were declared and one that brings together those that interact most,
@@ -821,6 +838,9 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
         if seated != seatings[0] {
             seatings.push(seated);
         }
+        if only_one {
+            seatings.drain(..seatings.len() - 1);
+        }
         for &fractional in kinds {
             for seats in &seatings {
                 for route in ROUTES.into_iter().skip(if long { ROUTES.len() - 1 } else { 0 }) {
@@ -829,14 +849,19 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
             }
         }
     }
-    // A few at a time: all of them written at once would not fit in memory.
-    for some in ways.chunks(8) {
+    // A few at a time, and fewer the longer they are: all of them written at
+    // once would not fit in memory.
+    let together = (8 * LONG / program.ops.len().max(1)).clamp(1, 8);
+    let work: usize = ways.iter().map(|w| w.steps.as_ref().map_or(program.ops.len(), |s| s.len())).sum();
+    watch.begin(Stage::Writing, ways.len() as u64, work as u64);
+    for some in ways.chunks(together) {
         for isa in route::side_by_side(some.len(), |k| {
             let w = &some[k];
-            translate(program, &w.line, w.seats.clone(), w.route, w.steps.as_deref(), w.fractional, physical_names, require_measure)
+            translate(program, &w.line, w.seats.clone(), w.route, w.steps.as_deref(), w.fractional, physical_names, require_measure, watch).inspect(|_| watch.finish_one())
         }) {
             consider(isa);
         }
+        watch.check()?;
     }
     match best {
         Some((_, isa)) => Ok(isa),
@@ -897,7 +922,7 @@ fn seat_by_interaction(program: &Program) -> Vec<usize> {
 /// starting at `line[seats[w]]`: as a row, moving things together as `route`
 /// says, or doing exactly the steps of `plan` (swaps by position in `line`).
 #[allow(clippy::too_many_arguments)]
-fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, plan: Option<&[Step]>, fractional: bool, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, plan: Option<&[Step]>, fractional: bool, physical_names: bool, require_measure: bool, watch: &Watch) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
     // `of[k]` = wires of operation `k`; `wire[l]` = the one that holds logical qubit `l` at the end.
     let (of, wire) = wires(program);
@@ -963,6 +988,10 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
     };
     let mut skip = 0;
     for (s, step) in steps.iter().enumerate() {
+        if s % PULSE == PULSE - 1 {
+            watch.advance(PULSE as u64)?;
+            watch.fits(b.body.len())?;
+        }
         if skip > 0 {
             skip -= 1;
             continue;
@@ -1192,7 +1221,7 @@ mod tests {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
             let line: Vec<u32> = (0..n as u32).collect();
-            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, None, false, true, true).unwrap();
+            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, None, false, true, true, &Watch::default()).unwrap();
             let best = to_isa(&program, &Target::line(n), true, true).unwrap();
             println!("{name}: {} cz in declared order, {} cz chosen ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
             assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: choosing never makes it worse");

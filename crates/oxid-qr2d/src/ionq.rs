@@ -36,15 +36,17 @@
 //! The one IonQ documents: a depolarizing channel after each gate, with one
 //! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
 
-use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, TOO_MANY_BITS, JobRecord, Work, MAX_JOBS};
+use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, TOO_MANY_BITS, JobRecord, MAX_JOBS};
+use qr2_lang::watch::Stage;
+use crate::work::{self, fits, with_ticket, Errors, Work};
 use qr2_lang::device::{decides, defer, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
-use qr2_lang::ion::{to_ions, Entangler, IonCircuit, Native};
+use qr2_lang::ion::{to_ions_watched, Entangler, IonCircuit, Native};
 use qr2_lang::{OpKind, Program};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 const API: &str = "https://api.ionq.co/v0.4";
 const PROBABILITIES: &str = "ionq.result.probabilities.json.v2";
@@ -322,7 +324,7 @@ impl Translated {
 
 /// IonQ decides nothing while the circuit runs and keeps one result per bit:
 /// such a program is rewritten (`qr2_lang::device`) with the same ideal result.
-fn translate(source: &str, params: &[(String, f64)], machine: &Machine) -> Result<Translated, String> {
+fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &Work) -> Result<Translated, String> {
     let mut program = compile_for_hardware(source, params)?;
     let notes: Vec<String> = measure_everything(&mut program).into_iter().collect();
     if program.n_clbits > 64 {
@@ -341,15 +343,16 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine) -> Resul
     if sent.n_qubits > machine.qubits {
         return Err(format!("Written without decisions, the program needs {} qubits ({} of them keep measured values) and {} has {}.", sent.n_qubits, sent.n_qubits - program.n_qubits, machine.name, machine.qubits));
     }
-    let ions = to_ions(&sent, machine.entangler)?;
+    work.check()?;
+    let ions = to_ions_watched(&sent, machine.entangler, &work.watch)?;
     Ok(Translated { program, sent, notes, rewrite, ions })
 }
 
 /// IonQ's circuit in the `native` gateset. It carries no measurements: IonQ
-/// reads every qubit at the end.
-fn native_input(ions: &IonCircuit) -> Value {
+/// reads every qubit at the end. At `most` so many gates, for a part of it.
+fn native_input(ions: &IonCircuit, most: usize) -> Value {
     let turns = |x: f64| (x * 1e12).round() / 1e12 + 0.0;
-    let gates: Vec<Value> = ions.gates.iter().filter_map(|g| Some(match g {
+    let gates: Vec<Value> = ions.gates.iter().take(most).filter_map(|g| Some(match g {
         Native::Gpi { q, phase } => json!({"gate": "gpi", "target": q, "phase": turns(*phase)}),
         Native::Gpi2 { q, phase } => json!({"gate": "gpi2", "target": q, "phase": turns(*phase)}),
         Native::Zz { a, b, angle } => json!({"gate": "zz", "targets": [a, b], "angle": turns(*angle)}),
@@ -361,25 +364,60 @@ fn native_input(ions: &IonCircuit) -> Value {
 
 /// What is posted to IonQ for one job: always to a simulator.
 fn job_body(noise_model: &str, ions: &IonCircuit, shots: u64) -> Value {
-    let (kind, input) = if ions.mid_measurements { ("ionq.qasm3.v1", json!({"data": ions.qasm3()})) } else { ("ionq.circuit.v1", native_input(ions)) };
+    let (kind, input) = if ions.mid_measurements { ("ionq.qasm3.v1", json!({"data": ions.qasm3()})) } else { ("ionq.circuit.v1", native_input(ions, usize::MAX)) };
     json!({"type": kind, "backend": "simulator", "noise": {"model": noise_model}, "shots": shots, "input": input})
 }
+
+/// Gates shown in the dialog, at most.
+const SHOWN: usize = 10_000;
 
 /// The circuit as the dialog shows it, one gate per line.
 fn shown(ions: &IonCircuit) -> String {
     if ions.mid_measurements {
-        return ions.qasm3();
+        return work::excerpt(&ions.qasm3());
     }
-    let input = native_input(ions);
+    let input = native_input(ions, SHOWN);
     let gates: Vec<String> = input["circuit"].as_array().into_iter().flatten().map(|g| format!("  {g}")).collect();
-    format!("{{\"gateset\": \"native\", \"qubits\": {}, \"circuit\": [\n{}\n]}}", ions.n_qubits, gates.join(",\n"))
+    let rest = if ions.gates.len() > SHOWN { format!(",\n  … and {} gates more, not shown here", ions.gates.len() - SHOWN) } else { String::new() };
+    format!("{{\"gateset\": \"native\", \"qubits\": {}, \"circuit\": [\n{}{rest}\n]}}", ions.n_qubits, gates.join(",\n"))
 }
 
-/// Translates the program without sending it: what the IDE shows before confirming.
+/// The errors to estimate with; `None` on the simulator without noise.
+fn errors_of(machine: &Machine) -> Option<Errors> {
+    if machine.name == "ideal" {
+        return None;
+    }
+    // The random pair that the channel leaves is the right one 1 time in 16.
+    Some(rates_of(machine).map_or(Errors { two: 0.005, readout: 0.005, typical: true }, |r| Errors { two: r.two * 15.0 / 16.0, readout: r.readout, typical: false }))
+}
+
+/// Translates the program without sending it, however long it takes.
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
+    prepare_with_ticket(source, params, backend, true, "")
+}
+
+/// Translates the program without sending it: what the IDE shows before
+/// confirming. As with IBM, a long one whose answer would be noise is only
+/// estimated unless `anyway` (see [`crate::ibm::prepare_with_ticket`]).
+pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, anyway: bool, ticket: &str) -> Result<Value, String> {
+    with_ticket(ticket, qr2_lang::watch::STOPPED, |work| prepare_work(source, params, backend, anyway, work))
+}
+
+fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, anyway: bool, work: &Work) -> Result<Value, String> {
     let machine = machine(backend)?;
-    let t = translate(source, params, machine)?;
-    let (program, ions) = (&t.program, &t.ions);
+    let (size, listed) = work::measure(source, params)?;
+    if size.qubits > machine.qubits {
+        return Err(format!("The program needs {} qubits and {} has {}.", size.qubits, machine.name, machine.qubits));
+    }
+    let errors = errors_of(machine);
+    let estimate = work::outlook(size.two_qubit_gates(true), size.measurements, errors);
+    let too_long = fits(&size, 1).err();
+    if too_long.is_some() || (work::hold(&estimate) && !anyway) {
+        return Ok(json!({"held": true, "backend": backend, "qubits": size.qubits, "two_qubit_depth": size.depth, "estimate": estimate, "too_long": too_long, "params": listed}));
+    }
+    let _turn = work.turn(&size)?;
+    let t = translate(source, params, machine, work)?;
+    let ions = &t.ions;
     let mut out = json!({
         "backend": backend,
         "qubits": t.sent.n_qubits,
@@ -391,7 +429,8 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<
         "circuit": shown(ions),
         "rates": rates_of(machine),
         "has_model": rates_of(machine).is_some(),
-        "params": program.params.iter().map(|p| json!({"name": p.name, "value": p.value})).collect::<Vec<_>>(),
+        "params": listed,
+        "estimate": work::outlook(ions.two_qubit_gates as u64, t.sent.ops.iter().filter(|o| matches!(o.kind, OpKind::Measure { .. })).count() as u64, errors),
     });
     for (k, v) in rewrite_json(&t.notes, t.rewrite.as_ref()).as_object().into_iter().flatten() {
         out[k] = v.clone();
@@ -434,27 +473,15 @@ fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> 
 
 // ───────────────────────────── Jobs ─────────────────────────────
 
-static WORK: LazyLock<Mutex<HashMap<String, Arc<Work>>>> = LazyLock::new(Default::default);
-
-/// Stops the local part of the submission with that ticket.
+/// Stops the local part of the work with that ticket.
 pub fn stop(ticket: &str) -> Result<Value, String> {
-    let work = WORK.lock().unwrap_or_else(|e| e.into_inner()).get(ticket).cloned();
-    match work {
-        Some(work) if work.halt() => Ok(json!({"stopped": true})),
-        Some(_) => Err("Too late to stop it here: the job is already on its way to IonQ. Cancel it from the list of jobs.".into()),
-        None => Err("There is nothing left to stop: it has just finished.".into()),
-    }
+    work::stop(ticket, "IonQ")
 }
 
 /// Sends the program to one of IonQ's simulators or, with `local`, only
 /// simulates it here. [`stop`] interrupts it with the same `ticket`.
 pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
-    let work = Arc::new(Work::default());
-    WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&work));
-    // Also after a panic: the ticket must not outlive the work.
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| submit_work(source, params, backend, shots, title, local, &work)));
-    WORK.lock().unwrap_or_else(|e| e.into_inner()).remove(ticket);
-    outcome.unwrap_or_else(|_| Err("The simulator failed: this is a bug, please report it with the program. Look at the list of jobs before trying again.".into()))
+    with_ticket(ticket, STOPPED, |work| submit_work(source, params, backend, shots, title, local, work))
 }
 
 fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
@@ -466,17 +493,21 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
     }
-    let t = translate(source, params, machine)?;
+    let (size, _) = work::measure(source, params)?;
+    fits(&size, 1)?;
+    let turn = work.turn(&size)?;
+    let t = translate(source, params, machine, work)?;
+    drop(turn);
+    work.watch.begin(Stage::Simulating, 0, 0);
     let (program, ions) = (&t.program, &t.ions);
     let rates = rates_of(machine);
     if local && rates.is_none() {
         return Err(if machine.name == "ideal" { "The ideal simulator has no noise to imitate: Run in the IDE already gives that result.".into() } else { format!("IonQ publishes no noise rates for {backend}, and this account cannot read the machine's characterization. Send it to IonQ, or simulate forte-1 here.") });
     }
-    let model = rates.map(|r| model_counts(&t, r, shots, &work.stop)).unwrap_or_default();
-    let stopped = |_| STOPPED.to_string();
-    work.check().map_err(stopped)?;
-    let ideal = ideal_counts(source, params, shots, &work.stop);
-    work.commit().map_err(stopped)?;
+    let model = rates.map(|r| model_counts(&t, r, shots, &work.watch.stop)).unwrap_or_default();
+    work.check()?;
+    let ideal = ideal_counts(source, params, shots, &work.watch.stop);
+    work.commit()?;
     let id = match &creds {
         None if model.is_empty() => return Err("This program is too large to simulate here with noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into()),
         None => format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)),
@@ -633,7 +664,7 @@ mod tests {
     #[test]
     fn no_job_can_reach_a_quantum_computer() {
         for m in MACHINES.iter() {
-            let ions = translate(BELL, &[], m).unwrap().ions;
+            let ions = translate(BELL, &[], m, &Work::default()).unwrap().ions;
             let body = job_body(m.name, &ions, 100);
             assert_eq!((body["backend"].as_str(), body["noise"]["model"].as_str()), (Some("simulator"), Some(m.name)));
         }
@@ -646,16 +677,16 @@ mod tests {
 
     #[test]
     fn each_kind_of_circuit_travels_in_its_format() {
-        let forte = translate(BELL, &[], machine("forte-1").unwrap()).unwrap().ions;
+        let forte = translate(BELL, &[], machine("forte-1").unwrap(), &Work::default()).unwrap().ions;
         let body = job_body("forte-1", &forte, 500);
         assert_eq!((body["type"].as_str(), body["shots"].as_u64()), (Some("ionq.circuit.v1"), Some(500)));
         assert_eq!((body["input"]["gateset"].as_str(), body["input"]["qubits"].as_u64()), (Some("native"), Some(2)));
         assert!(body["input"]["circuit"].as_array().unwrap().contains(&json!({"gate": "zz", "targets": [0, 1], "angle": 0.25})), "{body}");
         assert!(serde_json::from_str::<Value>(&shown(&forte)).is_ok_and(|v| v == body["input"]));
-        let aria = native_input(&translate(BELL, &[], machine("aria-1").unwrap()).unwrap().ions);
+        let aria = native_input(&translate(BELL, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, usize::MAX);
         assert!(aria["circuit"].as_array().unwrap().iter().any(|g| g["gate"] == "ms" && g["phases"].as_array().is_some_and(|p| p.len() == 2)), "{aria}");
         let middle = "qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];";
-        let body = job_body("aria-1", &translate(middle, &[], machine("aria-1").unwrap()).unwrap().ions, 10);
+        let body = job_body("aria-1", &translate(middle, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, 10);
         assert_eq!(body["type"], "ionq.qasm3.v1");
         assert!(body["input"]["data"].as_str().unwrap().starts_with("OPENQASM 3.0;"));
     }
@@ -686,7 +717,7 @@ mod tests {
     /// one of the errors that break it happens.
     #[test]
     fn the_local_model_follows_the_published_rates() {
-        let t = translate(BELL, &[], machine("fake_forte").unwrap()).unwrap();
+        let t = translate(BELL, &[], machine("fake_forte").unwrap(), &Work::default()).unwrap();
         let rates = Rates { one: 0.0, two: 0.2, readout: 0.0 };
         let shots = 40_000;
         let counts = model_counts(&t, rates, shots, &AtomicBool::new(false));
