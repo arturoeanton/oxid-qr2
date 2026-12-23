@@ -4,6 +4,7 @@
     cargo build --release
     python3 tools/ui/test_ui.py            # every test
     python3 tools/ui/test_ui.py ibm help   # only the tests whose name contains a word
+    SLOW=6 python3 tools/ui/test_ui.py     # with a browser six times slower
 
 Needs Chrome, Chromium, Edge or Brave (set CHROME to choose). It starts its
 own server on a free port and never touches a real IBM Quantum account: see
@@ -718,11 +719,13 @@ def an_openqasm_instruction_is_explained(ide):
     ide.open("12_openqasm_common_language")
     tip = "(document.getElementById('explain').hidden ? '' : document.getElementById('explain').textContent)"
     def rest(rows, text, dx=4):
-        """The mouse, still on the first letters of `text`."""
-        ide.js(f"""(() => {{ const l = [...document.querySelectorAll('{rows} .ln')].find(l => l.textContent.includes({json.dumps(text)}));
+        """The mouse, still on the first letters of `text`. A hand is never quite still: it
+        moves again now and then, so a scroll that arrives late does not hide it for good."""
+        ide.js(f"""clearInterval(window.__hand); (() => {{ const l = [...document.querySelectorAll('{rows} .ln')].find(l => l.textContent.includes({json.dumps(text)}));
           l.scrollIntoView({{block: 'center'}}); const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.trim()) {{}}
-          const g = document.createRange(); g.setStart(n, n.data.search(/\\S/)); g.setEnd(n, n.data.length); const r = g.getBoundingClientRect(), at = {{bubbles: true, clientX: r.left + {dx}, clientY: r.top + 6}};
-          setTimeout(() => document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent('mousemove', at)), 60); }})(); 1""")
+          const g = document.createRange(); g.setStart(n, n.data.search(/\\S/)); g.setEnd(n, n.data.length);
+          const move = () => {{ const r = g.getBoundingClientRect(), at = {{bubbles: true, clientX: r.left + {dx}, clientY: r.top + 6}}; document.elementFromPoint(at.clientX, at.clientY)?.dispatchEvent(new MouseEvent('mousemove', at)); }};
+          setTimeout(move, 60); window.__hand = setInterval(move, 900); }})(); 1""")
     set_source(ide, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q; bit[2] c;\nctrl @ x q[0], q[1];\nif (c == 1) { x q[0]; }\nc = measure q;\n")
     rest("#hl", "ctrl @")
     ide.wait(f"{tip} === 'X on q[1] when q[0] is 1 (a CNOT).'", what="the explanation")
@@ -732,7 +735,7 @@ def an_openqasm_instruction_is_explained(ide):
     rest("#hl", "if (c")
     ide.wait(f"{tip}.startsWith('What follows happens only if c, read as a number, is 1')", what="the condition")
     # The keyboard: the instruction at the caret.
-    ide.js("(() => { const s = document.getElementById('src'); s.focus(); const at = s.value.indexOf('x q[0]; }'); s.setSelectionRange(at, at); s.dispatchEvent(new KeyboardEvent('keydown', {key: '.', ctrlKey: true, bubbles: true})); })(); 1")
+    ide.js("clearInterval(window.__hand); (() => { const s = document.getElementById('src'); s.focus(); const at = s.value.indexOf('x q[0]; }'); s.setSelectionRange(at, at); s.dispatchEvent(new KeyboardEvent('keydown', {key: '.', ctrlKey: true, bubbles: true})); })(); 1")
     ide.wait(f"{tip}.startsWith('X on q[0]: 0 becomes 1')", what="the one at the caret")
     # `.qr2` has none; its translation does.
     ide.open("02_bell_and_spooky_collapse")
@@ -2429,12 +2432,15 @@ def picker_searches_and_opens_with_the_keyboard(ide):
 def the_page_rests_when_nothing_changes(ide):
     ide.open("02_bell_and_spooky_collapse")
     ide.js("(() => { const p = CanvasRenderingContext2D.prototype, old = p.clearRect; window.__draws = 0; p.clearRect = function (...a) { if (this.canvas.id === 'cv-qubits') window.__draws++; return old.apply(this, a); }; })()")
-    per_second = lambda during: ide.js("new Promise((done) => { window.__draws = 0; const t = setInterval(() => { %s }, 100); setTimeout(() => { clearInterval(t); done(window.__draws); }, 1000); })" % during)
+    # How many the browser could draw is counted too: a slow computer never gets past the resting rate.
+    ide.js("window.__frames = 0; (function f() { window.__frames++; requestAnimationFrame(f); })()")
+    per_second = lambda during: ide.js("new Promise((done) => { window.__draws = window.__frames = 0; const t = setInterval(() => { %s }, 100); setTimeout(() => { clearInterval(t); done(window.__draws); }, 1000); })" % during)
     time.sleep(1.3)
     resting = per_second("")
     moving = per_second("window.dispatchEvent(new Event('pointermove'))")
     check(1 <= resting <= 17, f"{resting} drawings per second at rest")
-    check(moving > resting * 1.5, f"{moving} drawings per second while the mouse moves, {resting} at rest")
+    possible = ide.js("window.__frames")
+    check(moving > resting * 1.5 or possible < 30, f"{moving} drawings per second while the mouse moves, {resting} at rest, {possible} possible")
 
 
 def main():

@@ -138,6 +138,9 @@ class Ide(Socket):
         page = self._until(lambda: [t for t in self._targets() if t["type"] == "page"], "the browser")
         super().__init__(self.debug, page[0]["webSocketDebuggerUrl"])
         self.call("Page.enable")
+        # A slow computer, such as the ones that run the tests on GitHub.
+        if float(os.environ.get("SLOW", 1)) > 1:
+            self.call("Emulation.setCPUThrottlingRate", rate=float(os.environ["SLOW"]))
         # The system's theme, as the page sees it. Dark unless a test asks otherwise.
         self.system_theme("dark")
         self.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_HOOK)
