@@ -11,7 +11,7 @@ own server on a free port and never touches a real IBM Quantum account: see
 browser.py.
 """
 import glob, json, os, sys, time, traceback, urllib.request, xml.etree.ElementTree
-from browser import Ide, ROOT, Socket
+from browser import Ide, ROOT, Socket, Socket
 from fake_model import FakeModel
 
 TESTS = []
@@ -2484,6 +2484,44 @@ def the_first_change_to_a_lesson_says_where_it_is_kept(ide):
         only_projects(ide)
         for table, key in (("exercises", "103_minus"), ("exercises", "102_plus"), ("settings", "lessonNotes")):
             ide.js(f"fetch('/api/store/{table}/{key}', {{ method: 'DELETE' }}).then(r => r.json())")
+
+
+def reload_asks(ide):
+    """Reloads as a person would. Did the browser ask first? (Then the page is left.)"""
+    ide.mouse(*[ide.rect(".topbar")[2] / 2, 20])      # a page nobody touched never asks
+    page = next(t for t in ide._targets() if t["type"] == "page" and t["url"].startswith(ide.base))
+    watch = Socket(ide.debug, page["webSocketDebuggerUrl"])
+    watch.call("Page.enable")
+    ide.js("setTimeout(() => location.reload(), 50); 1")
+    while (event := json.loads(watch._frame()).get("method")) not in ("Page.javascriptDialogOpening", "Page.loadEventFired"):
+        pass
+    asked = event == "Page.javascriptDialogOpening"
+    if asked:
+        watch.call("Page.handleJavaScriptDialog", accept=True)
+    watch.close()
+    ide.wait("document.readyState === 'complete' && !window.__here && !!window.qr2ide?.app.compiled", what="the page to load again")
+    return asked
+
+
+@test
+def the_browser_asks_only_if_something_would_be_lost(ide):
+    bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
+    ide.open("01_superposition_and_phase")
+    again(ide, bell)                                  # (without `fresh`, so that a reload keeps what is stored)
+    original = ide.js(value)
+    # Reloaded at once, before the pause that stores what is typed: nothing is lost and nothing is asked.
+    ide.js("window.__here = 1")
+    write(ide, original + "\n// just typed")
+    check(not reload_asks(ide), "everything is stored: there was nothing to ask")
+    check(ide.js(value).endswith("// just typed"), "what was typed right before was lost")
+    # When the browser refuses to store it, the page does not go away without a question.
+    ide.js("window.__here = 1; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') }; 1")
+    write(ide, original + "\n// cannot be stored")
+    check(reload_asks(ide), "the change could not be stored: it should ask")
+    check(ide.js(value).endswith("// just typed"), "the last version that was stored is the one that comes back")
+    # And with nothing changed, nothing.
+    ide.js("window.__here = 1")
+    check(not reload_asks(ide), "nothing changed since: there was nothing to ask")
 
 
 @test

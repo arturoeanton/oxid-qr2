@@ -16,6 +16,7 @@ import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, initProjects, keepLesson, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, restoreOriginal, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initPicker } from './js/picker.js';
+import { isUnsaved } from './js/drafts.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
 import { initFooter, paintPanels } from './js/footer.js';
@@ -142,7 +143,8 @@ function init() {
   for (const id of ['sel-backend', 'eng-camps', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', scheduleSave);
   // A phone may close the page without saying so: it only hides it.
   document.addEventListener('visibilitychange', () => { if (document.hidden) keepLesson(); });
-  window.addEventListener('beforeunload', (ev) => { keepLesson(); if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
+  // What was just typed is stored now; the browser asks only if something could not be.
+  window.addEventListener('beforeunload', (ev) => { keepLesson(); if (isUnsaved()) ev.preventDefault(); if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
   $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   const translate = (how) => () => send({ cmd: 'export', ...how, source: app.docs[0].text, params: app.params, assets: editedAssets() });
   $('btn-export').onclick = translate({});

@@ -177,7 +177,7 @@ Things to know about projects:
 
   ![The first change to a lesson: where it is kept, and a button to save a copy](docs/img/53-lesson-note.png)
 
-- If a new version of oxid-qr2 brings a different version of a lesson that you had changed, a line above the editor says so: **See the new one** opens it in another tab, next to yours, and **Keep mine** goes on with what you had. If the browser has no room left to keep your changes, it says that as well: save a copy.
+- If a new version of oxid-qr2 brings a different version of a lesson that you had changed, a line above the editor says so: **See the new one** opens it in another tab, next to yours, and **Keep mine** goes on with what you had. If the browser has no room left to keep your changes, it says that as well, and asks before you close the page: save a copy.
 - Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Menu ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
