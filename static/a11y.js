@@ -8,7 +8,7 @@
 //    readers read on their own.
 
 const $ = (id) => document.getElementById(id);
-const FOCUSABLE = 'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button, a[href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 const visible = (e) => !e.disabled && e.getClientRects().length > 0;
 
 // ───────────────────────────── Dialogs ──────────────────────────────

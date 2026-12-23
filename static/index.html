@@ -363,8 +363,8 @@
         <p>oxid-qr2 simulates a quantum computer and shows you what happens inside it. You write a circuit, run it one step at a time, and watch the qubits change.</p>
         <ol>
           <li><b>Pick a lesson</b> with <b>Open…</b> in the menu at the top left, or press <kbd>Ctrl O</kbd>. Type to search. Start with lesson 1. When a lesson finishes it tells you what comes next and why, and its card is ticked off.</li>
-          <li><b>Press <kbd>⏩</kbd></b> to run to the next <code>breakpoint</code>. The banner above the qubits shows the message of that breakpoint.</li>
-          <li><b>Press <kbd>⏭</kbd></b> to execute one statement, and <b><kbd>⏮</kbd></b> to undo it. Going back is exact: a measurement keeps the outcome it had.</li>
+          <li><b>Press <kbd><svg class="ico" role="img" aria-label="Next breakpoint"><use href="#i-next"/></svg></kbd></b> to run to the next <code>breakpoint</code>. The banner above the qubits shows the message of that breakpoint.</li>
+          <li><b>Press <kbd><svg class="ico" role="img" aria-label="Step"><use href="#i-step"/></svg></kbd></b> to execute one statement, and <b><kbd><svg class="ico" role="img" aria-label="Step back"><use href="#i-back"/></svg></kbd></b> to undo it. Going back is exact: a measurement keeps the outcome it had.</li>
           <li><b>Click a qubit</b> to measure it by hand and see what it does to the qubits entangled with it.</li>
           <li><b>Change the program</b> in the editor. It compiles as you type; an error shows the line and the reason, and a mistyped name comes with a suggestion (<code>cnto</code> → <code>cnot</code>).</li>
         </ol>
@@ -461,15 +461,15 @@ measure q -> c;         // measure both qubits</pre>
       <section data-help-page="shortcuts" hidden>
         <h3>Controls</h3>
         <table>
-          <tr><td><kbd>▶</kbd></td><td>Run to the end. In the editor: <kbd>Shift Enter</kbd></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Run"><use href="#i-run"/></svg></kbd></td><td>Run to the end. In the editor: <kbd>Shift Enter</kbd></td></tr>
           <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; <kbd>■</kbd> ends them. The number of runs is chosen next to the histogram</td></tr>
-          <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint, <kbd>F8</kbd></td></tr>
-          <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement, <kbd>F10</kbd></td></tr>
-          <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement, <kbd>Shift F10</kbd></td></tr>
-          <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint, <kbd>Shift F8</kbd></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Next breakpoint"><use href="#i-next"/></svg></kbd></td><td>Run to the next breakpoint, <kbd>F8</kbd></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Step"><use href="#i-step"/></svg></kbd></td><td>Step: execute one statement, <kbd>F10</kbd></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Step back"><use href="#i-back"/></svg></kbd></td><td>Step back: undo the last statement, <kbd>Shift F10</kbd></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Previous breakpoint"><use href="#i-prev"/></svg></kbd></td><td>Go back to the previous breakpoint, <kbd>Shift F8</kbd></td></tr>
           <tr><td><kbd>■</kbd></td><td>Stop whatever is running (the program, many runs or a form) and go back to the start</td></tr>
-          <tr><td><kbd>⏸</kbd></td><td>Pause a run; <kbd>▶</kbd> continues it</td></tr>
-          <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Pause"><use href="#i-pause"/></svg></kbd></td><td>Pause a run; <kbd><svg class="ico" role="img" aria-label="Run"><use href="#i-run"/></svg></kbd> continues it</td></tr>
+          <tr><td><kbd><svg class="ico" role="img" aria-label="Stop"><use href="#i-stop"/></svg></kbd></td><td>End whatever is running and take every qubit back to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
           <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>
           <tr><td><kbd>Ctrl O</kbd></td><td>Open a lesson, an exercise or a project: type to search, arrows to move, <kbd>Enter</kbd> to open</td></tr>

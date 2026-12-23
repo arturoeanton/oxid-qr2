@@ -62,7 +62,7 @@ const MAC = /^(Mac|iP)/.test(navigator.platform);
 /** The keys as this computer names them: `Ctrl K` is `⌘ K` on a Mac. */
 export const keyNames = (text) => (MAC ? text.replace(/\bCtrl[ +]/g, '⌘ ') : text);
 export function nameKeys(root = document) {
-  for (const e of root.querySelectorAll('kbd')) e.textContent = keyNames(e.textContent);
+  for (const e of root.querySelectorAll('kbd:not(:has(svg))')) e.textContent = keyNames(e.textContent);
   for (const e of root.querySelectorAll('[title*="Ctrl"]')) e.title = keyNames(e.title);
 }
 

@@ -406,6 +406,14 @@ def nothing_is_out_of_reach_on_a_phone(ide):
 
 
 @test
+def a_lesson_opens_at_its_first_words(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    top = ide.js("(() => { const e = document.getElementById('editor').getBoundingClientRect(); return [...window.qr2ide.app.lineEls].findIndex(l => l.getBoundingClientRect().bottom > e.top + 8) })()")
+    first = ide.js("document.getElementById('src').value.split('\\n').findIndex(l => !l.startsWith('//!'))")
+    check(first > 0 and top == first, f"line {top + 1} is at the top, and the first one for the reader is {first + 1}")
+
+
+@test
 def results_are_read_as_bits(ide):
     ide.open("08_hello_form")
     check(ide.js("!!document.querySelector('#say code') && !document.getElementById('say').textContent.includes('`')"), "code in a message should look like code")

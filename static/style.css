@@ -83,6 +83,7 @@ body {
 small { color: var(--dim); font-weight: 400; }
 code, kbd { color: var(--accent); font-family: var(--mono); font-size: .92em; }
 kbd { color: var(--dim); margin-left: 10px; }
+kbd .ico { width: 12px; height: 12px; vertical-align: -1px; }
 [hidden] { display: none !important; }
 
 /* ── Top bar ── */

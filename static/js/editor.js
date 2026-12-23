@@ -187,6 +187,10 @@ export function setSource(name, text) {
   leaveProgram();
   app.dirty = true; app.errorLine = 0; app.activeLine = 0;
   showDoc(0);
+  // A lesson starts with lines for the IDE (`//! title: …`), which the page already
+  // shows elsewhere: it opens at the first one written for the reader. They are just above.
+  const first = text.split('\n').findIndex((l) => l.trim() && !l.startsWith('//!'));
+  if (first > 0) $('editor').scrollTop = app.lineEls[first]?.offsetTop || 0;
 }
 export function setWrap(on) {
   for (const id of ['editor', 'twin-code']) $(id).classList.toggle('wrap', on);
