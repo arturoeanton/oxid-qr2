@@ -131,18 +131,29 @@ function drawShots(ctx, w, h, mono) {
   const M = reg.all ? Math.min(counts.size, 64) : 2 ** reg.size;
   const shown = reg.all ? [...counts].sort(counts.size > 16 ? (a, b) => b[1] - a[1] : ([a], [b]) => (a < b ? -1 : 1)).slice(0, 64) : [...counts];
   const slot = plotW / M, bw = Math.max(3, Math.min(40, slot - 2));
+  // The number and its bits, if both fit under every bar; else the bits, else the number.
+  const name = [(y) => withBits(y, reg.size), (y) => bitsOf(y, reg.size), String].find((f) => reg.all || f(M - 1).length * 6.05 + 4 <= slot) || String;
   shown.forEach(([y, c], i) => {
     const x = pad.l + ((reg.all ? i : Number(y)) + 0.5) * slot, bh = (c / maxC) * plotH, p = c / total;
     ctx.fillStyle = P.now; ctx.fillRect(x - bw / 2, pad.t + plotH - bh, bw, bh);
     const error = 100 * Math.sqrt(p * (1 - p) / total);   // one standard deviation
-    specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.all ? y : `${reg.name} = ${y}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}`}\n${c} of ${total} runs (${(100 * p).toFixed(2)} ± ${error.toFixed(2)} %)` });
-    if (reg.all || M <= 32) slotLabel(ctx, String(y), x, h - 14, slot);
+    specHit.push({ x: x - Math.max(5, bw / 2), w: Math.max(10, bw), text: `${reg.all ? y : `${reg.name} = ${withBits(y, reg.size)}\n${reg.name} / 2^${reg.size} = ${(y / M).toFixed(6)}`}\n${c} of ${total} runs (${(100 * p).toFixed(2)} ± ${error.toFixed(2)} %)` });
+    if (reg.all || M <= 32) slotLabel(ctx, reg.all ? y : name(y), x, h - 14, slot);
   });
   ctx.fillStyle = P.axis;
   if (!reg.all && M > 32) { ctx.textAlign = 'left'; ctx.fillText('0', pad.l, h - 14); ctx.textAlign = 'right'; ctx.fillText(`2^${reg.size}`, w - pad.r, h - 14); }
   ctx.textAlign = 'center';
   const left = counts.size - shown.length;
   ctx.fillText(`${total.toLocaleString('en')} runs · ${reg.all ? 'all registers' : `register ${reg.name}`}${left ? ` · ${left} rarer outcomes not drawn` : ''}`, w / 2, h - 3);
+}
+
+const bitsOf = (v, size) => BigInt(v).toString(2).padStart(size, '0');
+/** A measured number with its bits, `3 (11)`, while they are few enough to read. */
+const withBits = (v, size) => (size > 1 && size <= 16 ? `${v} (${bitsOf(v, size)})` : String(v));
+/** What a run measured, in words: `c = 3 (11)   d = 0`. */
+export function cregText(cregs) {
+  const size = new Map((app.compiled?.cregs || []).map((r) => [r.name, r.size]));
+  return Object.entries(cregs).map(([k, v]) => `${k} = ${withBits(v, size.get(k) || 1)}`).join('   ');
 }
 
 export function cregValues(clbits) {
@@ -161,8 +172,8 @@ export function renderCregs(f = app.frame) {
   if (regs.length && f) {
     parts.push('creg: ' + regs.map((r) => {
       const v = (f.clbits >> BigInt(r.start)) & ((1n << BigInt(r.size)) - 1n);
-      const bits = r.size <= 16 ? ` (${v.toString(2).padStart(r.size, '0')})` : '';
-      return `${esc(r.name)} = <b>${v}</b>${bits}`;
+      const [value, ...bits] = withBits(v, r.size).split(' ');
+      return `${esc(r.name)} = <b>${value}</b> ${bits.join('')}`.trimEnd();
     }).join(' · '));
   }
   // Run-time `int` variables (long arrays are cut short).

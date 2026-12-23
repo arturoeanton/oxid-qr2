@@ -1,5 +1,5 @@
 // The circuit diagram.
-import { $, app, saveFile, timeToDraw } from './state.js';
+import { $, app, saveFile, timeToDraw, count } from './state.js';
 import { showDoc } from './editor.js';
 import { drawQubits, fitCanvas } from './qubits.js';
 import { drawSpectrum } from './spectrum.js';
@@ -38,7 +38,7 @@ export function layoutCircuit(ev) {
   $('circ-space').style.width = `${CIRC.gutter + app.circ.cols * CIRC.colW + 24}px`;
   $('circ-space').style.height = `${CIRC.top + (n + 1) * CIRC.rowH + 12}px`;
   $('circ-scroll').scrollLeft = 0;
-  $('circ-info').textContent = src.total > items.length ? `first ${items.length} of ${src.total} operations` : `${items.length} operations · ${app.circ.cols} columns`;
+  $('circ-info').textContent = src.total > items.length ? `first ${items.length} of ${src.total} operations` : `${count(items.length, 'operation')} · ${count(app.circ.cols, 'column')}`;
 }
 /** Statement about to be executed (Infinity if the program has finished). */
 function currentGroup() {

@@ -5,7 +5,7 @@ import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
 import { markLines, renderParams, showDoc, syncDocs } from './editor.js';
 import { findPanel, mountPanels, post, stopPanels, toPanels, unmountPanels } from './panel.js';
-import { cregValues, renderCregs } from './spectrum.js';
+import { cregText, cregValues, renderCregs } from './spectrum.js';
 import { layoutCircuit } from './circuit.js';
 import { log, logRun, say, showOutput } from './log.js';
 import { lessonDone } from './projects.js';
@@ -207,7 +207,7 @@ function onEvent(ev) {
       if (app.fresh) return;   // it was the previous program
       addRuns(ev.cregs || {});
       toPanels('finished', { cregs: ev.cregs || {}, elapsed_ms: ev.elapsed_ms, ops: ev.ops });
-      const regs = Object.entries(ev.cregs || {}).map(([k, v]) => `${k} = ${v}`).join('   ');
+      const regs = cregText(ev.cregs || {});
       const rate = ev.gates_per_s ? ` · ${fmtRate(ev.gates_per_s)} gates/s` : '';
       const noise = ev.noise_events != null ? ` · ${ev.noise_events} noise error${ev.noise_events === 1 ? '' : 's'}` : '';
       say('Run finished', `${regs}${noise}`);

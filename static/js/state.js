@@ -67,6 +67,8 @@ export function nameKeys(root = document) {
 }
 
 // ── Number formatting ──
+/** `1 column`, `8 columns`. */
+export const count = (n, what) => `${n.toLocaleString('en')} ${what}${n === 1 ? '' : 's'}`;
 export function fmtBytes(b) {
   if (b < 1024) return `${b} B`;
   if (b < 1 << 20) return `${(b / 1024).toFixed(1)} KB`;

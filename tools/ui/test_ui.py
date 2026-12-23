@@ -384,6 +384,19 @@ def a_dropped_file_opens(ide):
 
 
 @test
+def results_are_read_as_bits(ide):
+    ide.open("08_hello_form")
+    check(ide.js("!!document.querySelector('#say code') && !document.getElementById('say').textContent.includes('`')"), "code in a message should look like code")
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, "qreg q[2];\ncreg c[2];\nx q;\nmeasure q -> c;\n")
+    ide.wait("document.getElementById('circ-info').textContent.startsWith('4 operations')", what="the program")
+    ide.click("#btn-run")
+    ide.wait("document.getElementById('say').textContent.includes('c = 3 (11)')", what="the result with its bits")
+    set_source(ide, "qreg q[1];\nh q[0];\n")
+    ide.wait("document.getElementById('circ-info').textContent === '1 operation \u00b7 1 column'", what="one operation, in singular")
+
+
+@test
 def an_error_is_seen_and_fixed(ide):
     ide.open("02_bell_and_spooky_collapse")
     value = "document.getElementById('src').value"

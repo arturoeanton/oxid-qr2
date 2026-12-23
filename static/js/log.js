@@ -29,14 +29,21 @@ export function logRun(text) {
   }
   log('ok', 'run finished', text).dataset.runs = 1;
 }
+/** Text for the page, with what goes between backquotes as code. */
+export const withCode = (text) => text.split(/`([^`\n]+)`/).map((part, i) => {
+  if (i % 2 === 0) return document.createTextNode(part);
+  const code = document.createElement('code');
+  code.textContent = part;
+  return code;
+});
 /** The message that goes with the program: the lesson card or the last breakpoint. */
 export function say(title, text, wrong = false) {
   const el = $('say');
   el.classList.toggle('err', wrong);
   el.hidden = !title && !text;
   el.innerHTML = '';
-  const b = document.createElement('b'); b.textContent = title;
-  el.append(b, document.createTextNode(text ? ` ${text}` : ''));
+  const b = document.createElement('b'); b.append(...withCode(title));
+  el.append(b, ...withCode(text ? ` ${text}` : ''));
 }
 /** Selects the tab of the Output panel; with `reveal` it brings it into view (switching to Lab if needed). */
 export function showOutput(tab, reveal = false) {
