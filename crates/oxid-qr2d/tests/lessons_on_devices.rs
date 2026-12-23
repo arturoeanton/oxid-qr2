@@ -12,7 +12,7 @@
 //! [`SLOW_ON_IBM`]). The second line also simulates each lesson on both practice copies, with
 //! their noise (it takes a few minutes).
 
-use oxid_qr2d::{examples, ibm, ionq};
+use oxid_qr2d::{examples, exercises, ibm, ionq};
 use qr2_lang::device::{decides, defer, measure_everything, measures_a_bit_twice, unroll, ForDevice};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,6 +66,58 @@ fn lessons_on_practice_copies() {
     }
     println!("| Lesson | IBM fake_kingston | IonQ fake_forte |\n|---|---|---|\n{}", rows.join("\n"));
     println!("IBM {on_ibm}/{n}, IonQ {on_ionq}/{n}", n = lessons.len());
+}
+
+/// What each lesson and each solution of an exercise does on both practice copies, kept in
+/// `docs/DEVICES.md`: this test fails when it is not what the file says. To write it again:
+///
+/// ```text
+/// UPDATE_DEVICES=1 ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of
+/// ```
+#[test]
+fn table_of_what_runs_on_each_device() {
+    let update = std::env::var_os("UPDATE_DEVICES").is_some();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/DEVICES.md");
+    let kept = std::fs::read_to_string(path).unwrap_or_default();
+    let mut programs: Vec<(String, String)> = examples::all().into_iter().map(|l| (l.id, l.source)).collect();
+    let lessons = programs.len();
+    programs.extend(exercises::all().into_iter().map(|e| (e.id, e.solution)));
+    let cell = |r: Result<serde_json::Value, String>| match r {
+        Ok(v) => match v["rewrites"].as_array() {
+            Some(a) if !a.is_empty() => {
+                let what = |t: &str| [("measures nothing", "measured at the end"), ("`while`", "loops written out"), ("`int`", "`int` worked out"), ("its own bit", "one bit per measurement"), ("became controlled gates", "decisions as controlled gates")]
+                    .iter().find(|(piece, _)| t.contains(piece)).map_or_else(|| panic!("a new kind of rewrite: {t}"), |(_, name)| *name);
+                let extra = v["extra_qubits"].as_u64().unwrap_or(0);
+                format!("yes: {}{}", a.iter().filter_map(|t| t.as_str()).map(what).collect::<Vec<_>>().join(", "), if extra > 0 { format!(" (+{extra} qubits)") } else { String::new() })
+            }
+            _ => "yes".into(),
+        },
+        Err(e) => format!("**no**: {}", short(&e)),
+    };
+    let mut rows = Vec::new();
+    for (id, source) in &programs {
+        let slow = id == SLOW_ON_IBM && std::env::var_os("ALL_LESSONS").is_none();
+        let row = match kept.lines().find(|l| slow && l.starts_with(&format!("| {id} |"))) {
+            Some(before) => before.to_string(),
+            None => format!("| {id} | {} | {} |", cell(ibm::prepare(source, &[], "fake_kingston", false, true)), cell(ionq::prepare(source, &[], "fake_forte"))),
+        };
+        rows.push(row);
+    }
+    let yes = |rows: &[String], column: usize| rows.iter().filter(|r| r.split(" | ").nth(column).is_some_and(|c| c.starts_with("yes"))).count();
+    let (l, e) = rows.split_at(lessons);
+    let head = "| | IBM `fake_kingston` | IonQ `fake_forte` |\n|---|---|---|";
+    let text = format!(
+        "# What runs on each device\n\nEvery lesson as it is written, and the solution of every exercise, translated for the two practice copies. Nothing is sent.\n\n{head}\n| Lessons | {} of {n} | {} of {n} |\n| Exercises | {} of {m} | {} of {m} |\n\n## Lessons\n\n{head}\n{}\n\n## Exercises\n\n{head}\n{}\n\nWritten by `UPDATE_DEVICES=1 ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of`; the tests check that it is still true.\n",
+        yes(l, 1), yes(l, 2), yes(e, 1), yes(e, 2), l.join("\n"), e.join("\n"), n = l.len(), m = e.len(),
+    );
+    if update {
+        std::fs::write(path, &text).unwrap();
+        return;
+    }
+    for (now, before) in text.lines().zip(kept.lines()) {
+        assert_eq!(now, before, "docs/DEVICES.md is not up to date (see how to write it again above this test)");
+    }
+    assert_eq!(text.len(), kept.len());
 }
 
 /// The program compiled as the dialog compiles it for a device.

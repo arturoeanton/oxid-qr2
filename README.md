@@ -201,6 +201,17 @@ The **IonQ** tab of the same dialog connects to [IonQ Quantum Cloud](https://clo
 - **The key** is stored in `~/.config/oxid-qr2/ionq.json`, like IBM's. IonQ receives the translated circuit, the noise model and the number of shots; no source, comments or title.
 - **What has been tried with a real account** (22 December 2026, API v0.4): a Bell pair on `forte-1` and on `aria-1`, in native gates, came back and agreed with the local model at 99.5 % and 99.8 %. Programs that measure in the middle run on `ideal`, but on `forte-1` they fail at IonQ with `SimulationError` and no reason, including the example of IonQ's own documentation; the dialog warns before sending one, and the local model runs them with noise. The tests use a stand-in and no network.
 
+### What runs on each device
+
+Every lesson as it is written, and the solution of every exercise, translated for the two practice copies:
+
+| | IBM `fake_kingston` | IonQ `fake_forte` |
+|---|---|---|
+| Lessons | 25 of 26 | 23 of 26 |
+| Exercises | 34 of 34 | 34 of 34 |
+
+The four that are left out need more qubits than the device has: lesson 6b on both, and lessons 6 and 11 on IonQ. [docs/DEVICES.md](docs/DEVICES.md) has the table program by program, with what was rewritten in each. The tests translate them all again and fail if the table is no longer true.
+
 ## Performance
 
 [BENCHMARKS.md](BENCHMARKS.md) compares the CPU backend with Qiskit Aer on QFT, random, QAOA and GHZ circuits from 12 to 28 qubits, on one Apple Silicon machine, with the script to reproduce it. Read the notes there before quoting a number: it is one machine and four circuit families. The script records the version and commit it measured and refuses to start if the machine is busy.
