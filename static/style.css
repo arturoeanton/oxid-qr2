@@ -383,6 +383,7 @@ button.mini { padding: 0 7px; font-size: 11px; min-height: 24px; }
 .compile-info.err { color: var(--err); }
 .compile-info b { color: var(--text); }
 .lesson-note { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 10px; border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, transparent); font-size: 12px; line-height: 1.45; color: var(--soft); }
+.lesson-note.info { border-color: var(--line-2); background: var(--sunken); }
 .lesson-note[hidden] { display: none; }
 #lesson-note-text { flex: 1 1 260px; }
 #lesson-note-buttons { display: flex; flex-wrap: wrap; gap: 6px; }

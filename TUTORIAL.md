@@ -173,6 +173,10 @@ Things to know about projects:
 - The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
 - The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
 - **What you change in a lesson is kept too**, in this browser, along with what you typed in its form: it is there when you come back from another one, when you reload the page and tomorrow. The lesson itself is never touched, and its card in the picker says **Modified**. **Menu ▾ → Restore the original lesson** asks, and then deletes your changes. The answers to the exercises are kept with your projects instead, so they follow you to any browser; there the entry says **Restore the original exercise**.
+- The first time you change a lesson, a line above the editor says where your changes are kept, with a **Save a copy** button to turn them into a project of your own. `✕` closes it, and it is not shown again in that lesson.
+
+  ![The first change to a lesson: where it is kept, and a button to save a copy](docs/img/53-lesson-note.png)
+
 - If a new version of oxid-qr2 brings a different version of a lesson that you had changed, a line above the editor says so: **See the new one** opens it in another tab, next to yours, and **Keep mine** goes on with what you had. If the browser has no room left to keep your changes, it says that as well: save a copy.
 - Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Menu ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.

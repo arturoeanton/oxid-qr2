@@ -2341,7 +2341,7 @@ def marks_of(ide, entry):
 @test
 def changes_to_a_lesson_survive_a_reload(ide):
     bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
-    note = "(document.getElementById('lesson-note').hidden ? '' : document.getElementById('lesson-note-text').textContent)"
+    note = "(document.querySelector('#lesson-note:not([hidden], .info)') ? document.getElementById('lesson-note-text').textContent : '')"   # (the one of the first change has its own test)
     ide.open(bell)
     original = ide.js(value)
     check("Modified" not in marks_of(ide, bell), "nothing was changed yet")
@@ -2420,6 +2420,70 @@ def changes_to_a_lesson_survive_a_reload(ide):
     ide.js("Storage.prototype.setItem = window.__set")
     write(ide, original + "\n// there is room\n")
     ide.wait(f"{note} === '' && localStorage.getItem('oxid-qr2.lesson.{bell}').includes('there is room')", what="the change to be stored")
+
+
+@test
+def the_first_change_to_a_lesson_says_where_it_is_kept(ide):
+    bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
+    note = "(document.getElementById('lesson-note').hidden ? '' : document.getElementById('lesson-note-text').textContent)"
+    button = lambda text: ide.js(f"[...document.querySelectorAll('#lesson-note button')].find(b => b.textContent === '{text}').click()")
+    ide.open(bell)
+    only_projects(ide)
+    ide.js("fetch('/api/store/settings/lessonNotes', { method: 'DELETE' }).then(r => r.json())")
+    ide.open(bell)
+    check(ide.js(note) == "", "nothing to say before the first change")
+    write(ide, ide.js(value) + "\n// mine\n")
+    ide.wait(f"{note}.startsWith('You are editing a lesson. Your changes stay in this browser.')", what="the note")
+    ide.js("document.getElementById('src').focus()")
+    x, y, w, h = ide.rect("#lesson-note")
+    check(y + h <= ide.rect("#editor")[1] + 1 and h < 60, f"the note should be above the editor, and small: {h}")
+    check(ide.js("document.activeElement.id") == "src", "it takes nothing from who is writing")
+    # From the note to a project of one's own, with the changes.
+    button("Save a copy")
+    ide.js("{ const i = document.getElementById('ask-input'); i.value = 'my_bell'; i.dispatchEvent(new Event('input')) }")
+    ide.click("#ask-yes")
+    ide.wait("window.qr2ide.app.project === 'my_bell'", what="the project")
+    check("// mine" in ide.js(value) and ide.js(note) == "", "the copy has the changes, and a project has no note")
+    write(ide, ide.js(value) + "// more\n")
+    ide.wait(f"{STORED}.then(d => d.projects.my_bell.files['{bell}.qr2'].includes('// more'))", what="the project to save itself")
+    check(ide.js(note) == "", "a project has no note")
+    open_entry(ide, bell)
+    check("// mine" in ide.js(value) and ide.js(note) == "", "it is not said again in that lesson")
+    # Closed in one lesson, it stays closed there and only there.
+    one = "01_superposition_and_phase"
+    open_entry(ide, one)
+    write(ide, ide.js(value) + "\n// mine\n")
+    ide.wait(f"{note} !== ''", what="the note in another lesson")
+    button("✕")
+    check(ide.js(note) == "", "it should close")
+    ide.wait(f"{STORED}.then(d => d.settings.lessonNotes?.length === 2)", what="the choice to be stored")
+    again(ide, one)
+    write(ide, ide.js(value) + "// and more\n")
+    time.sleep(.6)
+    check(ide.js(note) == "", "closed, it does not come back")
+    # The exercises say it once for all of them.
+    ide.open("e:103_minus")
+    write(ide, ide.js(value) + "// mine\n")
+    ide.wait(f"{note}.startsWith('You are editing an exercise. Your answer is kept')", what="the note in an exercise")
+    button("✕")
+    open_entry(ide, "e:102_plus")
+    write(ide, "qreg q[1];\n")
+    time.sleep(.6)
+    check(ide.js(note) == "", "closed in one exercise, closed in all")
+    # On a phone it leaves the editor in peace.
+    ide.js("fetch('/api/store/settings/lessonNotes', { method: 'DELETE' }).then(r => r.json())")
+    ide.resize(375, 812)
+    try:
+        ide.open(bell)
+        write(ide, ide.js(value) + "\n// mine\n")
+        ide.wait(f"{note} !== ''", what="the note on a phone")
+        x, y, w, h = ide.rect("#lesson-note")
+        check(x >= 0 and x + w <= 375 and h < 110 and y + h <= ide.rect("#editor")[1] + 1, f"on a phone: {[x, y, w, h]}")
+    finally:
+        ide.resize(1600, 1000)
+        only_projects(ide)
+        for table, key in (("exercises", "103_minus"), ("exercises", "102_plus"), ("settings", "lessonNotes")):
+            ide.js(f"fetch('/api/store/{table}/{key}', {{ method: 'DELETE' }}).then(r => r.json())")
 
 
 @test

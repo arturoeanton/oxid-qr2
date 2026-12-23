@@ -386,6 +386,15 @@ def next_lesson(ide):
     ide.js("fetch('/api/store/settings/lessonsDone', { method: 'DELETE' }).then(r => r.json())")
 
 
+@shot("53-lesson-note")
+def lesson_note(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("(() => { const s = document.getElementById('src'); s.value = s.value.replace('h alice', 'ry(1.0) alice'); s.dispatchEvent(new Event('input')); })()")
+    ide.wait("!document.getElementById('lesson-note').hidden", what="the note")
+    time.sleep(1)
+    save(ide, "53-lesson-note")
+
+
 @shot("31-exercise")
 def exercise(ide):
     ide.open("e:102_plus")

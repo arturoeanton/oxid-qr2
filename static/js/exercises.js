@@ -24,6 +24,7 @@ export function saveDraft() {
   if (!e) return;
   const old = allExercises()[e.id], source = app.docs[0].text;
   if (old || source !== e.source) keep(e, !!old?.done, source);
+  paintNote();
 }
 export function closeExercise() {
   app.exercise = null;
