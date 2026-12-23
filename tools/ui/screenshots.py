@@ -163,11 +163,11 @@ def export_and_project(ide):
     ide.js("(() => { const e = document.getElementById('editor'), n = window.qr2ide.app.docs.at(-1).text.split('\\n').findIndex(l => l.startsWith('gate ')); e.scrollTop = (n - 3) * (e.scrollHeight / window.qr2ide.app.docs.at(-1).text.split('\\n').length); })()")
     time.sleep(1)
     save(ide, "09-export-qasm")
-    ide.js("window.prompt = () => 'my_first_project'")
     ide.click("#btn-new")
+    ide.js("document.getElementById('ask-input').value = 'my_first_project'; document.getElementById('ask-yes').click()")
     ide.wait("window.qr2ide?.app.entry.startsWith('p:')", what="the new project")
-    ide.js("window.prompt = () => 'controls'")
     ide.js("[...document.querySelectorAll('.doc-tabs button')].find(b => b.textContent.includes('form') && !b.textContent.includes('remove')).click()")
+    ide.js("document.getElementById('ask-input').value = 'controls'; document.getElementById('ask-yes').click()")
     time.sleep(1.2)
     save(ide, "10-project")
 

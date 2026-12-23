@@ -5,6 +5,7 @@
 // The API key is typed here once and sent to this computer's own server, which
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
+import { ask as confirmed } from './js/ask.js';
 import { ago, approximateNote, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, TOO_SPREAD, wait } from './js/remote.js';
 import { compare } from './js/compare.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
@@ -313,7 +314,7 @@ el('signin').onsubmit = async (ev) => {
 el('practice').onclick = () => { ionq.practice = true; ionq.tab = 'run'; fail(''); load(); };
 el('to-signin').onclick = () => { ionq.practice = false; fail(''); render(); };
 el('disconnect').onclick = async () => {
-  if (!confirm('Forget the IonQ API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IonQ Quantum Cloud.')) return;
+  if (!await confirmed({ title: 'Disconnect from IonQ?', text: 'The API key is removed from this computer. Your job history stays. To make the key unusable everywhere, revoke it in IonQ Quantum Cloud.', yes: 'Disconnect', danger: true })) return;
   try { ionq.status = await ask('disconnect', {}); ionq.devices = []; ionq.device = null; ionq.prep = null; ionq.practice = false; render(); } catch (e) { fail(e.message); }
 };
 async function send(local, accepted) {

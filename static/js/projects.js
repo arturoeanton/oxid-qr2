@@ -1,5 +1,6 @@
 // The user's projects, the lessons and the thread between them.
 import { $, app } from './state.js';
+import { ask } from './ask.js';
 import { IDEAL, chooseEngine, engineChoice, recompile } from './engine.js';
 import { curDoc, isQasm, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
@@ -57,17 +58,11 @@ function changedElsewhere(name, project) {
 }
 export const initProjects = () => onOtherTab(changedElsewhere);
 
-/** Asks for a valid, free name. Returns null if cancelled. */
-function askName(message, suggestion, taken, valid = NAME_RE, rule = 'letters, digits, hyphens and underscores (starting with a letter)') {
-  for (let text = suggestion; ;) {
-    text = prompt(message, text);
-    if (text == null) return null;
-    text = text.trim();
-    if (!valid.test(text)) message = `Invalid name: use ${rule}.`;
-    else if (taken(text)) message = `“${text}” already exists. Pick another name.`;
-    else return text;
-  }
-}
+/** Asks for a valid, free name. Answers null if cancelled. */
+const askName = (title, suggestion, taken, valid = NAME_RE, rule = 'letters, digits, hyphens and underscores, starting with a letter') => ask({
+  title, value: suggestion, yes: 'Create',
+  check: (name) => (!name ? 'Write a name.' : !valid.test(name) ? `Use ${rule}, up to 40.` : taken(name) ? `“${name}” already exists. Pick another name.` : ''),
+});
 
 /** What is open, by its name. */
 export const whatIsOpen = () => app.entryName || app.docs[0].name;
@@ -248,25 +243,25 @@ function createProject(name, main, files, engine) {
   app.project = app.exercise = null; // what was open must not overwrite the new one
   openEntry(`p:${name}`);
 }
-export function newProject() {
-  const name = askName('Name of the new project:', 'my_project', (n) => Object.hasOwn(loadProjects(), n));
+export async function newProject() {
+  const name = await askName('New project', 'my_project', (n) => Object.hasOwn(loadProjects(), n));
   if (name) createProject(name, `${name}.qr2`, { [`${name}.qr2`]: NEW_PROGRAM(name) }, IDEAL);
 }
 /** Saves what is open (lesson, file or project) as a new project. */
-export function saveCopy() {
+export async function saveCopy() {
   const base = (app.project || app.docs[0].name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]/g, '_').replace(/^[^A-Za-z_]+/, '') || 'project') + '_copy';
-  const name = askName('Save a copy as a project:', base, (n) => Object.hasOwn(loadProjects(), n));
+  const name = await askName('Save a copy as a project', base, (n) => Object.hasOwn(loadProjects(), n));
   if (!name) return null;
   const files = {};
   for (const d of app.docs) if (d.kind === 'qr2' || d.kind === 'html') files[d.name] = d.text;
   createProject(name, app.docs[0].name, files, engineChoice());
   return name;
 }
-export function addForm() {
+export async function addForm() {
   // A form belongs to a project: a lesson is copied first.
-  if (!app.project && !saveCopy()) return;
+  if (!app.project && !await saveCopy()) return;
   const taken = (n) => app.docs.some((d) => d.name === `${n}.html`) || new RegExp(`\\bui\\s+${n}\\b`).test(app.docs[0].text);
-  const name = askName('Name of the form (it will also be the panel name):', 'panel', taken, /^[A-Za-z_]\w{0,39}$/, 'letters, digits and underscores (starting with a letter)');
+  const name = await askName('New form: its name is also the name of its panel', 'panel', taken, /^[A-Za-z_]\w{0,39}$/, 'letters, digits and underscores, starting with a letter');
   if (!name) return;
   const main = app.docs[0];
   // The declaration is written in the program's language.
@@ -277,15 +272,17 @@ export function addForm() {
   showDoc(app.docs.findIndex((d) => d.name === `${name}.html`));
   recompile();
 }
-export function removeForm() {
+export async function removeForm() {
   const d = curDoc();
-  if (!app.project || d.kind !== 'html' || !d.local || !confirm(`Remove the form “${d.name}” from the project?`)) return;
+  if (!app.project || d.kind !== 'html' || !d.local) return;
+  if (!await ask({ title: `Remove the form “${d.name}”?`, text: 'Its file and the line that declares it are deleted from the project.', yes: 'Remove', danger: true })) return;
+  if (!app.docs.includes(d)) return;   // changed from another tab meanwhile
   const file = d.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Remove the file and the statement that declared it (in .qr2 or in OpenQASM).
   app.docs[0].text = app.docs[0].text
     .replace(new RegExp(`^[ \\t]*// (?:Formulario propio|Project form):[^\\n]*\\n(?=[ \\t]*ui\\s+\\w+\\s*=\\s*html\\s*"${file}")`, 'm'), '')
     .replace(new RegExp(`^[ \\t]*(ui\\s+\\w+\\s*=\\s*html\\s*"${file}"\\s*;|(?://\\s*@|pragma\\s+)qr2\\s+ui\\s+\\w+\\s+"${file}")[ \\t]*\\n?`, 'm'), '');
-  app.docs.splice(app.doc, 1);
+  app.docs.splice(app.docs.indexOf(d), 1);
   saveProject();
   showDoc(0);
   recompile();
@@ -299,9 +296,10 @@ export function toggleArchive() {
   refreshSelector(`p:${app.project}`);
   log('info', 'project', project.archived ? `“${app.project}” archived: it now goes after your other projects.` : `“${app.project}” restored.`);
 }
-export function deleteProject() {
+export async function deleteProject() {
   const name = app.project;
-  if (!name || !confirm(`Delete the project “${name}” and its forms? This cannot be undone.`)) return;
+  if (!name || !await ask({ title: `Delete the project “${name}”?`, text: 'Its program and its forms are deleted. This cannot be undone.', yes: 'Delete', danger: true })) return;
+  if (app.project !== name) return;   // deleted from another tab meanwhile
   clearTimeout(saveTimer);
   saveTimer = 0;
   removeProjectData(name);
@@ -309,16 +307,16 @@ export function deleteProject() {
   openEntry(app.examples[0].id);
 }
 const reset = (table) => clearTable(table).catch((e) => log('err', 'reset', `Nothing was reset: ${e.message}`));
-export function resetSettings() {
-  if (confirm('Reset the layout, the view mode, the theme and the finished lessons? Your projects stay as they are.')) reset('settings');
+export async function resetSettings() {
+  if (await ask({ title: 'Reset all settings?', text: 'The layout, the view mode, the theme and the finished lessons are forgotten. Your projects stay as they are.', yes: 'Reset', danger: true })) reset('settings');
 }
-export function deleteAllProjects() {
+export async function deleteAllProjects() {
   const n = Object.keys(loadProjects()).length;
   if (!n) return log('info', 'projects', 'There are no projects to delete.');
-  if (confirm(`Delete your ${n} project(s), archived ones included, and their forms? This cannot be undone.`)) reset('projects');
+  if (await ask({ title: n === 1 ? 'Delete your project?' : `Delete your ${n} projects?`, text: 'Their programs and forms are deleted, archived projects included. This cannot be undone.', yes: 'Delete', danger: true })) reset('projects');
 }
-export function resetExercises() {
-  if (confirm('Forget your answers to every exercise and start them again? This cannot be undone.')) reset('exercises');
+export async function resetExercises() {
+  if (await ask({ title: 'Start every exercise again?', text: 'Your answers are forgotten. This cannot be undone.', yes: 'Start again', danger: true })) reset('exercises');
 }
 
 // ── The thread between lessons ───────────────────────────────────────────

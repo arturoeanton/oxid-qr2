@@ -732,6 +732,17 @@ measure q -> c;         // measure both qubits</pre>
   </div>
 </div>
 
+<!-- A yes or no, or a name (js/ask.js). -->
+<div class="palette" id="ask" hidden>
+  <form class="ask-box" id="ask-form" role="dialog" aria-labelledby="ask-title" aria-describedby="ask-text" autocomplete="off">
+    <b id="ask-title"></b>
+    <p id="ask-text"></p>
+    <label id="ask-field"><span id="ask-label">Name</span><input id="ask-input" type="text" spellcheck="false" autocapitalize="off" aria-describedby="ask-error"></label>
+    <small id="ask-error" role="status"></small>
+    <div class="ask-actions"><button id="ask-no" type="button">Cancel</button><button id="ask-yes" type="submit">OK</button></div>
+  </form>
+</div>
+
 <script type="application/json" id="store-data"><!--STORE--></script>
 <script src="/layout.js"></script>
 <script type="module" src="/app.js"></script>

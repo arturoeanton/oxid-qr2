@@ -4,6 +4,7 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
+import { ask as confirmed } from './js/ask.js';
 import { approximateNote, keepPlace, programTitle as ibmTitle, rewrites, TOO_SPREAD } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
@@ -426,7 +427,7 @@ ibmEl('ibm-signin').onsubmit = async (ev) => {
 ibmEl('ibm-practice').onclick = () => { ibm.practice = true; ibm.tab = 'run'; ibmError(''); renderIbm(); loadIbm(); };
 ibmEl('ibm-to-signin').onclick = () => { ibm.practice = false; ibmError(''); renderIbm(); };
 ibmEl('ibm-disconnect').onclick = async () => {
-  if (!confirm('Forget the IBM Quantum API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.')) return;
+  if (!await confirmed({ title: 'Disconnect from IBM Quantum?', text: 'The API key is removed from this computer. Your job history stays. To make the key unusable everywhere, revoke it in IBM Cloud.', yes: 'Disconnect', danger: true })) return;
   try { ibm.status = await ibmCall('disconnect', {}); ibm.devices = []; ibm.device = null; ibm.prep = null; renderIbm(); } catch (e) { ibmError(e.message); }
 };
 const sendIbm = async (local) => {

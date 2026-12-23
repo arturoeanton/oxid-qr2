@@ -3,6 +3,7 @@
 // One answer is a loop: the model speaks and may ask for tools; the tools run
 // here (assistant_tools.js), their results go back, and so on until it has
 // nothing else to do. The server (ai.rs) only talks to the provider.
+import { ask } from './ask.js';
 import { $, app } from './state.js';
 import { recompile } from './engine.js';
 import { send } from './session.js';
@@ -75,11 +76,11 @@ function changeCard(part) {
   if (part.state) head.append(make('span', 'ai-state', part.state === 'undone' ? 'undone' : 'kept'));
   else {
     const settle = (state) => { part.state = state; store(); draw(); };
-    head.append(button('', 'Undo', 'Put the file back as it was', () => {
-      if (part.where && part.where !== whatIsOpen()) return alert(`This change was made in “${part.where}”. Open it to undo the change.`);
+    head.append(button('', 'Undo', 'Put the file back as it was', async () => {
+      if (part.where && part.where !== whatIsOpen()) return ask({ title: 'This change is in another program', text: `It was made in “${part.where}”. Open it to undo the change.`, no: null });
       const doc = app.docs.find((d) => d.name === part.file);
       if (!doc) return settle('undone');
-      if (doc.text !== part.after && !confirm(`“${part.file}” changed after this edit. Undo anyway? The later changes are lost too.`)) return;
+      if (doc.text !== part.after && !await ask({ title: 'Undo anyway?', text: `“${part.file}” changed after this edit. The later changes are lost too.`, yes: 'Undo', danger: true })) return;
       if (part.created) dropFile(part.file); else setFile(part.file, part.before);
       recompile();
       // The model must know that its change is no longer there.

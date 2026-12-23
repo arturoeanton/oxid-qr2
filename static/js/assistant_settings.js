@@ -1,5 +1,6 @@
 // Connecting the assistant to a model: provider, address, key and model.
 // The key goes once to the local server, which keeps it; it never comes back.
+import { ask } from './ask.js';
 import { $ } from './state.js';
 
 export const ai = { status: null, models: {}, onChange: () => {}, onJev: () => {} };
@@ -195,7 +196,7 @@ export async function initAiSettings() {
     $('ai-save').disabled = false;
   };
   $('ai-forget').onclick = async () => {
-    if (!confirm(`Forget the ${PROVIDERS[provider].name} settings and key stored on this computer?\n\nTo make the key unusable everywhere, revoke it in the provider's site.`)) return;
+    if (!await ask({ title: `Forget ${PROVIDERS[provider].name}?`, text: `Its settings and its key are removed from this computer. To make the key unusable everywhere, revoke it in the provider's site.`, yes: 'Forget', danger: true })) return;
     try { setStatus(await aiCall('forget', { provider })); delete ai.models[provider]; if (PROVIDERS[provider].decides) ai.onJev(); choose(provider); } catch (e) { showError(e.message); }
   };
   try { setStatus(await aiCall('status')); } catch { /* the offline banner already says it */ }

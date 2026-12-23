@@ -190,6 +190,17 @@ span.chip-btn { border: 1px solid; white-space: nowrap; }
 .pick-mark.now { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 .pick-none { color: var(--dim); }
 @media (max-width: 600px) { #picker { padding-top: 0; } .pick-box { width: 100vw; height: 100dvh; border-width: 0; border-radius: 0; } .pick-keys { display: none; } .pick-grid { grid-template-columns: 1fr; } }
+#ask { z-index: 90; }
+.ask-box { width: min(460px, 92vw); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px var(--shadow); }
+.ask-box > b { font-size: 15px; }
+.ask-box p { margin: 0; color: var(--dim); white-space: pre-line; overflow-wrap: anywhere; }
+.ask-box label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); }
+.ask-box input { font-size: 15px; padding: 8px 10px; }
+.ask-box small { color: var(--err); min-height: 1.4em; }
+#ask-field[hidden], #ask-field[hidden] + small { display: none; }
+.ask-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.ask-actions button { min-height: 32px; padding: 4px 14px; }
+button.danger { background: color-mix(in srgb, var(--err) 12%, transparent); border-color: var(--err); color: var(--err); }
 .palette-list { max-height: 46vh; overflow: auto; padding: 4px; display: flex; flex-direction: column; color: var(--dim); }
 .palette-list button { border: 0; background: transparent; text-align: left; padding: 6px 10px; }
 .palette-list button.active { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }

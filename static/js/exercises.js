@@ -1,5 +1,6 @@
 // Exercises: the task, the hints and the grader's verdict. The grading itself
 // happens on the server (exercises.rs).
+import { ask } from './ask.js';
 import { $, app } from './state.js';
 import { chooseEngine, recompile } from './engine.js';
 import { isQasm, markLines, setSource, showDoc } from './editor.js';
@@ -130,9 +131,9 @@ export function initExercises() {
     hintButton(e);
   };
   $('btn-ex-solution').onclick = () => showSolution($('ex-solution').hidden);
-  $('btn-ex-restart').onclick = () => {
+  $('btn-ex-restart').onclick = async () => {
     const e = current();
-    if (app.docs[0].text !== e.source && !confirm('Go back to the starting code? What you wrote in this exercise is lost.')) return;
+    if (app.docs[0].text !== e.source && !await ask({ title: 'Go back to the starting code?', text: 'What you wrote in this exercise is lost.', yes: 'Start over', danger: true })) return;
     saveExerciseData(e.id, { done: exerciseDone(e.id), source: e.source });
     openExercise(e.id);
   };

@@ -34,6 +34,12 @@ def open_entry(ide, entry):
     open_picker(ide)
     ide.js(f"document.querySelector('.pick-card[data-entry=' + JSON.stringify({json.dumps(entry)}) + ']').click()")
 
+def new_project(ide, name):
+    """As a person does it: the menu's entry, the name, and Create."""
+    ide.click("#btn-new")
+    ide.js(f"{{ const i = document.getElementById('ask-input'); i.value = {json.dumps(name)}; i.dispatchEvent(new Event('input')) }}")
+    ide.click("#ask-yes")
+
 def entries(ide, section):
     open_picker(ide)
     found = ide.js(f"window.pickedSection = [...document.querySelectorAll('#pick-sections button')].find(b => b.dataset.section === '{section}').click(), [...document.querySelectorAll('.pick-card')].map(c => c.dataset.entry)")
@@ -378,9 +384,31 @@ def a_dropped_file_opens(ide):
 
 
 @test
+def questions_are_asked_in_the_page(ide):
+    ide.open("01_superposition_and_phase")
+    only_projects(ide)
+    ide.open("01_superposition_and_phase")
+    ide.js("window.prompt = window.confirm = () => { throw new Error('the browser was asked') }; document.querySelector('#menu-project .menu-btn').click(); document.getElementById('btn-new').focus(); document.getElementById('btn-new').click()")
+    check(ide.js("document.activeElement.id") == "ask-input", "the keyboard should be in the name")
+    typed = lambda name: ide.js(f"(() => {{ const i = document.getElementById('ask-input'); i.value = {json.dumps(name)}; i.dispatchEvent(new Event('input')); return [document.getElementById('ask-error').textContent, document.getElementById('ask-yes').disabled]; }})()")
+    why, off = typed("2 words")
+    check("starting with a letter" in why and off, f"a name that is not valid: {why}")
+    check(typed("fine") == ["", False], "a valid name")
+    ide.key("Escape", vk=27)
+    check(ide.js("document.getElementById('ask').hidden && window.qr2ide.app.project === null"), "Escape cancels")
+    check(ide.js("document.activeElement.className") == "menu-btn", "the keyboard should be back in the menu")
+    new_project(ide, "fine")
+    ide.wait("window.qr2ide.app.project === 'fine'", what="the new project")
+    ide.click("#btn-new")
+    check("already exists" in typed("fine")[0], "a name that is taken")
+    ide.click("#ask-no")
+    only_projects(ide)
+
+
+@test
 def two_tabs_show_the_same_project(ide):
     ide.open("01_superposition_and_phase")
-    ide.js("window.prompt = () => 'shared'; window.confirm = () => true; document.getElementById('btn-new').click()")
+    new_project(ide, "shared")
     ide.wait("window.qr2ide.app.project === 'shared' && window.qr2ide.app.compiled", what="the new project")
     # The other tab, as this one sees it.
     ide.js("window.other = new BroadcastChannel('oxid-qr2'); window.heard = []; other.onmessage = (e) => heard.push(e.data)")
@@ -604,12 +632,12 @@ def nothing_of_a_program_acts_on_the_next_one(ide):
 @test
 def engine_settings_belong_to_each_program(ide):
     ide.open("01_superposition_and_phase")
-    ide.js("window.prompt = () => 'noisy'; document.getElementById('btn-new').click()")
+    new_project(ide, "noisy")
     ide.wait("window.qr2ide.app.project === 'noisy' && window.qr2ide.app.compiled", what="the new project")
     engine = lambda: ide.js("[document.getElementById('sel-backend').value, document.getElementById('eng-camps').checked, +document.getElementById('eng-n1').value]")
     ide.js("(() => { const set = (id, k, v) => { const e = document.getElementById(id); e[k] = v; e.dispatchEvent(new Event('change')); }; set('sel-backend', 'value', 'mps'); set('eng-camps', 'checked', true); set('eng-n1', 'value', '2'); })()")
     time.sleep(0.5)
-    ide.js("window.prompt = () => 'plain'; document.getElementById('btn-new').click()")
+    new_project(ide, "plain")
     ide.wait("window.qr2ide.app.project === 'plain'", what="another project")
     check(engine() == ["exact", False, 0], f"a new project starts from the exact, ideal engine: {engine()}")
     open_entry(ide, "p:noisy")
@@ -1607,7 +1635,7 @@ def reopen(ide, target):
 @test
 def projects_live_on_the_server(ide):
     ide.open("01_superposition_and_phase")
-    ide.js("window.prompt = () => 'kept'; document.getElementById('btn-new').click()")
+    new_project(ide, "kept")
     ide.wait("window.qr2ide.app.project === 'kept'", what="the new project")
     # A `</script>` in a program must not break the page that carries it.
     text = "qreg q[2];\n// </script><script>window.__broken = 1</script> \u27e8\u03c8|\nh q[0];\n"
@@ -1654,18 +1682,21 @@ def resets_go_back_to_the_server_content(ide):
     ide.wait(f"{STORED}.then(d => d.settings.mode === 'lab')", what="the view mode on the server")
     before = names(ide)
     check(before == ["one", "two"], f"the projects to begin with: {before}")
-    ide.js("window.__old = 1; window.confirm = () => true")
+    ide.js("window.__old = 1")
     ide.click("#btn-reset-settings")
+    ide.click("#ask-yes")
     ide.wait("!window.__old && document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
     check(ide.js("document.body.dataset.mode") == "learn", "the view mode should be back to the default")
     check(names(ide) == before, "resetting the settings must not touch the projects")
     # Projects: refusing the question deletes nothing.
-    ide.js("window.confirm = () => false")
     ide.click("#btn-delete-all")
+    check(ide.js("document.activeElement.id") == "ask-no", "Enter must not delete by accident")
+    ide.click("#ask-no")
     time.sleep(0.3)
     check(names(ide) == before, "cancelling must delete nothing")
-    ide.js("window.__old = 1; window.confirm = () => true")
+    ide.js("window.__old = 1")
     ide.click("#btn-delete-all")
+    ide.click("#ask-yes")
     ide.wait("!window.__old && document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
     check(names(ide) == [], "every project should be gone")
 
@@ -1674,7 +1705,7 @@ def resets_go_back_to_the_server_content(ide):
 def unsaved_changes_are_retried(ide):
     ide.open("01_superposition_and_phase")
     ide.js("window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).startsWith('/api/store') ? Promise.reject(new Error('down')) : window.__fetch(u, o))")
-    ide.js("window.prompt = () => 'retried'; document.getElementById('btn-new').click()")
+    new_project(ide, "retried")
     ide.wait("document.getElementById('log').textContent.includes('not stored yet')", what="the warning in the log")
     ide.js("window.fetch = window.__fetch")
     ide.wait(f"{STORED}.then(d => !!d.projects.retried)", what="the retry")
@@ -1687,9 +1718,9 @@ def one_refused_change_does_not_hold_up_the_others(ide):
     only_projects(ide)
     ide.open("01_superposition_and_phase")
     ide.js("window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).includes('/projects/too_big') ? Promise.resolve(new Response('', { status: 413 })) : window.__fetch(u, o))")
-    ide.js("window.prompt = () => 'too_big'; document.getElementById('btn-new').click()")
+    new_project(ide, "too_big")
     ide.wait("document.getElementById('log').textContent.includes('larger than 16 MB')", what="the reason in the log")
-    ide.js("window.prompt = () => 'small'; document.getElementById('btn-new').click()")
+    new_project(ide, "small")
     ide.wait(f"{STORED}.then(d => !!d.projects.small)", what="the other project on the server")
     check(names(ide) == ["small"], f"only the accepted one is stored: {names(ide)}")
     ide.js("window.fetch = window.__fetch; fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
@@ -1997,9 +2028,9 @@ def assistant_stays_in_the_program_it_was_asked_about(ide):
         undo = "[...document.querySelectorAll('.ai-change button')].filter(b => b.textContent === 'Undo').at(-1).click()"
         # Not from another program.
         open_entry(ide, "02_bell_and_spooky_collapse")
-        ide.js("window.alert = (m) => { window.told = m; }")
         ide.js(undo)
-        check("Open it" in (ide.js("window.told") or ""), "undoing from another program should say where the change is")
+        check("Open it" in ide.text("#ask-text"), "undoing from another program should say where the change is")
+        ide.click("#ask-yes")
         open_entry(ide, "01_superposition_and_phase")
         ide.js(undo)
         check(text() == "qreg q[1];\n// by hand\n", f"only the last change should be undone: {text()!r}")
@@ -2044,13 +2075,13 @@ def what_is_edited_stays_where_it_was_edited(ide):
     bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
     ide.open(bell)
     only_projects(ide)
-    ide.js("window.confirm = () => true")
     # The text of a project is never taken for a change to the last lesson.
     for name in ("proj_a", "proj_b"):
-        ide.js(f"window.prompt = () => '{name}'; document.getElementById('btn-new').click()")
+        new_project(ide, name)
         ide.wait(f"window.qr2ide.app.entry === 'p:{name}'", what="the new project")
         write(ide, f"qreg q[1];\n// text of {name}\nx q[0];\n")
     ide.click("#btn-delete")
+    ide.click("#ask-yes")
     open_entry(ide, bell)
     check("LESSON 2" in ide.js(value) and "text of" not in ide.js(value), ide.js(value)[:120])
     # What was changed in a lesson survives opening a file.
@@ -2073,7 +2104,6 @@ def what_is_edited_stays_where_it_was_edited(ide):
     check(ide.js(value).endswith("<!-- mine -->"), "the change to the form was lost")
     ide.js("[...document.querySelectorAll('#doc-tabs button')].find(b => b.textContent === 'discard changes').click()")
     check(ide.js(value) == html, ide.js(value)[:60])
-    ide.js("window.prompt = () => null")
 
 
 @test
@@ -2105,14 +2135,14 @@ def remote_dialog_follows_the_open_program(ide):
     check(ide.js("!!document.activeElement.dataset.device"), "the keyboard lost its place")
     ide.click("#ibm-close")
     # Another program with the same parameter does not inherit the sweep.
-    ide.js("window.prompt = () => 'same_param'; document.getElementById('btn-new').click()")
+    new_project(ide, "same_param")
     ide.wait("window.qr2ide.app.entry === 'p:same_param'", what="the new project")
     write(ide, "param theta = 1.0;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\nmeasure q -> c;\n")
     ide.click("#btn-ibm")
     ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row")
     check(not ide.js("document.getElementById('ibm-sweep-on').checked"), "the sweep of another program is still on")
     ide.click("#ibm-close")
-    ide.js("window.prompt = () => null; localStorage.removeItem('qr2.ibm.sweep.' + document.getElementById('ibm-program').textContent)")
+    ide.js("localStorage.removeItem('qr2.ibm.sweep.' + document.getElementById('ibm-program').textContent)")
 
 
 @test

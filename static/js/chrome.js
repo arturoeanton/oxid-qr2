@@ -147,7 +147,7 @@ export function initChrome() {
   document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
   document.querySelectorAll('[data-out]').forEach((b) => (b.onclick = () => showOutput(b.dataset.out)));
   document.addEventListener('keydown', (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if ($('ask').hidden) openPalette(); }
     else if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'o') { ev.preventDefault(); if (!document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) openPicker(); }
     else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
     else if ((ev.key === 'F8' || ev.key === 'F10') && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) {

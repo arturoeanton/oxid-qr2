@@ -21,6 +21,7 @@ const IONQ_JS: &str = include_str!("../../../static/ionq.js");
 const A11Y_JS: &str = include_str!("../../../static/a11y.js");
 /// The modules of `app.js` (`static/js/`), served at `/js/<name>`.
 const JS_MODULES: &[(&str, &str)] = &[
+    ("ask.js", include_str!("../../../static/js/ask.js")),
     ("assistant.js", include_str!("../../../static/js/assistant.js")),
     ("assistant_context.js", include_str!("../../../static/js/assistant_context.js")),
     ("assistant_settings.js", include_str!("../../../static/js/assistant_settings.js")),
