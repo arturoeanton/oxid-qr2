@@ -2,7 +2,7 @@
 // happens on the server (exercises.rs).
 import { $, app } from './state.js';
 import { chooseEngine, recompile } from './engine.js';
-import { markLines, setSource, showDoc } from './editor.js';
+import { isQasm, markLines, setSource, showDoc } from './editor.js';
 import { say } from './log.js';
 import { openEntry, refreshSelector, showNextLesson } from './projects.js';
 import { allExercises, saveExerciseData } from './store.js';
@@ -30,7 +30,7 @@ export function openExercise(id) {
   app.exercise = id;
   Dock.open('qubits');   // the task is written there
   showNextLesson(false);
-  setSource(`${id}.qr2`, allExercises()[id]?.source ?? e.source);
+  setSource(`${id}.${isQasm(e.source) ? 'qasm' : 'qr2'}`, allExercises()[id]?.source ?? e.source);
   // Exercises are about the ideal case.
   chooseEngine();
   app.params = {};

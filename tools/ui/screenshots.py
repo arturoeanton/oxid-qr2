@@ -130,7 +130,7 @@ def noise_and_help(ide):
     time.sleep(1)
     save(ide, "08-noise")
 
-@shot("46-side-by-side", "47-explained")
+@shot("46-side-by-side", "47-explained", "48-two-languages")
 def side_by_side(ide):
     ide.open("04_grover_search")
     ide.click("#chk-twin")
@@ -144,6 +144,10 @@ def side_by_side(ide):
     ide.js(f"document.elementFromPoint({x}, {y}).dispatchEvent(new MouseEvent('mousemove', {{bubbles: true, clientX: {x}, clientY: {y}}})); 1")
     ide.wait("!document.getElementById('explain').hidden", what="the explanation")
     save(ide, "47-explained")
+    ide.open("12b_from_qr2_to_openqasm")
+    ide.wait("[...document.querySelectorAll('#twin-hl .ln')].some(l => l.textContent.includes('PHRASE 5'))", what="the translation of the lesson")
+    ide.js("(() => { const s = document.getElementById('src'); s.focus({preventScroll: true}); const at = s.value.indexOf('  for i in 0..n'); s.setSelectionRange(at, at); document.querySelector('#hl .twin-mark').scrollIntoView({block: 'center'}); })(); 1")
+    save(ide, "48-two-languages")
     ide.click("#chk-twin")
 
 

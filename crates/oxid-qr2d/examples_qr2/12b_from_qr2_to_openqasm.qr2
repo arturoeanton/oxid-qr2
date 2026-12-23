@@ -1,0 +1,61 @@
+//! title: 12b · From .qr2 to OpenQASM, phrase by phrase
+//! summary: One program in both languages: tick "side by side" and read each line with its translation.
+//! backend: exact
+//! card: Tick "side by side" at the top of the editor: the same program appears in OpenQASM 3, and the line of the caret is marked in both. Go down phrase by phrase. Rest the mouse on an OpenQASM instruction to read what it does. The program finds a secret number of 3 bits with a single question.
+//! next: To practise, the exercises of the topic "Two languages" ask for a translation in each direction. The next lesson goes on with decisions: programs that choose what to do according to what they measure.
+// ════════════════════════════════════════════════════
+//  LESSON 12b — The same program in two languages
+// ════════════════════════════════════════════════════
+//
+// The program is Bernstein–Vazirani's: somebody hides a number, and answers only
+// one kind of question, "is the sum of these bits of it odd or even?". A classical
+// program needs one question for each bit. This one asks a single time.
+
+// PHRASE 1 — Values.
+// `param` can be changed from outside (a form, the command line): OpenQASM says `input`.
+// `let` is a name for something fixed: OpenQASM says `const`, with the type.
+param secret = 5;          // try 0 to 7
+let n = 3;
+
+// PHRASE 2 — Qubits and bits.
+// `qreg` and `creg` are `qubit` and `bit`. The size goes before the name.
+// Everything starts in |0> in both languages.
+qreg q[n];                 // the question
+qreg answer[1];            // where the answer goes
+creg c[n];
+
+// PHRASE 3 — Gates.
+// The same names, except `cnot`, which is `cx`. A register without an index means
+// each of its qubits.
+x answer[0];
+h answer[0];
+breakpoint "READY — answer is in |−>. Whatever flips it leaves it as it was, and the sign goes to the qubit that asked. That is the whole trick.";
+
+// PHRASE 4 — Do, act, undo.
+// `compute` opens the question with an H on each qubit, and `uncompute` closes it.
+// OpenQASM has no such block, so the preparation becomes a `gate` with a name, and
+// undoing it is that gate with `inv @` in front.
+compute {
+  h q;
+}
+action {
+  // PHRASE 5 — Loops and decisions.
+  // `0..n` stops before n. `[0:n - 1]` includes both ends.
+  for i in 0..n {
+    if ((secret >> i) % 2 == 1) { cnot q[i], answer[0]; }
+  }
+}
+uncompute;
+breakpoint "ONE QUESTION — q holds the secret already: each qubit is up or down, none in between.";
+
+// PHRASE 6 — Controls.
+// The qubits that control go in brackets here. There, `ctrl @` goes before the gate
+// and the qubits go first in the list. (It only changes the sign of the whole state, which
+// nobody can see: it is here to be read.)
+ctrl(q[0], q[1]) z q[2];
+
+// PHRASE 7 — Measuring, and deciding with the result.
+// The arrow becomes an `=`, with the bits on the left.
+measure q -> c;
+if (c == secret) { x answer[0]; }
+breakpoint "FOUND — c is the secret, every time. Change `secret` and run it again.";

@@ -1507,8 +1507,8 @@ impl<'a> Writer<'a> {
             self.names.push((name.to_string(), Known::Const(Val { text, prec: ATOM, ..val })));
         } else {
             self.plain(format!("// @qr2 default {text} {v}"), pos.line);
-            // One whose remainder is taken is a whole number.
-            let whole = v.fract() == 0.0 && self.wholes.contains(name);
+            // One whose remainder is taken, or whose bits are read, is a whole number.
+            let whole = v.fract() == 0.0 && (self.wholes.contains(name) || self.masks.contains(name));
             self.line(format!("input {}[64] {text};", if whole { "int" } else { "float" }), pos.line);
             let val = Val { text: text.clone(), prec: ATOM, ty: if whole { Ty::Int } else { Ty::Float }, known: None, lin: None, inputs: [name.to_string()].into(), free: vec![(text, 0)], ..Val::num(0.0) };
             self.names.push((name.to_string(), Known::Const(val)));

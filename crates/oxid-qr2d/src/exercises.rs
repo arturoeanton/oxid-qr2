@@ -12,6 +12,7 @@
 //! //! check: state | unitary | outputs
 //! //! forbid: swap, cswap                 (optional: words the answer cannot use)
 //! //! given: secret                       (optional: params that are not for the answer)
+//! //! language: OpenQASM | .qr2             (optional: the one the answer must be written in)
 //! //! keep: yes                           (optional: the starting code must stay as it is; implied by `given`)
 //! //! case: label | param b=1 | start x q[0]; | expect c=1 | moved q -> q | zero q[0]
 //! //! why: What was learnt, shown once it is solved.
@@ -59,6 +60,8 @@ pub struct Exercise {
     forbid: Vec<String>,
     given: Vec<String>,
     keep: bool,
+    /// The language of the answer, if it has to be one of the two.
+    openqasm: Option<bool>,
     cases: Vec<Case>,
 }
 
@@ -131,6 +134,7 @@ pub fn all() -> Vec<Exercise> {
                 forbid: words(header(first, "forbid")),
                 given: words(header(first, "given")),
                 keep: header(first, "given").or(header(first, "keep")).is_some(),
+                openqasm: header(first, "language").map(|l| l == "OpenQASM"),
                 cases: headers(first, "case").iter().map(|c| case(c).unwrap_or_else(|| panic!("{name}: wrong case `{c}`"))).collect(),
             }
         })
@@ -345,6 +349,11 @@ impl Exercise {
     /// Both arms are verdicts: `Err` is the shortcut for the first thing wrong.
     fn grade(&self, source: &str) -> Result<Verdict, Verdict> {
         let deadline = Instant::now() + TIME_LIMIT;
+        match self.openqasm {
+            Some(true) if !qr2_lang::qasm::is_qasm(source) => return Err(Verdict::fail("Write this one in OpenQASM 3: the program starts with `OPENQASM 3.0;`.", vec![])),
+            Some(false) if qr2_lang::qasm::is_qasm(source) => return Err(Verdict::fail("Write this one in .qr2: the program starts with its registers, `qreg q[2];`, without `OPENQASM 3.0;`.", vec![])),
+            _ => {}
+        }
         for word in &self.forbid {
             let (n, line) = uses(source, word);
             if n > 0 {
@@ -380,10 +389,10 @@ impl Exercise {
         // The registers of the exercise come first, so that qubit k is the same one in both.
         let given: Vec<_> = reference.qregs.iter().filter(|r| !r.ancilla).map(|r| (&r.name, r.start, r.size)).collect();
         if !given.iter().all(|g| answer.qregs.iter().any(|r| (&r.name, r.start, r.size) == *g)) {
-            return Err(Verdict::fail(format!("Keep the registers of the exercise as they were, before any other: {}", declarations(&reference).trim()), vec![]));
+            return Err(Verdict::fail(format!("Keep the registers of the exercise as they were, before any other: {}", if self.openqasm == Some(true) { reference.qregs.iter().filter(|r| !r.ancilla).map(|r| format!("qubit[{}] {};", r.size, r.name)).collect::<Vec<_>>().join(" ") } else { declarations(&reference).trim().to_string() }), vec![]));
         }
         if let Some(r) = reference.cregs.iter().find(|r| !answer.cregs.iter().any(|a| (&a.name, a.size) == (&r.name, r.size))) {
-            return Err(Verdict::fail(format!("Keep `creg {}[{}];`: it is where the result goes.", r.name, r.size), vec![]));
+            return Err(Verdict::fail(format!("Keep `{}`: it is where the result goes.", if self.openqasm == Some(true) { format!("bit[{}] {};", r.size, r.name) } else { format!("creg {}[{}];", r.name, r.size) }), vec![]));
         }
         if answer.n_qubits > MAX_QUBITS {
             return Err(Verdict::fail(format!("The program uses {} qubits, and the grader accepts up to {MAX_QUBITS}.", answer.n_qubits), vec![]));
@@ -528,6 +537,29 @@ mod tests {
         assert!(verdict("207_cz", "qreg q[2]; h q[0]; cnot q[1], q[0]; h q[0];").passed);
         assert!(verdict("205_w", "qreg q[3]; qreg a[1]; ry(2 * asin(sqrt(1/3))) q[2]; x q[2]; ctrl(q[2]) h q[1]; x q[2]; x a[0]; cnot q[1], a[0]; cnot q[2], a[0]; swap a[0], q[0];").passed);
         assert!(verdict("304_clean_up", "qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c[0] == 1) { h q[0]; measure q[0] -> c[0]; }").passed);
+    }
+
+    #[test]
+    fn an_answer_in_the_language_that_is_asked() {
+        // From `.qr2` to OpenQASM: any OpenQASM that does the same, and only OpenQASM.
+        let v = verdict("701_write_openqasm", "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[3] q;\nh q[0]; ctrl @ x q[0], q[1]; cx q[1], q[2]; h q[2]; ccx q[0], q[1], q[2]; h q[2];");
+        assert!(v.passed, "{} {:?}", v.message, v.details);
+        let v = verdict("701_write_openqasm", "qreg q[3]; h q[0]; cnot q[0], q[1]; cnot q[1], q[2]; ctrl(q[0], q[1]) z q[2];");
+        assert!(v.message.contains("in OpenQASM 3"), "{}", v.message);
+        // The usual slip: a range with the end of `.qr2`.
+        let v = verdict("701_write_openqasm", "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[3] q;\nh q[0]; for int i in [0:2] { cx q[i], q[i + 1]; }");
+        assert!(!v.passed && v.line == Some(4), "{}", v.message);
+        assert!(verdict("701_write_openqasm", "OPENQASM 3.0;\nqubit[2] q;").message.contains("qubit[3] q;"));
+        // And back.
+        let v = verdict("702_read_openqasm", "qreg q[2]; ry(pi/3) q[0]; cnot q[0], q[1]; h q[0]; ctrl(q[1]) h q[0]; cnot q[0], q[1]; ry(-pi/2) q[0];");
+        assert!(v.passed, "{} {:?}", v.message, v.details);
+        let v = verdict("702_read_openqasm", "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q; x q[0];");
+        assert!(v.message.contains("in .qr2"), "{}", v.message);
+        // Decisions: the two corrections exchanged do not work.
+        let half = find("703_decide_in_openqasm").unwrap().starter;
+        let with = |end: &str| verdict("703_decide_in_openqasm", &format!("{half}\n{end}"));
+        assert!(with("c = measure q[0:1]; if (c[1]) x q[2]; if (c[0]) z q[2];").passed);
+        assert!(!with("c = measure q[0:1]; if (c[0]) x q[2]; if (c[1]) z q[2];").passed);
     }
 
     #[test]

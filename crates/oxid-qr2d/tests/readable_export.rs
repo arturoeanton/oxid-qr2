@@ -24,6 +24,8 @@ fn programs() -> Vec<(String, String)> {
             }
         }
     }
+    // Some exercises are about writing OpenQASM.
+    out.retain(|(_, text)| !qr2_lang::qasm::is_qasm(text));
     out.sort();
     out
 }

@@ -273,6 +273,10 @@ To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ �
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
+Lesson **12b · From .qr2 to OpenQASM, phrase by phrase** goes through both languages with one small program: values, registers, gates, `compute … uncompute`, loops, controls and measurements. Open it, tick **side by side**, and move the caret down. Then three exercises, in the topic *Two languages*, ask you for a translation: one to OpenQASM, one back to `.qr2`, and one with decisions that depend on a measurement.
+
+![Lesson 12b with the same program in both languages](docs/img/48-two-languages.png)
+
 If the file uses something that oxid-qr2 does not read, the error under the editor says how to write it in a way that it does, with an example that you can copy. A `break;` inside a loop, for instance, gives:
 
 > `break` is outside the supported OpenQASM subset. Put the reason to stop in the condition: `bool more = true; while (more) { … if (c == 1) { more = false; } }`
@@ -418,7 +422,7 @@ Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work 
 
 ## 18. Practise with the exercises
 
-The lessons explain; the exercises ask. **Exercises…**, in the menu, opens them: 31, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
+The lessons explain; the exercises ask. **Exercises…**, in the menu, opens them: 34, in seven groups: one qubit, several qubits, measurement, protocols, algorithms, error correction and two languages.
 
 ![The exercise “An even superposition” after a wrong answer: the state expected and the state obtained](docs/img/31-exercise.png)
 
@@ -623,8 +627,8 @@ Programs that measure in the middle and decide nothing are sent as they are; the
 
 | | IBM (`fake_kingston`) | IonQ (`fake_forte`) |
 |---|---|---|
-| Before these rewrites | 21 of 25 | 13 of 25 |
-| Now | 24 of 25 | 22 of 25 |
+| Before these rewrites | 22 of 26 | 13 of 26 |
+| Now | 25 of 26 | 23 of 26 |
 | Left out | 6b: 200 qubits, and the device has 156 | 6 and 6b: 60 and 200 qubits, for 36. 11, the vault: its phase estimation decides on 28 measured bits, which written out need 58 qubits |
 | Rewritten | 10 (measured at the end), 13 and 14 (loops and `int` written out) | 3, 9, 12, 13, 14, 16 (controlled gates), 5 and 14b (a bit measured twice), 10 (measured at the end) |
 

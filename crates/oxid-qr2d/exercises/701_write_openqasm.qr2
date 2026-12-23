@@ -1,0 +1,29 @@
+//! topic: Two languages
+//! title: From .qr2 to OpenQASM
+//! task: The comment holds a program in .qr2. Write the same one in OpenQASM 3: the loop as a loop, and the control as a control.
+//! hint: `0..2` stops before 2, and a range of OpenQASM includes its two ends: `[0:1]`.
+//! hint: A loop has the type of its variable: `for int i in [0:1] { … }`. And `cnot` is called `cx`.
+//! hint: `ctrl(a, b) z c;` is `ctrl(2) @ z a, b, c;`: the controls go first in the list.
+//! check: unitary
+//! language: OpenQASM
+//! why: You wrote what IBM, Qiskit and Braket read. The words change, and the program is the same: registers, a loop and a controlled gate.
+// The program to translate:
+//
+//     qreg q[3];
+//     h q[0];
+//     for i in 0..2 { cnot q[i], q[i+1]; }
+//     ctrl(q[0], q[1]) z q[2];
+//
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+
+// Your code here.
+
+//! solution
+OPENQASM 3.0;
+include "stdgates.inc";
+qubit[3] q;
+h q[0];
+for int i in [0:1] { cx q[i], q[i + 1]; }
+ctrl(2) @ z q[0], q[1], q[2];

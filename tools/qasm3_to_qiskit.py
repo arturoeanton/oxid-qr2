@@ -157,8 +157,10 @@ class Builder:
             outer.if_else(test, yes, no if len(no) else None, outer.qubits, outer.clbits)
 
     def measured(self, e):
-        """`c == 5`, `c[0] == true` or `c[0]`, on what has been measured."""
+        """`c == 5`, `uint[3](c) == 5`, `c[0] == true` or `c[0]`, on what has been measured."""
         def target(x):
+            if isinstance(x, ast.Cast) and isinstance(x.type, (ast.IntType, ast.UintType)):
+                x = x.argument
             if isinstance(x, ast.Identifier) and isinstance(self.get(x.name), ClassicalRegister):
                 return self.get(x.name)
             if isinstance(x, ast.IndexExpression) and isinstance(x.collection, ast.Identifier) and isinstance(self.get(x.collection.name), ClassicalRegister):

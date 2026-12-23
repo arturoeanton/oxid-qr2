@@ -1,0 +1,31 @@
+//! topic: Two languages
+//! title: From OpenQASM to .qr2
+//! task: The comment holds a program in OpenQASM 3. Write the same one in .qr2. The new gate can be a `def`, or be written out where it is used.
+//! hint: `gate turn(t) a, b { … }` is `def turn(t) a, b { … }`, and it is used in the same way.
+//! hint: `inv @ turn(pi / 2) q[0], q[1];` is `inv turn(pi/2) q[0], q[1];`: without the `@`.
+//! hint: A negated control has no word in .qr2: put an `x` on that qubit before and after a plain `ctrl(…)`.
+//! check: unitary
+//! language: .qr2
+//! why: `ctrl @` and `inv @` are the two modifiers that you will meet most in other people’s OpenQASM. A control on 0 is the usual control between two X gates.
+// The program to translate:
+//
+//     OPENQASM 3.0;
+//     include "stdgates.inc";
+//     qubit[2] q;
+//     gate turn(t) a, b { ry(t) a; cx a, b; }
+//     turn(pi / 3) q[0], q[1];
+//     negctrl @ h q[1], q[0];
+//     inv @ turn(pi / 2) q[0], q[1];
+//
+qreg q[2];
+
+// Your code here.
+
+//! solution
+qreg q[2];
+def turn(t) a, b { ry(t) a; cnot a, b; }
+turn(pi/3) q[0], q[1];
+x q[1];
+ctrl(q[1]) h q[0];
+x q[1];
+inv turn(pi/2) q[0], q[1];

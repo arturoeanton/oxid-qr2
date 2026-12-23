@@ -504,6 +504,32 @@ def an_openqasm_instruction_is_explained(ide):
 
 
 @test
+def the_lesson_in_two_languages_and_its_exercises(ide):
+    ide.open("12b_from_qr2_to_openqasm")
+    ide.click("#chk-twin")
+    # Every phrase of the lesson has its translation.
+    ide.wait("[1, 2, 3, 4, 5, 6, 7].every(k => [...document.querySelectorAll('#twin-hl .ln')].some(l => l.textContent.includes(`PHRASE ${k}`)))", what="the seven phrases")
+    ide.js("(() => { const s = document.getElementById('src'); s.focus(); const at = s.value.indexOf('compute {'); s.setSelectionRange(at, at); })(); 1")
+    marked = "[...document.querySelectorAll('#twin-hl .twin-mark')].map(l => l.textContent.trim())"
+    ide.wait(f"{marked}.some(l => l.startsWith('gate compute_1')) && {marked}.some(l => l.startsWith('inv @ compute_1'))", what="the gate and both of its uses")
+    ide.click("#chk-twin")
+    # One exercise in each direction.
+    for name, ext, wrong, right in (
+        ("701_write_openqasm", "qasm", "qreg q[3]; h q[0];", 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[3] q;\nh q[0];\nfor int i in [0:1] { cx q[i], q[i + 1]; }\nctrl(2) @ z q[0], q[1], q[2];\n'),
+        ("702_read_openqasm", "qr2", 'OPENQASM 3.0;\nqubit[2] q;', "qreg q[2];\ndef turn(t) a, b { ry(t) a; cnot a, b; }\nturn(pi/3) q[0], q[1];\nx q[1]; ctrl(q[1]) h q[0]; x q[1];\ninv turn(pi/2) q[0], q[1];\n"),
+    ):
+        open_entry(ide, "e:" + name)
+        ide.wait(f"window.qr2ide.app.docs[0].name === '{name}.{ext}'", what="the exercise, with the name of its language")
+        set_source(ide, wrong)
+        ide.click("#btn-ex-check")
+        ide.wait("document.getElementById('ex-verdict').textContent.includes('Write this one in')", what="the language that is asked")
+        set_source(ide, right)
+        ide.click("#btn-ex-check")
+        ide.wait("document.getElementById('ex-verdict').textContent.includes('Correct')", what="the right answer")
+    ide.collect_errors()
+
+
+@test
 def an_openqasm_program_is_converted_to_qr2(ide):
     ide.open("12_openqasm_common_language")
     ide.click("#menu-project .menu-btn")

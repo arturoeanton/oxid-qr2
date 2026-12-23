@@ -27,6 +27,7 @@ cnot q[0], q[1];
 | `check: outputs` | Every `case` must hold, with 16 different measurement seeds |
 | `forbid: swap, cswap` | Words the answer cannot use |
 | `given: secret` | Parameters the answer cannot use more often than the starting code does. The starting code must stay as it is, too |
+| `language: OpenQASM` | The answer must be written in OpenQASM 3 (or in `.qr2`, with `language: .qr2`). The file is called `.qr2` either way |
 | `keep: yes` | The starting code must stay as it is; new code goes at the lines that say `Your code here` |
 | `case: label \| …` | One situation for `outputs`, with the parts below separated by ` \| ` |
 
