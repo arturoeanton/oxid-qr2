@@ -36,6 +36,9 @@ pub(crate) const KNOWN_GATES: &[&str] = &[
     "qft", "iqft", "aqft", "mod_mul", "measure", "reset", "breakpoint", "qreg", "creg", "let", "param", "def", "ctrl", "if", "while", "for", "switch",
 ];
 /// Functions that can be used in an expression.
+/// How the OpenQASM importer writes an index of a slice given a name with `let`:
+/// `__in_slice(k, first, last)`. No program can call it: it is not a known function.
+pub(crate) const IN_SLICE: &str = "__in_slice";
 const KNOWN_FUNCTIONS: &[&str] = &["sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "ln", "log2", "floor", "ceil", "round", "trunc", "min", "max", "pow", "gcd", "mod_inv", "len"];
 /// Names people bring from other languages → how it is written here.
 const OTHER_NAMES: &[(&str, &str)] = &[
@@ -371,6 +374,14 @@ impl<'a> Elab<'a> {
                         arity(2)?;
                         gcd(int(0)?, int(1)?) as f64
                     }
+                    IN_SLICE => {
+                        arity(3)?;
+                        let (k, first, size) = (vals[0], vals[1], vals[2] - vals[1] + 1.0);
+                        if k >= size || k < -size {
+                            return Err(Diag::new(*pos, format!("index {k} out of range: the slice has {size} element(s)")));
+                        }
+                        first + if k < 0.0 { size + k } else { k }
+                    }
                     "pow_mod" => {
                         arity(3)?;
                         let n = int(2)?;
@@ -676,6 +687,8 @@ impl<'a> Elab<'a> {
                 // The branch is chosen once: a measurement that changes the condition
                 // must not change what is left of the body.
                 let simple = simple.filter(|c| !ops.iter().any(|o| o.writes(&c.bits)));
+                // A condition attached to a gate holds up to 64 bits: more than that, a jump.
+                let simple = simple.filter(|c| ops.iter().all(|o| c.bits.len() + o.cond.as_ref().map_or(0, |i| i.bits.len()) <= 64));
                 if let Some(c) = simple {
                     for op in &mut ops {
                         op.cond = Some(match op.cond.take() {
@@ -683,9 +696,6 @@ impl<'a> Elab<'a> {
                             // Nested `if`s: conjunction of both conditions.
                             Some(inner) => {
                                 let shift = c.bits.len();
-                                if shift + inner.bits.len() > 64 {
-                                    return Err(Diag::new(pos, "classical condition too wide"));
-                                }
                                 let mut bits = c.bits.clone();
                                 bits.extend(inner.bits);
                                 Cond { bits, value: c.value | (inner.value << shift) }

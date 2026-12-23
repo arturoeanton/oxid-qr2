@@ -2201,6 +2201,77 @@ fn openqasm_3_as_others_write_it() {
     }
 }
 
+/// Forms of OpenQASM 3 that used to mean something else once imported.
+#[test]
+fn openqasm_3_forms_that_were_misread() {
+    let cases: &[(&str, u64)] = &[
+        // Modifiers and gates on slices, qubit by qubit, also on the arguments of a `def`.
+        ("qubit[4] q; bit[4] c; x q[0]; ctrl @ x q[0:1], q[2:3]; c = measure q;", 0b0101),
+        ("qubit[4] q; bit[4] c; def f(qubit[2] a, qubit[2] b) { ctrl @ x a, b; cx b, a; } x q[1]; f(q[0:1], q[2:3]); c = measure q;", 0b1000),
+        ("qubit[4] q; bit[4] c; x q[0:-2]; c = measure q;", 0b0111),
+        // A register as a condition: any bit.
+        ("qubit[3] q; bit[2] c; bit[3] out; x q[1]; c = measure q[0:1]; if (c) { x q[2]; } out = measure q;", 0b11010),
+        ("qubit[2] q; bit[2] c; x q[0]; c = 2; while (c) { x q[1]; c = 0; } c = measure q;", 0b11),
+        ("qubit q; bit[1] c; bit d; c[0] = 1; if (c) x q; d = measure q;", 0b11),
+        // A subroutine that returns a value, as the only statement of an `if`, an `else` or a `for`.
+        ("qubit[2] q; bit[2] c; def f(qubit a) -> bit { x a; bit b; b = measure a; return b; } if (c[0]) c[1] = f(q[1]); if (!c[0]) c[0] = f(q[0]);", 0b10_01),
+        ("qubit[2] q; bit[2] c; def f(qubit a) -> bit { x a; bit b; b = measure a; return b; } if (c[0]) x q[1]; else c[1] = f(q[1]);", 0b1_10),
+        ("qubit[3] q; bit[3] c; def f(qubit a) -> bit { x a; bit b; b = measure a; return b; } for uint i in [0:1] c[i] = f(q[i]); for uint i in {2} c[i] = f(q[i]);", 0b11_111),
+        // Bits declared inside a block, the same name in two of them.
+        ("qubit[2] q; bit[2] c; for uint i in [0:1] { bit b; x q[i]; b = measure q[i]; if (b) c[i] = 1; } if (c[0]) { bit b = 0; c[1] = b; }", 0b0_01),
+        // A slice with a name counts from its own end.
+        ("qubit[5] q; bit[5] c; let s = q[1:3]; x s[-1]; x s[0]; x s[-3:-2]; c = measure q;", 0b01100),
+        ("qubit[2] q; bit[4] c; let hi = c[2:3]; x q[0]; hi[1] = measure q[0]; const int k = 1; if (hi[k] == 1) { hi[0] = measure q[0]; }", 0b1100),
+        // `~` on a register keeps its size.
+        ("qubit q; bit[3] c; c = 5; if (~c == 2) x q; c = 0; c[0] = measure q;", 0b001),
+        // Real numbers that were divided as integers.
+        ("qubit q; bit c; for float t in {1.0, 3.0} { rx(pi * t / 4) q; } c = measure q;", 0b1),
+        ("qubit q; bit[2] n; bit c; gate half(n) a { rx(n / 2 * pi) a; } half(1) q; half(1) q; c = measure q;", 0b100),
+        ("qubit q; bit c; const int n = 6; rx(bool(n) * pi) q; c = measure q;", 0b1),
+        // Assignments that are the only statement of an `if`, an `else` or a `for`.
+        ("qubit q; bit c; int n = 0; if (c) n = 5; else n = 1; for uint i in [0:2] n += 1; if (n == 4) x q; c = measure q;", 0b1),
+        // Two conditions that together have more than 64 bits.
+        ("qubit q; bit[40] c; c = 3; if (c == 3) { if (c == 3) { x q; } } c = 0; c[0] = measure q;", 0b1),
+    ];
+    for (k, (src, want)) in cases.iter().enumerate() {
+        let program = qr2_lang::compile(&format!("OPENQASM 3.0; include \"stdgates.inc\"; {src}"), &CompileOptions::exact()).unwrap_or_else(|e| panic!("case {k}: {e}\n{src}"));
+        let counts = bits_of(&program, 50, 5);
+        assert_eq!(counts.keys().copied().collect::<Vec<_>>(), vec![*want], "case {k}: {counts:?}\n{src}");
+    }
+    for (src, words) in [
+        ("qubit[5] q; let s = q[1:2]; x s[2];", "index 2 out of range: the slice has 2"),
+        ("qubit[5] q; let s = q[1:2]; for uint i in [0:3] { x s[i]; }", "index 2 out of range: the slice has 2"),
+        ("qubit[5] q; let s = q[1:2]; x s[-3];", "index -3 out of range"),
+        ("qubit[2] a; qubit[3] b; cx a, b;", "registers of different sizes (2 and 3)"),
+    ] {
+        let e = qr2_lang::compile(&format!("OPENQASM 3.0; {src}"), &CompileOptions::exact()).unwrap_err().to_string();
+        assert!(e.contains(words), "{src}\n→ {e}");
+    }
+    // A constant used inside a gate is not the parameter of the gate that calls it.
+    let one = |src: &str| {
+        let program = Arc::new(qr2_lang::compile(&format!("OPENQASM 3.0; include \"stdgates.inc\"; {src}"), &CompileOptions::exact()).unwrap());
+        let mut m = Machine::new(program.clone(), create_backend(BackendKind::ExactSoa, program.n_qubits, &EngineConfig::default()).unwrap(), Some(1));
+        m.run_to_end().unwrap();
+        m.measure(0, false).unwrap()
+    };
+    assert_eq!(one("const float a = pi; qubit q; gate g x1 { rx(a) x1; } gate k(a) x1 { g x1; } k(0.0) q;"), 1);
+    // `id` stays in the program, with the noise a device gives it.
+    let program = qr2_lang::compile("OPENQASM 3.0; include \"stdgates.inc\"; qubit q; id q; id q;", &CompileOptions { fusion: qr2_lang::Fusion::Off, ..CompileOptions::exact() }).unwrap();
+    assert_eq!(program.ops.len(), 2);
+    // A register called like a word of OpenQASM does not take the name of another.
+    let text = qr2_lang::export_qasm("qreg input[1]; qreg input_[1]; x input[0];", Default::default()).unwrap();
+    assert!(text.contains("qubit[1] input__;") && text.contains("qubit[1] input_;"), "{text}");
+    // A full 64-bit register is compared as it is, and said to be too large for the rest.
+    let run64 = |test: &str| {
+        let src = format!("OPENQASM 3.0; qubit[64] q; bit[64] c; x q[63]; c = measure q; if ({test}) {{ x q[0]; }}");
+        let program = Arc::new(qr2_lang::compile(&src, &CompileOptions::clifford()).unwrap());
+        let mut m = Machine::new(program.clone(), create_backend(BackendKind::Clifford, program.n_qubits, &EngineConfig::default()).unwrap(), Some(1));
+        m.run_to_end().map(|_| m.measure(0, false).unwrap()).map_err(|e| e.to_string())
+    };
+    assert_eq!(run64("c"), Ok(1));
+    assert!(run64("c > 5").unwrap_err().contains("64-bit register"));
+}
+
 /// Counts of every classical bit of the program.
 fn bits_of(program: &qr2_lang::Program, shots: u64, seed: u64) -> std::collections::BTreeMap<u64, u64> {
     qr2_engine::run_shots(&Arc::new(program.clone()), BackendKind::ExactSoa, &EngineConfig::default(), None, seed, shots, 0, 1 << 30).unwrap().counts

@@ -66,6 +66,11 @@ impl CExpr {
                     _ => {}
                 }
                 let y = b.eval(clbits, vars)?;
+                // Whole numbers have 64 bits with the sign: a full 64-bit register may not fit.
+                let too_large = |e: &CExpr, v: i64| v < 0 && matches!(e, CExpr::Bits { .. });
+                if matches!(*op, "/" | "%" | "<" | ">" | "<=" | ">=" | ">>") && (too_large(a, x) || too_large(b, y)) {
+                    return Err(format!("`{op}` on a 64-bit register whose highest bit is 1: numbers go up to 2^63 - 1 while the program runs"));
+                }
                 match *op {
                     "+" => x.wrapping_add(y),
                     "-" => x.wrapping_sub(y),
