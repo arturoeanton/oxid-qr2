@@ -57,6 +57,7 @@ function show(e) {
   $('btn-ex-solution').textContent = 'Show a solution';
   const next = app.exercises[i + 1];
   $('btn-ex-next').hidden = true;
+  $('btn-ex-check').className = 'primary';
   $('btn-ex-next').textContent = next ? `Next: ${next.title} →` : 'Back to the first one';
   $('btn-ex-next').onclick = () => openEntry(`e:${(next || app.exercises[0]).id}`);
   hintButton(e);
@@ -79,6 +80,7 @@ function verdict(kind, title, lines) {
     p.textContent = text;
     box.append(p);
   }
+  box.scrollIntoView({ block: 'nearest' });
 }
 
 export async function checkExercise() {
@@ -102,7 +104,10 @@ export async function checkExercise() {
       hintButton(e);
       showSolution(!solution);
       verdict('ok', '✓ Correct', [e.why]);
+      // What comes next is the main thing now, in the same place as Check.
       $('btn-ex-next').hidden = false;
+      $('btn-ex-check').className = '';
+      if (document.activeElement === document.body || document.activeElement === button) $('btn-ex-next').focus();
       return;
     }
     verdict('no', v.message, v.details);

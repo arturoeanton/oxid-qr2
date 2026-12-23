@@ -1843,6 +1843,7 @@ def exercises_are_graded_and_remembered(ide):
     set_source(ide, "qreg q[1];\nh q[0];")
     ide.click("#btn-ex-check")
     ide.wait("document.getElementById('ex-verdict').classList.contains('ok')", what="the right answer")
+    check(ide.js("(() => { const r = document.getElementById('btn-ex-next').getBoundingClientRect(), e = document.elementFromPoint(r.x + 5, r.y + 5); return e?.id })()") == "btn-ex-next", "the next exercise should be in view")
     ide.click("#btn-ex-next")
     ide.wait("window.qr2ide.app.exercise === '103_minus'", what="the next exercise")
     # The answer is stored on the server, and a lesson closes the exercise.
