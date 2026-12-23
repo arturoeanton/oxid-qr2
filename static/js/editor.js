@@ -1,5 +1,5 @@
 // The editor: highlighting, tabs and parameters.
-import { $, app, saveFile } from './state.js';
+import { $, app, saveFile, keyNames } from './state.js';
 import { saveSetting } from './store.js';
 import { recompile } from './engine.js';
 import { leaveProgram } from './session.js';
@@ -73,7 +73,7 @@ export function renderTabs() {
     b.textContent = d.name;
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(i === app.doc));
-    b.title = d.kind === 'html' ? `HTML of the “${d.panel}” panel. You can edit it: Compile (Ctrl+Enter) reloads it.`
+    b.title = d.kind === 'html' ? `HTML of the “${d.panel}” panel. You can edit it: Compile (${keyNames('Ctrl Enter')}) reloads it.`
       : d.kind === 'export' ? 'Translation of the program (read-only: a copy to take away)' : 'Program';
     b.onclick = () => showDoc(i);
     box.append(b);

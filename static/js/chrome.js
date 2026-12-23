@@ -1,5 +1,5 @@
 // The menu, engine drawer, view modes, palette and help.
-import { $, app } from './state.js';
+import { $, app, nameKeys } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
 import { entries, lessonThread, openEntry } from './projects.js';
@@ -13,7 +13,7 @@ import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
 import { initTheme, setTheme } from './theme.js';
-import { panelEntries } from './footer.js';
+import { arrowKeys, panelEntries } from './footer.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // The menu, engine drawer, view modes and command palette
@@ -137,7 +137,9 @@ export function initChrome() {
     if (open) { const qasm = isQasm(app.docs[0].text); $('btn-export').hidden = qasm; $('btn-export-qr2').hidden = !qasm; }
     list.hidden = !open; btn.setAttribute('aria-expanded', String(open));
   };
-  btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); };
+  btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); if (!list.hidden) list.querySelector('button').focus(); };
+  arrowKeys(list);
+  nameKeys();
   list.addEventListener('click', () => setMenu(false));
   document.addEventListener('click', (ev) => { if (!menu.contains(ev.target)) setMenu(false); });
   $('btn-palette').onclick = () => setTimeout(openPalette, 0);
@@ -154,7 +156,7 @@ export function initChrome() {
       ev.preventDefault();
       $(ev.key === 'F8' ? (ev.shiftKey ? 'btn-prev' : 'btn-next') : (ev.shiftKey ? 'btn-back' : 'btn-step')).click();
     }
-    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('picker').hidden) $('picker').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
+    else if (ev.key === 'Escape') { if (!list.hidden) { setMenu(false); return btn.focus(); } if (!$('palette').hidden) $('palette').hidden = true; else if (!$('picker').hidden) $('picker').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
   setMode(setting('mode', 'learn'));
   initTheme();

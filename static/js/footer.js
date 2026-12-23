@@ -16,6 +16,17 @@ const button = (text, title, onclick) => {
   return b;
 };
 
+/** In a menu the arrows go from one entry to the next, and Home and End to the ends. */
+export function arrowKeys(menu) {
+  menu.addEventListener('keydown', (ev) => {
+    const items = [...menu.querySelectorAll('button')].filter((b) => b.getClientRects().length), at = items.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[ev.key];
+    if (to === undefined || !items.length) return;
+    ev.preventDefault();
+    items[(to + items.length) % items.length].focus();
+  });
+}
+
 export function paintPanels() {
   const list = panelEntries(), menu = $('panels-list');
   const focused = menu.contains(document.activeElement) ? [...menu.children].indexOf(document.activeElement) : -1;
@@ -40,13 +51,7 @@ export function initFooter() {
   // Repainting takes the clicked entry out of the page: look at the path, not at where it is.
   document.addEventListener('click', (ev) => { if (!ev.composedPath().includes(menu) && !ev.composedPath().includes(btn)) show(false); }, true);
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && !menu.hidden) { show(false); btn.focus(); } });
-  menu.addEventListener('keydown', (ev) => {
-    const step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
-    if (!step) return;
-    ev.preventDefault();
-    const items = [...menu.querySelectorAll('button')];
-    items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
-  });
+  arrowKeys(menu);
   // Closing a panel takes its button away: the keyboard goes on from the menu.
   $('dock').addEventListener('click', (ev) => { if (ev.target.closest('.btn-close')) btn.focus(); }, true);
   paintPanels();

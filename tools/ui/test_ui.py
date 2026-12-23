@@ -384,6 +384,26 @@ def a_dropped_file_opens(ide):
 
 
 @test
+def the_menu_from_the_keyboard(ide):
+    ide.open("01_superposition_and_phase")
+    at = lambda: ide.js("document.activeElement.id")
+    ide.click("#menu-project .menu-btn")
+    check(at() == "btn-choose", at())
+    ide.key("ArrowDown", vk=40)
+    check(at() == "btn-exercises", at())
+    # Hidden entries are skipped, and what deletes everything is the last thing.
+    ide.key("End", vk=35)
+    check(at() == "btn-delete-all", at())
+    ide.key("ArrowDown", vk=40)
+    check(at() == "btn-choose", at())
+    ide.key("Escape", vk=27)
+    check(ide.js("document.activeElement.className") == "menu-btn" and ide.js("document.querySelector('#menu-project .menu-list').hidden"), "Escape closes the menu and goes back to its button")
+    # The keys go by the name this computer gives them.
+    key = "\u2318 K" if ide.js("navigator.platform").startswith("Mac") else "Ctrl K"
+    check(ide.text("#btn-palette kbd") == key, ide.text("#btn-palette kbd"))
+
+
+@test
 def questions_are_asked_in_the_page(ide):
     ide.open("01_superposition_and_phase")
     only_projects(ide)

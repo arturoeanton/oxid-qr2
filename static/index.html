@@ -29,15 +29,18 @@
         <button id="btn-export" role="menuitem" title="Translate the program to OpenQASM 3 as a person would write it: with its loops, names and comments">Export to OpenQASM</button>
         <button id="btn-export-qr2" role="menuitem" title="Write this OpenQASM program in .qr2, the language of the lessons, as a person would write it" hidden>Convert to .qr2</button>
         <button id="btn-export-hardware" role="menuitem" title="Translate the program to OpenQASM 3 gate by gate, without loops or subroutines: what Qiskit's importer and the devices take">Export for hardware</button>
+        <hr>
+        <button id="btn-ibm-menu" role="menuitem" title="Send this program to IBM's quantum computers or IonQ's simulators, and compare the result with the simulation">Run on a remote device…</button>
         <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
         <hr>
-        <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
+        <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
+        <hr>
         <button id="btn-reload" role="menuitem" title="Undo your changes to this lesson: back to the version that comes with oxid-qr2">Restore the original lesson</button>
+        <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
+        <hr>
         <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode, the theme and the finished lessons. Your projects stay.">Reset all settings…</button>
         <button id="btn-reset-exercises" role="menuitem" title="Forget your answers and start every exercise again">Reset all exercises…</button>
         <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
-        <button id="btn-ibm-menu" role="menuitem" title="Send this program to IBM's quantum computers or IonQ's simulators, and compare the result with the simulation">Run on a remote device…</button>
-        <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
       </div>
       <input type="file" id="file-open" accept=".qr2,.qasm,.inc,.txt" aria-label="Open a file from disk" hidden>
     </div>
@@ -469,9 +472,9 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
           <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>
-          <tr><td><kbd>Ctrl O</kbd> / <kbd>⌘ O</kbd></td><td>Open a lesson, an exercise or a project: type to search, arrows to move, <kbd>Enter</kbd> to open</td></tr>
-          <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
-          <tr><td><kbd>Ctrl I</kbd> / <kbd>⌘ I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
+          <tr><td><kbd>Ctrl O</kbd></td><td>Open a lesson, an exercise or a project: type to search, arrows to move, <kbd>Enter</kbd> to open</td></tr>
+          <tr><td><kbd>Ctrl K</kbd></td><td>Command palette: every action and every lesson</td></tr>
+          <tr><td><kbd>Ctrl I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
           <tr><td><kbd>Ctrl /</kbd></td><td>In the editor: comment or uncomment the lines</td></tr>
           <tr><td><kbd>Ctrl .</kbd></td><td>In an OpenQASM program: explain the instruction at the caret. Resting the mouse on it does the same</td></tr>
