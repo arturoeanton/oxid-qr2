@@ -5,8 +5,8 @@
 // The API key is typed here once and sent to this computer's own server, which
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
-import { ago, call, histogram, pct, plural, programTitle, rewrites, setupDialog, wait } from './js/remote.js';
-import { RemoteForm } from './js/remote_form.js';
+import { ago, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, wait } from './js/remote.js';
+import { jobKey, RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
 const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false };
@@ -15,7 +15,7 @@ const ask = (path, body, method) => call('/api/ionq/' + path, body, method);
 const chosen = () => ionq.devices.find((d) => d.name === ionq.device);
 // The program's form, filled in here; the results go back to it.
 const form = new RemoteForm({
-  box: el('form'), provider: 'ionq',
+  box: el('form'), provider: 'ionq', device: () => ionq.device,
   prepare: async () => { await prepare(); return ionq.prep; },
   setShots: (n) => { el('shots').value = Math.min(100000, Math.max(n, +el('shots').value || 0)); },
   outcomes: (id) => ask(`jobs/${encodeURIComponent(id)}/outcomes`),
@@ -33,6 +33,7 @@ const ratesText = (r) => `one-qubit gates ${pct(r.one, 3)} · two-qubit gates ${
 async function openIonq(tab) {
   fail('');
   if (tab) ionq.tab = tab;
+  ionq.prep = null;   // it may be of another program
   ionq.loading = !ionq.devices.length; ionq.loadError = '';
   render();
   try {
@@ -65,7 +66,8 @@ async function load() {
 }
 
 // ── Rendering ──────────────────────────────────────────────────────────
-function render() {
+const render = () => keepPlace(draw), renderRun = () => keepPlace(drawRun), renderJobs = () => keepPlace(drawJobs);
+function draw() {
   const s = ionq.status || {}, practicing = !s.connected && ionq.practice;
   el('checking').hidden = !!ionq.status;
   el('dot').dataset.on = s.connected ? '1' : '';
@@ -115,7 +117,7 @@ function renderDevices() {
   for (const b of box.querySelectorAll('[data-device]')) b.onclick = () => { ionq.device = b.dataset.device; renderRun(); prepare(); };
 }
 
-function renderRun() {
+function drawRun() {
   renderDevices();
   el('program').textContent = programTitle();
   const p = ionq.prep, d = chosen(), practice = d?.kind === 'practice';
@@ -148,19 +150,21 @@ function renderRun() {
   form.sync(p);
 }
 
-async function prepare() {
+function prepare() { return (ionq.preparing = translate()); }
+async function translate() {
   const device = ionq.device;
   if (!device || !visible()) return;
+  const turn = ionq.turn = (ionq.turn || 0) + 1;
   ionq.prep = null;
   if (ionq.tab === 'run') renderRun();
   let prep;
   try { prep = await ask('prepare', { source: app.docs[0].text, params: app.params, backend: device }); } catch (e) { prep = { error: e.message }; }
-  if (device !== ionq.device) return;
+  if (turn !== ionq.turn) return ionq.preparing;   // something changed meanwhile: the later answer counts
   ionq.prep = prep;
   if (ionq.tab === 'run') renderRun();
 }
 
-function renderJobs() {
+function drawJobs() {
   const list = el('joblist');
   if (!ionq.jobs.length) {
     list.innerHTML = '<div class="ibm-empty"><b>No jobs yet</b><span>What you send to IonQ and what you simulate here is kept in this list with its results.</span></div>';
@@ -257,11 +261,12 @@ async function send(local) {
   ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   fail(''); renderRun();
   try {
+    const key = jobKey();
     const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, title: programTitle(), local, ticket: ionq.ticket });
     ionq.jobs = [job, ...ionq.jobs];
     ionq.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.
-    form.sent(job, local);
+    form.sent(job, local, key);
     ionq.tab = form.guest ? 'run' : 'jobs';
   } catch (e) { fail(e.message); }
   ionq.busy = false;

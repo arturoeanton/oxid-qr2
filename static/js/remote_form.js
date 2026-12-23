@@ -123,17 +123,19 @@ export function hardwareVerdict(html) {
 // ── The step in the dialog ───────────────────────────────────────────────
 
 /** Same values in the same order, whatever the order they were set in. */
-const dataKey = (params) => JSON.stringify(Object.keys(params).sort().map((k) => [k, params[k]]));
+const dataOf = (params) => Object.keys(params).sort().map((k) => [k, params[k]]);
+/** What a job's samples depend on: the program and its data, as they are now. */
+export const jobKey = () => JSON.stringify([app.docs[0].text, dataOf(app.params)]);
 
 export class RemoteForm {
   /**
    * `box`: an element holding `.rf-frame`, `.rf-data` and `.rf-state`.
-   * `provider`: 'ibm' or 'ionq'. `prepare()` translates again and resolves to
+   * `provider`: 'ibm' or 'ionq'. `device()` is the one chosen now. `prepare()` translates again and resolves to
    * the preparation; `setShots(n)` makes the dialog's shots at least n; `outcomes(id)`
    * fetches every outcome of a job; `changed()` re-renders the dialog.
    */
-  constructor({ box, provider, prepare, setShots, outcomes, changed }) {
-    Object.assign(this, { box, provider, prepare, setShots, outcomes, changed });
+  constructor({ box, provider, device, prepare, setShots, outcomes, changed }) {
+    Object.assign(this, { box, provider, device, prepare, setShots, outcomes, changed });
     this.guest = null; this.requests = []; this.job = null; this.notice = ''; this.timer = null;
   }
 
@@ -191,7 +193,7 @@ export class RemoteForm {
       return '';
     }
     const want = this.needed();
-    const data = JSON.parse(this.requests[0].data).map(([k, v]) => `${k} = ${short(v)}`).join(', ');
+    const data = JSON.parse(this.requests[0].data)[1].map(([k, v]) => `${k} = ${short(v)}`).join(', ');
     return `The form asks for <b>${want}</b> run${want === 1 ? '' : 's'}${data ? ` with ${esc(data)}` : ''}. ${this.job && !this.job.pool ? 'They come from the job on its way.' : 'Choose a device and press Run (or simulate it here).'}`;
   }
   /** Samples the waiting requests need, as long as they share the first one's data. */
@@ -243,7 +245,9 @@ export class RemoteForm {
   }
 
   ask(request) {
-    request.data = dataKey(app.params);
+    request.data = jobKey();
+    // What is left of a job on another device is of no use now.
+    if (this.job?.pool && this.job.backend !== this.device()) this.job = null;
     this.requests.push(request);
     this.notice = '';
     // The dialog asks for as many shots as the form wants, when no job is on its way.
@@ -260,10 +264,10 @@ export class RemoteForm {
     }
   }
 
-  /** A job was sent from the dialog: the form's runs will come from it. */
-  sent(job, local) {
+  /** A job was sent from the dialog: the form's runs will come from it. `key`: `jobKey()` when it was sent. */
+  sent(job, local, key) {
     if (!this.guest) return;
-    this.job = { id: job.id, backend: job.backend, local, data: dataKey(app.params), pool: null, used: 0 };
+    this.job = { id: job.id, backend: job.backend, local, data: key, pool: null, used: 0 };
     this.notice = '';
     this.changed();
   }
@@ -300,7 +304,7 @@ export class RemoteForm {
     while (this.requests.length) {
       const r = this.requests[0];
       if (r.data !== j.data) {
-        this.notice = 'The form changed its data since the last job: it needs one more job with the new values.';
+        this.notice = 'The program or its data changed since the last job: it needs one more job.';
         this.job = null;
         return;
       }

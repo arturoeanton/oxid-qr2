@@ -27,8 +27,10 @@ export function paintPanels() {
   }), document.createElement('hr'), button('Open them all', '', () => Dock.openAll()), button('Original arrangement', 'Every panel back to its place and size', () => Dock.reset()));
   for (const b of menu.querySelectorAll(':scope > button:not([role])')) b.setAttribute('role', 'menuitem');
   menu.children[focused]?.focus();
-  // The closed ones, one click away.
+  // The closed ones, one click away. The one just used goes away: the keyboard goes on from the menu.
+  const used = $('panels-closed').contains(document.activeElement);
   $('panels-closed').replaceChildren(...list.filter((p) => !p.open && !p.hidden).map((p) => button(`+ ${p.title}`, `Open the ${p.title} panel again`, p.toggle)));
+  if (used) $('btn-panels').focus();
 }
 
 export function initFooter() {

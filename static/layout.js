@@ -202,14 +202,17 @@
   }
 
   // ── Actions ───────────────────────────────────────────────────────────
+  const unmaximize = () => document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
   function setClosed(id, value) {
-    if (!dock.panels[id] || isClosed(id) === value) return;
+    if (!dock.panels[id]) return;
+    // Whatever is opened must be seen, even if it was open: nothing stays maximized on top of it.
+    if (isClosed(id) !== value || !dock.panels[id].el.classList.contains('maximized')) unmaximize();
+    if (isClosed(id) === value) return;
     closedMap()[id] = value;
-    // Whatever is opened must be seen: nothing stays maximized on top of it.
-    document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
     render();
   }
   function openAll() {
+    unmaximize();
     for (const id of Object.keys(dock.panels)) closedMap()[id] = false;
     render();
   }
@@ -217,7 +220,7 @@
   function toggleMax(id) {
     const p = dock.panels[id];
     const on = !p.el.classList.contains('maximized');
-    document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
+    unmaximize();
     if (on) {
       setClosed(id, false);
       p.el.classList.add('maximized');

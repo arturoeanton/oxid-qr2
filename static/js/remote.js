@@ -19,6 +19,15 @@ export function rewrites(p) {
     `<ul>${p.rewrites.map((n) => `<li>${note(n)}</li>`).join('')}</ul>` +
     '<span class="ibm-muted">The results are read back into the program\'s own registers, as here.</span></div>';
 }
+/** Draws part of the dialog again without losing the keyboard's place or what was unfolded. */
+export function keepPlace(draw) {
+  const box = $('ibm'), name = (e) => e.id || e.tagName + JSON.stringify(e.dataset) + (e.tagName === 'SUMMARY' ? e.textContent : '');
+  const at = box.contains(document.activeElement) ? document.activeElement : null;
+  const key = at && name(at), open = [...box.querySelectorAll('details[open] > summary')].map(name);
+  draw();
+  for (const s of box.querySelectorAll('details:not([open]) > summary')) if (open.includes(name(s))) s.parentElement.open = true;
+  if (at && !at.isConnected) [...box.querySelectorAll('button, input, select, summary, textarea')].find((e) => name(e) === key)?.focus({ preventScroll: true });
+}
 /** The open program, without the marks of the list. */
 export const programTitle = () => $('sel-example').selectedOptions[0]?.dataset.name || 'Untitled program';
 

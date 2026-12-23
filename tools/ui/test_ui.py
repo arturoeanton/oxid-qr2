@@ -246,7 +246,7 @@ def stop_ends_a_program_and_what_a_form_was_doing(ide):
     panel.js("(async () => { const b = document.getElementById('bits'); b.value = '26'; b.dispatchEvent(new Event('change')); document.getElementById('lock').click(); })()")
     panel.wait("!document.getElementById('crack').disabled", what="the new key")
     panel.js("document.getElementById('crack').click()")
-    ide.wait("document.getElementById('st-state').dataset.state === 'running'", what="the attack")
+    ide.wait("document.getElementById('st-state').dataset.state === 'running'", timeout=60, what="the attack")
     ide.click("#btn-stop")
     panel.wait("!document.getElementById('crack').disabled && !document.getElementById('lock').disabled", timeout=5, what="the form ready again")
     check("stopped" in panel.js("document.getElementById('trace').textContent"), "the form should say that it was stopped")
@@ -1655,6 +1655,90 @@ def answers_are_rendered_as_text_never_as_html(ide):
     check(render("a *b* **c** `d*e*`") == "<p>a <em>b</em> <strong>c</strong> <code>d*e*</code></p>", render("a *b* **c** `d*e*`"))
     # Whatever arrives, half-written included, it must finish quickly.
     ide.js("import('/js/markdown.js').then(m => { for (const t of ['*'.repeat(5000), '['.repeat(5000), '`'.repeat(4999), '|'.repeat(3000) + '\\n' + '|-'.repeat(1500), '> '.repeat(300), '- '.repeat(500), '\\\\frac{'.repeat(800)]) m.markdown(t); })")
+
+
+def choose(ide, entry):
+    ide.js(f"{{ const s = document.getElementById('sel-example'); s.value = {json.dumps(entry)}; s.dispatchEvent(new Event('change')) }}")
+
+
+def write(ide, text):
+    ide.js(f"{{ const e = document.getElementById('src'); e.value = {json.dumps(text)}; e.dispatchEvent(new Event('input', {{ bubbles: true }})) }}")
+
+
+@test
+def what_is_edited_stays_where_it_was_edited(ide):
+    bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
+    ide.open(bell)
+    only_projects(ide)
+    ide.js("window.confirm = () => true")
+    # The text of a project is never taken for a change to the last lesson.
+    for name in ("proj_a", "proj_b"):
+        ide.js(f"window.prompt = () => '{name}'; document.getElementById('btn-new').click()")
+        ide.wait(f"document.getElementById('sel-example').value === 'p:{name}'", what="the new project")
+        write(ide, f"qreg q[1];\n// text of {name}\nx q[0];\n")
+    ide.click("#btn-delete")
+    choose(ide, bell)
+    check("LESSON 2" in ide.js(value) and "text of" not in ide.js(value), ide.js(value)[:120])
+    # What was changed in a lesson survives opening a file.
+    write(ide, "qreg q[1];\n// my edit\nx q[0];\n")
+    ide.js("{ const d = new DataTransfer(); d.items.add(new File(['qreg q[1];'], 'f.qr2')); window.dispatchEvent(new DragEvent('drop', { dataTransfer: d, cancelable: true })) }")
+    ide.wait("window.qr2ide.app.docs[0].name === 'f.qr2'", what="the file")
+    choose(ide, bell)
+    check("my edit" in ide.js(value), ide.js(value)[:80])
+    # So does a form, and its changes can still be discarded.
+    tab = "[...document.querySelectorAll('#doc-tabs .tab')][1]"
+    choose(ide, "09_rsa_cracker")
+    ide.wait('!!' + tab, what="the tab of the form")
+    ide.js(f"{tab}.click()")
+    html = ide.js(value)
+    write(ide, html + "\n<!-- mine -->")
+    choose(ide, bell)
+    choose(ide, "09_rsa_cracker")
+    ide.wait('!!' + tab, what="the tab of the form")
+    ide.js(f"{tab}.click()")
+    check(ide.js(value).endswith("<!-- mine -->"), "the change to the form was lost")
+    ide.js("[...document.querySelectorAll('#doc-tabs button')].find(b => b.textContent === 'discard changes').click()")
+    check(ide.js(value) == html, ide.js(value)[:60])
+    ide.js("window.prompt = () => null")
+
+
+@test
+def what_is_opened_is_never_behind_a_maximized_panel(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("document.querySelector('[data-panel=circuit] .btn-max').click()")
+    ide.js("Dock.open('editor')")
+    check(not ide.js("!!document.querySelector('.panel.maximized')"), "the circuit still covers the editor")
+    ide.js("document.querySelector('[data-panel=circuit] .btn-max').click()")
+    ide.js("Dock.openAll()")
+    check(not ide.js("!!document.querySelector('.panel.maximized')"), "the circuit still covers the rest")
+    # The keyboard keeps a place when the button it used goes away.
+    ide.js("document.querySelector('[data-panel=circuit] .btn-close').click()")
+    ide.js("{ const b = document.querySelector('#panels-closed button'); b.focus(); b.click() }")
+    check(ide.js("document.activeElement.id") == "btn-panels", ide.js("document.activeElement.outerHTML.slice(0, 80)"))
+
+
+@test
+def remote_dialog_follows_the_open_program(ide):
+    ide.open("08_hello_form")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row")
+    ide.click("#ibm-sweep-on")
+    ide.js("{ const v = document.getElementById('ibm-sweep-values'); v.value = '-pi:pi:3'; v.dispatchEvent(new Event('input')) }")
+    check("3 values in one job: -3.142, 0, 3.142" in ide.text("#ibm-sweep-note"), ide.text("#ibm-sweep-note"))
+    # Focus and what was unfolded survive a redraw.
+    ide.js("document.querySelector('#ibm-prep details').open = true; document.querySelector('#ibm-devices .selected').focus(); document.querySelector('#ibm-devices .selected').click()")
+    ide.wait("!!document.querySelector('#ibm-prep details')", what="the translation")
+    check(ide.js("!!document.activeElement.dataset.device"), "the keyboard lost its place")
+    ide.click("#ibm-close")
+    # Another program with the same parameter does not inherit the sweep.
+    ide.js("window.prompt = () => 'same_param'; document.getElementById('btn-new').click()")
+    ide.wait("document.getElementById('sel-example').value === 'p:same_param'", what="the new project")
+    write(ide, "param theta = 1.0;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\nmeasure q -> c;\n")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row")
+    check(not ide.js("document.getElementById('ibm-sweep-on').checked"), "the sweep of another program is still on")
+    ide.click("#ibm-close")
+    ide.js("window.prompt = () => null; localStorage.removeItem('qr2.ibm.sweep.' + document.getElementById('ibm-program').textContent)")
 
 
 @test

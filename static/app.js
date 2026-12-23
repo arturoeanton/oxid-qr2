@@ -14,7 +14,7 @@ import { specHit } from './js/spectrum.js';
 import { circuitItemAt, revealLine, saveCircuit, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
-import { deleteAllProjects, deleteProject, initProjects, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { deleteAllProjects, deleteProject, initProjects, keepLesson, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
 import { initFooter, paintPanels } from './js/footer.js';
@@ -46,6 +46,7 @@ async function openFile(file) {
   if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
   const text = await file.text();
   saveProject();
+  keepLesson();
   closeExercise();
   app.project = null;
   app.lesson = null;                // a file from disk is not part of the lesson path

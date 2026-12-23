@@ -4,8 +4,8 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
-import { programTitle as ibmTitle, rewrites } from './js/remote.js';
-import { RemoteForm } from './js/remote_form.js';
+import { keepPlace, programTitle as ibmTitle, rewrites } from './js/remote.js';
+import { jobKey, RemoteForm } from './js/remote_form.js';
 const { app, esc } = window.qr2ide;
 
 const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
@@ -16,11 +16,9 @@ const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, pr
 const estimating = () => ibm.kind === 'estimator';
 /** One number of a sweep: `1.5`, `pi`, `π/2`, `2*pi`, `-pi/4`. */
 function sweepNumber(text) {
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)?\s*\*?\s*(pi|π)?\s*(?:\/\s*(\d+\.?\d*))?$/i.exec(text.trim());
-  if (!m || (!m[1] && !m[2])) return NaN;
-  const sign = m[1] === '-' || m[1] === '+' ? m[1] : null;
-  const base = sign ? (sign === '-' ? -1 : 1) : m[1] ? parseFloat(m[1]) : 1;
-  return base * (m[2] ? Math.PI : 1) / (m[3] ? parseFloat(m[3]) : 1);
+  const m = /^([+-])?\s*((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)?\s*\*?\s*(pi|π)?\s*(?:\/\s*(\d+\.?\d*))?$/i.exec(text.trim());
+  if (!m || (!m[2] && !m[3])) return NaN;
+  return (m[1] === '-' ? -1 : 1) * (m[2] ? parseFloat(m[2]) : 1) * (m[3] ? Math.PI : 1) / (m[4] ? parseFloat(m[4]) : 1);
 }
 /** `0, 0.5, 1` or `start:stop:count`; an error in words if it cannot be read. */
 function sweepValues(text) {
@@ -54,7 +52,7 @@ async function ibmCall(path, body, method) {
 const ibmEl = (id) => document.getElementById(id);
 // The program's form, filled in here; the device's results go back to it.
 const form = new RemoteForm({
-  box: ibmEl('ibm-form'), provider: 'ibm',
+  box: ibmEl('ibm-form'), provider: 'ibm', device: () => ibm.device,
   prepare: async () => { await prepareIbm(); return ibm.prep; },
   setShots: (n) => { ibmEl('ibm-shots').value = Math.min(100000, Math.max(n, +ibmEl('ibm-shots').value || 0)); },
   outcomes: (id) => ibmCall(`jobs/${encodeURIComponent(id)}/outcomes`),
@@ -81,7 +79,8 @@ async function openIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
-  // The observables belong to the program that is open now.
+  // The translation and the observables belong to the program that is open now.
+  ibm.prep = null;
   ibmEl('ibm-observables').value = localStorage.getItem(obsKey()) || '';
   // The list has not been requested yet: that is "loading", not "no devices".
   ibm.loading = !ibm.devices.length; ibm.loadError = '';
@@ -124,7 +123,8 @@ async function loadIbm() {
 }
 
 // ── Rendering ──────────────────────────────────────────────────────────
-function renderIbm() {
+const renderIbm = () => keepPlace(drawIbm), renderRun = () => keepPlace(drawRun), renderJobs = () => keepPlace(drawJobs);
+function drawIbm() {
   const s = ibm.status || {};
   // Until the server answers we do not know whether there is an account: neither form nor devices.
   ibmEl('ibm-checking').hidden = !!ibm.status;
@@ -148,7 +148,7 @@ function renderIbm() {
   if (ibm.tab === 'run') renderRun(); else renderJobs();
 }
 
-function renderRun() {
+function drawRun() {
   ibmEl('ibm-devices').innerHTML = ibm.devices.length ? ibm.devices.map((d) => `
     <button class="ibm-device${d.name === ibm.device ? ' selected' : ''}${d.practice ? ' practice' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
       <span class="ibm-device-name">${esc(d.name)}</span>
@@ -231,7 +231,9 @@ function renderSweepChoice(p) {
   if (!params.length) return;
   const saved = JSON.parse(localStorage.getItem(sweepKey()) || 'null') || {};
   const select = ibmEl('ibm-sweep-param');
-  if ([...select.options].map((o) => o.value).join() !== params.map((q) => q.name).join()) {
+  const names = sweepKey() + params.map((q) => q.name).join();
+  if (ibm.sweepOf !== names) {   // another program, or other parameters
+    ibm.sweepOf = names;
     select.innerHTML = params.map((q) => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('');
     if (params.some((q) => q.name === saved.name)) select.value = saved.name;
     ibmEl('ibm-sweep-on').checked = !!saved.on;
@@ -264,15 +266,19 @@ function qualityLine(q, practice) {
   return `<div class="ibm-muted ibm-quality">Qubits picked from ${source}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
-async function prepareIbm() {
+function prepareIbm() { return (ibm.preparing = translateIbm()); }
+async function translateIbm() {
   if (!ibm.device || ibmEl('ibm').hidden) return;
   ibm.prep = null;
   if (ibm.tab === 'run') renderRun();
-  const device = ibm.device;
+  const turn = ibm.turn = (ibm.turn || 0) + 1;
+  let prep;
   try {
-    ibm.prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: device, estimator: estimating(), fractional: ibm.fractional });
-  } catch (e) { ibm.prep = { error: e.message }; }
-  if (device === ibm.device && ibm.tab === 'run') renderRun();
+    prep = await ibmCall('prepare', { source: app.docs[0].text, params: app.params, backend: ibm.device, estimator: estimating(), fractional: ibm.fractional });
+  } catch (e) { prep = { error: e.message }; }
+  if (turn !== ibm.turn) return ibm.preparing;   // something changed meanwhile: the later answer counts
+  ibm.prep = prep;
+  if (ibm.tab === 'run') renderRun();
 }
 
 function chip(job) {
@@ -326,7 +332,7 @@ function renderRemote() {
   }));
 }
 
-function renderJobs() {
+function drawJobs() {
   const list = ibmEl('ibm-joblist');
   ibmEl('ibm-remote-open').hidden = !ibm.status?.connected;
   if (!ibm.jobs.length) {
@@ -541,12 +547,12 @@ const sendIbm = async (local) => {
     mitigation.fractional = ibm.fractional;
     const observables = estimating() ? ibmEl('ibm-observables').value : '';
     if (estimating()) localStorage.setItem(obsKey(), observables);
-    const sweep = sweepAsked();
+    const sweep = sweepAsked(), key = jobKey();
     const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, title: ibmTitle(), local, ticket: ibm.ticket, observables, sweep });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.
-    if (!estimating() && !sweep) form.sent(job, local);
+    if (!estimating() && !sweep) form.sent(job, local, key);
     ibm.tab = form.guest && !estimating() && !sweep ? 'run' : 'jobs';
   } catch (e) { ibmError(e.message); }
   ibm.busy = false;

@@ -122,12 +122,12 @@ export function refreshSelector(selected) {
 
 // Lessons are not saved, but what was changed in one is still there when the
 // user comes back to it. Until the page is reloaded.
-const edits = new Map();         // lesson id → { source, forms: { name: text } }
-function keepLesson() {
+const edits = new Map();         // lesson id → { source, forms: { name: { text, original } } }
+export function keepLesson() {
   const ex = !app.project && !app.exercise && app.examples.find((e) => e.id === app.lesson);
   if (!ex) return;
   const forms = {};
-  for (const d of app.docs) if (d.kind === 'html' && d.text !== d.original) forms[d.name] = d.text;
+  for (const d of app.docs) if (d.kind === 'html' && d.text !== d.original) forms[d.name] = { text: d.text, original: d.original };
   if (app.docs[0].text !== ex.source || Object.keys(forms).length) edits.set(ex.id, { source: app.docs[0].text, forms });
   else edits.delete(ex.id);
 }
@@ -150,6 +150,7 @@ function openProject(name) {
   const p = loadProjects()[name];
   if (!p) return loadExample(app.examples[0].id);
   app.project = name;
+  app.lesson = null;                // what is typed now is not a change to the last lesson
   showNextLesson(false);
   setSource(p.main, p.files[p.main] ?? '');
   for (const [file, text] of Object.entries(p.files)) {
@@ -237,13 +238,13 @@ function createProject(name, main, files, engine) {
   openEntry(`p:${name}`);
 }
 export function newProject() {
-  const name = askName('Name of the new project:', 'my_project', (n) => n in loadProjects());
+  const name = askName('Name of the new project:', 'my_project', (n) => Object.hasOwn(loadProjects(), n));
   if (name) createProject(name, `${name}.qr2`, { [`${name}.qr2`]: NEW_PROGRAM(name) }, IDEAL);
 }
 /** Saves what is open (lesson, file or project) as a new project. */
 export function saveCopy() {
   const base = (app.project || app.docs[0].name.replace(/\.[^.]*$/, '').replace(/[^A-Za-z0-9_-]/g, '_').replace(/^[^A-Za-z_]+/, '') || 'project') + '_copy';
-  const name = askName('Save a copy as a project:', base, (n) => n in loadProjects());
+  const name = askName('Save a copy as a project:', base, (n) => Object.hasOwn(loadProjects(), n));
   if (!name) return null;
   const files = {};
   for (const d of app.docs) if (d.kind === 'qr2' || d.kind === 'html') files[d.name] = d.text;
@@ -350,7 +351,7 @@ function loadExample(id) {
   refreshSelector(id);
   const edited = edits.get(id);
   setSource(ex.file, edited?.source ?? ex.source);
-  for (const [name, text] of Object.entries(edited?.forms || {})) app.docs.push({ kind: 'html', name, panel: name.replace(/\.html$/, ''), text });
+  for (const [name, form] of Object.entries(edited?.forms || {})) app.docs.push({ kind: 'html', name, panel: name.replace(/\.html$/, ''), ...form });
   // `camps` is the MPS backend with the "Absorb Cliffords" switch on. A lesson
   // may also ask for noise (`//! noise: …`).
   chooseEngine({ backend: ex.backend === 'camps' ? 'mps' : ex.backend, camps: ex.backend === 'camps', noise: (ex.noise || []).map((p) => +(p * 100).toFixed(4)) });

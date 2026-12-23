@@ -176,8 +176,11 @@ export function mountPanels(list) {
     iframe.title = `Program panel: ${u.name}`;
     iframe.srcdoc = panelDoc(u.html);
     keepsTheme(iframe);
+    const panel = { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
+    // A Stop from before the form could listen gets no answer, and there was nothing to stop.
+    iframe.addEventListener('load', () => { panel.stopping = false; });
     $('ui-host').append(iframe);
-    return { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
+    return panel;
   });
   const tabs = $('ui-tabs');
   tabs.innerHTML = '';
