@@ -25,3 +25,4 @@ rustc-ice-*.txt
 ibm.json
 __pycache__/
 *.pyc
+.claude/

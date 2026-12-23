@@ -29,7 +29,7 @@ fn answer(asked: &str, key: &str, body: &Value) -> (u16, Value) {
     let done = |id: &str, results: Value| json!({"id": id, "status": "completed", "backend": "simulator", "noise": {"model": "forte-1", "seed": 481516}, "failure": null, "results": results});
     let probabilities = json!({"ionq.result.probabilities.json.v2": {"id": ARTIFACT, "format": "ionq.result.probabilities.json.v2", "media_type": "application/json"}});
     (200, match asked {
-        "GET /whoami" => json!({"key_id": "e060759f-4348-4767-a645-8c0301265791", "key_name": "My First Key"}),
+        "GET /whoami" => json!({"key_id": "00000000-0000-4000-8000-000000000001", "key_name": "Test key"}),
         "GET /backends" => serde_json::from_str(include_str!("data/ionq_backends.json")).unwrap(),
         "GET /backends/qpu.forte-enterprise-1/characterizations/043c3fed-ee42-32a1-a49d-623fb67d8d3a" => json!({"fidelity": {"1q": {"median": 0.9998}, "2q": {"median": 0.994}, "spam": {"median": 0.9962}}}),
         _ if asked.starts_with("GET /jobs/estimate?backend=qpu.forte-1&") => {
@@ -122,7 +122,7 @@ fn the_whole_cycle_without_a_network() {
     assert!(ionq::connect("a-key-that-ionq-does-not-know").unwrap_err().contains("did not accept"));
     assert!(!dir.join("ionq.json").exists());
     let account = ionq::connect(&format!(" {KEY}\n")).unwrap();
-    assert_eq!((account["key_hint"].as_str(), account["key_name"].as_str()), (Some("only"), Some("My First Key")));
+    assert_eq!((account["key_hint"].as_str(), account["key_name"].as_str()), (Some("only"), Some("Test key")));
     assert!(!account.to_string().contains(KEY) && !ionq::status().to_string().contains(KEY));
     #[cfg(unix)]
     {
