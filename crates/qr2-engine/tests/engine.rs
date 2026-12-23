@@ -1650,6 +1650,46 @@ fn parallel_trajectories_do_not_change_the_statistics() {
     assert_eq!(shots_of(src, BackendKind::Clifford, noise, 500, 2).counts, shots_of(src, BackendKind::Clifford, noise, 500, 2).counts);
 }
 
+/// Runs simulated together until something random tells them apart, against the
+/// same program one run at a time, on every backend: measurements in the middle,
+/// decisions, a loop that ends by chance, resets, and all the kinds of noise.
+#[test]
+fn runs_that_share_their_past_give_the_same_statistics() {
+    let src = "qreg q[4]; creg c[4]; creg ok[1]; int n = 0;
+        ry(1.1) q[0]; cnot q[0], q[1]; measure q[1] -> c[0]; if (c[0] == 1) { h q[2]; }
+        h q[3]; measure_reset q[3] -> ok[0];
+        while (ok[0] == 0 && n < 3) { ry(0.8) q[3]; cnot q[3], q[2]; measure_reset q[3] -> ok[0]; n = n + 1; }
+        ry(0.5) q[1]; cnot q[1], q[2]; measure q[1] -> c[1]; h q[2]; measure q[2] -> c[2]; measure q[0] -> c[3];";
+    let shots = 20_000;
+    let all = NoiseModel { p1: 0.03, p2: 0.05, readout: 0.04, damping: 0.05 };
+    let kinds = [BackendKind::ExactSoa, BackendKind::HybridOracle, BackendKind::BlockFp16, BackendKind::Mps];
+    for noise in [None, Some(all)] {
+        let options = CompileOptions { fusion: Fusion::Off, arity2: true, ..CompileOptions::exact() };
+        let program = Arc::new(compile(src, &options).unwrap());
+        let mut alone = std::collections::BTreeMap::new();
+        for seed in 0..shots {
+            let mut m = Machine::new(program.clone(), create_backend(BackendKind::ExactSoa, 4, &EngineConfig::default()).unwrap(), Some(seed));
+            m.set_noise(noise);
+            m.run_to_end().unwrap();
+            *alone.entry(m.clbits).or_insert(0u64) += 1;
+        }
+        for kind in kinds {
+            let report = run_shots(&program, kind, &EngineConfig::default(), noise, 5, shots, 0, 1 << 30).unwrap();
+            assert_eq!(report.counts.values().sum::<u64>(), shots);
+            // Two samples of the same distribution: chi-squared over the outcomes that are not rare.
+            let (mut chi2, mut cells) = (0.0, 0.0);
+            for (bits, &a) in &alone {
+                let b = *report.counts.get(bits).unwrap_or(&0);
+                if a + b >= 20 {
+                    chi2 += (a as f64 - b as f64).powi(2) / (a + b) as f64;
+                    cells += 1.0;
+                }
+            }
+            assert!(cells > 8.0 && chi2 < cells + 5.0 * f64::sqrt(2.0 * cells), "{kind:?}, noise {noise:?}: chi-squared {chi2:.1} over {cells} outcomes");
+        }
+    }
+}
+
 /// Translates `src` to native gates on a line and checks that only
 /// `rz/sx/x/cz` between neighbors come out (and `rzz`, `rx` on a device with
 /// fractional gates, with `rzz` in `(0, π/2]`) and that the final state is the

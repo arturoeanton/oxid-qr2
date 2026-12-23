@@ -387,6 +387,16 @@ impl StateBackend for BlockFp16Backend {
         }
         Some(out)
     }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(BlockFp16Backend { n: self.n, block: self.block, re: self.re.clone(), im: self.im.clone(), scale: self.scale.clone() }))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        self.re.copy_from_slice(&other.re);
+        self.im.copy_from_slice(&other.im);
+        self.scale.copy_from_slice(&other.scale);
+        true
+    }
     fn memory_bytes(&self) -> usize {
         (self.re.len() + self.im.len()) * 2 + self.scale.len() * 4
     }

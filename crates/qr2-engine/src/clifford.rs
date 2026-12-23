@@ -246,6 +246,14 @@ impl StateBackend for CliffordTableauBackend {
         }
         C64::new(prob.sqrt(), 0.0)
     }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(self.clone()))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        self.clone_from(other);
+        true
+    }
     fn memory_bytes(&self) -> usize {
         (self.x.len() + self.z.len()) * 8 + self.r.len()
     }

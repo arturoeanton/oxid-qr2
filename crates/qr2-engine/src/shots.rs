@@ -8,9 +8,9 @@
 //!   rule). The extra cost is one pass over the amplitudes.
 //!
 //! * **Parallel trajectories** — with noise, mid-circuit measurements or
-//!   control flow, each run is genuinely different. But the runs are
-//!   independent of each other, so they are spread across the cores: each
-//!   thread has its own state and its own generator.
+//!   control flow, runs are genuinely different. But they are independent of
+//!   each other, so they are spread across the cores, and the ones that have
+//!   had the same history so far are simulated together ([`crate::shared`]).
 //!
 //! * **Pauli frames** — with the Clifford backend, if the program makes no
 //!   run-time decisions, one reference run is simulated and the others are
@@ -21,6 +21,7 @@
 
 use crate::machine::{create_backend, estimate_bytes, EngineConfig, Machine, NoiseModel};
 use crate::rng::Rng64;
+use crate::shared::{Noise, Tally, Walker};
 use crate::{BackendKind, EngineError};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
@@ -87,85 +88,84 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
     // Each run on the GPU costs several trips to it: with small states the CPU, with
     // the same precision, finishes many runs in that time.
     let kind = if kind == BackendKind::Metal && program.n_qubits < 20 { BackendKind::ExactSoa } else { kind };
-    // How many states fit in memory at once? Large states already use all the
-    // cores internally: there, a single trajectory at a time is best.
-    let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    let mut threads = if max_threads == 0 { cores } else { max_threads.min(cores) };
-    threads = threads.min((ram_budget / bytes).max(1) as usize).min(shots.max(1) as usize);
-    if bytes > (8 << 20) || kind == BackendKind::Metal {
-        threads = 1;
-    }
-    let prepare = || {
-        let mut m = Machine::new(Arc::clone(program), create_backend(kind, program.n_qubits, cfg)?, Some(seed));
-        m.set_noise(noise);
-        Ok(m)
-    };
-    trajectories(shots, seed, threads, None, prepare, |m, _| {
-        m.run_unless(stop)?;
-        Ok(m.noise_events)
-    })
+    let source = noise.map_or(Noise::None, Noise::Model);
+    trajectories(program, kind, cfg, source, seed, shots, max_threads, ram_budget, None, stop)
 }
 
-/// Blocks a batch of trajectories is divided into.
+/// Blocks a batch of trajectories is divided into, at most.
 const BLOCKS: u64 = 256;
+/// Memory each thread may use for the states of runs that wait their turn.
+const WAITING: u64 = 96 << 20;
 
-/// Spreads `shots` runs over `threads`. The runs are divided into blocks and the
-/// seed belongs to the block, not to the thread: the same seed gives the same
+/// Simulates `shots` runs that are not all alike, together while they are (see
+/// [`crate::shared`]) and spread over the cores. The runs are divided into blocks and
+/// the seed belongs to the block, not to the thread: the same seed gives the same
 /// counts on a computer with any number of cores.
 ///
 /// After `until` no more runs are started: the report has the ones there were time for.
-///
-/// `one` makes a run on a machine already at the start, with an extra generator
-/// for its own draws, and returns the errors it injected.
-fn trajectories(
-    shots: u64,
-    seed: u64,
-    threads: usize,
-    until: Option<std::time::Instant>,
-    prepare: impl Fn() -> Result<Machine, EngineError> + Sync,
-    one: impl Fn(&mut Machine, &mut Rng64) -> Result<u64, EngineError> + Sync,
-) -> Result<ShotsReport, EngineError> {
-    let blocks = shots.min(BLOCKS);
+#[allow(clippy::too_many_arguments)]
+fn trajectories(program: &Program, kind: BackendKind, cfg: &EngineConfig, noise: Noise, seed: u64, shots: u64, max_threads: usize, ram_budget: u64, until: Option<std::time::Instant>, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
+    let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    // Large dense states already use all the cores for each gate: there, one thread.
+    let alone = kind == BackendKind::Metal || bytes > (8 << 20) && !matches!(kind, BackendKind::Mps | BackendKind::Camps);
+    // With `states` states, up to 2^(states − 1) runs can go together (see `shared`).
+    let states = (if alone { ram_budget } else { WAITING.min(ram_budget) } / bytes).clamp(1, 24);
+    let mut together = 1u64 << (states - 1);
+    if until.is_some() {
+        // Those that start together end together: few, not to go far beyond the time.
+        together = together.min(8);
+    }
+    // Sharing wants large blocks; spreading the work, many of them.
+    let blocks = if alone { shots.div_ceil(together).min(BLOCKS) } else { shots.min(32).max((shots / 64).min(BLOCKS)) };
+    let blocks = if until.is_some() { shots.div_ceil(together).min(BLOCKS) } else { blocks };
+    let mut threads = if max_threads == 0 { cores } else { max_threads.min(cores) };
+    threads = if alone { 1 } else { threads.min((ram_budget / (bytes * states)).max(1) as usize).min(blocks.max(1) as usize) };
+
     let mut seeds = Rng64::new(seed);
-    let plan: Vec<(u64, u64, u64)> = (0..blocks).map(|b| (shots / blocks + u64::from(b < shots % blocks), seeds.next_u64(), seeds.next_u64())).collect();
+    let plan: Vec<(u64, u64)> = (0..blocks).map(|b| (shots / blocks + u64::from(b < shots % blocks), seeds.next_u64())).collect();
     let next = AtomicUsize::new(0);
-    let work = || -> Result<(BTreeMap<u64, u64>, u64, f64), EngineError> {
-        let mut m = prepare()?;
-        let (mut counts, mut events, mut fidelity) = (BTreeMap::new(), 0, 1f64);
-        while let Some(&(count, seed, extra)) = plan.get(next.fetch_add(1, Ordering::Relaxed)) {
-            m.reseed(seed);
-            let mut rng = Rng64::new(extra);
-            for _ in 0..count {
+    let work = || -> Result<Tally, EngineError> {
+        let mut first = create_backend(kind, program.n_qubits, cfg)?;
+        let together = if together > 1 && first.fork().is_none() { 1 } else { together };
+        let mut walker = Walker::new(program, noise, first, stop);
+        while let Some(&(mut left, seed)) = plan.get(next.fetch_add(1, Ordering::Relaxed)) {
+            walker.reseed(seed);
+            while left > 0 {
                 if until.is_some_and(|t| std::time::Instant::now() >= t) {
-                    return Ok((counts, events, fidelity));
+                    return Ok(walker.finish());
                 }
-                m.reset();
-                events += one(&mut m, &mut rng)?;
-                fidelity = fidelity.min(m.backend.fidelity());
-                *counts.entry(m.clbits).or_default() += 1;
+                let count = left.min(together);
+                walker.walk(count)?;
+                left -= count;
             }
         }
-        Ok((counts, events, fidelity))
+        Ok(walker.finish())
     };
     let parts: Vec<_> = if threads == 1 {
         vec![work()]
     } else {
         std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+            // Every core has its own runs: a gate that also shared itself out among
+            // all of them would only make the others wait.
+            let own = || match rayon::ThreadPoolBuilder::new().num_threads(1).build() {
+                Ok(pool) if 2 * threads >= cores => pool.install(work),
+                _ => work(),
+            };
+            let handles: Vec<_> = (0..threads).map(|_| scope.spawn(own)).collect();
             handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(EngineError("a trajectory panicked".into())))).collect()
         })
     };
-    let (mut counts, mut noise_events, mut fidelity) = (BTreeMap::new(), 0, 1f64);
+    let mut all = Tally { counts: BTreeMap::new(), events: 0, fidelity: 1.0 };
     for part in parts {
-        let (c, e, f) = part?;
-        noise_events += e;
-        fidelity = fidelity.min(f);
-        for (k, v) in c {
-            *counts.entry(k).or_default() += v;
+        let part = part?;
+        all.events += part.events;
+        all.fidelity = all.fidelity.min(part.fidelity);
+        for (k, v) in part.counts {
+            *all.counts.entry(k).or_default() += v;
         }
     }
-    Ok(ShotsReport { counts, strategy: "trajectories", threads, noise_events, fidelity })
+    Ok(ShotsReport { counts: all.counts, strategy: "trajectories", threads, noise_events: all.events, fidelity: all.fidelity })
 }
 
 /// One simulation + K draws. `None` if the backend cannot sample.
@@ -256,70 +256,5 @@ pub fn run_shots_sites_until(program: &Arc<Program>, kind: BackendKind, cfg: &En
     if sites.len() != program.ops.len() {
         return Err(EngineError(format!("the noise model describes {} operations and the program has {}", sites.len(), program.ops.len())));
     }
-    let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    let mut threads = cores.min((ram_budget / bytes).max(1) as usize).min(shots.max(1) as usize);
-    // A large dense state already uses every core for each gate.
-    if bytes > (8 << 20) && kind != BackendKind::Mps {
-        threads = 1;
-    }
-    let pauli = |m: &mut Machine, q: u32, which: u64| -> Result<(), EngineError> {
-        let (name, mat) = match which {
-            0 => ("x", qr2_lang::math::gate_x()),
-            1 => ("y", qr2_lang::math::gate_y()),
-            _ => ("z", qr2_lang::math::gate_z()),
-        };
-        m.backend.apply(&OpKind::Gate { name, m: mat, target: q, controls: vec![] })
-    };
-    let prepare = || Ok(Machine::new(Arc::clone(program), create_backend(kind, program.n_qubits, cfg)?, Some(seed)));
-    trajectories(shots, seed, threads, until, prepare, |m, rng| {
-        let mut events = 0;
-        while !m.finished() {
-            if stop.load(Ordering::Relaxed) {
-                return Err(EngineError("stopped".into()));
-            }
-            let at = m.pc;
-            let site = &sites[at];
-            let op = &program.ops[at];
-            // Time passes whether or not the condition holds; the gate's error, only if it does.
-            let runs = !op.is_classical() && m.cond_holds(&op.cond);
-            for &(q, d) in &site.decay {
-                let r = rng.next_f64();
-                if r < d.fall {
-                    m.fall(q, rng.next_f64())?;
-                    events += 1;
-                } else if r < d.fall + (1.0 - d.fall) * d.flip {
-                    pauli(m, q, 2)?;
-                    events += 1;
-                }
-                if d.damping > 0.0 && r >= d.fall {
-                    events += u64::from(m.damp_one(q, d.damping, rng.next_f64())?);
-                }
-            }
-            match m.exec_next()? {
-                crate::Event::Measured { clbit, outcome, .. } => {
-                    if rng.next_f64() < site.flip[outcome as usize & 1] {
-                        m.clbits ^= 1u64 << clbit;
-                        events += 1;
-                    }
-                }
-                crate::Event::Advanced if runs && site.depolarize > 0.0 && op.is_unitary() => {
-                    if rng.next_f64() < site.depolarize {
-                        // A random Pauli on the gate's qubits, never the identity.
-                        let qubits = op.qubits();
-                        let code = 1 + rng.next_u64() % ((1u64 << (2 * qubits.len().min(31))) - 1);
-                        for (k, q) in qubits.iter().enumerate() {
-                            match (code >> (2 * k)) & 3 {
-                                0 => {}
-                                p => pauli(m, *q, p - 1)?,
-                            }
-                        }
-                        events += 1;
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(events)
-    })
+    trajectories(program, kind, cfg, Noise::Sites(sites), seed, shots, 0, ram_budget, until, stop)
 }

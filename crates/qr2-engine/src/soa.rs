@@ -67,6 +67,25 @@ impl CpuSoaBackend {
         Ok(CpuSoaBackend { n, re, im: vec![0f32; len], known: None, pending: Projection::default(), scratch: Vec::new(), tile_bits, since_renorm: 0 })
     }
 
+    /// Another state vector with the same amplitudes.
+    fn twin(&mut self) -> Self {
+        self.settle();
+        CpuSoaBackend { n: self.n, re: self.re.clone(), im: self.im.clone(), known: None, pending: Projection::default(), scratch: Vec::new(), tile_bits: self.tile_bits, since_renorm: self.since_renorm }
+    }
+
+    /// Copies the amplitudes of `other`, which has the same size.
+    fn take(&mut self, other: &mut Self) {
+        other.settle();
+        (self.known, self.pending, self.since_renorm) = (None, Projection::default(), other.since_renorm);
+        for (to, from) in [(&mut self.re, &other.re), (&mut self.im, &other.im)] {
+            if to.len() <= SEQ_MAX {
+                to.copy_from_slice(from);
+            } else {
+                to.par_chunks_mut(CHUNK).zip(from.par_chunks(CHUNK)).for_each(|(t, f)| t.copy_from_slice(f));
+            }
+        }
+    }
+
     /// Writes the pending collapses to memory. Everything that reads or changes the
     /// amplitudes calls it first.
     fn settle(&mut self) {
@@ -329,6 +348,14 @@ impl StateBackend for CpuSoaBackend {
         self.settle();
         Some(crate::kernels::sample_sorted(&self.re, &self.im, draws))
     }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(self.twin()))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        self.take(other);
+        true
+    }
     fn memory_bytes(&self) -> usize {
         (self.re.len() + self.im.len()) * 4 + self.scratch.len() * 8
     }
@@ -396,6 +423,14 @@ impl StateBackend for HybridOracleBackend {
     }
     fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
         self.0.sample_basis(draws)
+    }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(HybridOracleBackend(self.0.twin())))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.0.n == self.0.n) else { return false };
+        self.0.take(&mut other.0);
+        true
     }
     fn memory_bytes(&self) -> usize {
         self.0.memory_bytes()

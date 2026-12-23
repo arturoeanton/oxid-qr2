@@ -9,7 +9,6 @@ use crate::rng::Rng64;
 use crate::{BackendKind, CpuSoaBackend, EngineError, HybridOracleBackend, MpsSvdBackend, StateBackend};
 use qr2_lang::math::{gate_x, mat2_mul, C64};
 use qr2_lang::{Cond, OpKind, Program};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +89,7 @@ pub fn create_backend(kind: BackendKind, n_qubits: usize, cfg: &EngineConfig) ->
     })
 }
 
-fn cond_holds(cond: &Option<Cond>, clbits: u64) -> bool {
+pub(crate) fn cond_holds(cond: &Option<Cond>, clbits: u64) -> bool {
     cond.as_ref().is_none_or(|c| c.bits.iter().enumerate().fold(0u64, |v, (i, &b)| v | ((clbits >> b) & 1) << i) == c.value)
 }
 
@@ -100,7 +99,7 @@ fn cond_holds(cond: &Option<Cond>, clbits: u64) -> bool {
 /// It is a pure function of the classical state: real execution uses it, and
 /// so does the debugger, which walks through it as a "dry run" to find out
 /// which path the program took without simulating the qubits again.
-fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i64]) -> Result<usize, String> {
+pub(crate) fn classical_step(op: &qr2_lang::Op, pc: usize, clbits: &mut u64, vars: &mut [i64]) -> Result<usize, String> {
     use qr2_lang::{Dest, Flow};
     match &op.kind {
         OpKind::Flow { kind, cond, target, .. } => {
@@ -214,7 +213,7 @@ impl NoiseModel {
 }
 
 /// Error number `which` (0 = X, 1 = Y, 2 = Z) on qubit `q`.
-fn pauli_gate(q: u32, which: u8) -> OpKind {
+pub(crate) fn pauli_gate(q: u32, which: u8) -> OpKind {
     let (name, m) = match which {
         0 => ("x", gate_x()),
         1 => ("y", qr2_lang::math::gate_y()),
@@ -247,13 +246,6 @@ impl Machine {
         let rng = seed.map(Rng64::new).unwrap_or_else(Rng64::from_entropy);
         let vars = vec![0; program.n_slots];
         Machine { program, backend, pc: 0, clbits: 0, vars, last_line: 0, ops_done: 0, ticks: 0, rng0: rng.clone(), noise: None, noise_rng0: Rng64::new(rng.clone().next_u64()), noise_rng: Rng64::new(rng.clone().next_u64()), noise_events: 0, rng, journal: Vec::new(), forced: Default::default() }
-    }
-
-    /// The same generators that a new machine with this seed would have.
-    /// Takes effect on the next [`Machine::reset`].
-    pub(crate) fn reseed(&mut self, seed: u64) {
-        self.rng = Rng64::new(seed);
-        self.noise_rng = Rng64::new(self.rng.clone().next_u64());
     }
 
     /// Returns the whole state (quantum and classical) to the beginning.
@@ -330,7 +322,7 @@ impl Machine {
     }
 
     /// Amplitude damping of one qubit, with its `draw`. `true` if it emitted.
-    pub(crate) fn damp_one(&mut self, q: u32, gamma: f64, draw: f64) -> Result<bool, EngineError> {
+    fn damp_one(&mut self, q: u32, gamma: f64, draw: f64) -> Result<bool, EngineError> {
         let emits = gamma * self.backend.prob_one(q as usize);
         if emits <= 0.0 {
             return Ok(false);
@@ -345,16 +337,6 @@ impl Machine {
         };
         self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
         Ok(draw < emits)
-    }
-
-    /// The qubit falls to `|0>`, whatever it was, and nobody records what it was.
-    pub(crate) fn fall(&mut self, q: u32, draw: f64) -> Result<(), EngineError> {
-        let one = draw < self.backend.prob_one(q as usize);
-        self.backend.collapse(q as usize, u8::from(one));
-        if one {
-            self.backend.apply(&OpKind::Gate { name: "x", m: gate_x(), target: q, controls: vec![] })?;
-        }
-        Ok(())
     }
 
     pub fn reset(&mut self) {
@@ -702,15 +684,7 @@ impl Machine {
 
     /// Runs the whole program, ignoring breakpoints.
     pub fn run_to_end(&mut self) -> Result<(), EngineError> {
-        self.run_unless(&AtomicBool::new(false))
-    }
-
-    /// Like [`Machine::run_to_end`], but another thread can stop it.
-    pub fn run_unless(&mut self, stop: &AtomicBool) -> Result<(), EngineError> {
         while !self.finished() {
-            if stop.load(Ordering::Relaxed) {
-                return Err(EngineError("stopped".into()));
-            }
             if self.exec_batch(64, None)? == 0 {
                 self.exec_next()?;
             }

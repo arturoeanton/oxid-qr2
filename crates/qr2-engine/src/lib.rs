@@ -25,6 +25,7 @@ pub mod mps;
 pub mod pairs;
 pub mod pauli;
 pub mod rng;
+mod shared;
 pub mod shots;
 pub(crate) mod simd;
 pub mod soa;
@@ -75,7 +76,7 @@ pub enum BackendKind {
 /// split over Thunderbolt between two Macs) or an out-of-core one only needs
 /// to implement these methods; the executor ([`Machine`]), the telemetry
 /// protocol and the frontend do not change.
-pub trait StateBackend: Send {
+pub trait StateBackend: Send + std::any::Any {
     fn kind(&self) -> BackendKind;
     fn num_qubits(&self) -> usize;
     /// Returns to `|00…0>`.
@@ -105,6 +106,15 @@ pub trait StateBackend: Send {
     /// `None` if this backend cannot do it without collapsing.
     fn sample_basis(&mut self, _draws: &[f64]) -> Option<Vec<u64>> {
         None
+    }
+    /// Another backend with the same state. `None` if it cannot be copied.
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        None
+    }
+    /// Takes the state of `other`, reusing its own memory. `false` if they are
+    /// not of the same kind and size (and then nothing changes).
+    fn copy_from(&mut self, _other: &mut dyn StateBackend) -> bool {
+        false
     }
     /// Share of the state that survived the truncations: 1 = exact.
     fn fidelity(&self) -> f64 {

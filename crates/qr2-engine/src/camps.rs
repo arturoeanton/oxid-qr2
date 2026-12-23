@@ -40,6 +40,7 @@ use qr2_lang::OpKind;
 /// amplitudes can be reconstructed (top-K with phase, and tests).
 const DENSE_MAX: usize = 16;
 
+#[derive(Clone)]
 pub struct CampsBackend {
     n: usize,
     mps: MpsSvdBackend,
@@ -289,6 +290,14 @@ impl StateBackend for CampsBackend {
             return self.dense()[basis as usize];
         }
         C64::new(self.sample(&mut Rng64::new(1), Some(basis)).1.sqrt(), 0.0)
+    }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(self.clone()))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        self.clone_from(other);
+        true
     }
     fn memory_bytes(&self) -> usize {
         self.mps.memory_bytes() + 2 * self.n * self.n.div_ceil(64) * 16

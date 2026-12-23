@@ -11,7 +11,7 @@ const label = (n) => (n >= 1e6 ? `${n / 1e6}M` : n >= 1e4 ? `${n / 1e3}k` : Stri
 const HOW = {
   sampled: 'one simulation, drawn from its final state',
   frames: 'one reference run and the differences of the others',
-  trajectories: 'every run simulated',
+  trajectories: 'runs simulated together until chance tells them apart',
 };
 
 let busy = false;

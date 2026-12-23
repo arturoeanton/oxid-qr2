@@ -582,6 +582,18 @@ impl StateBackend for MetalZeroCopyBackend {
     fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
         Some(sample_sorted(self.re.slice(), self.im.slice(), draws))
     }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        let mut twin = MetalZeroCopyBackend::new(self.n).ok()?;
+        twin.copy_from(self).then(|| Box::new(twin) as Box<dyn StateBackend>)
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        for (to, from) in [(&mut self.re, &other.re), (&mut self.im, &other.im)] {
+            to.slice_mut().par_chunks_mut(CHUNK).zip(from.slice().par_chunks(CHUNK)).for_each(|(t, f)| t.copy_from_slice(f));
+        }
+        self.since_renorm = other.since_renorm;
+        true
+    }
     fn memory_bytes(&self) -> usize {
         self.re.layout.size() + self.im.layout.size()
     }

@@ -234,8 +234,8 @@ def many_runs_are_counted_and_can_be_stopped(ide):
     # A second batch adds to the first; any change of the program starts again.
     ide.js("document.getElementById('btn-many').click()")
     ide.wait("window.qr2ide.app.runs.total === 2000", what="the second batch")
-    # Slow on purpose: 16 qubits, a million runs, each one with its own noise.
-    set_source(ide, "qreg q[16]; creg c[1]; h q; measure q[0] -> c[0]; if (c[0] == 1) { h q; } measure q[1] -> c[0];")
+    # Slow on purpose: 16 qubits, a million runs, and hardly two with the same outcomes.
+    set_source(ide, "qreg q[16]; creg c[1]; h q; for k in 0..60 { measure q[k % 16] -> c[0]; h q[k % 16]; } measure q[1] -> c[0];")
     ide.js("(s => { s.value = '1000000'; s.dispatchEvent(new Event('change')); })(document.getElementById('many-count')); document.getElementById('btn-many').click()")
     ide.wait("document.getElementById('st-state').textContent.includes('1,000,000')", what="the sign that it is busy")
     check(ide.js("document.getElementById('btn-stop').classList.contains('on')"), "Stop should show that there is something to stop")

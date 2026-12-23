@@ -950,6 +950,14 @@ impl StateBackend for MpsSvdBackend {
         self.descend(0, vec![C::new(1.0, 0.0)], draws.to_vec(), 0, &mut rng, &mut out);
         Some(out)
     }
+    fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
+        Some(Box::new(self.clone()))
+    }
+    fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
+        let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        self.clone_from(other);
+        true
+    }
     fn memory_bytes(&self) -> usize {
         self.sites.iter().map(|s| s.a.len() * 16).sum()
     }
