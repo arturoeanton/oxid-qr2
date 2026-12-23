@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import numpy as np  # noqa: E402
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile  # noqa: E402
 from qiskit.circuit import Clbit, Parameter  # noqa: E402
-from qiskit.circuit.library import get_standard_gate_name_mapping  # noqa: E402
+from qiskit.circuit.library import PermutationGate, XGate, get_standard_gate_name_mapping  # noqa: E402
 from qiskit.quantum_info import Statevector  # noqa: E402
 
 from oxid_qr2 import EstimatorV2, OxidQR2Backend, SamplerV2  # noqa: E402
@@ -78,6 +78,15 @@ class Backend(unittest.TestCase):
         qc.x(2)
         qc.measure(range(3), range(3))
         self.assertEqual(set(self.backend.run(qc, shots=20).result().data()["counts"]), {"0x4"})
+
+    def test_gates_that_openqasm_cannot_write(self):
+        qc = QuantumCircuit(3, 3)
+        qc.x(0)
+        qc.append(PermutationGate([2, 0, 1]), range(3))
+        qc.append(XGate().control(1, annotated=True), [1, 2])
+        exact = Statevector(qc).probabilities_dict()
+        qc.measure(range(3), range(3))
+        self.assertEqual(self.backend.run(qc, shots=20).result().get_counts(), {next(k for k, p in exact.items() if p > 0.5): 20})
 
     def test_waiting_changes_nothing(self):
         qc = QuantumCircuit(1, 1)

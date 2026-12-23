@@ -17,7 +17,7 @@ import uuid
 from typing import Optional
 
 import numpy as np
-from qiskit import QuantumCircuit, qasm3
+from qiskit import QuantumCircuit, qasm3, transpile
 from qiskit.circuit import Delay, ForLoopOp, IfElseOp, Parameter, SwitchCaseOp, WhileLoopOp
 from qiskit.circuit.library import get_standard_gate_name_mapping
 from qiskit.providers import BackendV2, JobStatus, JobV1, Options
@@ -175,7 +175,13 @@ class OxidQR2Backend(BackendV2):
         if circuit.parameters:
             names = ", ".join(sorted(p.name for p in circuit.parameters))
             raise ValueError(f"The circuit {circuit.name!r} has parameters without a value ({names}): give them one with `assign_parameters`.")
-        text = qasm3.dumps(circuit, allow_aliasing=True)
+        try:
+            text = qasm3.dumps(circuit, allow_aliasing=True)
+        except (qasm3.QASM3ExporterError, TypeError):
+            # Something OpenQASM 3 has no words for, such as `PermutationGate` or a gate
+            # with annotated modifiers: written with the gates that it has.
+            circuit = transpile(circuit, self, optimization_level=0)
+            text = qasm3.dumps(circuit, allow_aliasing=True)
         written = _written_bits(text, circuit)
         with tempfile.TemporaryDirectory(prefix="oxid-qr2-") as folder:
             path = os.path.join(folder, "circuit.qasm")
