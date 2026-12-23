@@ -73,8 +73,8 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
     }
     // Clifford: one reference run and 64 runs per word (see `frames`).
     if kind == BackendKind::Clifford {
-        if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads) {
-            return Ok(report);
+        if let Some(report) = crate::frames::run_frames(program, noise, seed, shots, max_threads, stop) {
+            return if stop.load(Ordering::Relaxed) { Err(EngineError("stopped".into())) } else { Ok(report) };
         }
     }
     if noise.is_none() {

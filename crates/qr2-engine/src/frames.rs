@@ -43,7 +43,7 @@ use crate::shots::ShotsReport;
 use crate::StateBackend;
 use qr2_lang::{Cond, OpKind, Program};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A program operation, already resolved by the reference run.
 enum Step {
@@ -66,8 +66,9 @@ enum Step {
 }
 
 /// Runs the program `shots` times with Pauli frames. `None` if the program
-/// is not Clifford or makes run-time decisions.
-pub fn run_frames(program: &Program, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize) -> Option<ShotsReport> {
+/// is not Clifford or makes run-time decisions. With `stop` set it ends early,
+/// with only part of the runs.
+pub fn run_frames(program: &Program, noise: Option<NoiseModel>, seed: u64, shots: u64, max_threads: usize, stop: &AtomicBool) -> Option<ShotsReport> {
     let steps = plan(program, noise, seed)?;
     let n = program.n_qubits;
     let readout = noise.map_or(0.0, |m| m.readout);
@@ -82,7 +83,7 @@ pub fn run_frames(program: &Program, noise: Option<NoiseModel>, seed: u64, shots
         let (mut counts, mut events) = (HashMap::<u64, u64>::new(), 0u64);
         loop {
             let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= chunks {
+            if i >= chunks || stop.load(Ordering::Relaxed) {
                 break;
             }
             let count = per_chunk.min(shots - i as u64 * per_chunk) as usize;

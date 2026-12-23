@@ -259,6 +259,8 @@ pub struct Session {
     /// Totals for the whole run (for the average in the `finished` event).
     run_busy: Duration,
     run_ops: u64,
+    /// The current run advances with `Step`: its time is what the steps took.
+    stepped: bool,
 }
 
 impl Session {
@@ -286,6 +288,7 @@ impl Session {
             perf_sent: now,
             run_busy: Duration::ZERO,
             run_ops: 0,
+            stepped: false,
         }
     }
 
@@ -360,13 +363,28 @@ impl Session {
             Command::Step => {
                 self.mode = Mode::Idle;
                 let Some(m) = self.machine.as_mut() else { return self.error("compile a program first") };
+                if m.ticks == 0 {
+                    self.run_busy = Duration::ZERO;
+                    self.run_ops = m.ops_done;
+                }
+                let already = m.finished();
                 let t0 = Instant::now();
                 let result = qr2_engine::sized_for(m.program.n_qubits, || m.step_statement());
-                self.perf_busy += t0.elapsed();
+                let busy = t0.elapsed();
+                self.perf_busy += busy;
+                self.run_busy += busy;
+                self.stepped = true;
+                let finished = m.finished();
                 match result {
                     Ok(ev) => {
-                        self.state = if m.finished() { STATE_FINISHED } else { STATE_PAUSED };
-                        self.report(ev);
+                        self.state = if finished { STATE_FINISHED } else { STATE_PAUSED };
+                        // The end of a run is told once, even if its last statement is a breakpoint.
+                        if ev != Event::Finished {
+                            self.report(ev);
+                        }
+                        if finished && !already {
+                            self.report(Event::Finished);
+                        }
                         self.frame();
                         self.perf();
                     }
@@ -547,6 +565,14 @@ impl Session {
                     Ok(text) => {
                         if matches!(serde_json::from_str(&text), Ok(Command::Pause | Command::Reset)) {
                             stop.store(true, Ordering::Relaxed);
+                            // The batches that were waiting stop too.
+                            let waiting = std::mem::take(&mut self.inbox);
+                            for text in waiting {
+                                match serde_json::from_str(&text) {
+                                    Ok(Command::Shots { id, .. }) => self.send(json!({"type": "result", "id": id, "ok": false, "error": "stopped"})),
+                                    _ => self.inbox.push_back(text),
+                                }
+                            }
                         }
                         self.inbox.push_back(text);
                     }
@@ -574,8 +600,13 @@ impl Session {
         }
         match outcome {
             Ok(r) => {
-                let results: Vec<Value> = r.counts.iter().map(|(bits, n)| {
-                    let cregs: serde_json::Map<String, Value> = program.cregs.iter().map(|c| (c.name.clone(), program.creg_value(&c.name, *bits).map_or(Value::Null, exact))).collect();
+                let mask = own_cregs(&program).flat_map(|c| c.start..c.start + c.size).filter(|b| *b < 64).fold(0u64, |m, b| m | 1 << b);
+                let mut counts = BTreeMap::<u64, u64>::new();
+                for (bits, n) in &r.counts {
+                    *counts.entry(bits & mask).or_default() += n;
+                }
+                let results: Vec<Value> = counts.iter().map(|(bits, n)| {
+                    let cregs: serde_json::Map<String, Value> = own_cregs(&program).map(|c| (c.name.clone(), program.creg_value(&c.name, *bits).map_or(Value::Null, exact))).collect();
                     json!({"cregs": cregs, "count": n})
                 }).collect();
                 self.send(json!({"type": "result", "id": id, "ok": true, "value": {
@@ -617,6 +648,7 @@ impl Session {
         self.state = STATE_RUNNING;
         self.next_tick = Instant::now();
         self.run_started = Instant::now();
+        self.stepped = false;
         self.run_busy = Duration::ZERO;
         self.run_ops = m.ops_done;
     }
@@ -675,11 +707,11 @@ impl Session {
             Event::Breakpoint { msg, line } => self.send(json!({"type": "breakpoint", "line": line, "msg": msg})),
             Event::Finished => {
                 let Some(m) = self.machine.as_ref() else { return };
-                let cregs: Value = m.program.cregs.iter().map(|r| (r.name.clone(), m.creg(&r.name).map_or(Value::Null, exact))).collect::<serde_json::Map<_, _>>().into();
+                let cregs: Value = own_cregs(&m.program).map(|r| (r.name.clone(), m.creg(&r.name).map_or(Value::Null, exact))).collect::<serde_json::Map<_, _>>().into();
                 let ops = m.ops_done.saturating_sub(self.run_ops);
                 self.send(json!({
                     "type": "finished",
-                    "elapsed_ms": self.run_started.elapsed().as_secs_f64() * 1e3,
+                    "elapsed_ms": if self.stepped { self.run_busy } else { self.run_started.elapsed() }.as_secs_f64() * 1e3,
                     "cregs": cregs,
                     "ops": ops,
                     "noise_events": m.noise().map(|_| m.noise_events),
@@ -756,6 +788,11 @@ pub(crate) fn exact(v: impl Into<i128>) -> Value {
 }
 
 /// Operations per second of pure compute (`None` if the window is too short to measure).
+/// The registers the program declares: `reset` in OpenQASM measures into one more.
+fn own_cregs(p: &Program) -> impl Iterator<Item = &qr2_lang::Reg> {
+    p.cregs.iter().filter(|c| c.name != "_reset")
+}
+
 fn rate(ops: u64, busy: Duration) -> Option<f64> {
     (ops > 0 && busy > Duration::from_micros(20)).then(|| ops as f64 / busy.as_secs_f64())
 }

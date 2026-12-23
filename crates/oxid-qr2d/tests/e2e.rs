@@ -474,6 +474,50 @@ fn many_runs_can_be_stopped() {
 
 /// Somebody who presses every button in any order, on every backend: the session
 /// answers each time, never fails on the inside, and still gives the right result.
+/// A run that is stepped to its end is counted once, with the time the steps
+/// took; a stop reaches the batches that were waiting, on every backend; and
+/// the bit where OpenQASM's `reset` measures is not part of the results.
+#[test]
+fn steps_batches_and_resets_are_told_right() {
+    let mut c = Client::new();
+    c.send(json!({"cmd": "compile", "backend": "exact", "source": "qreg q[1]; creg c[1];\nx q[0];\nmeasure q -> c;\nbreakpoint \"end\";"}));
+    assert_eq!(c.wait("compiled")["ok"], true);
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    for _ in 0..5 {
+        c.send(json!({"cmd": "step"}));
+    }
+    let end = c.wait("finished");
+    assert_eq!(end["cregs"]["c"], 1);
+    assert!(end["elapsed_ms"].as_f64().unwrap() < 60.0, "{end}");
+    c.send(json!({"cmd": "shots", "id": "x", "count": 1}));
+    loop {
+        match c.rx.blocking_recv().unwrap() {
+            Outgoing::Json(text) if text.contains("\"type\":\"finished\"") => panic!("told twice"),
+            Outgoing::Json(text) if text.contains("\"type\":\"result\"") => break,
+            _ => {}
+        }
+    }
+
+    let layers = "h q;\nfor i in 0..59 { cnot q[i], q[i+1]; }\n".repeat(200);
+    c.send(json!({"cmd": "compile", "backend": "clifford", "source": format!("qreg q[60]; creg c[60];\n{layers}measure q -> c;"), "engine": {"noise_2q": 0.01}}));
+    assert_eq!(c.wait("compiled")["ok"], true);
+    let start = std::time::Instant::now();
+    for id in ["a", "b"] {
+        c.send(json!({"cmd": "shots", "id": id, "count": 1_000_000}));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    c.send(json!({"cmd": "pause"}));
+    for _ in 0..2 {
+        assert_eq!(c.wait("result")["error"], "stopped");
+    }
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+
+    c.send(json!({"cmd": "compile", "backend": "exact", "source": "OPENQASM 3.0; include \"stdgates.inc\"; qubit[2] q; bit[1] c; h q[0]; reset q[0]; x q[1]; c[0] = measure q[1];"}));
+    assert_eq!(c.wait("compiled")["ok"], true);
+    c.send(json!({"cmd": "shots", "id": "r", "count": 100}));
+    assert_eq!(c.wait("result")["value"]["results"], json!([{"cregs": {"c": 1}, "count": 100}]));
+}
+
 #[test]
 fn any_order_of_commands_leaves_the_session_healthy() {
     let source = "qreg q[4]; creg c[4]; int k = 0;\nx q[0];\ncnot q[0], q[1];\nbreakpoint \"here\";\nh q[2];\nmeasure q[2] -> c[2];\nif (c[2] == 1) { x q[2]; k = k + 1; }\nwhile (k < 3) { x q[3]; k = k + 1; }\nmeasure_reset q[2] -> c[2];\nmeasure q[0] -> c[0];\nmeasure q[1] -> c[1];\n";
