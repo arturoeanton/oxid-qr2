@@ -418,9 +418,17 @@ impl<'a> Walker<'a> {
         if ops.is_empty() {
             return false;
         }
-        let mut draws: Vec<f64> = (0..g.count).map(|_| self.rng.next_f64()).collect();
-        draws.sort_by(|a, b| a.total_cmp(b));
+        let draws = self.rng.sorted_f64(g.count as usize);
         let Some(states) = g.backend.sample_basis(&draws) else { return false };
+        let quiet = match self.noise {
+            Noise::None => true,
+            Noise::Model(m) => m.readout <= 0.0,
+            Noise::Sites(sites) => sites[g.pc..].iter().all(|s| s.decay.is_empty() && s.flip == [0.0; 2]),
+        };
+        if quiet {
+            count_states(&states, &wiring(ops), g.clbits, &mut self.tally.counts);
+            return true;
+        }
         for mut basis in states {
             let mut clbits = g.clbits;
             for (i, op) in ops.iter().enumerate() {
@@ -453,6 +461,20 @@ impl<'a> Walker<'a> {
             *self.tally.counts.entry(clbits).or_default() += 1;
         }
         true
+    }
+}
+
+/// What each measurement copies: from which qubit to which classical bit.
+pub(crate) fn wiring(ops: &[qr2_lang::Op]) -> Vec<(u32, u32)> {
+    ops.iter().filter_map(|o| if let OpKind::Measure { q, c, .. } = o.kind { Some((q, c)) } else { None }).collect()
+}
+
+/// Counts what the measurements in `wiring` record in each of these basis states,
+/// over the classical bits there were. The states come in order: equal ones, together.
+pub(crate) fn count_states(states: &[u64], wiring: &[(u32, u32)], clbits: u64, counts: &mut BTreeMap<u64, u64>) {
+    for same in states.chunk_by(|a, b| a == b) {
+        let bits = wiring.iter().fold(clbits, |acc, &(q, c)| (acc & !(1u64 << c)) | (((same[0] >> q) & 1) << c));
+        *counts.entry(bits).or_default() += same.len() as u64;
     }
 }
 

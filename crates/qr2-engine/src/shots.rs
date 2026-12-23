@@ -21,7 +21,7 @@
 
 use crate::machine::{create_backend, estimate_bytes, EngineConfig, Machine, NoiseModel};
 use crate::rng::Rng64;
-use crate::shared::{Noise, Tally, Walker};
+use crate::shared::{count_states, wiring, Noise, Tally, Walker};
 use crate::{BackendKind, EngineError};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
@@ -184,16 +184,10 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
         }
     }
     let mut rng = Rng64::new(seed ^ 0x5EED_5A3B_1E00_0001);
-    let mut draws: Vec<f64> = (0..shots).map(|_| rng.next_f64()).collect();
-    draws.sort_by(|a, b| a.total_cmp(b));
+    let draws = rng.sorted_f64(shots as usize);
     let Some(states) = m.backend.sample_basis(&draws) else { return Ok(None) };
-    // Each measurement copies a qubit to its classical bit.
-    let wiring: Vec<(u32, u32)> = program.ops[first..].iter().filter_map(|o| if let OpKind::Measure { q, c, .. } = o.kind { Some((q, c)) } else { None }).collect();
     let mut counts = BTreeMap::new();
-    for basis in states {
-        let bits = wiring.iter().fold(0u64, |acc, &(q, c)| (acc & !(1u64 << c)) | (((basis >> q) & 1) << c));
-        *counts.entry(bits).or_default() += 1;
-    }
+    count_states(&states, &wiring(&program.ops[first..]), 0, &mut counts);
     Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0, fidelity: m.backend.fidelity() }))
 }
 
