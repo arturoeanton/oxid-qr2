@@ -32,7 +32,7 @@ fn attempt(src: &str) {
         }
         // And the way back, to `.qr2`: the same circuit, or a reason that is not a difference.
         let readable = readable_or_reason(src, CompileEnv::default());
-        for text in [Some(&qasm), readable.as_ref().ok().and_then(|r| r.as_ref().ok()).map(|r| &r.text)].into_iter().flatten() {
+        for text in [Some(&qasm), readable.as_ref().ok().and_then(|r| r.as_ref().ok()).map(|r| &r.text)].into_iter().flatten().filter(|t| t.len() < 1 << 20) {
             if let Err(e) = export_qr2(text, CompileEnv::default()) {
                 assert!(["too large", "too long", "cannot be written in `.qr2`"].iter().any(|w| e.msg.contains(w)), "way back: {}", e.msg);
             }

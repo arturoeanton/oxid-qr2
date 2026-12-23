@@ -6,6 +6,7 @@
 cd "$(dirname "$0")/.." || exit 1
 cargo build --release --quiet || exit 1
 python3 tools/notices.py --check || exit 1
+python3 tools/make_qr2_inc.py --check || exit 1
 PY="${QISKIT_PYTHON:-$HOME/.venvs/qiskit/bin/python}"
 OUT=$(mktemp -d) || exit 1
 trap 'rm -rf "$OUT"' EXIT

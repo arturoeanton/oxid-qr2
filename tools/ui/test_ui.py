@@ -425,6 +425,14 @@ def the_export_is_readable_or_for_hardware(ide):
     hardware = ide.js(text)
     check("inv @" not in hardware and "const" not in hardware and hardware.count("measure q[") == 6, "for hardware there are only gates and measurements")
     check(ide.js("window.qr2ide.app.docs.filter(d => d.kind === 'export').length") == 1, "one translation at a time")
+    # Its Fourier transform is in a library, which can be saved too.
+    names = "[...document.querySelectorAll('#doc-tabs .mini')].map(b => b.textContent)"
+    check("qr2.inc" not in ide.js(names), "a program with no library has no file to save")
+    ide.open("07_shor_n15_pure_gates")
+    ide.click("#btn-export")
+    ide.wait(f"!!{text}", what="the exported tab")
+    check('include "qr2.inc";' in ide.js(text) and "qr2.inc" in ide.js(names), "the library can be saved next to the program")
+    check("gate mod_exp_7_15" in ide.js("fetch('qr2.inc').then(r => r.text())"), "the server has the library")
 
 
 @test

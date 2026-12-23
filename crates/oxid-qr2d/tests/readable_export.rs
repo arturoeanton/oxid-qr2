@@ -1,6 +1,7 @@
 //! The readable OpenQASM of every lesson and every exercise: it exists, it is
 //! the same circuit, and it keeps the shape of the program.
 
+use oxid_qr2d::session::{engine_config, resolve_backend, EngineSettings};
 use qr2_lang::{compile_with, export_qr2, export_readable, readable_or_reason, CompileEnv, CompileOptions, OpKind};
 
 fn programs() -> Vec<(String, String)> {
@@ -139,7 +140,7 @@ fn it_keeps_the_shape_of_the_program() {
         ("def rot(angle1) a { rx(angle1 / 2) a; } def both(w) a, b { rot(w) a; rot(-w) b; } qreg q[2]; both(0.6) q[0], q[1];", &["gate both(w) a, b {", "rot(w) a;", "rot(-w) b;", "both(0.6) q[0], q[1];"]),
         ("creg c[1]; def peek() a { measure a -> c; h a; } qreg q[1]; peek() q[0]; peek() q;", &["// def peek: written out in each call, because it measures", "c[0] = measure q[0];"]),
         // The Fourier transform and the multiplication.
-        ("qreg q[3]; qft q; iqft q; ctrl(q[2]) qft q[0..2]; aqft(1) q;", &["gate qft_3 q0, q1, q2 {", "qft_3 q[0], q[1], q[2];", "inv @ qft_3 q[0], q[1], q[2];", "ctrl @ qft_2 q[2], q[0], q[1];", "aqft_1_3"]),
+        ("qreg q[3]; qft q; iqft q; ctrl(q[2]) qft q[0..2]; aqft(1) q;", &["include \"qr2.inc\";", "qft_3 q[0], q[1], q[2];", "inv @ qft_3 q[0], q[1], q[2];", "ctrl @ qft_2 q[2], q[0], q[1];", "aqft_1_3"]),
         ("qreg w[3]; qreg c[2]; x w[0]; for k in 0..2 { ctrl(c[k]) mod_mul(pow_mod(3, 2**k, 7), 7) w; } inv mod_mul(3, 7) w; ctrl(c[0], c[1]) mod_mul(5, 7) w;",
             &["qubit[5] anc;", "gate cmod_mul_3_7 c, w0, w1, w2,", "cmod_mul_3_7 c[0], w[0], w[1], w[2], anc[0]", "mod_mul_5_7 w[0]", "ccmod_mul_5_7 c[0], c[1],"]),
         // While it runs.
@@ -206,4 +207,33 @@ fn foreign_openqasm_becomes_qr2() {
     for piece in ["// a pair\nqreg q[2];\n", "creg c[2];\n", "cnot a, b;", "for i in 0..2 {", "measure q -> c;", "if (c == 3) {"] {
         assert!(back.contains(piece), "no `{piece}` in\n{back}");
     }
+}
+
+/// `qr2.inc`: what its gates do, and names of the program that are the same as its own.
+#[test]
+fn the_library_of_gates_does_what_it_says() {
+    let run = |body: &str| {
+        let src = format!("OPENQASM 3.0;\ninclude \"stdgates.inc\";\ninclude \"qr2.inc\";\n{body}");
+        let p = compile_with(&src, &CompileOptions::exact(), CompileEnv::default()).unwrap_or_else(|e| panic!("line {}: {}\n{src}", e.line, e.msg));
+        let settings = EngineSettings::default();
+        let backend = qr2_engine::create_backend(resolve_backend("exact", &settings).unwrap(), p.n_qubits, &engine_config(&settings)).unwrap();
+        let mut m = qr2_engine::Machine::new(std::sync::Arc::new(p), backend, Some(7));
+        m.run_to_end().unwrap();
+        [m.creg("c").unwrap(), m.creg("rest").unwrap_or(0)]
+    };
+    for (a, order) in [(2u32, 4), (4, 2), (7, 4), (8, 4), (11, 2), (13, 4), (14, 2)] {
+        for x in 0..4u32 {
+            let set = (0..2).filter(|k| x >> k & 1 == 1).map(|k| format!("x x_[{k}]; ")).collect::<String>();
+            let body = format!("qubit[2] x_; qubit[4] w; qubit[5] b; qubit f; bit[4] c; bit[6] rest; x w[0]; {set}\nmod_exp_{a}_15 x_[0], x_[1], w[0], w[1], w[2], w[3], b[0], b[1], b[2], b[3], b[4], f;\nc = measure w; rest[0:4] = measure b; rest[5] = measure f;\n");
+            assert_eq!(run(&body), [u64::from(a.pow(x % order) % 15), 0], "{a}^{x} mod 15");
+        }
+    }
+    // Two rounds find one value of eight with 94.5 %; one round finds one of four for sure.
+    assert_eq!(run("qubit[2] q; bit[2] c; h q; oracle_2(0, pi) q[0], q[1]; diffuser_2 q[0], q[1]; c = measure q;\n"), [2, 0]);
+    assert_eq!(run("qubit[3] q; bit[3] c; x q[1]; qft_3 q[0], q[1], q[2]; inv @ qft_3 q[0], q[1], q[2]; c = measure q;\n"), [2, 0]);
+
+    let src = "def add_5(v) a { rx(v) a; }\nqreg qft_3[4];\nadd_5(1) qft_3[0];\nmod_mul(7, 15) qft_3;\n";
+    let text = export_readable(src, CompileEnv::default()).unwrap().text;
+    assert!(text.contains("def add_5_(") && text.contains("qubit[4] qft_3_;") && text.contains("include \"qr2.inc\";"), "{text}");
+    assert!(export_qr2(&text, CompileEnv::default()).unwrap().text.contains("mod_mul(7, 15) qft_3_;"));
 }

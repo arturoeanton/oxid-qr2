@@ -25,7 +25,7 @@ use crate::elab::Elab;
 use crate::ir::{Op, OpKind};
 use crate::lexer::Pos;
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
-use crate::qasm::{angle, gate_lines, mentions, RESERVED};
+use crate::qasm::{angle, gate_lines, library_names, mentions, RESERVED};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -37,6 +37,8 @@ pub struct Readable {
     pub lines: Vec<u32>,
 }
 
+/// Written next to `include "qr2.inc";`.
+pub(crate) const LIBRARY_NOTE: &str = "// the gates that oxid-qr2 adds: a file that goes with this one";
 /// Written before a `param` that becomes a `const`.
 pub(crate) const PARAM_NOTE: &str = "// A `param` that sizes or counts something is a `const` here: OpenQASM needs its value to compile.";
 
@@ -279,6 +281,8 @@ pub(crate) struct Line {
 /// What is learned in one attempt and used in the next one.
 #[derive(Default)]
 struct Learned {
+    /// The program needs a gate of `qr2.inc`.
+    library: bool,
     consts: BTreeSet<String>,
     unroll: HashMap<(u32, u32), String>,
     versions: Vec<Version>,
@@ -734,7 +738,7 @@ impl<'a> Writer<'a> {
     fn fresh(&mut self, wish: &str) -> String {
         let mut name = wish.to_string();
         let mut k = 1;
-        while self.taken.contains(&name) || RESERVED.contains(&name.as_str()) {
+        while self.taken.contains(&name) || RESERVED.contains(&name.as_str()) || library_names().contains(name.as_str()) {
             k += 1;
             name = format!("{}_{k}", wish.strip_suffix("_1").unwrap_or(wish));
         }
@@ -745,7 +749,7 @@ impl<'a> Writer<'a> {
     fn declare(&mut self, name: &str) -> String {
         let here = self.declared.last().expect("there is always a block");
         let mut text = name.to_string();
-        if RESERVED.contains(&name) || self.library.values().any(|n| n == name) {
+        if RESERVED.contains(&name) || self.library.values().any(|n| n == name) || self.learned.library && library_names().contains(name) {
             text.push('_');
             while self.taken.contains(&text) && !here.contains(&text) {
                 text.push('_');
@@ -1194,6 +1198,9 @@ impl<'a> Writer<'a> {
         };
         put("OPENQASM 3.0;", 0);
         put("include \"stdgates.inc\";", 0);
+        if self.learned.library {
+            put(&format!("include \"qr2.inc\";  {LIBRARY_NOTE}"), 0);
+        }
         put("", 0);
         let anc = self.anc.as_ref().map(|(name, size)| (format!("qubit[?] {name};"), format!("qubit[{size}] {name};")));
         let last = self.out.iter().rposition(|l| !l.text.is_empty()).map_or(0, |k| k + 1);
@@ -1774,8 +1781,26 @@ impl<'a> Writer<'a> {
         name
     }
 
+    /// The gate of `qr2.inc` with this name, if it has it.
+    fn included(&mut self, name: String) -> W<Option<String>> {
+        if !library_names().contains(name.as_str()) {
+            return Ok(None);
+        }
+        if !self.learned.library {
+            // Its names cannot be used for anything else: from the beginning again.
+            self.learned.library = true;
+            return Err(Stop::Again);
+        }
+        Ok(Some(name))
+    }
+
     fn fourier(&mut self, n: u32, cutoff: Option<u32>, pos: Pos) -> W<String> {
         let qubits: Vec<String> = (0..n).map(|k| format!("q{k}")).collect();
+        if cutoff.is_none() {
+            if let Some(name) = self.included(format!("qft_{n}"))? {
+                return Ok(name);
+            }
+        }
         let kind = OpKind::Qft { qubits: (0..n).collect(), inverse: false, cutoff, controls: vec![] };
         let body = circuit(kind, n, &qubits, pos.line)?;
         let (wish, note) = match cutoff {
@@ -1829,23 +1854,30 @@ impl<'a> Writer<'a> {
         use crate::math::{mod_inv, mul_mod, pow_mod};
         let src = pos.line;
         let m = bits + 1;
+        if bits == 4 {
+            if let Some(name) = self.included(format!("{}mod_mul_{a}_{n}", "c".repeat(controls)))? {
+                return Ok(name);
+            }
+        }
         let lines = |text: Vec<String>| text.into_iter().map(|text| Line { indent: 1, text, src }).collect::<Vec<_>>();
         let names = |x: &str, k: usize| (0..k).map(|k| format!("{x}{k}")).collect::<Vec<_>>();
         let b = names("b", m);
         let all_b = b.join(", ");
 
         // The Fourier transform without its final swaps, which the adder does not need.
+        let fourier = self.included(format!("fourier_{m}"))?;
         let mut body = Vec::new();
         for i in (0..m).rev() {
             body.push(format!("h b{i};"));
             body.extend((0..i).rev().map(|j| format!("cp(pi/{}) b{j}, b{i};", 1u64 << (i - j))));
         }
         let note = format!("// To the Fourier space of {m} qubits, where adding is only a matter of phases.");
-        let fourier = self.give(&format!("fourier_{m}"), &[], &b, lines(body), vec![note], src);
+        let fourier = fourier.unwrap_or_else(|| self.give(&format!("fourier_{m}"), &[], &b, lines(body), vec![note], src));
+        let add = self.included(format!("add_{m}"))?;
 
         let body = (0..m).map(|j| if j == 0 { format!("p(v) b{};", m - 1) } else { format!("p({}*v) b{};", 1u64 << j, m - 1 - j) }).collect();
         let note = format!("// b -> b + x in Fourier space, with v = 2*pi*x/{}.", 1u64 << m);
-        let add = self.give(&format!("add_{m}"), &["v".into()], &b, lines(body), vec![note], src);
+        let add = add.unwrap_or_else(|| self.give(&format!("add_{m}"), &["v".into()], &b, lines(body), vec![note], src));
 
         // One control more: the bit of the number being multiplied.
         let c = names("c", controls + 1);
@@ -1871,7 +1903,9 @@ impl<'a> Writer<'a> {
             format!("{ctrl} {add}(v) {cs}, {all_b};"),
         ];
         let note = format!("// b -> b + v mod n, when its controls are 1; v and n are angles, as in {add}.");
-        let add_mod = self.give(&format!("{}add_mod_{m}", "c".repeat(c.len())), &["v".into(), "n".into()], &qubits, lines(body), vec![note], src);
+        let wish = format!("{}add_mod_{m}", "c".repeat(c.len()));
+        let add_mod = self.included(wish.clone())?;
+        let add_mod = add_mod.unwrap_or_else(|| self.give(&wish, &["v".into(), "n".into()], &qubits, lines(body), vec![note], src));
 
         let c = if controls == 1 { vec!["c".to_string()] } else { names("c", controls) };
         let w = names("w", bits);

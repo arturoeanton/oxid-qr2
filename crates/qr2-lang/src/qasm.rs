@@ -47,6 +47,7 @@ use crate::math::{gate_h, gate_phase, gate_rx, gate_ry, gate_rz, gate_sx, gate_u
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
 use crate::Diag;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 use std::f64::consts::PI;
 
 /// Is the source OpenQASM? Its first statement, skipping comments, is
@@ -316,6 +317,10 @@ struct Importer {
     bools: HashSet<String>,
     /// `int` variables and arrays whose value is only known while the program runs.
     runtime: HashSet<String>,
+    /// `qr2.inc` is included: where, and the gates that the program defines itself.
+    library: bool,
+    included: (usize, Pos),
+    own_gates: HashSet<String>,
     /// `// @qr2 formula`: the value written, and where it comes from.
     formula: Option<(Toks, Expr)>,
     arrays: HashSet<String>,
@@ -347,6 +352,31 @@ pub const RESET_BIT: &str = "_reset";
 
 /// Gates from `qelib1.inc` that are not a standard one with controls: the
 /// "relative-phase" Toffolis. They are defined in OpenQASM, just as in the original.
+/// The library that exported programs include: see `tools/make_qr2_inc.py`.
+pub const QR2_INC: &str = include_str!("qr2.inc");
+
+/// The names of its gates.
+pub(crate) fn library_names() -> &'static HashSet<&'static str> {
+    static NAMES: OnceLock<HashSet<&str>> = OnceLock::new();
+    NAMES.get_or_init(|| QR2_INC.lines().filter_map(|l| l.strip_prefix("gate ")?.split(['(', ' ']).next()).collect())
+}
+
+/// Its gates: made of standard ones only or, with `keep`, as they are written.
+fn library(keep: bool) -> &'static HashMap<String, GateDef> {
+    static GATES: [OnceLock<HashMap<String, GateDef>>; 2] = [OnceLock::new(), OnceLock::new()];
+    GATES[usize::from(keep)].get_or_init(|| {
+        let mut p = Importer::new(lex(QR2_INC).expect("the library is correct"));
+        p.library = true;
+        if keep {
+            p.keep = Some(Keep::default());
+        }
+        while *p.peek() != T::Eof {
+            p.gate_definition().unwrap_or_else(|e| panic!("qr2.inc, line {}: {}", e.line, e.msg));
+        }
+        p.gates
+    })
+}
+
 const PRELUDE: &str = "
 gate rccx a, b, c { u2(0, pi) c; u1(pi/4) c; cx b, c; u1(-pi/4) c; cx a, c; u1(pi/4) c; cx b, c; u1(-pi/4) c; u2(0, pi) c; }
 gate rc3x a, b, c, d {
@@ -357,7 +387,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), params: HashSet::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), runtime: HashSet::new(), formula: None, arrays: HashSet::new(), keep: None }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), params: HashSet::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), runtime: HashSet::new(), library: false, included: (0, Pos { line: 1, col: 1 }), own_gates: HashSet::new(), formula: None, arrays: HashSet::new(), keep: None }
     }
 }
 
@@ -965,6 +995,7 @@ fn read(src: &str, keep: Option<Reading>) -> Result<(Vec<Stmt>, Vec<Source>), Di
     }
     let mut p = Importer::new(rewrite(lex(src)?)?);
     p.gates = prelude.gates;
+    p.own_gates.clear();
     if let Some(how) = keep {
         for (t, _) in &mut p.toks {
             if let T::Id(w) = t {
@@ -1026,6 +1057,26 @@ fn read(src: &str, keep: Option<Reading>) -> Result<(Vec<Stmt>, Vec<Source>), Di
         p.stmt(&mut out)?;
         // The bits declared inside a block go just before it.
         out.splice(before..before, p.inner_bits[known..].iter().cloned());
+    }
+    if p.library && p.keep.is_some() {
+        // Of the library, what the program uses, each gate after those it needs.
+        let gates = library(true);
+        let mut used: Vec<&String> = Vec::new();
+        let mut look: Vec<&Stmt> = out.iter().collect();
+        while !look.is_empty() {
+            let new: Vec<&String> = gates.keys().filter(|g| !p.own_gates.contains(*g) && !used.contains(g) && look.iter().any(|s| crate::to_qr2::uses(s, &|n| n == g.as_str()))).collect();
+            look = new.iter().flat_map(|g| &gates[*g].body).collect();
+            used.extend(new);
+        }
+        let order = |g: &str| QR2_INC.find(&format!("\ngate {g}{}", if gates[g].params.is_empty() { ' ' } else { '(' }));
+        used.sort_by_key(|g| order(g));
+        let (at, pos) = p.included;
+        let defs: Vec<Stmt> = used.into_iter().map(|name| {
+            let GateDef { params, qubits, body } = gates[name].clone();
+            let body = body.iter().map(|s| substitute(s, &HashMap::new(), &HashMap::new(), Some(pos))).collect();
+            Stmt { kind: StmtKind::Def { name: name.clone(), params, qargs: qubits, body }, pos }
+        }).collect();
+        out.splice(at..at, defs);
     }
     if let Some((name, n)) = p.physical.clone() {
         p.qregs.insert(name.clone(), Some(num(n as f64)));
@@ -1438,10 +1489,19 @@ impl Importer {
         match word.as_str() {
             "include" => {
                 self.bump();
-                if !matches!(self.bump(), T::Str(_)) {
+                let T::Str(file) = self.bump() else {
                     return Err(Diag::new(pos, "`include` expects the file name in quotes"));
-                }
+                };
                 self.expect(";")?;
+                if file.rsplit(['/', '\\']).next() == Some("qr2.inc") && !self.library {
+                    self.library = true;
+                    self.included = (out.len(), pos);
+                    let gates = library(self.keep.is_some());
+                    if let Some(keep) = &mut self.keep {
+                        keep.gates.extend(gates.keys().cloned());
+                    }
+                    self.gates.extend(gates.iter().map(|(name, def)| (name.clone(), def.clone())));
+                }
             }
             "qreg" | "creg" => {
                 self.bump();
@@ -2148,6 +2208,7 @@ impl Importer {
             keep.gates.insert(name.clone());
         }
         self.gates.insert(name.clone(), GateDef { params, qubits, body });
+        self.own_gates.insert(name.clone());
         Ok(name)
     }
 
@@ -2322,6 +2383,11 @@ impl Importer {
         };
         // User definitions take priority over the built-in ones
         // (Qiskit usually redefines the non-standard ones in the file).
+        // The Fourier transform of `qr2.inc` is the one of the language.
+        if self.library && !self.own_gates.contains(name) && name.starts_with("qft_") && library_names().contains(name) {
+            shape(0, name[4..].parse().unwrap_or(0))?;
+            return Ok(vec![gate("qft", params, args)]);
+        }
         if let Some(def) = self.gates.get(name).cloned() {
             if def.params.len() != params.len() || def.qubits.len() != args.len() {
                 return Err(Diag::new(

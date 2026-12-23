@@ -257,6 +257,8 @@ The same report is available from the command line:
 
 A new tab opens with the program in standard OpenQASM 3, with the same loops, names and comments. In the picture, each `compute` block of Grover's algorithm became a `gate`, and its `uncompute` is `inv @` that gate. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore. Use **download** to save it.
 
+Programs with a Fourier transform or modular arithmetic, like lesson **7 · Shor**, also start with `include "qr2.inc";`. It is a library of ordinary gates (`qft_8`, `cmod_mul_7_15`, `oracle_3`…) that oxid-qr2 already has. For another tool, press **qr2.inc** in the exported tab and keep that file next to the program. You can include it in the OpenQASM programs you write, too.
+
 To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ → Export for hardware** instead: the same circuit gate by gate, without loops or constants, which every tool reads.
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.

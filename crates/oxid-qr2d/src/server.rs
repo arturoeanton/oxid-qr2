@@ -67,6 +67,7 @@ pub fn router() -> Router {
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }))
+        .route("/qr2.inc", get(|| async { asset("text/plain; charset=utf-8", qr2_lang::qasm::QR2_INC) }))
         .route("/api/examples", get(examples))
         .route("/api/exercises", get(|| async { Json(crate::exercises::list()) }))
         .route("/api/exercises/{id}/check", post(|h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>| {

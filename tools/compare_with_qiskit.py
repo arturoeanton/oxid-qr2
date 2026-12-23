@@ -14,7 +14,7 @@ Usage (from the root of the repo, with the release binary already built):
     cargo build --release
     .venv/bin/python tools/compare_with_qiskit.py
 """
-import json, math, os, random, subprocess, sys, tempfile, warnings
+import json, math, os, random, re, subprocess, sys, tempfile, warnings
 
 warnings.filterwarnings("ignore")
 import numpy as np
@@ -118,6 +118,8 @@ for lesson, SHOTS in [("02_bell_and_spooky_collapse", 4000), ("03_quantum_telepo
     except Exception as e:
         report(False, lesson, f"{type(e).__name__}: {e}")
 
+write_file("qr2.inc", subprocess.run([BIN, "qr2.inc"], capture_output=True, text=True, check=True).stdout)
+
 # ── 1b'. The readable export of every lesson and every solution ───────────
 # Read by `qasm3_to_qiskit.py` with the reference parser of OpenQASM, because
 # Qiskit's importer does not take `const`, `int` or `def`.
@@ -139,7 +141,7 @@ for name, source in sources():
         skipped.append(f"{name} (gate by gate)")
         continue
     try:
-        circuit = qasm3_to_qiskit.load(text)
+        circuit = qasm3_to_qiskit.load(text, folder=TMP)
     except qasm3_to_qiskit.Unsupported as e:
         skipped.append(f"{name} ({e})")
         continue
@@ -166,6 +168,22 @@ for name, source in sources():
     except Exception as e:
         report(False, f"readable {name}", f"{type(e).__name__}: {e}")
 report(same > 40, "readable export of lessons and solutions", f"{same} give the same as the program; not compared: {', '.join(skipped)}")
+
+# ── 1b''. The gates of `qr2.inc`, each on a state with every amplitude different ──
+library = open(os.path.join(TMP, "qr2.inc")).read()
+worst, tried, rng = 1.0, 0, np.random.default_rng(5)
+for m in re.finditer(r"^gate (\w+?)(\([^)]*\))? ([^{]+) \{$", library, re.M):
+    gate, params, qubits = m[1], m[2] or "", [q.strip() for q in m[3].split(",")]
+    if len(qubits) > 13:
+        continue
+    lines = ["OPENQASM 3.0;", 'include "stdgates.inc";', 'include "qr2.inc";', f"qubit[{len(qubits)}] q;"]
+    lines += [f"ry({rng.uniform(0.3, 2.8):.6f}) q[{k}]; p({rng.uniform(-3, 3):.6f}) q[{k}];" for k in range(len(qubits))]
+    values = ", ".join(f"{rng.uniform(-3, 3):.6f}" for _ in params.split(",")) if params else ""
+    lines.append(f"{gate}{'(' + values + ')' if params else ''} {', '.join(f'q[{k}]' for k in range(len(qubits)))};")
+    text = "\n".join(lines) + "\n"
+    worst = min(worst, fidelity(oxid_state(write_file("library.qasm", text)), Statevector(qasm3_to_qiskit.load(text, folder=TMP)).data))
+    tried += 1
+report(worst > 1 - 1e-5 and tried > 60, "gates of qr2.inc", f"{tried} gates, worst fidelity {worst:.7f}")
 
 # ── 1c. A lesson written in OpenQASM, loaded by Qiskit UNCHANGED ──────────
 try:

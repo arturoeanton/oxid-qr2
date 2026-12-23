@@ -48,23 +48,79 @@ struct Writer {
     computes: HashMap<String, (Gate, usize)>,
     /// Names whose value is only known while the program runs.
     runtime: HashSet<String>,
+    /// How many qubits each register has.
+    sizes: HashMap<String, usize>,
+}
+
+/// A program with `mod_mul` where it called the gates that the export writes for it.
+pub(crate) struct Native {
+    pub ast: Vec<Stmt>,
+    /// The calls that were replaced, and the working register that only they used.
+    pub gone: Vec<Stmt>,
+    pub anc: String,
+}
+
+/// `cmod_mul_7_15 c, w0…w3, anc0…anc5` is `ctrl(c) mod_mul(7, 15) w0…w3`: the
+/// compiler brings its own working qubits.
+pub(crate) fn native(ast: &[Stmt]) -> Option<Native> {
+    fn walk(body: &mut [Stmt], found: &mut Native) {
+        for s in body {
+            match &mut s.kind {
+                StmtKind::Def { .. } => {}
+                StmtKind::Gate { name, params, args } if params.is_empty() => {
+                    let controls = name.bytes().take_while(|b| *b == b'c').count();
+                    let mut numbers = name[controls..].strip_prefix("mod_mul_").unwrap_or("").split('_').map_while(|n| n.parse::<f64>().ok());
+                    let (Some(a), Some(n), Some(rest)) = (numbers.next(), numbers.next(), args.len().checked_sub(controls + 2)) else { continue };
+                    let anc = &args[args.len() - 1].name;
+                    if rest < 2 || rest % 2 != 0 || args[controls + rest / 2..].iter().any(|q| q.name != *anc) || (!found.anc.is_empty() && found.anc != *anc) {
+                        continue;
+                    }
+                    found.anc = anc.clone();
+                    let (head, w) = (args[..controls].to_vec(), args[controls..controls + rest / 2].to_vec());
+                    let mul = StmtKind::Gate { name: "mod_mul".into(), params: vec![Expr::Num(a), Expr::Num(n)], args: w };
+                    let new = if controls == 0 { mul } else { StmtKind::Ctrl { controls: head, body: vec![Stmt { kind: mul, pos: s.pos }] } };
+                    found.gone.push(Stmt { kind: std::mem::replace(&mut s.kind, new), pos: s.pos });
+                }
+                StmtKind::For { body, .. } | StmtKind::While { body, .. } | StmtKind::Ctrl { body, .. } | StmtKind::Inv { body } | StmtKind::Power { body, .. } => walk(body, found),
+                StmtKind::If { body, otherwise, .. } => {
+                    walk(body, found);
+                    walk(otherwise.as_deref_mut().unwrap_or(&mut []), found);
+                }
+                StmtKind::Switch { cases, default, .. } => {
+                    cases.iter_mut().for_each(|(_, b)| walk(b, found));
+                    walk(default.as_deref_mut().unwrap_or(&mut []), found);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = Native { ast: vec![], gone: vec![], anc: String::new() };
+    let mut body = ast.to_vec();
+    walk(&mut body, &mut found);
+    if found.gone.is_empty() || body.iter().any(|s| uses(s, &|n| n == found.anc)) {
+        return None;
+    }
+    found.ast = body;
+    Some(found)
 }
 
 /// Writes the program; `ast` is what [`crate::qasm::parse_keeping`] read from `src`.
-pub(crate) fn write(src: &str, ast: &[Stmt], sources: &[Source]) -> Result<Readable, String> {
+/// What only the statements in `gone` used goes with them.
+pub(crate) fn write(src: &str, ast: &[Stmt], sources: &[Source], mut gone: Vec<Stmt>, sizes: HashMap<String, usize>) -> Result<Readable, String> {
     let (comments, blank, braces, _) = layout(src);
     // A directive that belongs to the declaration below it is no line of its own.
     let attached = |t: &str| ["// @qr2 param ", "// @qr2 default "].iter().any(|d| t.starts_with(d)) || t == crate::readable::PARAM_NOTE;
     let hidden = comments.iter().filter(|c| c.text.first().is_some_and(|t| attached(t))).map(|c| c.pos.line).collect();
     let comments = own_comments(comments);
-    let mut w = Writer { comments, next: 0, blank, hidden, braces, out: vec![], indent: 0, computes: HashMap::new(), runtime: HashSet::new() };
+    let mut w = Writer { comments, next: 0, blank, hidden, braces, out: vec![], indent: 0, computes: HashMap::new(), runtime: HashSet::new(), sizes };
     let mut kept: Vec<Stmt> = ast.to_vec();
-    if !sources.is_empty() {
+    if !sources.is_empty() || !gone.is_empty() {
         kept.retain(|s| !sources.iter().any(|x| s.pos > x.from && s.pos < x.to));
         // What only those parts used goes with them: gates and working qubits.
+        // (the native calls are searched only outside them)
+        gone.retain(|s| !sources.iter().any(|x| s.pos > x.from && s.pos < x.to));
         let words: HashSet<String> = sources.iter().flat_map(|x| layout(&x.text).3).collect();
-        let replaced: Vec<&Stmt> = ast.iter().filter(|s| sources.iter().any(|x| s.pos > x.from && s.pos < x.to)).collect();
-        let mut gone: Vec<Stmt> = replaced.into_iter().cloned().collect();
+        gone.extend(ast.iter().filter(|s| sources.iter().any(|x| s.pos > x.from && s.pos < x.to)).cloned());
         loop {
             let unused = kept.iter().position(|s| match &s.kind {
                 StmtKind::Def { name, .. } | StmtKind::QReg { name, .. } => !words.contains(name.trim_end_matches(RESTORED)) && gone.iter().any(|g| uses(g, &|n| n == name)) && !kept.iter().any(|k| uses(k, &|n| n == name)),
@@ -125,6 +181,9 @@ fn own_comments(all: Vec<Comment>) -> Vec<Comment> {
             let first = c.text.first().map_or("", String::as_str);
             if inside {
                 inside = first != "// \"\"\"";
+                return false;
+            }
+            if first == crate::readable::LIBRARY_NOTE {
                 return false;
             }
             let directive = first.strip_prefix("//").map(str::trim_start).and_then(|t| t.strip_prefix("@qr2"));
@@ -329,6 +388,12 @@ impl Writer {
         let range = format!("{}[{first}..{}]", args[0].name, first + run as f64);
         if run == args.len() { range } else { format!("{range}, {}", self.controls(&args[run..])) }
     }
+    /// The name of the register, if these are all its qubits in order.
+    fn whole(&self, args: &[QArg]) -> Option<String> {
+        let name = &args.first()?.name;
+        let size = *self.sizes.get(name.trim_end_matches(RESTORED))?;
+        (size == args.len() && args.iter().enumerate().all(|(k, q)| q.name == *name && index(q) == Some(k as f64))).then(|| name.clone())
+    }
     fn qargs(&self, args: &[QArg]) -> String {
         args.iter().map(|q| self.qarg(q)).collect::<Vec<_>>().join(", ")
     }
@@ -344,7 +409,9 @@ impl Writer {
             other => other,
         };
         let params = if params.is_empty() { String::new() } else { format!("({})", self.exprs(params)) };
-        format!("{name}{params} {};", self.qargs(args))
+        // Those that take a register, whatever its size.
+        let args = if matches!(name, "qft" | "iqft" | "aqft" | "mod_mul") { self.whole(args).unwrap_or_else(|| self.controls(args)) } else { self.qargs(args) };
+        format!("{name}{params} {args};")
     }
 
     // ------------------------------------------------------------ statements
@@ -356,7 +423,8 @@ impl Writer {
             if run >= 3 {
                 if let StmtKind::Gate { name, params, args } = &body[k].kind {
                     let first = index(&args[0]).unwrap_or(0.0);
-                    let sel = Sel::Range(Expr::Num(first), Expr::Num(first + run as f64));
+                    let all = first == 0.0 && self.sizes.get(args[0].name.trim_end_matches(RESTORED)) == Some(&run);
+                    let sel = if all { Sel::All } else { Sel::Range(Expr::Num(first), Expr::Num(first + run as f64)) };
                     self.lead(body[k].pos);
                     let text = self.gate(name, params, &[QArg { sel, ..args[0].clone() }]);
                     self.line(text, body[k].pos.line);

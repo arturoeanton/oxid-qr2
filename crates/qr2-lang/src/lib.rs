@@ -151,19 +151,30 @@ pub fn export_qr2(src: &str, env: CompileEnv) -> Result<Readable, Diag> {
     let original = compile_with(src, &opts, env)?;
     let clean = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut why = String::new();
-    for sources in [true, false] {
+    for (sources, native) in [(true, true), (true, false), (false, true), (false, false)] {
         for (below_zero, restore) in [(false, true), (true, true), (false, false), (true, false)] {
             let how = qasm::Reading { below_zero, restore, sources };
-            let (ast, parts) = qasm::parse_keeping(clean, how)?;
+            let (mut ast, parts) = qasm::parse_keeping(clean, how)?;
             if sources && parts.is_empty() {
                 break;
             }
-            let done = match to_qr2::write(clean, &ast, &parts) {
+            let mut gone = Vec::new();
+            let name = |n: &str| how.name(n).replace(qasm::RESTORED, "");
+            let mut registers: Vec<(String, String)> = original.qregs.iter().map(|r| (r.name.clone(), name(&r.name))).collect();
+            if native {
+                // Outside the parts that carry their source.
+                let Some(found) = to_qr2::native(&ast) else { break };
+                (ast, gone) = (found.ast, found.gone);
+                let anc = found.anc.replace(qasm::RESTORED, "");
+                registers.retain(|(_, new)| *new != anc);
+                registers.push((anc.clone(), "anc".into()));
+            }
+            let done = match to_qr2::write(clean, &ast, &parts, gone, original.qregs.iter().map(|r| (name(&r.name), r.size as usize)).collect()) {
                 Ok(done) => done,
                 Err(e) => return Err(Diag { line: 1, col: 1, msg: format!("this program cannot be written in `.qr2`: {e}") }),
             };
             match compile_with(&done.text, &opts, env) {
-                Ok(back) => match readable::difference(&original, &back, &original.qregs.iter().map(|r| (r.name.clone(), how.name(&r.name).replace(qasm::RESTORED, ""))).collect::<Vec<_>>()) {
+                Ok(back) => match readable::difference(&back, &original, &registers.into_iter().map(|(old, new)| (new, old)).collect::<Vec<_>>()) {
                     None => return Ok(done),
                     Some(what) => why = format!("the result was not the same circuit ({what})"),
                 },

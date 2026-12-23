@@ -241,7 +241,7 @@ IDE extensions are written as comments, so other tools skip them:
 | `ctrl(a, b) { … }`, `inv { … }` | `ctrl(2) @` and `inv @` on each statement |
 | `compute { … } action { … } uncompute;` | a `gate`, the action, and `inv @` that gate |
 | `def` | a `gate`, or a `def` if it takes whole registers |
-| `qft`, `mod_mul` | a `gate` with their circuit |
+| `qft`, `mod_mul` | a `gate` of `qr2.inc` (see below), or one with their circuit if it has no such size |
 | names, comments, breakpoints, forms | kept |
 
 What OpenQASM 3 cannot say is written out only where it appears, with a comment that says why: a loop whose controls grow at each turn, for example, or one that uses `pow_mod`. Before it is shown, the text is read back and compared with the program gate by gate. If they differed, you would get the gate by gate form with the reason at the top; among the lessons that happens only with 11 (the vault), which is too large.
@@ -257,6 +257,21 @@ The way back is **Menu ▾ → Convert to .qr2**, with an OpenQASM program open 
 | `// @qr2 source """ … """` up to `// @qr2 end` | the `.qr2` of a part written for the current value of a parameter |
 
 A parameter with `fixed` after its name (`// @qr2 param bits fixed 4`) is one whose value shapes the circuit in the text. To try another value, change it in the `.qr2` program and export it again. If you edit the OpenQASM yourself, your version wins over what the comments say. OpenQASM from other tools is converted too, and the result is always compared with the original before you see it.
+
+Programs with a Fourier transform or modular arithmetic start with `include "qr2.inc";`: a library of ordinary gates that keeps the program short (Shor for N = 15 is one line per multiplication). oxid-qr2 knows it already. For other tools, save it next to the program: the **qr2.inc** button of the exported tab, or
+
+```bash
+oxid-qr2d qr2.inc > qr2.inc
+```
+
+| Gates | Sizes | What they do |
+| --- | --- | --- |
+| `qft_n`, `fourier_n` | 1 to 12 qubits | Fourier transform, with and without its final swaps |
+| `add_n`, `cadd_mod_n`, `ccadd_mod_n` | 2 to 9 qubits | add a number in Fourier space, plain or modulo another number |
+| `cmod_mul_a_15`, `mod_exp_a_15` | every valid `a` | multiplications and powers modulo 15, for Shor's algorithm |
+| `oracle_n`, `diffuser_n` | 2 to 8 qubits | the two halves of an iteration of Grover's algorithm |
+
+You can use them in your own OpenQASM programs. `tools/compare_with_qiskit.py` checks them one by one against Qiskit.
 
 **Export for hardware** (`oxid-qr2d export --hardware`) writes the circuit gate by gate, without loops, constants or subroutines. It is what IBM and IonQ receive, after translating it to their native gates. Use it for Qiskit too: `qiskit.qasm3.loads` (seen with `qiskit-qasm3-import` 0.6) does not read `const`, `int`, `def` or `switch`, although they are standard. The readable form is checked with the OpenQASM project's own parser and `tools/qasm3_to_qiskit.py`, which builds the Qiskit circuit following the specification.
 

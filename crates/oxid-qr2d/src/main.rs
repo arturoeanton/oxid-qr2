@@ -13,6 +13,7 @@ async fn main() {
             Err(msg) => fail(&msg),
         },
         // A practice copy of a real device, with the account connected in the IDE.
+        ["qr2.inc"] => return print(qr2_lang::qasm::QR2_INC.trim_end()),
         ["ibm-snapshot", device] => match oxid_qr2d::ibm::snapshot(device) {
             Ok(text) => return print(&text),
             Err(msg) => fail(&msg),

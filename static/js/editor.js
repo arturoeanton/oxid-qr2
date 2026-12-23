@@ -96,10 +96,8 @@ export function renderTabs() {
   }
   if (d.kind === 'export') {
     mini('open as program', 'Opens this translation as a program of its own, to run and change it', () => document.dispatchEvent(new CustomEvent('qr2:open-text', { detail: { name: d.name.replace('.export.', '.').replace('.hardware.', '.'), text: d.text } })));
-    const b = document.createElement('button');
-    b.className = 'mini'; b.textContent = 'download';
-    b.onclick = () => saveFile(d.name, d.text);
-    box.append(b);
+    mini('download', 'Saves this translation as a file', () => saveFile(d.name, d.text));
+    if (/^include "qr2\.inc";/m.test(d.text)) mini('qr2.inc', 'Saves the gates that this program includes. Keep the file next to the program: other tools need it, oxid-qr2 has it already', async () => saveFile('qr2.inc', await (await fetch('qr2.inc')).text()));
   }
 }
 export function showDoc(index) {

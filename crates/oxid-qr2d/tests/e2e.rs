@@ -270,7 +270,7 @@ fn lesson_12_openqasm_teleports_and_can_be_exported() {
         let ev = c.wait("exported");
         let text = ev["text"].as_str().unwrap_or_else(|| panic!("{ev}"));
         assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.html\""));
-        assert_eq!((text.contains("gate cmod_mul_7_15 "), ev["hardware"].clone()), (!hardware, json!(hardware)));
+        assert_eq!((text.contains("\ncmod_mul_7_15 ") || text.contains("  cmod_mul_7_15 "), ev["hardware"].clone()), (!hardware, json!(hardware)));
         c.send(json!({"cmd": "compile", "source": text, "backend": "exact"}));
         let again = c.wait("compiled");
         assert_eq!(again["ok"], json!(true), "{again}");

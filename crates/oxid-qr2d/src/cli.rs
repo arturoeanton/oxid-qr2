@@ -22,6 +22,7 @@ usage:
   oxid-qr2d [--port N]                       opens the IDE at http://localhost:9000
   oxid-qr2d export <file> [options]          writes the program as readable OpenQASM 3
   oxid-qr2d run <file> [options]             runs it and prints the result as JSON
+  oxid-qr2d qr2.inc                          writes the gates that exported programs include
   oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
   oxid-qr2d exercises [id]                   lists the exercises, or writes the starting code of one
   oxid-qr2d check <id> <file>                grades an answer; the exit code is 0 only if it is correct
