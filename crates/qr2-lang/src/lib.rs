@@ -23,6 +23,8 @@ pub mod lower;
 pub mod math;
 pub mod parser;
 pub mod qasm;
+mod readable;
+pub use readable::Readable;
 pub mod resources;
 pub mod size;
 pub mod watch;
@@ -112,6 +114,50 @@ pub fn export_qasm(src: &str, env: CompileEnv) -> Result<String, Diag> {
     let opts = CompileOptions { modmul: ModMulMode::Gates, arity2: false, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 4096 };
     let program = compile_with(src, &opts, env)?;
     qasm::export(&program).map_err(|msg| Diag { line: 1, col: 1, msg })
+}
+
+/// Exports a program as the OpenQASM 3 a person would write: with its loops,
+/// conditions, subroutines, names and comments (see [`readable`]).
+///
+/// It is imported again to check that it gives the same circuit. If a program
+/// cannot be written that way, the answer is [`export_qasm`]'s, with the reason
+/// in a comment. OpenQASM is returned as it is.
+pub fn export_readable(src: &str, env: CompileEnv) -> Result<Readable, Diag> {
+    if qasm::is_qasm(src) {
+        front(src, env)?;
+        return Ok(Readable { text: src.into(), lines: (1..=src.lines().count() as u32).collect() });
+    }
+    match readable_or_reason(src, env)? {
+        Ok(done) => Ok(done),
+        Err(why) => {
+            let text = export_qasm(src, env)?;
+            let text = text.replacen("\n\n", &format!("\n\n// Written gate by gate: {why}.\n"), 1);
+            Ok(Readable { lines: vec![0; text.lines().count()], text })
+        }
+    }
+}
+
+/// The readable version, or why there is none.
+#[doc(hidden)]
+pub fn readable_or_reason(src: &str, env: CompileEnv) -> Result<Result<Readable, String>, Diag> {
+    let opts = CompileOptions { modmul: ModMulMode::Gates, arity2: false, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 4096 };
+    let original = compile_with(src, &opts, env)?;
+    let clean = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let ast = parser::Parser::new(lexer::lex(clean)?).program()?;
+    let mut el = elab::Elab::new(env);
+    el.program(&ast)?;
+    let written = match readable::write(clean, &ast, &el, env.params) {
+        Ok(written) => written,
+        Err(why) => return Ok(Err(why)),
+    };
+    let back = match compile_with(&written.readable.text, &opts, CompileEnv { params: &[], assets: env.assets }) {
+        Ok(back) => back,
+        Err(e) => return Ok(Err(format!("its readable form was not understood (line {}: {})", e.line, e.msg))),
+    };
+    Ok(match readable::difference(&original, &back, &written.registers) {
+        None => Ok(written.readable),
+        Some(what) => Err(format!("its readable form was not the same circuit ({what})")),
+    })
 }
 
 /// Estimates the fault-tolerant computer the program would need

@@ -1,7 +1,8 @@
 //! Command-line mode: the same compiler and the same engines, without the IDE.
 //!
 //! ```text
-//! oxid-qr2d export program.qr2 > program.qasm        # → standard OpenQASM 3
+//! oxid-qr2d export program.qr2 > program.qasm        # → readable OpenQASM 3
+//! oxid-qr2d export --hardware program.qr2            # → the same, gate by gate
 //! oxid-qr2d run program.qasm --shots 1000            # measurement histogram
 //! oxid-qr2d run program.qr2 --amplitudes --seed 7    # final state (JSON)
 //! ```
@@ -11,14 +12,14 @@
 
 use crate::session::{compile_options, engine_config, parse_backend, EngineSettings};
 use qr2_engine::{create_backend, Machine};
-use qr2_lang::{compile_with, export_qasm, CompileEnv};
+use qr2_lang::{compile_with, export_qasm, export_readable, CompileEnv};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 pub const USAGE: &str = "\
 usage:
   oxid-qr2d [--port N]                       opens the IDE at http://localhost:9000
-  oxid-qr2d export <file> [options]          writes the program as OpenQASM 3
+  oxid-qr2d export <file> [options]          writes the program as readable OpenQASM 3
   oxid-qr2d run <file> [options]             runs it and prints the result as JSON
   oxid-qr2d estimate <file> [options]        estimates the fault-tolerant resources (JSON)
   oxid-qr2d exercises [id]                   lists the exercises, or writes the starting code of one
@@ -30,6 +31,8 @@ usage:
 
 options:
   --param name=value      injects a `param` / `input` (repeatable)
+  --hardware              export: gate by gate, without loops, constants or subroutines (what Qiskit's own
+                          importer and the devices take)
   --backend name          auto, exact, metal, fp16, hybrid, mps, camps, clifford (default: the one that
                           the file asks for with a line `//! backend: name` at the top, or else exact)
   --seed N                measurement seed (default 1)
@@ -62,10 +65,11 @@ struct Args {
     chi: Option<usize>,
     threads: Option<usize>,
     budget: Option<f64>,
+    hardware: bool,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let mut out = Args { file: String::new(), params: Vec::new(), backend: None, seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, chi: None, threads: None };
+    let mut out = Args { file: String::new(), params: Vec::new(), backend: None, seed: 1, shots: None, amplitudes: false, error_rate: None, budget: None, noise: None, timing: false, fusion: None, chi: None, threads: None, hardware: false };
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or_else(|| format!("`{name}` expects a value"));
@@ -80,6 +84,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--shots" => out.shots = Some(value("--shots")?.parse().map_err(|_| "`--shots` expects an integer".to_string())?),
             "--amplitudes" => out.amplitudes = true,
             "--timing" => out.timing = true,
+            "--hardware" => out.hardware = true,
             "--fusion" => out.fusion = Some(value("--fusion")?),
             "--chi" => out.chi = Some(value("--chi")?.parse().map_err(|_| "`--chi` expects an integer".to_string())?),
             "--threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "`--threads` expects an integer".to_string())?),
@@ -162,7 +167,7 @@ pub fn run(command: &str, args: &[String]) -> Result<String, String> {
     let located = |d: qr2_lang::Diag| format!("{}:{}:{}: {}", args.file, d.line, d.col, d.msg);
 
     if command == "export" {
-        return export_qasm(&source, env).map_err(located);
+        return if args.hardware { export_qasm(&source, env) } else { export_readable(&source, env).map(|r| r.text) }.map_err(located);
     }
     if command == "estimate" {
         let e = qr2_lang::estimate_resources(&source, env, crate::session::assumptions(args.error_rate, args.budget)).map_err(located)?;

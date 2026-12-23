@@ -93,9 +93,12 @@ enum Command {
     Collapse {
         qubit: usize,
     },
-    /// Translates the program to standard OpenQASM 3 (does not touch the current machine).
+    /// Translates the program to standard OpenQASM 3 (does not touch the current machine):
+    /// readable, or gate by gate for other tools and devices.
     Export {
         source: String,
+        #[serde(default)]
+        hardware: bool,
         #[serde(default)]
         params: BTreeMap<String, f64>,
         #[serde(default)]
@@ -424,11 +427,13 @@ impl Session {
                     Err(e) => self.error(e.to_string()),
                 }
             }
-            Command::Export { source, params, assets } => {
+            Command::Export { source, hardware, params, assets } => {
                 let params: Vec<(String, f64)> = params.into_iter().collect();
                 let load = |path: &str| assets.get(path).cloned().or_else(|| crate::examples::panel_asset(path));
-                match qr2_lang::export_qasm(&source, CompileEnv { params: &params, assets: Some(&load) }) {
-                    Ok(text) => self.send(json!({"type": "exported", "ok": true, "format": "qasm3", "text": text})),
+                let env = CompileEnv { params: &params, assets: Some(&load) };
+                let done = if hardware { qr2_lang::export_qasm(&source, env) } else { qr2_lang::export_readable(&source, env).map(|r| r.text) };
+                match done {
+                    Ok(text) => self.send(json!({"type": "exported", "ok": true, "format": "qasm3", "hardware": hardware, "text": text})),
                     Err(d) => self.send(json!({"type": "exported", "ok": false, "error": {"line": d.line, "col": d.col, "msg": d.msg}})),
                 }
             }

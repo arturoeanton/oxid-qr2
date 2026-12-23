@@ -412,6 +412,22 @@ def figures_and_tables_can_be_taken_to_a_paper(ide):
 
 
 @test
+def the_export_is_readable_or_for_hardware(ide):
+    ide.open("04_grover_search")
+    text = "window.qr2ide.app.docs.find(d => d.kind === 'export')?.text"
+    ide.click("#btn-export")
+    ide.wait(f"!!{text}", what="the exported tab")
+    readable = ide.js(text)
+    for piece in ("for int it in [0:iterations - 1] {", "inv @ compute_1", "ctrl(5) @ z", "// Same recipe"):
+        check(piece in readable, f"the readable export should have `{piece}`")
+    ide.click("#btn-export-hardware")
+    ide.wait(f"!!{text} && !{text}.includes('for int')", what="the export for hardware")
+    hardware = ide.js(text)
+    check("inv @" not in hardware and "const" not in hardware and hardware.count("measure q[") == 6, "for hardware there are only gates and measurements")
+    check(ide.js("window.qr2ide.app.docs.filter(d => d.kind === 'export').length") == 1, "one translation at a time")
+
+
+@test
 def a_form_cannot_send_anything_out(ide):
     """The form of a program from somebody else: no network and no way to leave its frame."""
     import http.server, threading

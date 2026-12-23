@@ -164,7 +164,7 @@ def main():
         name = os.path.basename(path).rsplit(".", 1)[0]
         if name.startswith(("06b", "11_")):  # one does not fit; the other takes minutes
             continue
-        exported = subprocess.run([BIN, "export", path], capture_output=True, text=True).stdout
+        exported = subprocess.run([BIN, "export", "--hardware", path], capture_output=True, text=True).stdout
         if re.search(r"\bif\b|\bwhile\b|\breset\b", exported) or not re.search(r"\bmeasure\b", exported) or not exported:
             continue
         circuits["Lesson " + name] = (open(path).read(), exported)

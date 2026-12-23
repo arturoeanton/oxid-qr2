@@ -250,12 +250,14 @@ The same report is available from the command line:
 
 ## 11. Take a program to another tool with OpenQASM
 
-1. Open any lesson, for example **2 · Bell pairs and spooky collapse**.
+1. Open any lesson, for example **4 · Grover: search with an oracle**.
 2. Open **Menu ▾** and choose **Export to OpenQASM**.
 
-![The Bell lesson translated to OpenQASM 3 in a new tab](docs/img/09-export-qasm.png)
+![Grover's algorithm translated to OpenQASM 3 in a new tab](docs/img/09-export-qasm.png)
 
-A new tab opens with the program translated to standard OpenQASM 3, lowered to elementary gates. Use **download** to save it and open it in Qiskit, Cirq or Braket. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore.
+A new tab opens with the program in standard OpenQASM 3, with the same loops, names and comments. In the picture, each `compute` block of Grover's algorithm became a `gate`, and its `uncompute` is `inv @` that gate. Breakpoints and forms are written as `// @qr2 …` comments, which other tools ignore. Use **download** to save it.
+
+To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ → Export for hardware** instead: the same circuit gate by gate, without loops or constants, which every tool reads.
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
@@ -653,7 +655,8 @@ When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), th
 | **Menu ▾ → Archive / Delete** | Hide a project / remove it permanently |
 | **Menu ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |
 | **Menu ▾ → Download this file** | Save the visible tab on your disk |
-| **Menu ▾ → Export to OpenQASM** | Translate to OpenQASM 3 |
+| **Menu ▾ → Export to OpenQASM** | Translate to OpenQASM 3, with the loops, names and comments of the program |
+| **Menu ▾ → Export for hardware** | The same circuit gate by gate, for Qiskit's importer and for devices |
 | **Menu ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |
 

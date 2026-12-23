@@ -265,14 +265,17 @@ fn lesson_12_openqasm_teleports_and_can_be_exported() {
     // Session: `export` returns OpenQASM 3 that compiles again; an error carries line and column.
     let mut c = Client::new();
     let cracker = examples::all().into_iter().find(|e| e.id == CRACKER).unwrap().source;
-    c.send(json!({"cmd": "export", "source": cracker, "params": {"N": 15, "a": 7, "explain": 0}}));
-    let ev = c.wait("exported");
-    let text = ev["text"].as_str().unwrap_or_else(|| panic!("{ev}"));
-    assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.html\"") && !text.contains("mod_mul"));
-    c.send(json!({"cmd": "compile", "source": text, "backend": "exact"}));
-    let again = c.wait("compiled");
-    assert_eq!(again["ok"], json!(true), "{again}");
-    assert_eq!(again["ui"][0]["name"], json!("cracker"));
+    for hardware in [false, true] {
+        c.send(json!({"cmd": "export", "hardware": hardware, "source": cracker, "params": {"N": 15, "a": 7, "explain": 0}}));
+        let ev = c.wait("exported");
+        let text = ev["text"].as_str().unwrap_or_else(|| panic!("{ev}"));
+        assert!(text.starts_with("OPENQASM 3.0;") && text.contains("// @qr2 ui cracker \"09_rsa_cracker.html\""));
+        assert_eq!((text.contains("gate cmod_mul_7_15 "), ev["hardware"].clone()), (!hardware, json!(hardware)));
+        c.send(json!({"cmd": "compile", "source": text, "backend": "exact"}));
+        let again = c.wait("compiled");
+        assert_eq!(again["ok"], json!(true), "{again}");
+        assert_eq!(again["ui"][0]["name"], json!("cracker"));
+    }
     c.send(json!({"cmd": "export", "source": "OPENQASM 3.0;\nqubit q;\nwhile (true) { x q; }"}));
     assert_eq!(c.wait("exported")["error"]["line"], json!(3));
 }
@@ -309,6 +312,8 @@ fn command_line_exports_and_runs() {
     let path = file.to_string_lossy().to_string();
     let args = |extra: &[&str]| std::iter::once(path.clone()).chain(extra.iter().map(|s| s.to_string())).collect::<Vec<_>>();
     let qasm = oxid_qr2d::cli::run("export", &args(&["--param", "n=4"])).unwrap();
+    assert!(qasm.contains("const int[64] n = 4;") && qasm.contains("for int i in [1:n - 1] {"), "{qasm}");
+    let qasm = oxid_qr2d::cli::run("export", &args(&["--hardware", "--param", "n=4"])).unwrap();
     assert!(qasm.contains("qubit[4] q;") && qasm.contains("cx q[0], q[3];"), "{qasm}");
     // GHZ: only 000…0 and 111…1 come out.
     let out: Value = serde_json::from_str(&oxid_qr2d::cli::run("run", &args(&["--shots", "200", "--seed", "5"])).unwrap()).unwrap();

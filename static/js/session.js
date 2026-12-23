@@ -225,11 +225,11 @@ function onEvent(ev) {
     case 'exported': {
       if (!ev.ok) return log('err', 'export', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
       // The translation opens in its own tab, next to the program.
-      const name = app.docs[0].name.replace(/\.[^.]*$/, '') + '.export.qasm';
+      const name = app.docs[0].name.replace(/\.[^.]*$/, '') + (ev.hardware ? '.hardware.qasm' : '.export.qasm');
       app.docs = app.docs.filter((d) => d.kind !== 'export');
       app.docs.push({ kind: 'export', name, text: ev.text });
       showDoc(app.docs.length - 1);
-      return log('ok', 'exported to OpenQASM 3', `${ev.text.split('\n').length} lines in the “${name}” tab. It is the circuit lowered to elementary gates: Qiskit, Cirq or Braket can open it.`);
+      return log('ok', 'exported to OpenQASM 3', `${ev.text.split('\n').length} lines in the “${name}” tab. ${ev.hardware ? 'It is the circuit gate by gate: Qiskit, Cirq or Braket can open it.' : 'It keeps your loops, names and comments. For Qiskit or a device, choose “Export for hardware”.'}`);
     }
     case 'vars': app.vars = ev.vars; return renderCregs();
     case 'estimated': {

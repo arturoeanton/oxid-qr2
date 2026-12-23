@@ -42,6 +42,7 @@ function commands() {
     ['Download this file', click('btn-download')],
     ['Save the circuit as a drawing (SVG)', click('btn-svg')],
     ['Export to OpenQASM 3', click('btn-export')],
+    ['Export to OpenQASM 3 for hardware, gate by gate', click('btn-export-hardware')],
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
     ['IBM Quantum: run on a real quantum computer', () => window.openRemote('ibm', 'run')],
     ['IBM Quantum: jobs and results', () => window.openRemote('ibm', 'jobs')],

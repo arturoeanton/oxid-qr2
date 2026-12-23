@@ -29,7 +29,7 @@
 //! | `c = measure q;`, `measure q -> c;`, `reset q;`, `barrier` | |
 //! | `if (c == v) … else …`, `if (c[0] == 1 && c[1] == 0)` | condition on measured bits, or static |
 //! | `for i in [a:b]`, `[a:step:b]`, `{1, 2, 3}` | ranges resolved at compile time |
-//! | `// @qr2 breakpoint "…"`, `// @qr2 ui name "x.html"`, `// @qr2 default theta 1.5` | IDE extensions written as comments: any other tool skips them. Also accepted as `pragma qr2 …` |
+//! | `// @qr2 breakpoint "…"`, `// @qr2 ui name "x.html"`, `// @qr2 default theta 1.5`, `// @qr2 param n` (the `const` that follows is a `param`) | IDE extensions written as comments: any other tool skips them. Also accepted as `pragma qr2 …` |
 //!
 //! Also accepted: `while`, `switch`, `def` without a return value, `box`,
 //! `delay` / `duration` / `durationof`, `int` variables and one-dimensional
@@ -118,7 +118,30 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
             // which some importers reject).
             let text: String = c[from..i].iter().collect();
             if let Some(directive) = text.trim().strip_prefix("@qr2").filter(|r| r.starts_with(char::is_whitespace)) {
-                out.push((T::Pragma(format!("qr2 {}", directive.trim())), pos));
+                let mut directive = directive.trim().to_string();
+                if directive.starts_with("ui") && directive.ends_with("\"\"\"") {
+                    // A form written in the program itself: one comment per line, up to the
+                    // one that closes the quotes.
+                    loop {
+                        while i < c.len() && c[i].is_whitespace() {
+                            adv!();
+                        }
+                        if c.get(i) != Some(&'/') || c.get(i + 1) != Some(&'/') {
+                            return Err(Diag::new(pos, "the form is not closed (missing a `// \"\"\"` line)"));
+                        }
+                        let from = i + 2;
+                        while i < c.len() && c[i] != '\n' {
+                            adv!();
+                        }
+                        let line: String = c[from..i].iter().collect();
+                        if line.trim() == "\"\"\"" {
+                            break;
+                        }
+                        directive += line.strip_prefix(' ').unwrap_or(&line);
+                        directive.push('\n');
+                    }
+                }
+                out.push((T::Pragma(format!("qr2 {directive}")), pos));
             }
         } else if ch == '/' && c.get(i + 1) == Some(&'*') {
             while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
@@ -261,6 +284,8 @@ struct Importer {
     gates: HashMap<String, GateDef>,
     /// Default values of the `input`s (`pragma qr2 default name value`).
     defaults: HashMap<String, f64>,
+    /// Constants marked `// @qr2 param`: a form can change them.
+    params: HashSet<String>,
     /// Formal qubits while the body of a `gate` is being translated.
     formals: Option<Vec<String>>,
     uniq: usize,
@@ -289,6 +314,8 @@ struct Importer {
     physical: Option<(String, usize)>,
     /// `bool` variables (`~` on them is `!`) and arrays (`a[i]` is an element, not a bit).
     bools: HashSet<String>,
+    /// `int` variables and arrays whose value is only known while the program runs.
+    runtime: HashSet<String>,
     arrays: HashSet<String>,
 }
 
@@ -307,7 +334,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), arrays: HashSet::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), params: HashSet::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), runtime: HashSet::new(), arrays: HashSet::new() }
     }
 }
 
@@ -834,6 +861,18 @@ fn substitute_at(v: &[(T, Pos)], i: usize, aliases: &[(String, Alias, usize)]) -
     Ok(Some((used, out.into_iter().map(|(t, _)| (t, pos)).collect())))
 }
 
+/// Does the expression use any of these names?
+fn mentions(e: &Expr, found: &dyn Fn(&str) -> bool) -> bool {
+    match e {
+        Expr::Num(_) => false,
+        Expr::Ident(n, _) => found(n),
+        Expr::Neg(a) | Expr::Not(a) => mentions(a, found),
+        Expr::Index(n, a, _) => found(n) || mentions(a, found),
+        Expr::Bin(a, _, b, _) => mentions(a, found) || mentions(b, found),
+        Expr::Call(_, args, _) => args.iter().any(|a| mentions(a, found)),
+    }
+}
+
 /// Translates an OpenQASM program to the `.qr2` AST.
 pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     let mut prelude = Importer::new(lex(PRELUDE)?);
@@ -905,6 +944,10 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     Ok(out)
 }
 
+/// The same expression, wherever it is written.
+fn same_expr(a: &Expr, b: &Expr) -> bool {
+    crate::readable::show(a) == crate::readable::show(b)
+}
 fn num(v: f64) -> Expr {
     Expr::Num(v)
 }
@@ -1130,6 +1173,7 @@ impl Importer {
                         "arccos" => "acos",
                         "arctan" => "atan",
                         "ceiling" => "ceil",
+                        "log" => "ln",
                         "mod" => {
                             let [a, b] = <[Expr; 2]>::try_from(args).map_err(|_| Diag::new(pos, "`mod` expects 2 arguments"))?;
                             return Ok((bin(a, "%", b, pos), whole));
@@ -1365,8 +1409,12 @@ impl Importer {
                 self.arrays.remove(&name);
                 self.expect(";")?;
                 // Is it assigned to later on? Then it lives at run time.
-                let runtime = word != "const" && (init.is_none() || self.mutable.contains(&name));
+                // So does one that starts with something measured.
+                let measured = init.as_ref().is_some_and(|e| mentions(e, &|n| self.runtime.contains(n) || self.cregs.contains_key(n)));
+                let runtime = word != "const" && (init.is_none() || measured || self.mutable.contains(&name));
+                if runtime { self.runtime.insert(name.clone()); } else { self.runtime.remove(&name); }
                 match (runtime, init) {
+                    (false, Some(value)) if word == "const" && self.params.contains(&name) => push(out, StmtKind::Param { name, value }),
                     (false, Some(value)) => push(out, StmtKind::Let { name, value }),
                     (_, init) if matches!(word.as_str(), "float" | "angle") => {
                         let _ = init;
@@ -1393,6 +1441,24 @@ impl Importer {
                 let name = self.ident("the array name")?;
                 self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
                 self.arrays.insert(name.clone());
+                let mutable = self.mutable.contains(&name);
+                if mutable { self.runtime.insert(name.clone()); } else { self.runtime.remove(&name); }
+                if self.is("=") && !mutable && self.blocks == 0 {
+                    // Nothing changes it: its values are known when compiling.
+                    self.bump();
+                    self.expect("{")?;
+                    let mut items = Vec::new();
+                    while !self.is("}") {
+                        items.push(self.expr()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect("}")?;
+                    self.expect(";")?;
+                    push(out, StmtKind::LetArray { name, items });
+                    return Ok(());
+                }
                 push(out, StmtKind::Int { name: name.clone(), size: Some(size), init: None });
                 if self.eat("=") {
                     self.expect("{")?;
@@ -1440,11 +1506,13 @@ impl Importer {
                 // `c = measure q; reset q;` is exactly the native `measure_reset`:
                 // it is merged into a single operation (one measurement, not two).
                 if let Some(Stmt { kind: StmtKind::Measure { q: measured, reset: reset @ false, .. }, .. }) = out.last_mut() {
-                    let fixed = |a: &QArg| match &a.sel {
-                        Sel::Index(Expr::Num(i)) => Some((a.name.clone(), *i)),
-                        _ => None,
+                    let same = match (&measured.sel, &q.sel) {
+                        (Sel::All, Sel::All) => true,
+                        (Sel::Index(a), Sel::Index(b)) => same_expr(a, b),
+                        (Sel::Range(a, b), Sel::Range(c, d)) => same_expr(a, c) && same_expr(b, d),
+                        _ => false,
                     };
-                    if fixed(measured).is_some() && fixed(measured) == fixed(&q) {
+                    if measured.name == q.name && same {
                         *reset = true;
                         return Ok(());
                     }
@@ -1662,6 +1730,10 @@ impl Importer {
             "breakpoint" => out.push(Stmt { kind: StmtKind::Breakpoint(quoted(arg)?), pos }),
             "ui" => {
                 let (name, file) = arg.split_once(char::is_whitespace).ok_or_else(|| Diag::new(pos, "usage: `// @qr2 ui name \"file.html\"`"))?;
+                if let Some(html) = file.trim_start().strip_prefix("\"\"\"") {
+                    out.push(Stmt { kind: StmtKind::Ui { name: name.to_string(), source: UiSource::Inline(html.into()), source_pos: pos }, pos });
+                    return Ok(());
+                }
                 out.push(Stmt { kind: StmtKind::Ui { name: name.to_string(), source: UiSource::File(quoted(file.trim())?), source_pos: pos }, pos });
             }
             "default" => {
@@ -1669,7 +1741,10 @@ impl Importer {
                 let (name, value) = parsed.ok_or_else(|| Diag::new(pos, "usage: `// @qr2 default name 1.5` (before the corresponding `input`)"))?;
                 self.defaults.insert(name.to_string(), value);
             }
-            other => return Err(Diag::new(pos, format!("unknown directive `@qr2 {other}` (available: breakpoint, ui, default)"))),
+            "param" => {
+                self.params.insert(arg.to_string());
+            }
+            other => return Err(Diag::new(pos, format!("unknown directive `@qr2 {other}` (available: breakpoint, ui, default, param)"))),
         }
         Ok(())
     }
@@ -1846,13 +1921,15 @@ impl Importer {
     /// The body of a `for`, with its variable: it hides a register of the same name.
     fn loop_body(&mut self, var: String, whole: bool) -> PResult<(String, Vec<Stmt>)> {
         let (mut outer, cregs, ints, bools) = (Vec::new(), self.cregs.clone(), self.ints.clone(), self.bools.clone());
+        let runtime = self.runtime.clone();
+        self.runtime.remove(&var);
         self.cregs.remove(&var);
         self.bools.remove(&var);
         let var = self.own_name(var, &mut outer);
         self.declare_int(&var, whole);
         let body = self.body()?;
         self.restore_names(outer);
-        (self.cregs, self.ints, self.bools) = (cregs, ints, bools);
+        (self.cregs, self.ints, self.bools, self.runtime) = (cregs, ints, bools, runtime);
         Ok((var, body))
     }
 
@@ -2289,7 +2366,7 @@ fn subst_expr(x: &Expr, pmap: &HashMap<&str, &Expr>) -> Expr {
 // Exporter: Program → OpenQASM 3
 // ═════════════════════════════════════════════════════════════════════════
 
-const RESERVED: &[&str] = &[
+pub(crate) const RESERVED: &[&str] = &[
     "input", "output", "bit", "qubit", "gate", "measure", "reset", "if", "else", "for", "while", "in", "int", "uint", "float", "angle", "bool", "const", "let",
     "def", "pi", "tau", "euler", "ctrl", "negctrl", "inv", "pow", "barrier", "delay", "box", "end", "U", "gphase", "include", "pragma", "true", "false",
     // Gates from stdgates.inc: they share a namespace with variables.
@@ -2300,7 +2377,7 @@ const RESERVED: &[&str] = &[
 ];
 
 /// Readable angle: rational multiples of π when it is one, exact decimal otherwise.
-fn angle(x: f64) -> String {
+pub(crate) fn angle(x: f64) -> String {
     if x.abs() < 1e-15 {
         return "0".into();
     }
@@ -2372,6 +2449,59 @@ fn gate_text(m: &Mat2) -> (Option<String>, f64) {
     ((!identity).then(|| format!("U({}, {}, {})", angle(theta), angle(phi), angle(lambda))), gamma)
 }
 
+/// A gate as OpenQASM statements: none if it does nothing, two if it leaves a
+/// phase on its controls.
+pub(crate) fn gate_lines(kind: &OpKind, q: &dyn Fn(u32) -> String) -> Vec<String> {
+    let list = |qs: &[u32]| qs.iter().map(|&i| q(i)).collect::<Vec<_>>().join(", ");
+    let mut lines = Vec::new();
+    // `ctrl @` / `ctrl(k) @` depending on the number of controls.
+    let ctrl = |k: usize| match k {
+        0 => String::new(),
+        1 => "ctrl @ ".into(),
+        k => format!("ctrl({k}) @ "),
+    };
+    match kind {
+        OpKind::Gate { m, target, controls, .. } => {
+            let (text, gamma) = gate_text(m);
+            if let Some(text) = text {
+                let short = match (text.as_str(), controls.len()) {
+                    ("x", 1) => Some("cx".to_string()),
+                    ("x", 2) => Some("ccx".to_string()),
+                    ("y", 1) => Some("cy".to_string()),
+                    ("z", 1) => Some("cz".to_string()),
+                    ("h", 1) => Some("ch".to_string()),
+                    ("s", 1) => Some("cp(pi/2)".to_string()),
+                    ("sdg", 1) => Some("cp(-pi/2)".to_string()),
+                    ("t", 1) => Some("cp(pi/4)".to_string()),
+                    ("tdg", 1) => Some("cp(-pi/4)".to_string()),
+                    (t, 1) if t.starts_with("p(") => Some(format!("c{t}")),
+                    _ => None,
+                };
+                let all: Vec<u32> = controls.iter().copied().chain([*target]).collect();
+                lines.push(match short {
+                    Some(short) => format!("{short} {};", list(&all)),
+                    None => format!("{}{text} {};", ctrl(controls.len()), list(&all)),
+                });
+            }
+            // Global phase of a controlled gate = relative phase on its controls.
+            if gamma.abs() > 1e-12 && !controls.is_empty() {
+                lines.push(format!("{}p({}) {};", ctrl(controls.len() - 1), angle(gamma), list(controls)));
+            }
+        }
+        OpKind::Swap { a, b, controls } => {
+            let all: Vec<u32> = controls.iter().copied().chain([*a, *b]).collect();
+            lines.push(format!("{}swap {};", ctrl(controls.len()), list(&all)));
+        }
+        _ => {}
+    }
+    lines
+}
+
+/// An operator of the language, by its text.
+pub(crate) fn operator(op: &str) -> Option<&'static str> {
+    ["+", "-", "*", "/", "div", "%", "**", "<<", ">>", "&", "|", "^", "==", "!=", "<", ">", "<=", ">=", "&&", "||"].into_iter().find(|o| *o == op)
+}
+
 /// Writes `program` as OpenQASM 3. The program must be compiled **without
 /// fusion and with everything lowered to gates** (see [`crate::export_qasm`]).
 pub fn export(program: &Program) -> Result<String, String> {
@@ -2391,7 +2521,6 @@ pub fn export(program: &Program) -> Result<String, String> {
         format!("{}[{}]", rename(&r.name), i - r.start)
     };
     let q = |i: u32| label(&program.qregs, i);
-    let list = |qs: &[u32]| qs.iter().map(|&i| q(i)).collect::<Vec<_>>().join(", ");
 
     let mut out = String::from("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n\n// Exported from oxid-qr2: circuit lowered to elementary gates.\n");
     for p in &program.params {
@@ -2446,43 +2575,11 @@ pub fn export(program: &Program) -> Result<String, String> {
             open = cond.as_ref();
         }
         let pad = "  ".repeat(nest + depth);
-        // `ctrl @` / `ctrl(k) @` depending on the number of controls.
-        let ctrl = |k: usize| match k {
-            0 => String::new(),
-            1 => "ctrl @ ".into(),
-            k => format!("ctrl({k}) @ "),
-        };
         match kind {
-            OpKind::Gate { m, target, controls, .. } => {
-                let (text, gamma) = gate_text(m);
-                if let Some(text) = text {
-                    let short = match (text.as_str(), controls.len()) {
-                        ("x", 1) => Some("cx".to_string()),
-                        ("x", 2) => Some("ccx".to_string()),
-                        ("y", 1) => Some("cy".to_string()),
-                        ("z", 1) => Some("cz".to_string()),
-                        ("h", 1) => Some("ch".to_string()),
-                        ("s", 1) => Some("cp(pi/2)".to_string()),
-                        ("sdg", 1) => Some("cp(-pi/2)".to_string()),
-                        ("t", 1) => Some("cp(pi/4)".to_string()),
-                        ("tdg", 1) => Some("cp(-pi/4)".to_string()),
-                        (t, 1) if t.starts_with("p(") => Some(format!("c{t}")),
-                        _ => None,
-                    };
-                    let all: Vec<u32> = controls.iter().copied().chain([*target]).collect();
-                    out += &match short {
-                        Some(short) => format!("{pad}{short} {};\n", list(&all)),
-                        None => format!("{pad}{}{text} {};\n", ctrl(controls.len()), list(&all)),
-                    };
+            OpKind::Gate { .. } | OpKind::Swap { .. } => {
+                for text in gate_lines(kind, &q) {
+                    out += &format!("{pad}{text}\n");
                 }
-                // Global phase of a controlled gate = relative phase on its controls.
-                if gamma.abs() > 1e-12 && !controls.is_empty() {
-                    out += &format!("{pad}{}p({}) {};\n", ctrl(controls.len() - 1), angle(gamma), list(controls));
-                }
-            }
-            OpKind::Swap { a, b, controls } => {
-                let all: Vec<u32> = controls.iter().copied().chain([*a, *b]).collect();
-                out += &format!("{pad}{}swap {};\n", ctrl(controls.len()), list(&all));
             }
             OpKind::Measure { q: qubit, c, reset } => {
                 out += &format!("{pad}{} = measure {};\n", label(&program.cregs, *c), q(*qubit));

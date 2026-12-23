@@ -23,6 +23,8 @@ from qiskit.circuit.random import random_circuit
 from qiskit.quantum_info import Statevector
 from qiskit_aer import AerSimulator
 
+import qasm3_to_qiskit
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.environ.get("OXID_QR2D", os.path.join(ROOT, "target", "release", "oxid-qr2d"))
 LESSONS = os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2")
@@ -68,7 +70,7 @@ UNITARY = {
 }
 for name, source in UNITARY.items():
     path = write_file(name + ".qr2", source)
-    text = oxid("export", path)
+    text = oxid("export", "--hardware", path)
     circuit = qasm3.loads(text)
     f = fidelity(oxid_state(path), Statevector(circuit).data)
     report(f > 1 - 1e-6, name, f"{circuit.num_qubits} qubits, {len(circuit.data)} gates, fidelity {f:.9f}")
@@ -103,7 +105,7 @@ def oxid_histogram(path, shots):
 for lesson, SHOTS in [("02_bell_and_spooky_collapse", 4000), ("03_quantum_teleportation", 4000), ("04_grover_search", 4000), ("07_shor_n15_pure_gates", 600)]:
     path = os.path.join(LESSONS, lesson + ".qr2")
     # Breakpoints travel as `// @qr2 …` comments: Qiskit skips them on its own.
-    text = oxid("export", path)
+    text = oxid("export", "--hardware", path)
     exported = write_file(lesson + ".qasm", text)
     try:
         nq, hq = qiskit_histogram(text, SHOTS)
@@ -115,6 +117,55 @@ for lesson, SHOTS in [("02_bell_and_spooky_collapse", 4000), ("03_quantum_telepo
         report(distance < tolerance, lesson, f"{len(ho)} distinct outcomes, total variation distance {distance:.3f} (tolerance {tolerance:.3f})")
     except Exception as e:
         report(False, lesson, f"{type(e).__name__}: {e}")
+
+# ── 1b'. The readable export of every lesson and every solution ───────────
+# Read by `qasm3_to_qiskit.py` with the reference parser of OpenQASM, because
+# Qiskit's importer does not take `const`, `int` or `def`.
+def sources():
+    for folder in (LESSONS, os.path.join(ROOT, "crates", "oxid-qr2d", "exercises")):
+        for file in sorted(os.listdir(folder)):
+            if file.endswith(".qr2"):
+                yield file[:-4], open(os.path.join(folder, file)).read().split("//! solution")[-1]
+
+
+same, skipped, worst = 0, [], 0.0
+for name, source in sources():
+    path = write_file("readable_" + name + ".qr2", source)
+    for file in os.listdir(LESSONS):
+        if file.endswith(".html") and not os.path.exists(os.path.join(TMP, file)):
+            write_file(file, open(os.path.join(LESSONS, file)).read())
+    text = oxid("export", path)
+    if "\n// Written gate by gate" in text:
+        skipped.append(f"{name} (gate by gate)")
+        continue
+    try:
+        circuit = qasm3_to_qiskit.load(text)
+    except qasm3_to_qiskit.Unsupported as e:
+        skipped.append(f"{name} ({e})")
+        continue
+    if circuit.num_qubits > 20:
+        skipped.append(f"{name} ({circuit.num_qubits} qubits)")
+        continue
+    try:
+        if not circuit.num_clbits:
+            distance, tolerance = 1 - fidelity(oxid_state(path), Statevector(circuit).data), 1e-5  # (states of 32 bits)
+        else:
+            shots = 2000
+            if not any(i.operation.name == "measure" or i.operation.name == "if_else" for i in circuit.data):
+                circuit.measure_all(add_bits=False) if circuit.num_clbits == circuit.num_qubits else None
+            sim = AerSimulator(method="statevector")
+            counts = sim.run(transpile(circuit, sim, optimization_level=0), shots=shots, seed_simulator=7).result().get_counts()
+            hq = {tuple(int(p, 2) for p in key.split()[::-1]): n for key, n in counts.items()}
+            _, ho = oxid_histogram(path, shots)
+            distance = 0.5 * sum(abs(hq.get(k, 0) - ho.get(k, 0)) for k in set(hq) | set(ho)) / shots
+            tolerance = 2.5 * math.sqrt(max(len(hq), len(ho)) / shots)
+        if distance > tolerance:
+            report(False, f"readable {name}", f"distance {distance:.4f} (tolerance {tolerance:.4f})")
+        else:
+            same += 1
+    except Exception as e:
+        report(False, f"readable {name}", f"{type(e).__name__}: {e}")
+report(same > 40, "readable export of lessons and solutions", f"{same} give the same as the program; not compared: {', '.join(skipped)}")
 
 # ── 1c. A lesson written in OpenQASM, loaded by Qiskit UNCHANGED ──────────
 try:

@@ -7,7 +7,7 @@
 //!
 //!     FUZZ_ROUNDS=20000 cargo test --release -p qr2-lang --test fuzz -- --nocapture
 
-use qr2_lang::{compile, estimate_resources, export_qasm, resources::Assumptions, CompileEnv, CompileOptions};
+use qr2_lang::{compile, estimate_resources, export_qasm, readable_or_reason, resources::Assumptions, CompileEnv, CompileOptions};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -24,6 +24,11 @@ fn attempt(src: &str) {
         // What is exported can be read back.
         if let Err(e) = compile(&qasm, &CompileOptions { max_qubits: 4096, ..CompileOptions::clifford() }) {
             panic!("the exported program does not compile: line {}: {}", e.line, e.msg);
+        }
+        // The readable version is either the same circuit, or refused for a reason.
+        if let Ok(Err(why)) = readable_or_reason(src, CompileEnv::default()) {
+            let too_large = why.contains("too large") || why.contains("too long");
+            assert!(too_large || !why.starts_with("its readable form"), "{why}");
         }
     }
 }

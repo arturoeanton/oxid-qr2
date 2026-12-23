@@ -133,9 +133,9 @@ function init() {
   for (const id of ['sel-backend', 'eng-camps', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', scheduleSave);
   window.addEventListener('beforeunload', (ev) => { if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
   $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
-  $('btn-export').onclick = () => {
-    send({ cmd: 'export', source: app.docs[0].text, params: app.params, assets: editedAssets() });
-  };
+  const translate = (hardware) => () => send({ cmd: 'export', hardware, source: app.docs[0].text, params: app.params, assets: editedAssets() });
+  $('btn-export').onclick = translate(false);
+  $('btn-export-hardware').onclick = translate(true);
   $('btn-open').onclick = () => $('file-open').click();
   $('file-open').onchange = (ev) => {
     const file = ev.target.files[0];

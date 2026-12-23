@@ -119,6 +119,9 @@ pub struct Elab<'a> {
     /// How many constants are global (visible to the body of a `def`).
     global_consts: usize,
     flow_ids: u32,
+    /// Where an operation between integers did not give one, or took the
+    /// remainder of a negative number: other languages need to know.
+    pub inexact: std::cell::RefCell<std::collections::HashSet<(u32, u32)>>,
 }
 
 #[derive(Clone)]
@@ -135,7 +138,7 @@ type EResult<T> = Result<T, Diag>;
 
 impl<'a> Elab<'a> {
     pub fn new(env: CompileEnv<'a>) -> Self {
-        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env, vars: vec![], n_slots: 0, arrays: vec![], defs: vec![], aliases: vec![], calls: vec![], global_consts: 0, flow_ids: 0 }
+        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env, vars: vec![], n_slots: 0, arrays: vec![], defs: vec![], aliases: vec![], calls: vec![], global_consts: 0, flow_ids: 0, inexact: Default::default() }
     }
 
     pub fn program(&mut self, stmts: &[Stmt]) -> EResult<Vec<Op>> {
@@ -148,6 +151,11 @@ impl<'a> Elab<'a> {
             return Err(Diag { line: 1, col: 1, msg: format!("tried to inject `{name}`, but the program does not declare `param {name}`") });
         }
         Ok(out)
+    }
+
+    /// The value of an expression without names.
+    pub(crate) fn constant(&self, e: &Expr) -> EResult<f64> {
+        self.eval(e)
     }
 
     // ------------------------------------------------------------------ util
@@ -295,6 +303,9 @@ impl<'a> Elab<'a> {
             }
             Expr::Bin(a, op, b, pos) => {
                 let (x, y) = (self.eval(a)?, self.eval(b)?);
+                if x.fract() == 0.0 && y.fract() == 0.0 && y != 0.0 && match *op { "/" => (x / y).fract() != 0.0, "**" => x.powf(y).fract() != 0.0, "%" => x < 0.0, _ => false } {
+                    self.inexact.borrow_mut().insert((pos.line, pos.col));
+                }
                 let b2f = |c: bool| if c { 1.0 } else { 0.0 };
                 match *op {
                     "+" => x + y,
