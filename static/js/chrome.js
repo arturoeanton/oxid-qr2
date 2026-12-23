@@ -48,6 +48,7 @@ function commands() {
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
     ['IBM Quantum: run on a real quantum computer', () => window.openRemote('ibm', 'run')],
     ['IBM Quantum: jobs and results', () => window.openRemote('ibm', 'jobs')],
+    ['Compare devices for this program', () => window.openRemote('compare')],
     ['IonQ: run on its simulators', () => window.openRemote('ionq', 'run')],
     ['IonQ: jobs and results', () => window.openRemote('ionq', 'jobs')],
     ['AI assistant: open', openAssistant],

@@ -79,18 +79,18 @@ export function histogram(job, series) {
     (job.hidden_rows ? `<p class="ibm-muted">${job.hidden_rows} less frequent results not shown.</p>` : '');
 }
 
-/** Wires the tabs. `open[provider](tab)` shows that provider's side of the dialog. */
+/** Wires the tabs. `open[provider](tab, device)` shows that provider's side of the dialog, with that device chosen. */
 export function setupDialog(open) {
   const dialog = $('ibm'), tabs = [...$('remote-tabs').querySelectorAll('button')];
-  const show = (provider, tab) => {
+  const show = (provider, tab, device) => {
     dialog.hidden = false;
     dialog.dataset.provider = provider;
-    localStorage.setItem(REMEMBERED, provider);
+    if (provider !== 'compare') localStorage.setItem(REMEMBERED, provider);
     for (const b of tabs) {
       b.classList.toggle('active', b.dataset.provider === provider);
       b.setAttribute('aria-pressed', String(b.dataset.provider === provider));
     }
-    open[provider](tab);
+    open[provider](tab, device);
   };
   const last = () => (localStorage.getItem(REMEMBERED) === 'ionq' ? 'ionq' : 'ibm');
   for (const b of tabs) b.onclick = () => show(b.dataset.provider);

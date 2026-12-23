@@ -650,6 +650,14 @@ On IBM there is a limit before the 156 qubits: the translator seats a program on
 
 When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), they are simulated here, so the ideal result, or the exact expectation values, appears next to the device's. Qiskit sends circuits as QPY, a binary format this version does not read: those jobs show the device's results only. Only Sampler and Estimator jobs can be read.
 
+### Which device?
+
+The **Compare** tab translates the program for all of them and shows the result in one table. Nothing is sent.
+
+![The same program on every device, with a recommendation](docs/img/49-compare-devices.png)
+
+The first thing to look at is **Runs without an error**: it counts the two-qubit gates and the readouts with the error rates of each device. A run with an error can still give the right answer, so it serves to order the devices, not to predict the result. The recommendation is the quantum computer with the best figure, or the best of the rest when no quantum computer gives more than noise. Between two that are almost equal, the shorter queue wins. **Use** opens that device, ready to run.
+
 ## 21. Quick reference
 
 | Control | What it does |

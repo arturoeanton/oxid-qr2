@@ -843,6 +843,36 @@ def ionq_practice_copies_need_no_account(ide):
 
 
 @test
+def compare_devices(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ionq.connected = true")
+    ide.click("#btn-ibm")
+    ide.click("#remote-tabs [data-provider=compare]")
+    ide.wait("!!document.querySelector('#remote-compare .cmp-best')", what="the recommendation")
+    text = ide.text("#remote-compare")
+    check("Recommended: ibm_example_a" in text and "fake_forte" in text and "forte-1" in text, text)
+    check("34 jobs" in text and "about 3 s of your time at IBM" in text and "typical rates" in text, text)
+    check("qpu." not in text and "\nideal" not in text, "only what can be used and makes errors: " + text)
+    check(ide.js("document.querySelector('#remote-compare tr.best th').textContent").startswith("ibm_example_a"), "the recommended row is marked")
+    check(ide.js("window.__ibm.sent + window.__ionq.sent") == 0, "comparing sends nothing")
+    check(ide.js("document.getElementById('ibm-main').getClientRects().length + document.getElementById('ionq-main').getClientRects().length") == 0, "only the comparison shows")
+    # Using one opens it on its provider's side.
+    ide.js("[...document.querySelectorAll('#remote-compare tr')].find((r) => r.textContent.startsWith('aria-1')).querySelector('button').click()")
+    ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'aria-1' && !document.getElementById('ionq-send').disabled", what="the device that was chosen")
+    # A provider that fails does not hide the other one, and it can be cancelled.
+    ide.js("window.__ibm.devicesError = 'The network is down.'; window.openRemote('compare')")
+    ide.wait("document.getElementById('remote-compare').textContent.includes('IBM: The network is down.') && !!document.querySelector('.cmp-best')", what="the comparison without IBM")
+    ide.js("window.__ibm.devicesError = ''; window.openRemote('compare'); document.querySelector('[data-cmp=cancel]').click()")
+    check("cancelled" in ide.text("#remote-compare"), ide.text("#remote-compare"))
+    # Closed in this tab, the dialog opens on a provider again.
+    ide.click("#ibm-close")
+    ide.click("#btn-ibm")
+    check(ide.js("document.getElementById('ibm').dataset.provider") == "ionq", "the last provider is remembered, not the comparison")
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
+@test
 def ionq_send_and_compare(ide):
     ionq_tab(ide)
     ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'forte-1'", what="a noisy simulator picked first")

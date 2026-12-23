@@ -6,6 +6,7 @@
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
 import { ago, approximateNote, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, TOO_SPREAD, wait } from './js/remote.js';
+import { compare } from './js/compare.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
@@ -33,8 +34,9 @@ function fail(text) {
 const ratesText = (r) => `one-qubit gates ${pct(r.one, 3)} · two-qubit gates ${pct(r.two)}${r.readout ? ` · readout ${pct(r.readout)}` : ''}`;
 
 // ── Opening ────────────────────────────────────────────────────────────
-function openIonq(tab) { return (ionq.opening = showIonq(tab)); }
-async function showIonq(tab) {
+function openIonq(tab, device) { return (ionq.opening = showIonq(tab, device)); }
+async function showIonq(tab, device) {
+  if (device) { ionq.device = device; ionq.practice ||= /^fake_/.test(device); }
   fail('');
   if (tab) ionq.tab = tab;
   ionq.prep = null;   // it may be of another program
@@ -290,6 +292,6 @@ el('local').onclick = (ev) => {   // a double click is not start and stop
   if (ionq.busy) { if (ev.detail < 2) stop(); } else send(true);
 };
 
-setupDialog({ ibm: (tab) => window.openIbm(tab), ionq: openIonq });
+setupDialog({ ibm: (tab, device) => window.openIbm(tab, device), ionq: openIonq, compare });
 // The dot on the toolbar button also lights up for IonQ, from the start.
 ask('status').then((s) => { ionq.status = s; document.getElementById('btn-ibm').dataset.ionq = s.connected ? '1' : ''; }).catch(() => {});

@@ -27,6 +27,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("assistant_tools.js", include_str!("../../../static/js/assistant_tools.js")),
     ("markdown.js", include_str!("../../../static/js/markdown.js")),
     ("chrome.js", include_str!("../../../static/js/chrome.js")),
+    ("compare.js", include_str!("../../../static/js/compare.js")),
     ("circuit.js", include_str!("../../../static/js/circuit.js")),
     ("exercises.js", include_str!("../../../static/js/exercises.js")),
     ("editor.js", include_str!("../../../static/js/editor.js")),

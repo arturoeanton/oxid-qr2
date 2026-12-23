@@ -296,6 +296,15 @@ def ionq(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("49-compare-devices")
+def compare_devices(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ionq.connected = true; window.openRemote('compare')")
+    ide.wait("!!document.querySelector('#remote-compare .cmp-best')", what="the recommendation")
+    save(ide, "49-compare-devices")
+    ide.click("#ibm-close")
+
+
 @shot("42-ionq-rewritten")
 def ionq_rewritten(ide):
     # Teleportation decides on measured bits: what IonQ gets instead, and its cost.

@@ -6,10 +6,10 @@
 // and knows it by a ticket: with it, it says how far it is and stops.
 const { esc } = window.qr2ide;
 
-const newTicket = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+export const newTicket = () => crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
 const many = (n) => Math.round(n).toLocaleString('en-US');
 /** 6374 → "6,400": an estimate is not exact. */
-const about = (n) => { const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1); return many(Math.round(n / step) * step); };
+export const about = (n) => { const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, n))) - 1); return many(Math.round(n / step) * step); };
 const time = (s) => (s < 60 ? `${Math.floor(s)} s` : `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s`);
 
 /** Can this answer of `prepare` be sent or simulated? */

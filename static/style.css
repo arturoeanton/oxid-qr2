@@ -795,6 +795,15 @@ body[data-mode="lab"] .say { display: none; }
 .ibm-practice-offer p { margin: 0 0 10px; color: var(--soft); }
 #ibm-practice-note, #ionq-practice-note { margin: 10px 0 0; }
 /* Remote devices: only the side of the chosen provider shows. */
-#ibm[data-provider="ionq"] .of-ibm, #ibm[data-provider="ibm"] .of-ionq { display: none; }
+#ibm:not([data-provider="ibm"]) .of-ibm, #ibm:not([data-provider="ionq"]) .of-ionq, #ibm:not([data-provider="compare"]) .of-compare { display: none; }
+.cmp-best { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--accent); border-radius: 4px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.cmp-scroll { overflow-x: auto; margin: 10px 0; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp-table th, .cmp-table td { padding: 7px 10px 7px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.cmp-table thead th { color: var(--dim); font-weight: normal; font-size: 12px; }
+.cmp-table small { display: block; color: var(--dim); font-weight: normal; }
+.cmp-table tr.best th { box-shadow: inset 3px 0 var(--accent); padding-left: 9px; }
 #remote-tabs button { white-space: nowrap; }
+#ibm .help-head > div:last-child { flex: none; }
+#ibm .ibm-title { min-width: 0; flex-wrap: wrap; row-gap: 4px; }
 #ionq-main .ibm-devices { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }

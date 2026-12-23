@@ -203,6 +203,10 @@ The **IonQ** tab of the same dialog connects to [IonQ Quantum Cloud](https://clo
 - **The key** is stored in `~/.config/oxid-qr2/ionq.json`, like IBM's. IonQ receives the translated circuit, the noise model and the number of shots; no source, comments or title.
 - **What has been tried with a real account** (22 December 2026, API v0.4): a Bell pair on `forte-1` and on `aria-1`, in native gates, came back and agreed with the local model at 99.5 % and 99.8 %. Programs that measure in the middle run on `ideal`, but on `forte-1` they fail at IonQ with `SimulationError` and no reason, including the example of IonQ's own documentation; such programs are now sent with their measurements at the end; when there is no room for that, the dialog warns before sending, and the local model runs them with noise. The tests use a stand-in and no network.
 
+### Compare devices
+
+The **Compare** tab of the same dialog translates the open program for every device there is, one after another, and puts them side by side: qubits, two-qubit gates, the share of runs that would end without an error, the queue and the cost. It recommends one, and **Use** opens it. Nothing is sent. The comparison takes 60 seconds at most and can be cancelled. On the practice copies, lesson 14b (a surface code) needs 298 two-qubit gates on `fake_kingston` and 72 on `fake_forte`, where no swaps are needed.
+
 ### What runs on each device
 
 Every lesson as it is written, and the solution of every exercise, translated for the two practice copies:

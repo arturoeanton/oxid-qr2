@@ -77,8 +77,9 @@ function ibmError(text) {
 }
 
 // ── Opening and closing ────────────────────────────────────────────────
-function openIbm(tab) { return (ibm.opening = showIbm(tab)); }
-async function showIbm(tab) {
+function openIbm(tab, device) { return (ibm.opening = showIbm(tab, device)); }
+async function showIbm(tab, device) {
+  if (device) { ibm.device = device; ibm.practice ||= isPractice(device); }
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;
@@ -271,7 +272,7 @@ function qualityLine(q, practice) {
   return `<div class="ibm-muted ibm-quality">Qubits picked from ${source}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
-const translation = new Translation({ call: ibmCall, box: ibmEl('ibm-prep'), again: () => prepareIbm(), open: () => !ibmEl('ibm').hidden && ibmEl('ibm').dataset.provider !== 'ionq' });
+const translation = new Translation({ call: ibmCall, box: ibmEl('ibm-prep'), again: () => prepareIbm(), open: () => !ibmEl('ibm').hidden && ibmEl('ibm').dataset.provider === 'ibm' });
 function prepareIbm() { return (ibm.preparing = translateIbm()); }
 async function translateIbm() {
   if (!ibm.device || ibmEl('ibm').hidden) return;
