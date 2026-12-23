@@ -4,12 +4,11 @@
 //! anything. To print the tables:
 //!
 //! ```text
-//! ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices -- --nocapture
+//! cargo test --release -p oxid-qr2d --test lessons_on_devices -- --nocapture
 //! cargo test --release -p oxid-qr2d --test lessons_on_devices -- --ignored --nocapture
 //! ```
 //!
-//! Without `ALL_LESSONS=1`, lesson 11 is not translated for IBM (see
-//! [`SLOW_ON_IBM`]). The second line also simulates each lesson on both practice copies, with
+//! The second line also simulates each lesson on both practice copies, with
 //! their noise (it takes a few minutes).
 
 use oxid_qr2d::{examples, exercises, ibm, ionq};
@@ -24,11 +23,6 @@ fn goes_to(lesson: &examples::Example, provider: &str) -> bool {
     lesson.devices.iter().any(|d| d == provider)
 }
 
-/// Its translation for an IBM chip is long without optimizations (14-bit Shor:
-/// more than two million two-qubit gates): it goes to IBM, but it is checked
-/// only when asked, with `ALL_LESSONS=1`.
-const SLOW_ON_IBM: &str = "11_rsa_vault";
-
 fn short(error: &str) -> String {
     let first = error.split(". ").next().unwrap_or(error);
     first.chars().take(110).collect()
@@ -40,10 +34,6 @@ fn lessons_on_practice_copies() {
     let (mut on_ibm, mut on_ionq) = (0, 0);
     let lessons = examples::all();
     for lesson in &lessons {
-        if lesson.id == SLOW_ON_IBM && std::env::var_os("ALL_LESSONS").is_none() {
-            rows.push(format!("| {} | (skipped: ALL_LESSONS=1 to include it) | |", lesson.id));
-            continue;
-        }
         let ibm = ibm::prepare(&lesson.source, &[], "fake_kingston", false, true);
         let ionq = ionq::prepare(&lesson.source, &[], "fake_forte");
         on_ibm += ibm.is_ok() as usize;
@@ -72,7 +62,7 @@ fn lessons_on_practice_copies() {
 /// `docs/DEVICES.md`: this test fails when it is not what the file says. To write it again:
 ///
 /// ```text
-/// UPDATE_DEVICES=1 ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of
+/// UPDATE_DEVICES=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of
 /// ```
 #[test]
 fn table_of_what_runs_on_each_device() {
@@ -94,20 +84,14 @@ fn table_of_what_runs_on_each_device() {
         },
         Err(e) => format!("**no**: {}", short(&e)),
     };
-    let mut rows = Vec::new();
-    for (id, source) in &programs {
-        let slow = id == SLOW_ON_IBM && std::env::var_os("ALL_LESSONS").is_none();
-        let row = match kept.lines().find(|l| slow && l.starts_with(&format!("| {id} |"))) {
-            Some(before) => before.to_string(),
-            None => format!("| {id} | {} | {} |", cell(ibm::prepare(source, &[], "fake_kingston", false, true)), cell(ionq::prepare(source, &[], "fake_forte"))),
-        };
-        rows.push(row);
-    }
+    let rows: Vec<String> = programs.iter()
+        .map(|(id, source)| format!("| {id} | {} | {} |", cell(ibm::prepare(source, &[], "fake_kingston", false, true)), cell(ionq::prepare(source, &[], "fake_forte"))))
+        .collect();
     let yes = |rows: &[String], column: usize| rows.iter().filter(|r| r.split(" | ").nth(column).is_some_and(|c| c.starts_with("yes"))).count();
     let (l, e) = rows.split_at(lessons);
     let head = "| | IBM `fake_kingston` | IonQ `fake_forte` |\n|---|---|---|";
     let text = format!(
-        "# What runs on each device\n\nEvery lesson as it is written, and the solution of every exercise, translated for the two practice copies. Nothing is sent.\n\n{head}\n| Lessons | {} of {n} | {} of {n} |\n| Exercises | {} of {m} | {} of {m} |\n\n## Lessons\n\n{head}\n{}\n\n## Exercises\n\n{head}\n{}\n\nWritten by `UPDATE_DEVICES=1 ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of`; the tests check that it is still true.\n",
+        "# What runs on each device\n\nEvery lesson as it is written, and the solution of every exercise, translated for the two practice copies. Nothing is sent.\n\n{head}\n| Lessons | {} of {n} | {} of {n} |\n| Exercises | {} of {m} | {} of {m} |\n\n## Lessons\n\n{head}\n{}\n\n## Exercises\n\n{head}\n{}\n\nWritten by `UPDATE_DEVICES=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of`; the tests check that it is still true.\n",
         yes(l, 1), yes(l, 2), yes(e, 1), yes(e, 2), l.join("\n"), e.join("\n"), n = l.len(), m = e.len(),
     );
     if update {

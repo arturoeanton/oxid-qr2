@@ -52,12 +52,16 @@ Keep that terminal open: the page talks to the server all the time. If you stop 
 The IDE opens in the **Learn** view, which shows only what you need to follow a program. The top bar has three groups:
 
 - **Left: the menu.** The **Menu ▾** button holds everything you can open and do with a program. **Open…** (`Ctrl O`) shows the lessons, the exercises and your projects; **Exercises…** and **My projects…** show only those. Below are create, copy, open, export and more. The bar at the bottom of the window says what is open.
-- **Centre: the transport.** Eight buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ■ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
-- **Right: how it runs.** The backend selector chooses the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch changes the view, and the gear `⚙` opens the engine settings.
+- **Centre: the transport.** The buttons that move through the program, like the controls of a music player: `▶` (which becomes `⏸` while something runs) and `■`, then `⏪ ⏮ ⏭ ⏩`, and `×1000`. Hover over any of them to see its name and its key.
+- **Right: around the program.** `Devices` runs it on a remote device, `AI` opens the assistant, the gear `⚙` opens the engine settings, and `?` the help.
+
+The bar at the bottom has the rest: **Panels** opens and closes each panel; the middle shows what is open, the state (`ready`, `paused`, `finished`), the number of qubits and how many operations have run; and at the right are the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch and the theme `◐`.
+
+The shortcuts in this tutorial are written with `Ctrl`. On a Mac it is `⌘`, and the IDE writes it that way.
 
 There is no Compile button: the program is compiled automatically while you type.
 
-Below the bar there are three panels:
+Between the two bars there are three panels:
 
 | Panel | What it shows |
 |---|---|
@@ -65,7 +69,7 @@ Below the bar there are three panels:
 | **Live qubits** | One Bloch sphere per qubit, updated while the program runs. The banner at the top carries the message of the lesson or of the last breakpoint. |
 | **Circuit** | The program drawn as a circuit diagram. |
 
-A fourth panel, **Program panel**, appears on the right only when the program brings its own form (see [step 6](#6-programs-with-their-own-form)). The log and the spectrum live in the Lab view (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
+A fourth panel, **Program panel**, appears on the right only when the program brings its own form (see [step 6](#6-programs-with-their-own-form)). The log and the spectrum live in the Lab view (see [step 12](#12-learn-view-lab-view-themes-and-the-command-palette)).
 
 **How to read a Bloch sphere.** The needle points up for `|0⟩` and down for `|1⟩`. On the equator the qubit is an equal mix of both, and the colour of the needle tells the phase (red `+1`, green `+i`, cyan `−1`, violet `−i`). The number under the sphere, `P₁`, is the probability of measuring 1. When a qubit is entangled with another one its needle shrinks towards the centre and an orange ring appears around the sphere.
 
@@ -83,7 +87,7 @@ A fourth panel, **Program panel**, appears on the right only when the program br
 
 What you should see:
 
-- The status says `PAUSED` and `op 3/8`: three of eight operations have run.
+- The bar at the bottom says `paused` and `op 3/8`: three of eight operations have run.
 - In the editor, the line where the program stopped is highlighted.
 - The banner above the qubits shows the message written in that `breakpoint`.
 - In **Live qubits**, `alice[0]` has moved to the equator (`P₁ 50%`) because a Hadamard gate was applied to it. `bob[0]` has not been touched yet.
@@ -93,8 +97,7 @@ The other transport buttons:
 - `▶` (**run**) executes the program to the end without pausing.
 - `⏸` (**pause**) interrupts a long run; `▶` continues it.
 - `■` (Stop) ends whatever is running and goes back to the start: the program, many runs, or what a form was doing (such as breaking a key in lesson 11). It turns red while there is something to stop.
-- `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
-- `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
+- `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-themes-and-the-command-palette)).
 
 When the program reaches the end, a line under the banner says what the lesson was about and why the next one follows, with a **Next: …** button that opens it. A lesson you have finished gets a tick (✓) on its card, so you can see how far you are.
 
@@ -170,7 +173,7 @@ Everything about projects and files is in the **Menu ▾** menu:
 Things to know about projects:
 
 - A project is one program plus its forms. Each one is a tab in the editor.
-- The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
+- The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one and a button, such as **Change to cnot**, corrects it. **Go to it** puts the cursor on the mistake. Until it is fixed, the status says in which line it is, and the qubits stay as they were.
 - The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
 - **What you change in a lesson is kept too**, in this browser, along with what you typed in its form: it is there when you come back from another one, when you reload the page and tomorrow. The lesson itself is never touched, and its card in the picker says **Modified**. **Menu ▾ → Restore the original lesson** asks, and then deletes your changes. The answers to the exercises are kept with your projects instead, so they follow you to any browser; there the entry says **Restore the original exercise**.
 - The first time you change a lesson, a line above the editor says where your changes are kept, with a **Save a copy** button to turn them into a project of your own. `✕` closes it, and it is not shown again in that lesson.
@@ -290,7 +293,7 @@ With an OpenQASM program open, **Menu ▾ → Convert to .qr2** writes it in the
 
 ## 12. Learn view, Lab view, themes and the command palette
 
-The **Learn / Lab** switch at the right of the top bar changes how much is on screen. The IDE remembers your choice.
+The **Learn / Lab** switch at the right of the bottom bar changes how much is on screen. The IDE remembers your choice.
 
 - **Learn** shows the editor, the qubits, the circuit and the message of the program. It is the view used in the steps above.
 - **Lab** adds the **Output** panel at the bottom, with two tabs.
@@ -306,11 +309,11 @@ One run of a quantum program gives one answer; the probabilities only show after
 
 ![A thousand runs of the Fourier transform lesson: only multiples of 32 come out](docs/img/35-many-runs.png)
 
-The IDE comes in a light and a dark theme. It follows your system's setting until you press `◐` in the top bar, which goes from following the system to light, to dark and back. Your choice is remembered, and the circuit, the qubits, the spectrum and the forms of the lessons change with it. A circuit saved as SVG is always black on white.
+The IDE comes in a light and a dark theme. It follows your system's setting until you press `◐` in the bottom bar, which goes from following the system to light, to dark and back. Your choice is remembered, and the circuit, the qubits, the spectrum and the forms of the lessons change with it. A circuit saved as SVG is always black on white.
 
 ![The Lab view in the light theme](docs/img/36-light-theme.png)
 
-Anything that is not on screen is one shortcut away. Press **Ctrl+K** (or **⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
+Anything that is not on screen is one shortcut away. Press **Ctrl+K** (**⌘K** on a Mac) to open the command palette, type a few letters and press Enter:
 
 ![The command palette filtered by the word "show"](docs/img/13-palette.png)
 
@@ -320,14 +323,14 @@ The palette is also the keyboard way to do what the mouse does on the drawings: 
 
 ## 13. Backends and engine settings
 
-The backend selector in the top bar changes the simulator without touching the program:
+The selector in the bottom bar changes the simulator without touching the program:
 
 | Backend | Use it for |
 |---|---|
 | Auto | Letting the lab choose one of the others by looking at the program |
 | CPU SoA | The default: exact, up to about 30 qubits |
 | Metal | State vector on the GPU (macOS). Worth trying from about 26 qubits; slower than CPU SoA below |
-| Block-FP16 | The same state in less memory, with a small loss of precision |
+| Block-FP16 | The same state in half the memory, about as fast, with a small loss of precision |
 | Hybrid Oracle | Shor's algorithm without helper qubits |
 | MPS | Many qubits with little entanglement (lesson 6 uses 60) |
 | CAMPS | The same, for circuits made mostly of Clifford gates (the ones that entangle without cost) and a few others |
@@ -361,8 +364,8 @@ Every change recompiles the program immediately. The backend, *Absorb Cliffords*
 Move the mouse over the title bar of a panel and three small buttons appear at its right:
 
 - `⇄` moves the panel to another zone of the window.
-- `▾` collapses it to its title bar, and expands it again.
 - `⤢` maximizes it. Double-clicking the title bar does the same, and `Esc` goes back.
+- `✕` closes it, and the others take its room. Its name stays in the bar at the bottom: click it to bring the panel back. **Panels**, next to it, lists them all.
 
 You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the menu, restores the original arrangement.
 
@@ -536,7 +539,7 @@ The key is checked with IBM and then stored in a file on your computer that only
 ![Choosing a device and reviewing what will be sent](docs/img/27-ibm-run.png)
 
 - **Device** lists the machines of your instance with their size, how many jobs are waiting, and their typical error rates. The one with the shortest queue is selected.
-- **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used, how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
+- **Program** shows what will be sent. A real device only has a few native gates and can only join neighbouring qubits, so the program is translated first. The line under the title is the cost of that translation: which physical qubits are used (anywhere on the chip, wherever the program costs least), how many two-qubit gates, in how many layers, and how many swaps had to be added. The qubits are picked from the device's latest calibration, the ones with the lowest error; the next line compares them with the chip's median. Two-qubit gates are the main source of errors, so fewer is better. **Native circuit sent to the device** shows the exact text.
 - **Too many gates** is said before translating. Open lesson 11, whose circuit has about 900,000 two-qubit gates, and click `Devices`: the dialog counts them at once and answers that the result would be noise, because fewer than 1 run in 100 would end without an error. The useful limit it gives depends on the errors of the device. **Translate anyway** goes on: a line shows the stage (choosing qubits, *variant 2 of 6*…) and the time, and **Cancel** stops it. Smaller programs, like lesson 7, are translated straight away and carry the warning. With a key of 16 bits or more the circuit would not fit in the memory of your computer, and the dialog explains it instead of trying. A form that asks for such a program gets the same words as an error.
 
 ![Lesson 11: estimated before translating, with the useful limit of the device](docs/img/45-noise-warning.png)
@@ -558,7 +561,7 @@ For every result there are three bars and three numbers:
 
 A perfect Bell pair gives only `00` and `11`. The device also returned some `01` and `10`: that is its noise, and the local noisy run predicts the same kind of leak. The percentage at the top says how close the device is to the ideal result; the sentence next to it says what the local model predicted and how well device and model agree with each other.
 
-**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. While it runs, the same button says **■ Stop** and ends it. It also stops a job for the device while its local prediction is being computed, and then nothing is sent to IBM. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its state while it waits). It ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
+**Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. While it runs, the same button says **■ Stop** and ends it. It also stops a job for the device while its local prediction is being computed, and then nothing is sent to IBM. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its energy and its phase, in the gates and while it waits). Qiskit Aer gives practically the same histograms with that calibration. The model ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
 
 Circuits of more than 24 qubits are simulated too, with matrix product states, for 30 seconds at most. The result says when there was not time for all the runs, or when the simulation is approximate. Try it with lesson 6 (60 qubits) on `fake_kingston`.
 
@@ -568,7 +571,7 @@ If something goes wrong (no device time left, the device is reserved, the key wa
 
 Each run uses the compute time of your IBM instance (ten minutes per month on the free plan). Under the Run button the dialog shows how much is left this period, and every finished job shows the device time it used next to its limit. Programs that decide at run time can be sent too: lesson 3's corrections (`if (mx[0] == 1) x bob[0];`) reach the device as `if` blocks, and the line under the program says how many decisions the circuit takes. For these circuits IBM uses neither twirling nor dynamical decoupling, and the job says so.
 
-The device cannot run loops, `int` variables or one `if` inside another, so the translation writes them out first, and a box under the program says what it rewrote and what it costs. Open lesson 13: its `while` tries until the witness says yes, at most eight times, and counts the attempts in an `int`. On the device it becomes eight rounds of flat `if` blocks on the witness's earlier answers. Every measurement writes its own bit, and the results are read back into the program's own registers, so the job shows the same `ok` and `final` as a run here. A program that measures nothing is measured at the end, into a new register `meas`. Only a loop that could go on forever is refused: `while (c[0] == 0)` with nothing else has no last round, so give it a limit (`while (c[0] == 0 && i < 8)`) or write a `for`.
+The device cannot run loops, `int` variables or one `if` inside another, so the translation writes them out first, and a box under the program says what it rewrote and what it costs. Open lesson 13: its `while` tries until the witness says yes, at most eight times, and counts the attempts in an `int`. On the device it becomes eight rounds of flat `if` blocks on the witness's earlier answers. Every measurement writes its own bit, and the results are read back into the program's own registers, so the job shows the same `ok` and `final` as a run here. A program that measures nothing is measured at the end, into a new register `meas`.
 
 A `while` with no limit of its own, such as `while (ok[0] == 0)`, could repeat forever, and a device needs to know the whole circuit beforehand. It is written out 8 times, and the box has a field to choose another number, from 1 to 16. A run that needs more rounds leaves the loop there with the bits it has: with a coin that comes up right half of the times, 8 rounds are enough in 255 runs out of 256. More rounds make a longer circuit, and so more noise.
 
@@ -665,7 +668,7 @@ The lessons left out say so before you open the dialog: the list and a mark at t
 
 ![Lesson 6b, marked as simulator only](docs/img/43-simulator-only.png)
 
-On IBM there is a limit before the 156 qubits: the translator seats a program on one row of neighbouring qubits, and the longest one it finds without the broken parts is around 110 qubits on `fake_kingston` and 90 on `fake_fez`. The dialog says so when a program does not fit.
+On IBM the limit is a little under the 156 qubits of the chip, because a few do not work on any given day: 151 are left on `fake_kingston`. The dialog says so when a program does not fit.
 
 [docs/DEVICES.md](docs/DEVICES.md) says the same lesson by lesson, and exercise by exercise, and the tests keep it up to date. `cargo test --release -p oxid-qr2d --test lessons_on_devices -- --nocapture` prints this table and checks that every rewritten lesson, simulated without noise, gives the same distribution as the lesson itself.
 
@@ -694,7 +697,6 @@ The first thing to look at is **Runs without an error**: it counts the two-qubit
 | `⏪` | Go back to the previous breakpoint |
 | `■` | Stop whatever is running and go back to the start |
 | `⏸` | Pause a run |
-| `↺` | Reset to `|00…0⟩` |
 | `×1000` | Run many times and count the measurements |
 | Click on a qubit | Measure it by hand |
 | `Ctrl+Enter` in the editor | Compile now (it also compiles by itself) |
@@ -710,6 +712,7 @@ The first thing to look at is **Runs without an error**: it counts the two-qubit
 | **Learn / Lab** | Essentials only / everything |
 | `◐` | Theme: follow the system, light or dark |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
+| **Panels**, at the bottom | Open or close each panel |
 | **Menu ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
 | **Menu ▾ → Archive / Delete** | Hide a project / remove it permanently |
 | **Menu ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |

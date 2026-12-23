@@ -77,4 +77,4 @@ Every lesson as it is written, and the solution of every exercise, translated fo
 | 702_read_openqasm | yes: measured at the end | yes: measured at the end |
 | 703_decide_in_openqasm | yes | yes: decisions as controlled gates |
 
-Written by `UPDATE_DEVICES=1 ALL_LESSONS=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of`; the tests check that it is still true.
+Written by `UPDATE_DEVICES=1 cargo test --release -p oxid-qr2d --test lessons_on_devices table_of`; the tests check that it is still true.

@@ -73,7 +73,7 @@ def teleportation(ide):
     save(ide, "03-step-back")
     save(ide, "04-circuit", ide.rect("[data-panel=circuit]"))
     ide.click("#menu-project .menu-btn")
-    save(ide, "12-project-menu", [0, 0, 900, 520])
+    save(ide, "12-project-menu", [0, 0, 900, 700])
     ide.js("document.body.click()")
     ide.key("k", "KeyK", modifiers=2, vk=75)
     ide.wait("!document.getElementById('palette').hidden")
@@ -177,7 +177,7 @@ def export_and_project(ide):
 def algorithms(ide):
     for lesson, steps, done, name in [
         ("15_phase_estimation", [click("#go")], note_has("5/16"), "17-phase-estimation"),
-        ("16_bb84_key_distribution", [click("#go")], "document.getElementById('note').textContent.length > 40", "18-bb84"),
+        ("16_bb84_key_distribution", [click("#eve"), click("#go")], "document.getElementById('note').textContent.length > 40", "18-bb84"),
         ("17_trotter_spin_chain", [click("#go")], note_has("ifference"), "19-trotter"),
         ("18_qaoa_maxcut", [click("#go")], note_has("verage cut"), "20-qaoa"),
         ("19_vqe_hydrogen", [click("#sweep")], "document.getElementById('note').textContent.length > 40", "21-vqe"),
