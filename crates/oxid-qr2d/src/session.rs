@@ -887,3 +887,22 @@ fn compiled_event(p: &Program, backend: &str, memory_bytes: usize, compile_ms: f
         "ui": p.ui.iter().map(|u| json!({"name": u.name, "html": u.html, "file": u.file, "line": u.line})).collect::<Vec<_>>(),
     })
 }
+
+/// The program in the other language, with the line of the program that each line
+/// comes from: OpenQASM 3 for a `.qr2` program and `.qr2` for an OpenQASM one.
+pub fn translate(b: &Value) -> Result<Value, String> {
+    /// More than this is nothing to read next to a program.
+    const MAX_LINES: usize = 5000;
+    let source = b["source"].as_str().unwrap_or("");
+    let params: Vec<(String, f64)> = b["params"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect();
+    let load = |path: &str| b["assets"][path].as_str().map(str::to_string).or_else(|| crate::examples::panel_asset(path));
+    let env = CompileEnv { params: &params, assets: Some(&load) };
+    let located = |d: qr2_lang::Diag| format!("line {}: {}", d.line, d.msg);
+    let back = qr2_lang::qasm::is_qasm(source);
+    let done = if back { qr2_lang::export_qr2(source, env) } else { qr2_lang::export_readable(source, env) }.map_err(located)?;
+    if done.lines.len() > MAX_LINES {
+        let why = done.text.lines().find_map(|l| l.strip_prefix("// Written gate by gate: ")).unwrap_or("it is too long");
+        return Err(format!("not shown, it would take {} lines ({})", done.lines.len(), why.trim_end_matches('.')));
+    }
+    Ok(json!({"text": done.text, "lines": done.lines, "language": if back { "qr2" } else { "qasm3" }}))
+}

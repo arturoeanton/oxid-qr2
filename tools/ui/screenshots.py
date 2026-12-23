@@ -130,6 +130,17 @@ def noise_and_help(ide):
     time.sleep(1)
     save(ide, "08-noise")
 
+@shot("46-side-by-side")
+def side_by_side(ide):
+    ide.open("04_grover_search")
+    ide.click("#chk-twin")
+    ide.wait("document.querySelectorAll('#twin-hl .ln').length > 40", what="the other side")
+    ide.js("(() => { const s = document.getElementById('src'); s.focus({preventScroll: true}); const at = s.value.indexOf('compute {'); s.setSelectionRange(at, at); document.getElementById('editor').scrollTop = 780; })(); 1")
+    time.sleep(0.4)
+    save(ide, "46-side-by-side")
+    ide.click("#chk-twin")
+
+
 @shot("44-picker", "09-export-qasm", "10-project")
 def export_and_project(ide):
     ide.open("02_bell_and_spooky_collapse")

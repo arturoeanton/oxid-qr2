@@ -15,7 +15,7 @@
   const ZONE_LABEL = { left: 'Left', center: 'Center', right: 'Right', bottom: 'Bottom' };
   const narrow = window.matchMedia('(max-width: 900px)');
 
-  const dock = { root: null, saved: null, onSave: () => {}, panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null, hidden: {} };
+  const dock = { root: null, saved: null, onSave: () => {}, panels: {}, zones: {}, splits: {}, state: null, dragId: null, marker: null, narrowOpen: [], onChange: null, hidden: {}, wide: {} };
 
   // ── State ─────────────────────────────────────────────────────────────
   function defaults() {
@@ -149,6 +149,12 @@
     else if (!narrow.matches && first) row.insertBefore(dock.zones.center, dock.splits.right);
   }
 
+  /** A panel that shows twice as much for now takes more of the width, without touching the saved size. */
+  function roomFor(z, busy) {
+    const most = busy.left && busy.right && busy.center ? 0.5 : 1;
+    return Math.max(0, ...Object.entries(dock.wide).filter(([id]) => zoneOf(id) === z && !isClosed(id) && !dock.hidden[id]).map(([, size]) => Math.min(size, most)));
+  }
+
   // Weights are relative, and flexbox leaves room unused when they add up to less than 1.
   const grow = (id) => 20 * dock.state.weight[id];
 
@@ -190,7 +196,7 @@
     // What is open takes all the room: without a centre a side grows, and
     // without anything above, the bottom does.
     const grows = busy.center ? 'center' : busy.left ? 'left' : 'right', row = busy.left || busy.center || busy.right;
-    for (const z of ['left', 'right']) dock.zones[z].style.flex = z === grows ? '1 1 0' : `0 0 ${(st.size[z] * 100).toFixed(2)}%`;
+    for (const z of ['left', 'right']) dock.zones[z].style.flex = z === grows ? '1 1 0' : `0 0 ${(Math.max(st.size[z], roomFor(z, busy)) * 100).toFixed(2)}%`;
     dock.zones.bottom.style.flex = row ? `0 0 ${Math.round(st.size.bottom)}px` : '1 1 0';
     dock.row.classList.toggle('off', !row);
     dock.blank.hidden = row || busy.bottom;
@@ -319,6 +325,8 @@
 
   function startZoneResize(ev, name, handle) {
     const st = dock.state;
+    // The user knows better how wide it should be.
+    for (const id of Object.keys(dock.wide)) if (zoneOf(id) === name) delete dock.wide[id];
     trackPointer(ev, handle, (e) => {
       const r = dock.root.getBoundingClientRect();
       if (name === 'left') st.size.left = Math.min(0.7, Math.max(0.1, (e.clientX - r.left) / r.width));
@@ -377,6 +385,12 @@
       if (!dock.panels[id] || !!dock.hidden[id] === !!value) return;
       dock.hidden[id] = !!value;
       if (value) dock.panels[id].el.classList.remove('maximized');
+      render();
+    },
+    /** The panel asks for at least this part of the width (0: no more than usual). */
+    widen(id, size) {
+      if ((dock.wide[id] || 0) === size) return;
+      if (size) dock.wide[id] = size; else delete dock.wide[id];
       render();
     },
     setTitle(id, text) { if (dock.panels[id]) dock.panels[id].title.textContent = text; },

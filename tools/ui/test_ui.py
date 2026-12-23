@@ -436,6 +436,43 @@ def the_export_is_readable_or_for_hardware(ide):
 
 
 @test
+def both_languages_side_by_side(ide):
+    ide.open("04_grover_search")
+    rows = "[...document.querySelectorAll('#twin-hl .ln')].map(l => l.textContent)"
+    marked = "[...document.querySelectorAll('#twin-hl .twin-mark')].map(l => l.textContent.trim())"
+    caret = lambda text: ide.js(f"(() => {{ const s = document.getElementById('src'); s.focus(); const at = s.value.indexOf({json.dumps(text)}); s.setSelectionRange(at, at); }})(); 1")
+    ide.click("#chk-twin")
+    ide.wait(f"{rows}.length > 40", what="the other side")
+    check("OpenQASM 3" in ide.text("#twin-name"), "it says which language it is")
+    # The line of the caret, in both.
+    caret("measure q -> c;")
+    ide.wait(f"{marked}.join() === 'c = measure q;'", what="the matching line")
+    check(ide.js("document.querySelector('#hl .twin-mark').textContent.includes('measure q -> c')"), "and its own is marked too")
+    box = ide.js("(() => { const a = document.getElementById('twin-code').getBoundingClientRect(), b = document.querySelector('#twin-hl .twin-mark').getBoundingClientRect(); return b.top >= a.top && b.bottom <= a.bottom; })()")
+    check(box, "the matching line is in view")
+    # And the other way: a click takes the caret to where the line comes from.
+    ide.js("[...document.querySelectorAll('#twin-hl .ln')].find(l => l.textContent.startsWith('for int it')).click(); 1")
+    check(ide.js("(() => { const s = document.getElementById('src'); return s.value.slice(s.selectionStart).split('\\n')[0]; })()").startswith("for it in 0..iterations"), "the caret goes to the source line")
+    # It follows what is typed; what does not compile leaves the last good one, and says so.
+    set_source(ide, "qreg q[2]; creg c[2];\nh q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n")
+    ide.wait(f"{rows}.includes('cx q[0], q[1];')", what="the new translation")
+    set_source(ide, "qreg q[2]; creg c[2];\nh q[0];\ncnot q[0], \nmeasure q -> c;\n")
+    ide.wait("document.getElementById('twin-state').textContent.includes('not up to date: line 4')", what="the notice")
+    check("cx q[0], q[1];" in ide.js(rows), "the last good translation stays")
+    # OpenQASM on the left, `.qr2` on the right. It is remembered.
+    ide.open("12_openqasm_common_language")
+    ide.wait(f"document.getElementById('twin-name').textContent === '.qr2' && {rows}.some(l => l.startsWith('qreg '))", what="the program in .qr2")
+    ide.click("#btn-twin-close")
+    check(ide.js("document.getElementById('twin').hidden && !document.getElementById('chk-twin').checked"), "it closes")
+    # A very large program is not worth reading here.
+    ide.open("11_rsa_vault")
+    ide.click("#chk-twin")
+    ide.wait("document.getElementById('twin-state').textContent.startsWith('not shown')", what="the reason")
+    ide.click("#chk-twin")
+    ide.collect_errors()
+
+
+@test
 def an_openqasm_program_is_converted_to_qr2(ide):
     ide.open("12_openqasm_common_language")
     ide.click("#menu-project .menu-btn")

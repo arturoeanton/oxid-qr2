@@ -246,6 +246,10 @@ IDE extensions are written as comments, so other tools skip them:
 
 What OpenQASM 3 cannot say is written out only where it appears, with a comment that says why: a loop whose controls grow at each turn, for example, or one that uses `pow_mod`. Before it is shown, the text is read back and compared with the program gate by gate. If they differed, you would get the gate by gate form with the reason at the top; among the lessons that happens only with 11 (the vault), which is too large.
 
+**side by side**, at the top of the editor, shows both languages at once: `.qr2` on the left and readable OpenQASM 3 on the right, or the other way round if the open program is OpenQASM. The line of the caret is marked on both sides, and the translation follows what you type.
+
+![Grover's algorithm in both languages, side by side](docs/img/46-side-by-side.png)
+
 The way back is **Menu ▾ → Convert to .qr2**, with an OpenQASM program open (`oxid-qr2d export --qr2 program.qasm`). Nothing is lost in a round trip: every lesson and exercise comes back as the same circuit, with its breakpoints, forms, parameters, names and comments, and with other values of the parameters it still does what the original does. What OpenQASM has no words for travels in comments that other tools ignore:
 
 | Comment | What it keeps |

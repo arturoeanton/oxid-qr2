@@ -4,6 +4,7 @@ import { saveSetting } from './store.js';
 import { recompile } from './engine.js';
 import { leaveProgram } from './session.js';
 import { addForm, removeForm } from './projects.js';
+import { markTwin, refreshTwin } from './twin.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Editor: a transparent textarea over coloured lines (one <div> per line)
@@ -19,7 +20,7 @@ export const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt
 
 /** Returns the coloured HTML of every line. A multi-line token (block
  *  comment, triple-quoted HTML) is split into one <span> per line. */
-function highlightLines(src) {
+export function highlightLines(src) {
   const lines = [''];
   const emit = (text, cls) => {
     text.split('\n').forEach((piece, i) => {
@@ -156,12 +157,14 @@ export function refreshEditor() {
   // Width of the number column according to the number of lines.
   $('editor').style.setProperty('--gutter', `${Math.max(3, String(app.lineEls.length).length + 1)}ch`);
   markLines(false);
+  refreshTwin();
 }
 /** Marks the active / error / `param` line and, if asked, brings it into view. */
 export function markLines(follow) {
   $('hl').querySelectorAll('.active, .error, .param').forEach((e) => e.classList.remove('active', 'error', 'param'));
   if (app.doc !== 0) return; // line marks belong to the .qr2
   for (const p of app.compiled?.params || []) app.lineEls[p.line - 1]?.classList.add('param');
+  markTwin();
   const active = app.lineEls[app.activeLine - 1], error = app.lineEls[app.errorLine - 1];
   if (active) active.classList.add('active');
   if (error) error.classList.add('error');
@@ -171,6 +174,14 @@ export function markLines(follow) {
     if (r.top < box.top + 4 || r.bottom > box.bottom - 24) $('editor').scrollTop += r.top - box.top - box.height / 2;
   }
 }
+/** Puts the caret at the start of a line of the program, in view. */
+export function revealSource(line) {
+  const src = $('src'), at = src.value.split('\n').slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
+  src.focus({ preventScroll: true });
+  src.setSelectionRange(at, at);
+  const box = $('editor').getBoundingClientRect(), r = app.lineEls[line - 1]?.getBoundingClientRect();
+  if (r && (r.top < box.top + 4 || r.bottom > box.bottom - 24)) $('editor').scrollTop += r.top - box.top - box.height / 3;
+}
 export function setSource(name, text) {
   app.docs = [{ kind: 'qr2', name, text }];
   leaveProgram();
@@ -178,7 +189,7 @@ export function setSource(name, text) {
   showDoc(0);
 }
 export function setWrap(on) {
-  $('editor').classList.toggle('wrap', on);
+  for (const id of ['editor', 'twin-code']) $(id).classList.toggle('wrap', on);
   $('src').wrap = on ? 'soft' : 'off';
   $('chk-wrap').checked = on;
   saveSetting('wrap', on);

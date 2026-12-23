@@ -259,6 +259,12 @@ A new tab opens with the program in standard OpenQASM 3, with the same loops, na
 
 Programs with a Fourier transform or modular arithmetic, like lesson **7 · Shor**, also start with `include "qr2.inc";`. It is a library of ordinary gates (`qft_8`, `cmod_mul_7_15`, `oracle_3`…) that oxid-qr2 already has. For another tool, press **qr2.inc** in the exported tab and keep that file next to the program. You can include it in the OpenQASM programs you write, too.
 
+To learn one language from the other, tick **side by side** at the top of the editor:
+
+![Grover's algorithm in both languages, side by side](docs/img/46-side-by-side.png)
+
+Put the caret on a line and its translation is marked on the right, even if it is far away: a `compute` block marks the `gate` it became and the places where it is used. Click a line on the right to go to where it comes from. The translation follows what you type. While the program has an error, the last good translation stays, and the heading says so.
+
 To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ → Export for hardware** instead: the same circuit gate by gate, without loops or constants, which every tool reads.
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.

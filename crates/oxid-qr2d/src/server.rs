@@ -47,6 +47,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("state.js", include_str!("../../../static/js/state.js")),
     ("svg.js", include_str!("../../../static/js/svg.js")),
     ("translation.js", include_str!("../../../static/js/translation.js")),
+    ("twin.js", include_str!("../../../static/js/twin.js")),
     ("typing.js", include_str!("../../../static/js/typing.js")),
     ("store.js", include_str!("../../../static/js/store.js")),
     ("theme.js", include_str!("../../../static/js/theme.js")),
@@ -67,6 +68,7 @@ pub fn router() -> Router {
                 None => StatusCode::NOT_FOUND.into_response(),
             }
         }))
+        .route("/api/translate", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, crate::session::translate, b)))
         .route("/qr2.inc", get(|| async { asset("text/plain; charset=utf-8", qr2_lang::qasm::QR2_INC) }))
         .route("/api/examples", get(examples))
         .route("/api/exercises", get(|| async { Json(crate::exercises::list()) }))
