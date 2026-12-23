@@ -11,9 +11,9 @@ PY="${QISKIT_PYTHON:-$HOME/.venvs/qiskit/bin/python}"
 OUT=$(mktemp -d) || exit 1
 trap 'rm -rf "$OUT"' EXIT
 
-cargo test --workspace > "$OUT/rust" 2>&1 & rust=$!
+cargo test --workspace --no-fail-fast > "$OUT/rust" 2>&1 & rust=$!
 uis=
-for part in 1 2 3; do python3 tools/ui/test_ui.py --part $part/3 > "$OUT/ui$part" 2>&1 & uis="$uis $!"; done
+for part in 1 2 3 4 5; do python3 tools/ui/test_ui.py --part $part/5 > "$OUT/ui$part" 2>&1 & uis="$uis $!"; done
 if [ -x "$PY" ]; then
   "$PY" tools/compare_with_qiskit.py > "$OUT/qiskit" 2>&1 & qiskit=$!
   "$PY" -W ignore tools/compare_noise.py > "$OUT/noise" 2>&1 & noise=$!
