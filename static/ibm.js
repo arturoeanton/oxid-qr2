@@ -54,7 +54,8 @@ const ibmEl = (id) => document.getElementById(id);
 // The program's form, filled in here; the device's results go back to it.
 const form = new RemoteForm({
   box: ibmEl('ibm-form'), provider: 'ibm', device: () => ibm.device,
-  prepare: async () => { await prepareIbm(); return ibm.prep; },
+  // A form asks as soon as it is on screen: the list of devices may still be on its way.
+  prepare: async () => { if (!ibm.device) await ibm.opening; await prepareIbm(); return ibm.prep; },
   setShots: (n) => { ibmEl('ibm-shots').value = Math.min(100000, Math.max(n, +ibmEl('ibm-shots').value || 0)); },
   outcomes: (id) => ibmCall(`jobs/${encodeURIComponent(id)}/outcomes`),
   changed: () => { if (ibm.tab === 'run' && !ibmEl('ibm').hidden) renderRun(); },
@@ -76,7 +77,8 @@ function ibmError(text) {
 }
 
 // ── Opening and closing ────────────────────────────────────────────────
-async function openIbm(tab) {
+function openIbm(tab) { return (ibm.opening = showIbm(tab)); }
+async function showIbm(tab) {
   ibmEl('ibm').hidden = false;
   ibmError('');
   if (tab) ibm.tab = tab;

@@ -17,7 +17,8 @@ const chosen = () => ionq.devices.find((d) => d.name === ionq.device);
 // The program's form, filled in here; the results go back to it.
 const form = new RemoteForm({
   box: el('form'), provider: 'ionq', device: () => ionq.device,
-  prepare: async () => { await prepare(); return ionq.prep; },
+  // A form asks as soon as it is on screen: the list of devices may still be on its way.
+  prepare: async () => { if (!ionq.device) await ionq.opening; await prepare(); return ionq.prep; },
   setShots: (n) => { el('shots').value = Math.min(100000, Math.max(n, +el('shots').value || 0)); },
   outcomes: (id) => ask(`jobs/${encodeURIComponent(id)}/outcomes`),
   changed: () => { if (ionq.tab === 'run' && visible()) renderRun(); },
@@ -32,7 +33,8 @@ function fail(text) {
 const ratesText = (r) => `one-qubit gates ${pct(r.one, 3)} · two-qubit gates ${pct(r.two)}${r.readout ? ` · readout ${pct(r.readout)}` : ''}`;
 
 // ── Opening ────────────────────────────────────────────────────────────
-async function openIonq(tab) {
+function openIonq(tab) { return (ionq.opening = showIonq(tab)); }
+async function showIonq(tab) {
   fail('');
   if (tab) ionq.tab = tab;
   ionq.prep = null;   // it may be of another program
