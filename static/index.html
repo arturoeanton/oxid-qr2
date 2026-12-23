@@ -649,6 +649,12 @@ measure q -> c;         // measure both qubits</pre>
             <p class="rf-data"></p>
             <div class="rf-state" aria-live="polite"></div>
           </section>
+          <div class="ibm-sweep" id="ionq-sweep" hidden>
+            <label title="Runs the program at several values of one of its parameters, all in one job: one circuit per value, so the queue is waited for only once."><input type="checkbox" id="ionq-sweep-on"> Sweep</label>
+            <select id="ionq-sweep-param" aria-label="Parameter to sweep"></select>
+            <input id="ionq-sweep-values" spellcheck="false" placeholder="0:pi:8" aria-label="Values of the parameter" title="Values separated by commas (0, 0.5, 1), or start:stop:count for evenly spaced values (0:pi:8). pi or π can be used, as in pi/2.">
+            <span class="ibm-muted" id="ionq-sweep-note"></span>
+          </div>
           <div class="ibm-send-row">
             <label>Shots <input id="ionq-shots" type="number" min="1" max="100000" value="1024"></label>
             <button id="ionq-send" class="primary" disabled>Send to IonQ</button>

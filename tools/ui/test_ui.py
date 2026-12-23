@@ -913,6 +913,37 @@ def ionq_send_and_compare(ide):
 
 
 @test
+def ionq_sweep_in_one_job(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    set_source(ide, "param theta = 0.5;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n")
+    ide.js("window.__ionq.connected = true; window.openRemote('ionq', 'run', 'forte-1')")
+    ide.wait("!document.getElementById('ionq-sweep').hidden", what="the sweep row for a program with a param")
+    ide.click("#ionq-sweep-on")
+    ide.js("{ const v = document.getElementById('ionq-sweep-values'); v.value = '0:pi:5'; v.dispatchEvent(new Event('input')) }")
+    check("5 values in one job" in ide.text("#ionq-sweep-note"), ide.text("#ionq-sweep-note"))
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
+    ide.click("#ionq-send")
+    ide.wait("document.querySelectorAll('#ionq-joblist .open .ibm-chart circle.device').length === 5", timeout=15, what="one point of IonQ per value")
+    body = ide.text("#ionq-joblist .open")
+    check("theta at 5 values" in body and "5 values in one job" in body, body[:300])
+    check(ide.js("window.__ionq.lastBody.sweep.name") == "theta" and ide.js("window.__ionq.jobs.length") == 1, "one job for all the values")
+    # A quantum computer takes one program at a time.
+    ide.js("window.openRemote('ionq', 'run', 'qpu.forte-enterprise-1')")
+    ide.wait("document.getElementById('ionq-price').textContent.includes('USD')", what="the price")
+    check(ide.js("document.getElementById('ionq-sweep').hidden"), "no sweep on a quantum computer")
+    ide.js("window.openRemote('ionq', 'run', 'forte-1')")
+    ide.wait("!document.getElementById('ionq-sweep').hidden", what="the sweep row again")
+    ide.click("#ionq-sweep-on")
+    ide.js("window.openRemote('ionq', 'jobs')")
+    ide.click("#ionq-joblist [data-job]")
+    ide.js("document.querySelector('#ionq-joblist [data-job]').click()")
+    ide.js("document.querySelector('#ionq-joblist [data-act=forget]')?.click()")
+    ide.wait("document.getElementById('ionq-joblist').textContent.includes('No jobs yet')", what="the job leaving the list")
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
+@test
 def ionq_quantum_computer_shows_its_price_and_asks(ide):
     ionq_tab(ide)
     ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'forte-1'", what="a simulator picked first, never a machine")

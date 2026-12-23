@@ -15,6 +15,7 @@ const KEY: &str = "example-key-for-the-tests-only";
 const NATIVE: &str = "7135ca98-176f-48c9-8616-8f53ec505028";
 const MIDDLE: &str = "617a1f8b-59d4-435d-aa33-695433d7155e";
 const WRONG: &str = "aa54e783-13d2-46e0-56b2-e6d29b7c8e0f";
+const SWEEP: &str = "0e1f6c1a-7a1b-4c39-9b55-2c1c58a4a001";
 const PAID: &str = "c4a2a3bb-54b1-4f0a-9d38-1f0d3a8f6a55";
 const ARTIFACT: &str = "b1c4c1a9-2670-4fbd-8783-4b265474bd8f";
 
@@ -38,9 +39,18 @@ fn answer(asked: &str, key: &str, body: &Value) -> (u16, Value) {
         _ if asked == format!("GET /jobs/{PAID}/cost") => json!({"dry_run": false, "estimated_cost": {"unit": "usd", "value": 12.5}, "cost": {"unit": "usd", "value": 12.4}}),
         _ if asked == format!("GET /jobs/{PAID}") => json!({"id": PAID, "status": "completed", "backend": "qpu.forte-1", "failure": null, "results": probabilities}),
         _ if asked == format!("GET /jobs/{PAID}/results/probabilities") => json!({"0": 0.48, "2": 0.02, "3": 0.5}),
+        // The circuits of a sweep, listed in another order than they were sent.
+        _ if asked == format!("GET /jobs/{SWEEP}") => json!({"id": SWEEP, "status": "completed", "failure": null, "child_job_ids": ["child-c", "child-a", "child-b"], "results": {}}),
+        "GET /jobs/child-a" => json!({"id": "child-a", "name": "0", "status": "completed"}),
+        "GET /jobs/child-b" => json!({"id": "child-b", "name": "1", "status": "completed"}),
+        "GET /jobs/child-c" => json!({"id": "child-c", "name": "2", "status": "completed"}),
+        "GET /jobs/child-a/results/probabilities" => json!({"0": 1.0}),
+        "GET /jobs/child-b/results/probabilities" => json!({"0": 0.5, "3": 0.5}),
+        "GET /jobs/child-c/results/probabilities" => json!({"3": 1.0}),
         "POST /jobs" => {
             let id = match (body["type"].as_str(), body["shots"].as_u64()) {
                 _ if body["backend"] == "qpu.forte-1" => PAID,
+                (Some("ionq.multi-circuit.v1"), _) => SWEEP,
                 (_, Some(13)) => WRONG,
                 (Some("ionq.qasm3.v1"), _) => MIDDLE,
                 _ => NATIVE,
@@ -167,7 +177,7 @@ fn the_whole_cycle_without_a_network() {
 
     // A quantum computer: only with its price accepted, and with IonQ's answer to it.
     let accept = |value: f64, debias: bool| ionq::Paid { accepted: Some(ionq::Price { value, unit: "usd".into() }), debias };
-    let pay = |shots: u64, paid: &ionq::Paid| ionq::submit_paid(bell, &[], "qpu.forte-1", shots, "My secret title", false, "f", 0, paid);
+    let pay = |shots: u64, paid: &ionq::Paid| ionq::submit_paid(bell, &[], "qpu.forte-1", shots, "My secret title", false, "f", 0, paid, None);
     let price = ionq::estimate("qpu.forte-1", 2, 1000, 5, 1, true).unwrap();
     assert_eq!((price["value"].as_f64(), price["unit"].as_str(), price["queue_seconds"].as_f64()), (Some(12.5), Some("usd"), Some(3600.0)));
     assert!(ionq::estimate("qpu.forte-enterprise-1", 2, 1000, 5, 1, true).unwrap_err().contains("no price"));
@@ -186,10 +196,28 @@ fn the_whole_cycle_without_a_network() {
     assert!(body["backend"] == "qpu.forte-1" && body["noise"].is_null() && body["settings"]["error_mitigation"]["debiasing"] == true && !body.to_string().contains("secret"), "{body}");
     ionq::forget(PAID);
 
+    // A sweep: one job, a circuit per value, and each result with its value.
+    let turned = "param theta = 1; qreg q[2]; creg c[2]; ry(theta) q[0]; cnot q[0], q[1]; measure q -> c;";
+    let values = vec![0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
+    let swept = |backend: &str, local: bool, paid: &ionq::Paid| ionq::submit_paid(turned, &[], backend, 1000, "My secret title", local, "g", 0, paid, Some(("theta".into(), values.clone())));
+    assert!(swept("qpu.forte-1", false, &accept(12.5, false)).unwrap_err().contains("one value at a time"));
+    let here = swept("fake_forte", true, &Default::default()).unwrap();
+    let ones = |j: &Value, k: usize, kind: &str| j["sweep"]["points"][k]["rows"].as_array().unwrap().iter().find(|r| r["bits"] == "11").map_or(0, |r| r[kind].as_u64().unwrap());
+    assert!(ones(&here, 0, "model") < 20 && (400..600).contains(&ones(&here, 1, "model")) && ones(&here, 2, "model") > 950, "{here}");
+    let sent = swept("forte-1", false, &Default::default()).unwrap();
+    assert!(sent["sweep"]["points"].as_array().unwrap().len() == 3 && sent["has_counts"] == false, "{sent}");
+    let done = ionq::refresh(SWEEP).unwrap();
+    assert_eq!((ones(&done, 0, "device"), ones(&done, 1, "device"), ones(&done, 2, "device")), (0, 500, 1000), "{done}");
+    let asked = seen.lock().unwrap().clone();
+    let body = &asked.iter().rfind(|a| a.0 == "POST /jobs").unwrap().2;
+    let circuits = body["input"]["circuits"].as_array().unwrap();
+    assert_eq!((circuits.len(), circuits[2]["name"].as_str(), body["input"]["gateset"].as_str(), body["noise"]["model"].as_str()), (3, Some("2"), Some("native"), Some("forte-1")), "{body}");
+    ionq::forget(SWEEP);
+
     // What left this computer: no source, no title, and only that one to a machine.
     let asked = seen.lock().unwrap().clone();
     let bodies: Vec<&Value> = asked.iter().filter(|a| a.0 == "POST /jobs" && a.2["backend"] != "qpu.forte-1").map(|a| &a.2).collect();
-    assert_eq!(bodies.len(), 3);
+    assert_eq!(bodies.len(), 4);
     for body in bodies {
         assert_eq!(body["backend"], "simulator");
         assert!(!body.to_string().contains("secret") && !body.to_string().contains("comment"), "{body}");

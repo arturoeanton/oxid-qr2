@@ -7,6 +7,7 @@
 import { approximateNote, keepPlace, programTitle as ibmTitle, rewrites, TOO_SPREAD } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
+import { SweepRow, sweepDetail } from './js/sweep.js';
 const { app, esc } = window.qr2ide;
 
 const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, loading: false, loadError: '', practice: false,
@@ -15,26 +16,7 @@ const ibm = { pick: {}, status: null, devices: [], usage: null, device: null, pr
   // Translate with `rzz(θ)` and `rx(θ)` where the device offers them (on unless turned off).
   fractional: localStorage.getItem('qr2.ibm.fractional') !== 'off' };
 const estimating = () => ibm.kind === 'estimator';
-/** One number of a sweep: `1.5`, `pi`, `π/2`, `2*pi`, `-pi/4`. */
-function sweepNumber(text) {
-  const m = /^([+-])?\s*((?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)?\s*\*?\s*(pi|π)?\s*(?:\/\s*(\d+\.?\d*))?$/i.exec(text.trim());
-  if (!m || (!m[2] && !m[3])) return NaN;
-  return (m[1] === '-' ? -1 : 1) * (m[2] ? parseFloat(m[2]) : 1) * (m[3] ? Math.PI : 1) / (m[4] ? parseFloat(m[4]) : 1);
-}
-/** `0, 0.5, 1` or `start:stop:count`; an error in words if it cannot be read. */
-function sweepValues(text) {
-  const parts = text.split(':');
-  if (parts.length === 3) {
-    const [a, b] = [sweepNumber(parts[0]), sweepNumber(parts[1])], n = Number(parts[2]);
-    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isInteger(n) || n < 2) return { error: 'Write start:stop:count, for example 0:pi:8.' };
-    return { values: Array.from({ length: n }, (_, k) => a + (b - a) * k / (n - 1)) };
-  }
-  const values = text.split(/[,;\s]+/).filter(Boolean).map(sweepNumber);
-  if (values.some((v) => !Number.isFinite(v))) return { error: 'Values are numbers separated by commas, or start:stop:count (0:pi:8).' };
-  return { values };
-}
-const sweepKey = () => 'qr2.ibm.sweep.' + ibmTitle();
-const short = (v) => (Number.isInteger(v) ? String(v) : Math.abs(v) < 1e-12 ? '0' : Number(v.toPrecision(4)).toString());
+const sweepRow = new SweepRow('ibm');
 /** The observables last written for this program. */
 const obsKey = () => 'qr2.ibm.obs.' + ibmTitle();
 /** Practice copies (`fake_kingston`…) are simulated here; they never reach IBM. */
@@ -189,7 +171,7 @@ function drawRun() {
       `<details><summary>${practice ? 'Native circuit for this device' : 'Native circuit sent to the device'}</summary><pre>${esc(p.qasm)}</pre></details>` +
       (ibm.busy ? translation.working(false) : '');
   }
-  renderSweepChoice(p);
+  sweepRow.draw(p);
   // Expectation values and sweeps give no counts for a form to read.
   form.sync(estimating() ? null : p);
   if (estimating()) ibmEl('ibm-form').hidden = true;
@@ -228,40 +210,6 @@ function drawRun() {
     ? 'This instance has used all its compute time for this period.'
     : left == null ? `Runs use your instance's compute time: ${clock(u.used_seconds || 0)} used this period.`
     : `Runs use your instance's compute time: ${clock(left)} left of ${clock(u.limit_seconds)} this period. Each job stops at its time limit.`;
-}
-
-/** The sweep row: only for programs with a `param`. */
-function renderSweepChoice(p) {
-  const row = ibmEl('ibm-sweep'), params = usable(p) ? p.params || [] : [];
-  row.hidden = !params.length;
-  if (!params.length) return;
-  const saved = JSON.parse(localStorage.getItem(sweepKey()) || 'null') || {};
-  const select = ibmEl('ibm-sweep-param');
-  const names = sweepKey() + params.map((q) => q.name).join();
-  if (ibm.sweepOf !== names) {   // another program, or other parameters
-    ibm.sweepOf = names;
-    select.innerHTML = params.map((q) => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('');
-    if (params.some((q) => q.name === saved.name)) select.value = saved.name;
-    ibmEl('ibm-sweep-on').checked = !!saved.on;
-    ibmEl('ibm-sweep-values').value = saved.values || '';
-  }
-  const on = ibmEl('ibm-sweep-on').checked;
-  select.disabled = ibmEl('ibm-sweep-values').disabled = !on;
-  const parsed = sweepValues(ibmEl('ibm-sweep-values').value || '');
-  const note = ibmEl('ibm-sweep-note');
-  note.classList.toggle('ibm-warn', on && !!parsed.error);
-  note.textContent = !on ? `now ${select.value} = ${short(params.find((q) => q.name === select.value)?.value ?? 0)}`
-    : !ibmEl('ibm-sweep-values').value.trim() ? 'Write the values, for example 0:pi:8.'
-    : parsed.error ? parsed.error
-    : parsed.values.length > 25 ? 'At most 25 values.'
-    : `${parsed.values.length} values in one job: ${parsed.values.slice(0, 6).map(short).join(', ')}${parsed.values.length > 6 ? ', …' : ''}`;
-}
-/** What to send for the sweep, or null; throws the reason it cannot be read. */
-function sweepAsked() {
-  if (ibmEl('ibm-sweep').hidden || !ibmEl('ibm-sweep-on').checked) return null;
-  const parsed = sweepValues(ibmEl('ibm-sweep-values').value || '');
-  if (parsed.error) throw new Error(`Sweep: ${parsed.error}`);
-  return { name: ibmEl('ibm-sweep-param').value, values: parsed.values };
 }
 
 /** One sentence on how good the chosen qubits are, from the device's last calibration. */
@@ -366,7 +314,7 @@ function jobDetail(j) {
   if (j.status === 'Failed') body = `<p class="ibm-warn">${esc(j.error || 'The device reported a failure.')}</p>`;
   else if (!j.final) body = `<p class="ibm-muted">${{ Running: 'The device is running your circuit.', Cancelling: 'IBM was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting in the queue of the device.'}${j.estimated_seconds != null ? ` IBM estimates ${clock(j.estimated_seconds)} of device time.` : ''} This window checks every few seconds; you can close it and come back later.</p>`;
   else if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
-  else if (j.sweep) body = sweepDetail(j);
+  else if (j.sweep) body = sweepDetail(j, ibm.pick[j.id]) + approximateNote(j) + mitigationNote(j);
   else if (j.estimator) body = valuesDetail(j);
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
@@ -422,67 +370,6 @@ function mitigationNote(j) {
   if (j.local) return '';
   if (j.imported) return `<p class="ibm-muted">Made outside oxid-qr2 and brought in from IBM${j.mitigation?.length ? `: ${esc(j.mitigation.join(', '))}` : ''}. ${j.has_ideal || j.sweep?.points.some((p) => p.has_ideal) || j.estimator?.rows.some((r) => r.exact != null) ? 'The ideal result was simulated here from its circuit.' : ''}</p>`;
   return `<p class="ibm-muted">Error mitigation on the device: ${j.mitigation?.length ? esc(j.mitigation.join(', ')) : 'none'}.</p>`;
-}
-
-/** A line chart over the swept values. `series`: {cls, ys, dots?, errs?}. */
-function lineChart(xs, series) {
-  const W = 560, H = 200, L = 40, R = 10, T = 10, B = 26;
-  const all = series.flatMap((s) => s.ys.map((y, k) => [y - (s.errs?.[k] || 0), y + (s.errs?.[k] || 0)]).flat()).filter(Number.isFinite);
-  let lo = Math.min(0, ...all), hi = Math.max(...all, 1e-9);
-  if (lo < 0) { lo = Math.min(lo, -1); hi = Math.max(hi, 1); } else hi = Math.max(hi, 1);
-  const x0 = Math.min(...xs), x1 = Math.max(...xs);
-  const X = (x) => L + (W - L - R) * (x1 > x0 ? (x - x0) / (x1 - x0) : 0.5), Y = (y) => T + (H - T - B) * (hi - y) / (hi - lo);
-  const ticks = [lo, (lo + hi) / 2, hi];
-  let out = `<svg class="ibm-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Results along the sweep">`;
-  out += `<line class="axis" x1="${L}" y1="${Y(lo)}" x2="${W - R}" y2="${Y(lo)}"/><line class="axis" x1="${L}" y1="${T}" x2="${L}" y2="${H - B}"/>`;
-  if (lo < 0) out += `<line class="axis" x1="${L}" y1="${Y(0)}" x2="${W - R}" y2="${Y(0)}" stroke-dasharray="2 3"/>`;
-  out += ticks.map((t) => `<text x="${L - 4}" y="${Y(t) + 3}" text-anchor="end">${short(t)}</text>`).join('');
-  out += [xs[0], xs[xs.length - 1]].map((x) => `<text x="${X(x)}" y="${H - 8}" text-anchor="middle">${short(x)}</text>`).join('');
-  for (const s of series) {
-    const pts = xs.map((x, k) => [x, s.ys[k]]).filter(([, y]) => Number.isFinite(y));
-    if (!pts.length) continue;
-    out += `<polyline class="${s.cls}" points="${pts.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(' ')}"/>`;
-    if (s.dots) out += pts.map(([x, y], k) => `<circle class="${s.cls}" cx="${X(x).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="3"/>`).join('');
-    if (s.errs) out += xs.map((x, k) => Number.isFinite(s.ys[k]) && s.errs[k] ? `<line class="err" x1="${X(x)}" x2="${X(x)}" y1="${Y(s.ys[k] - s.errs[k])}" y2="${Y(s.ys[k] + s.errs[k])}"/>` : '').join('');
-  }
-  return out + '</svg>';
-}
-
-/** A sweep: one curve per series along the values, for the outcome or observable chosen. */
-function sweepDetail(j) {
-  const sw = j.sweep, points = sw.points, xs = points.map((p) => p.value);
-  const pct3 = (x) => (x == null || !Number.isFinite(x) ? '–' : (100 * x).toFixed(1) + '\u00a0%');
-  const v = (x) => (x == null || !Number.isFinite(x) ? '–' : (Math.abs(x) < 5e-4 ? 0 : x).toFixed(3));
-  let pickHtml, series, table;
-  if (j.estimator) {
-    const names = points[0].estimator.rows.map((r) => r.observable);
-    const k = Math.min(ibm.pick[j.id] ?? 0, names.length - 1);
-    const col = (key) => points.map((p) => p.estimator.rows[k][key] ?? NaN);
-    pickHtml = `<select data-pick="${esc(j.id)}">${names.map((n, i) => `<option value="${i}"${i === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
-    series = [{ cls: 'ideal', ys: col('exact') }, { cls: 'model', ys: col('model') }, { cls: 'corrected', ys: col('corrected') }, { cls: 'device', ys: col('device'), dots: true, errs: col('std') }];
-    const hasCorrected = series[2].ys.some(Number.isFinite), hasDevice = series[3].ys.some(Number.isFinite);
-    if (!hasCorrected) series.splice(2, 1);
-    table = `<table class="ibm-values"><thead><tr><th>${esc(sw.name)}</th><th>Exact</th><th>Model, with noise</th>${hasCorrected ? '<th>Model, corrected</th>' : ''}${j.local ? '' : `<th>${esc(j.backend)}</th>`}</tr></thead><tbody>` +
-      points.map((p) => { const r = p.estimator.rows[k]; return `<tr><td>${short(p.value)}</td><td>${v(r.exact)}</td><td class="model">${v(r.model)}</td>${hasCorrected ? `<td class="model">${v(r.corrected)}</td>` : ''}${j.local ? '' : `<td class="device">${hasDevice ? v(r.device) + (r.std != null ? ` <span class="ibm-muted">± ${v(r.std)}</span>` : '') : '–'}</td>`}</tr>`; }).join('') + '</tbody></table>';
-  } else {
-    // The outcomes worth following: those the ideal result gives most often over the sweep.
-    const totals = {};
-    for (const p of points) for (const r of p.rows) totals[r.bits] = (totals[r.bits] || 0) + r.ideal + r.model / 4;
-    const outcomes = Object.keys(totals).sort((a, b) => totals[b] - totals[a]).slice(0, 8);
-    const pick = outcomes.includes(ibm.pick[j.id]) ? ibm.pick[j.id] : outcomes[0];
-    const share = (p, key) => { const r = p.rows.find((x) => x.bits === pick); return r ? r[key] / j.shots : 0; };
-    const has = (key) => points.some((p) => p[key]);
-    pickHtml = `<select data-pick="${esc(j.id)}">${outcomes.map((b) => `<option value="${esc(b)}"${b === pick ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>`;
-    series = [{ cls: 'ideal', ys: points.map((p) => share(p, 'ideal')) }];
-    if (has('has_model')) series.push({ cls: 'model', ys: points.map((p) => share(p, 'model')) });
-    if (has('has_counts')) series.push({ cls: 'device', ys: points.map((p) => (p.has_counts ? share(p, 'device') : NaN)), dots: true });
-    table = `<table class="ibm-values"><thead><tr><th>${esc(sw.name)}</th><th>Ideal</th><th>Model, with noise</th>${j.local ? '' : `<th>${esc(j.backend)}</th><th>Agreement</th>`}</tr></thead><tbody>` +
-      points.map((p) => `<tr><td>${short(p.value)}</td><td>${pct3(share(p, 'ideal'))}</td><td class="model">${pct3(share(p, 'model'))}</td>${j.local ? '' : `<td class="device">${p.has_counts ? pct3(share(p, 'device')) : '–'}</td><td>${p.fidelity != null ? pct3(p.fidelity) : '–'}</td>`}</tr>`).join('') + '</tbody></table>';
-  }
-  const legend = `<div class="ibm-legend"><span><i class="ibm-bar-ideal"></i>${j.estimator ? 'exact' : 'ideal'}</span><span><i class="ibm-line-model"></i>model, with the device's noise</span>${series.some((s) => s.cls === 'corrected') ? '<span><i class="ibm-line-corrected"></i>model, corrected</span>' : ''}${j.local ? '' : `<span><i class="ibm-bar-device"></i>${esc(j.backend)}</span>`}</div>`;
-  return `<div class="ibm-sweep-head"><span>${j.estimator ? 'Observable' : 'Probability of'}</span> ${pickHtml} <span>${j.imported ? `in each of the ${points.length} circuits of the job` : `as ${esc(sw.name)} goes from ${short(Math.min(...xs))} to ${short(Math.max(...xs))}, ${points.length} values in one job${j.local ? ', simulated here' : ''}`}</span></div>` +
-    legend + lineChart(xs, series) + table +
-    mitigationNote(j);
 }
 
 async function jobAction(id, action) {
@@ -551,7 +438,7 @@ const sendIbm = async (local) => {
     mitigation.fractional = ibm.fractional;
     const observables = estimating() ? ibmEl('ibm-observables').value : '';
     if (estimating()) localStorage.setItem(obsKey(), observables);
-    const sweep = sweepAsked(), key = jobKey();
+    const sweep = sweepRow.asked(), key = jobKey();
     const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, rounds: translation.rounds, title: ibmTitle(), local, ticket: ibm.ticket, observables, sweep });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
@@ -571,12 +458,6 @@ async function stopIbm() {
   try { await ibmCall('stop', { ticket: ibm.ticket }); } catch (e) { if (ibm.busy) ibmError(e.message); }
 }
 ibmEl('ibm-send').onclick = () => sendIbm(false);
-const saveSweep = () => {
-  localStorage.setItem(sweepKey(), JSON.stringify({ on: ibmEl('ibm-sweep-on').checked, name: ibmEl('ibm-sweep-param').value, values: ibmEl('ibm-sweep-values').value }));
-  renderSweepChoice(ibm.prep);
-};
-for (const id of ['ibm-sweep-on', 'ibm-sweep-param']) ibmEl(id).onchange = saveSweep;
-ibmEl('ibm-sweep-values').oninput = saveSweep;
 ibmEl('ibm-remote-open').onclick = () => loadRemote(0);
 ibmEl('ibm-kind').querySelectorAll('button').forEach((b) => (b.onclick = () => {
   if (ibm.kind === b.dataset.kind) return;

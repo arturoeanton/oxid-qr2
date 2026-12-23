@@ -32,14 +32,16 @@
 //! /jobs/{id}/status/cancel` cancels, `GET /jobs/estimate`
 //! gives a price and `GET /jobs/{id}/cost` what was charged. Probabilities come from
 //! `/jobs/{id}/results/probabilities` (native) or from the artifact
-//! `ionq.result.probabilities.json.v2` (OpenQASM). There is no time limit per
-//! job to ask for, and the API does not say which machines a plan includes.
+//! `ionq.result.probabilities.json.v2` (OpenQASM). A sweep is one job
+//! with several circuits, each with a job of its own below it (`child_job_ids`).
+//! There is no time limit per job to ask for, and the API does not say which
+//! machines a plan includes.
 //!
 //! ## The noise model here
 //! The one IonQ documents: a depolarizing channel after each gate, with one
 //! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
 
-use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
+use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, less_exact, iso_now, job_json as common_json, locked, read_private, tail, write_private, local_id, still_cancelling, sweep_params, trim_jobs, Sweep, SweepPoint, TOO_MANY_BITS, JobRecord};
 use qr2_lang::watch::Stage;
 use crate::work::{self, fits, with_ticket, Approximate, Errors, Work};
 use qr2_lang::device::{decides, defer, defer_all, goes_on_after_measuring, measure_everything, measures_a_bit_twice, unroll_up_to, ForDevice, Readout};
@@ -425,6 +427,17 @@ fn job_body(machine: &Machine, ions: &IonCircuit, shots: u64, debias: bool) -> V
     json!({"type": kind, "backend": "simulator", "noise": {"model": machine.name}, "shots": shots, "input": input})
 }
 
+/// A sweep in one job (`ionq.multi-circuit.v1`): a circuit per value, all in
+/// native gates. Each carries its number as its name, to know whose result is whose.
+fn sweep_body(machine: &Machine, circuits: &[IonCircuit], shots: u64) -> Value {
+    let qubits = circuits.iter().map(|c| c.n_qubits).max().unwrap_or(1);
+    let circuits: Vec<Value> = circuits.iter().enumerate().map(|(k, c)| {
+        let input = native_input(c, usize::MAX);
+        json!({"name": k.to_string(), "qubits": input["qubits"], "circuit": input["circuit"]})
+    }).collect();
+    json!({"type": "ionq.multi-circuit.v1", "backend": "simulator", "noise": {"model": machine.name}, "shots": shots, "input": {"gateset": "native", "qubits": qubits, "circuits": circuits}})
+}
+
 /// The fewest shots with which IonQ can debias.
 const DEBIAS_SHOTS: u64 = 500;
 
@@ -563,7 +576,7 @@ pub fn outcomes(id: &str) -> Result<Value, String> {
 }
 
 /// Simulates the native circuit here with those rates.
-fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> (BTreeMap<String, u64>, Option<Approximate>) {
+fn model_counts(t: &Translated, rates: Rates, shots: u64, seconds: f64, stop: &AtomicBool) -> (BTreeMap<String, u64>, Option<Approximate>) {
     let native = t.ions.native_program(&t.sent);
     let sites: Vec<qr2_engine::SiteNoise> = native.ops.iter().map(|op| {
         let mut site = qr2_engine::SiteNoise::default();
@@ -577,7 +590,7 @@ fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> 
         site
     }).collect();
     let n = t.program.n_clbits;
-    let (counts, approximate) = work::noisy_counts(native, &sites, shots, work::NOISY_SECONDS, stop);
+    let (counts, approximate) = work::noisy_counts(native, &sites, shots, seconds, stop);
     let mut out = BTreeMap::new();
     for (bits, count) in counts {
         let bits = t.readout().map_or(bits, |r| r.program_bits(bits));
@@ -596,17 +609,18 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 /// Sends the program to one of IonQ's simulators or, with `local`, only
 /// simulates it here. [`stop`] interrupts it with the same `ticket`.
 pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize) -> Result<Value, String> {
-    submit_paid(source, params, backend, shots, title, local, ticket, rounds, &Paid::default())
+    submit_paid(source, params, backend, shots, title, local, ticket, rounds, &Paid::default(), None)
 }
 
-/// The same, with what a quantum computer needs: a price that the user accepted.
+/// The same, with what a quantum computer needs, a price that the user accepted,
+/// and with a `sweep`: a `param` and its values, one circuit each in the same job.
 #[allow(clippy::too_many_arguments)]
-pub fn submit_paid(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize, paid: &Paid) -> Result<Value, String> {
-    with_ticket(ticket, STOPPED, rounds, |work| submit_work(source, params, backend, shots, title, local, paid, work))
+pub fn submit_paid(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize, paid: &Paid, sweep: Option<(String, Vec<f64>)>) -> Result<Value, String> {
+    with_ticket(ticket, STOPPED, rounds, |work| submit_work(source, params, backend, shots, title, local, paid, sweep.as_ref(), work))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, paid: &Paid, work: &Work) -> Result<Value, String> {
+fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, paid: &Paid, sweep: Option<&(String, Vec<f64>)>, work: &Work) -> Result<Value, String> {
     let machine = machine(backend)?;
     if machine.kind == Kind::Practice && !local {
         return Err(format!("{backend} is a practice copy: it can only be simulated here. Connect an IonQ account to use IonQ's simulators."));
@@ -615,35 +629,57 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     if !(1..=100_000).contains(&shots) {
         return Err("Shots must be between 1 and 100,000.".into());
     }
-    let (size, _) = work::measure(source, params)?;
-    fits(&size, 1)?;
-    let turn = work.turn(&size)?;
-    let t = translate(source, params, machine, work)?;
-    drop(turn);
-    // Before the simulation, which can be long: there may be nothing to send.
-    if machine.kind == Kind::Qpu && !local {
-        check_price(machine, &t, shots, paid)?;
+    let paying = machine.kind == Kind::Qpu && !local;
+    if paying && sweep.is_some() {
+        return Err("A sweep goes to IonQ's simulators or runs here. For a quantum computer, turn Sweep off and send one value at a time.".into());
     }
-    work.watch.begin(Stage::Simulating, 0, 0);
-    let (program, ions) = (&t.program, &t.ions);
+    let runs = sweep_params(source, params, sweep)?;
+    let (size, _) = work::measure(source, &runs[0].1)?;
+    fits(&size, runs.len())?;
     let rates = rates_of(machine);
     if local && rates.is_none() {
         return Err(if machine.name == "ideal" { "The ideal simulator has no noise to imitate: Run in the IDE already gives that result.".into() } else { format!("IonQ publishes no noise rates for {backend}, and this account cannot read the machine's characterization. Send it to IonQ, or simulate forte-1 here.") });
     }
-    let (model, approximate) = rates.map(|r| model_counts(&t, r, shots, &work.watch.stop)).unwrap_or_default();
-    work.check()?;
-    let ideal = ideal_counts(source, params, shots, &work.watch.stop);
+    let (mut all, mut points, mut approximate) = (Vec::<Translated>::new(), Vec::new(), None);
+    for (value, at) in &runs {
+        let turn = work.turn(&size)?;
+        let t = translate(source, at, machine, work)?;
+        drop(turn);
+        if let (Some(first), Some((name, _))) = (all.first(), sweep) {
+            if first.program.n_clbits != t.program.n_clbits || first.ions.measured != t.ions.measured || first.readout() != t.readout() {
+                return Err(format!("At {name} = {value} the program measures or decides differently: sweep a parameter that only changes angles, or send each value on its own."));
+            }
+        }
+        if t.ions.mid_measurements && sweep.is_some() {
+            return Err("This program measures and goes on, and there are not enough qubits left to measure at the end instead: IonQ takes it alone, but not in a sweep. Turn Sweep off, or use fewer qubits.".into());
+        }
+        // Before the simulation, which can be long: there may be nothing to send.
+        if paying {
+            check_price(machine, &t, shots, paid)?;
+        }
+        work.watch.begin(Stage::Simulating, 0, 0);
+        let (model, how) = rates.map(|r| model_counts(&t, r, shots, work::NOISY_SECONDS / runs.len().min(10) as f64, &work.watch.stop)).unwrap_or_default();
+        approximate = less_exact(approximate, how);
+        work.check()?;
+        let ideal = ideal_counts(source, at, shots, &work.watch.stop);
+        work.check()?;
+        points.push(SweepPoint { value: *value, two_qubit_gates: t.ions.two_qubit_gates, two_qubit_depth: t.ions.two_qubit_depth, ideal, model, ..Default::default() });
+        all.push(t);
+    }
+    let t = &all[0];
+    let (program, ions) = (&t.program, &t.ions);
     // And again right before sending: it is the one that counts.
-    let estimated = if machine.kind == Kind::Qpu && !local { Some(check_price(machine, &t, shots, paid)?) } else { None };
+    let estimated = if paying { Some(check_price(machine, t, shots, paid)?) } else { None };
     work.commit()?;
     let id = match &creds {
-        None if model.is_empty() => return Err("This program is too large to simulate here with noise: its qubits get too entangled, or a single run takes too long. Try with fewer qubits or gates.".into()),
+        None if points.iter().any(|p| p.model.is_empty()) => return Err("This program is too large to simulate here with noise: its qubits get too entangled, or a single run takes too long. Try with fewer qubits or gates.".into()),
         None => local_id(),
         Some(creds) => {
-            let answer = api(creds, "POST", "/jobs", Some(&job_body(machine, ions, shots, paid.debias)))?;
+            let answer = api(creds, "POST", "/jobs", Some(&if sweep.is_some() { sweep_body(machine, &all.iter().map(|t| t.ions.clone()).collect::<Vec<_>>(), shots) } else { job_body(machine, ions, shots, paid.debias) }))?;
             answer["id"].as_str().filter(|id| plain_id(id)).ok_or("IonQ accepted the job but returned no identifier.")?.to_string()
         }
     };
+    let single = if sweep.is_none() { points.pop() } else { None }.unwrap_or_default();
     let job = Job {
         common: JobRecord {
             id: id.clone(),
@@ -656,10 +692,11 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
             qubits: t.sent.n_qubits,
             two_qubit_gates: ions.two_qubit_gates,
             two_qubit_depth: ions.two_qubit_depth,
-            ideal,
+            ideal: single.ideal,
             status: if local { "Simulated".into() } else { "Queued".into() },
-            model,
+            model: single.model,
             approximate,
+            sweep: sweep.map(|(name, _)| Sweep { name: name.clone(), points }),
             local,
             readout: t.readout().cloned(),
             // The rest is IBM's: placement, calibration, device time, mitigation.
@@ -756,13 +793,35 @@ fn fetch_results(creds: &Credentials, job: &Job, remote: &Value) -> Result<BTree
     } else {
         api(creds, "GET", &format!("/jobs/{id}/artifacts/{}", artifact.ok_or("IonQ finished the job but lists no probabilities for it.")?), None)?
     };
-    read_probabilities(&results, &job.measured, job.common.readout.as_ref(), job.common.n_clbits, job.common.shots).ok_or_else(|| "IonQ returned results in a format this version does not understand.".into())
+    counts_of(job, &results)
+}
+
+fn counts_of(job: &Job, results: &Value) -> Result<BTreeMap<String, u64>, String> {
+    read_probabilities(results, &job.measured, job.common.readout.as_ref(), job.common.n_clbits, job.common.shots).ok_or_else(|| "IonQ returned results in a format this version does not understand.".into())
+}
+
+/// The results of a sweep, in the order of its values. Each circuit became a
+/// job of its own at IonQ, which carries the name it was sent with. IonQ does
+/// not say in which order it lists them: without the names, nothing is shown.
+fn fetch_sweep(creds: &Credentials, job: &Job, remote: &Value, values: usize) -> Result<Vec<BTreeMap<String, u64>>, String> {
+    let children: Vec<&str> = remote["child_job_ids"].as_array().into_iter().flatten().filter_map(|id| id.as_str().filter(|id| plain_id(id))).collect();
+    let mut found: Vec<Option<BTreeMap<String, u64>>> = vec![None; values];
+    if children.len() == values {
+        for id in children {
+            let name = api(creds, "GET", &format!("/jobs/{id}"), None)?["name"].as_str().and_then(|n| n.parse::<usize>().ok());
+            if let Some(place) = name.and_then(|k| found.get_mut(k)) {
+                *place = Some(counts_of(job, &api(creds, "GET", &format!("/jobs/{id}/results/probabilities"), None)?)?);
+            }
+        }
+    }
+    found.into_iter().collect::<Option<_>>().ok_or_else(|| "IonQ finished the sweep but does not say which result belongs to which value, so they are not shown. They are in IonQ Quantum Cloud. Send the values one by one instead.".into())
 }
 
 /// Asks IonQ about a job and, if it has finished, brings its results.
 pub fn refresh(id: &str) -> Result<Value, String> {
     let known = load_jobs().into_iter().find(|j| j.common.id == id).ok_or("That job is not in the local history.")?;
-    if known.common.local || (is_final(&known.common.status) && (known.common.counts.is_some() || known.common.status != "Completed")) {
+    let here = known.common.counts.is_some() || known.common.sweep.as_ref().is_some_and(|s| s.points.iter().all(|p| p.counts.is_some()));
+    if known.common.local || (is_final(&known.common.status) && (here || known.common.status != "Completed")) {
         return Ok(job_json(&known));
     }
     let creds = credentials()?;
@@ -774,7 +833,8 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         "started" => "Running",
         _ => "Queued",
     };
-    let counts = if status == "Completed" { Some(fetch_results(&creds, &known, &remote)?) } else { None };
+    let sweep = known.common.sweep.as_ref().filter(|_| status == "Completed").map(|s| fetch_sweep(&creds, &known, &remote, s.points.len()));
+    let counts = if status == "Completed" && sweep.is_none() { Some(fetch_results(&creds, &known, &remote)?) } else { None };
     // Only informative: without it the results are shown anyway.
     let cost = if status == "Completed" && known.estimated.is_some() { api(&creds, "GET", &format!("/jobs/{id}/cost"), None).ok().and_then(|c| price_of(&c["cost"])) } else { None };
     update_job(id, |job| {
@@ -782,6 +842,11 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         job.common.status = still_cancelling(&job.common.status, status);
         job.common.error = (status == "Failed").then(|| explain_failure(&remote["failure"]));
         job.common.counts = counts;
+        match sweep {
+            Some(Ok(all)) => job.common.sweep.iter_mut().flat_map(|s| &mut s.points).zip(all).for_each(|(p, c)| p.counts = Some(c)),
+            Some(Err(e)) => job.common.error = Some(e),
+            None => {}
+        }
         job.seed = remote["noise"]["seed"].as_i64();
     })
 }
@@ -884,11 +949,11 @@ mod tests {
         let t = translate(BELL, &[], machine("fake_forte").unwrap(), &Work::default()).unwrap();
         let rates = Rates { one: 0.0, two: 0.2, readout: 0.0 };
         let shots = 40_000;
-        let counts = model_counts(&t, rates, shots, &AtomicBool::new(false)).0;
+        let counts = model_counts(&t, rates, shots, work::NOISY_SECONDS, &AtomicBool::new(false)).0;
         let odd = (counts.get("01").unwrap_or(&0) + counts.get("10").unwrap_or(&0)) as f64 / shots as f64;
         // The pair becomes a random one: wrong parity half of the time.
         assert!((odd - 0.1).abs() < 0.01, "{odd}");
-        let clean = model_counts(&t, Rates { one: 0.0, two: 0.0, readout: 0.0 }, 500, &AtomicBool::new(false)).0;
+        let clean = model_counts(&t, Rates { one: 0.0, two: 0.0, readout: 0.0 }, 500, work::NOISY_SECONDS, &AtomicBool::new(false)).0;
         assert!(clean.keys().all(|k| k == "00" || k == "11"), "{clean:?}");
         assert!(prepare(BELL, &[], "fake_aria").unwrap()["circuit"].as_str().unwrap().contains("\"ms\""));
     }

@@ -296,6 +296,19 @@ def ionq(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("51-ionq-sweep")
+def ionq_sweep(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.qr2ide.app.docs[0].text = 'param theta = 0.5;\\nqreg q[2];\\ncreg c[2];\\nry(theta) q[0];\\ncnot q[0], q[1];\\nmeasure q -> c;\\n'; window.__ionq.connected = true; window.openRemote('ionq', 'run', 'forte-1')")
+    ide.wait("!document.getElementById('ionq-sweep').hidden", what="the sweep row")
+    ide.js("document.getElementById('ionq-sweep-on').click(); const v = document.getElementById('ionq-sweep-values'); v.value = '0:pi:9'; v.dispatchEvent(new Event('input'))")
+    ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
+    ide.click("#ionq-send")
+    ide.wait("!!document.querySelector('#ionq-joblist .open .ibm-chart circle.device')", what="the points of IonQ")
+    save(ide, "51-ionq-sweep")
+    ide.click("#ibm-close")
+
+
 @shot("50-ionq-price")
 def ionq_price(ide):
     ide.open("02_bell_and_spooky_collapse")

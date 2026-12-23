@@ -21,3 +21,5 @@ To turn it on: `SENDS_TO_QPUS` in `crates/oxid-qr2d/src/ionq.rs`.
 ## A real test on IonQ's simulators
 
 They are free. Since the last real jobs (22 December 2026) these have changed and have only been tried here: measurements moved to the end, loops written out, and swaps that depend on a measurement. One job with lesson 3 on `forte-1` would check most of it.
+
+A sweep is the other thing to try there. IonQ documents how to send several circuits in one job, but not how their results say which circuit they belong to. **Chosen:** each circuit is sent with its number as its name, and the results are read by that name. If IonQ does not return the names, the job ends with a message instead of results that could be in the wrong place. One sweep of three values on `forte-1` would tell.

@@ -32,7 +32,12 @@
     rows: [row('00', 0, 515, 514), row('11', 0, 504, 510), row('10', 0, 3, 0), row('01', 0, 2, 0)],
     fidelity: null, model_fidelity: 0.995, model_vs_device: null, qubits: 2, two_qubit_gates: 1, two_qubit_depth: 1,
   });
-  const finish = (j) => Object.assign(j, {
+  // A sweep: per value, the share of `11` follows sin²(θ/2), as for `ry(θ)` and a cnot.
+  const points = (body, device) => body.sweep.values.map((value) => {
+    const n = body.shots, ideal = Math.round(n * Math.sin(value / 2) ** 2), model = Math.round(ideal * 0.99);
+    return { value, has_ideal: true, has_model: true, has_counts: device, fidelity: device ? 0.996 : null, rows: [row('11', device ? model : 0, model, ideal), row('00', device ? n - model : 0, n - model, n - ideal)] };
+  });
+  const finish = (j) => j.sweep ? Object.assign(j, { status: 'Completed', final: true, has_counts: true, sweep: { name: j.sweep.name, points: points({ shots: j.shots, sweep: { values: j.sweep.points.map((p) => p.value) } }, true) } }) : Object.assign(j, {
     status: 'Completed', final: true, has_counts: true, fidelity: 0.991, model_vs_device: 0.998, seed: 481516,
     rows: [row('00', 498, 515, 514), row('11', 517, 504, 510), row('10', 5, 3, 0), row('01', 4, 2, 0)],
   });
@@ -64,7 +69,8 @@
       const middle = !cut && /measure[^;]*;\s*(h|x) /.test(body.source) && !/if\s*\(/.test(body.source), room = !/q\[29\]/.test(body.source);
       const rewrites = [...loop, ...(middle && room ? ['The measurements in the middle were moved to the end (deferred measurement): 1 more qubit keeps a measured value, and it takes about 1 more two-qubit gate before routing.'] : []), ...(/measure/.test(body.source) ? [] : ['The program measures nothing, so every qubit is measured at the end, into a new register `meas`.']), ...(/if\s*\(/.test(body.source) ? ['The decisions on measured bits became controlled gates (deferred measurement): the measured qubits themselves keep their values, and it takes about 2 more two-qubit gates before routing.'] : [])];
       const r = rates(body.backend);
-      return ok({ backend: body.backend, estimate: { two_qubit_gates: 1, survival: (1 - (r?.two ?? 0.005)), noise: false, useful_limit: 900, typical: !r }, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: middle && !room, circuit, rewrites, cut_rounds: cut, most_rounds: 16, extra_qubits: middle && room ? 1 : 0, extra_two_qubit_gates: rewrites.length > 0 && /if\s*\(/.test(body.source) ? 2 : 0, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
+      const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] }));
+      return ok({ backend: body.backend, params, estimate: { two_qubit_gates: 1, survival: (1 - (r?.two ?? 0.005)), noise: false, useful_limit: 900, typical: !r }, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: middle && !room, circuit, rewrites, cut_rounds: cut, most_rounds: 16, extra_qubits: middle && room ? 1 : 0, extra_two_qubit_gates: rewrites.length > 0 && /if\s*\(/.test(body.source) ? 2 : 0, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
     }
     if (path === 'estimate') { state.lastEstimate = body; return ok(price(body)); }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
@@ -74,7 +80,9 @@
       const machine = machines.find((d) => d.name === body.backend);
       if (machine && !body.local && !(machine.sends && body.accepted?.value === price(body).value)) throw new Error('the page tried to send a job to a quantum computer');
       state.lastBody = body;
+      if (body.sweep && machine) return fail('A sweep goes to the simulators.');
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body);
+      if (body.sweep) made.sweep = { name: body.sweep.name, points: points(body, false) };
       state.jobs.unshift(made);
       return ok(made);
     }

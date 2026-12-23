@@ -1045,7 +1045,7 @@ pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
 }
 
 /// Of two simulations, how the less exact one was done.
-fn less_exact(a: Option<Approximate>, b: Option<Approximate>) -> Option<Approximate> {
+pub(crate) fn less_exact(a: Option<Approximate>, b: Option<Approximate>) -> Option<Approximate> {
     match (a, b) {
         (Some(a), Some(b)) => Some(Approximate { runs: a.runs.min(b.runs), kept: a.kept.min(b.kept) }),
         (a, b) => a.or(b),
@@ -1349,7 +1349,7 @@ pub struct Sweep {
 pub const MAX_SWEEP: usize = 25;
 
 /// The parameters for each value of a sweep (or just `params`, without one).
-fn sweep_params(source: &str, params: &[(String, f64)], sweep: Option<&(String, Vec<f64>)>) -> Result<Vec<(f64, Vec<(String, f64)>)>, String> {
+pub(crate) fn sweep_params(source: &str, params: &[(String, f64)], sweep: Option<&(String, Vec<f64>)>) -> Result<Vec<(f64, Vec<(String, f64)>)>, String> {
     let Some((name, values)) = sweep else { return Ok(vec![(f64::NAN, params.to_vec())]) };
     if !(2..=MAX_SWEEP).contains(&values.len()) {
         return Err(format!("A sweep takes between 2 and {MAX_SWEEP} values."));

@@ -45,6 +45,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("remote.js", include_str!("../../../static/js/remote.js")),
     ("remote_form.js", include_str!("../../../static/js/remote_form.js")),
     ("spectrum.js", include_str!("../../../static/js/spectrum.js")),
+    ("sweep.js", include_str!("../../../static/js/sweep.js")),
     ("state.js", include_str!("../../../static/js/state.js")),
     ("svg.js", include_str!("../../../static/js/svg.js")),
     ("translation.js", include_str!("../../../static/js/translation.js")),
@@ -116,7 +117,7 @@ pub fn router() -> Router {
         .route("/api/ionq/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
             guarded(h, |b| {
                 let accepted = b["accepted"]["value"].as_f64().map(|value| crate::ionq::Price { value, unit: text(&b["accepted"], "unit").into() });
-                crate::ionq::submit_paid(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket"), rounds(b), &crate::ionq::Paid { accepted, debias: b["debias"] == true })
+                crate::ionq::submit_paid(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket"), rounds(b), &crate::ionq::Paid { accepted, debias: b["debias"] == true }, sweep(b))
             }, b)
         }))
         .route("/api/ionq/estimate", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| {

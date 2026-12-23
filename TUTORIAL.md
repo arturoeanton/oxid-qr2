@@ -619,6 +619,10 @@ Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, t
 
 ![An IonQ result next to both local simulations](docs/img/41-ionq-results.png)
 
+A program with a `param` also has the **Sweep** row here. It works as in the IBM tab: write the values, for example `0:pi:9`, and they travel in one job, with one curve as the result.
+
+![A sweep on one of IonQ's simulators: one job, nine values](docs/img/51-ionq-sweep.png)
+
 Pick `qpu.forte-1` to see what a real machine would cost. IonQ gives the price for your account, this program and these shots. **Debiasing** runs several versions of the circuit, each on other ions, and averages them; it needs 500 shots or more. The **Run** button stays off in this version.
 
 ![The price of a program on one of IonQ's quantum computers](docs/img/50-ionq-price.png)

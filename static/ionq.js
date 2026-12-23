@@ -8,10 +8,12 @@
 import { ago, approximateNote, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, TOO_SPREAD, wait } from './js/remote.js';
 import { compare } from './js/compare.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
+import { SweepRow, sweepDetail } from './js/sweep.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
 
-const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false };
+const ionq = { status: null, devices: [], device: null, prep: null, jobs: [], open: null, tab: 'run', timer: null, busy: false, stopping: false, loading: false, loadError: '', practice: false, pick: {} };
+const sweepRow = new SweepRow('ionq');
 const el = (id) => document.getElementById('ionq-' + id);
 const ask = (path, body, method) => call('/api/ionq/' + path, body, method);
 const chosen = () => ionq.devices.find((d) => d.name === ionq.device);
@@ -200,6 +202,8 @@ function drawRun() {
     : usable(p) && !p.has_model ? 'IonQ\'s simulators are free. IonQ publishes no rates for this model and this key cannot read the machine\'s characterization, so there is no local model to compare with.'
     : d.name === 'forte-enterprise-1' ? 'IonQ\'s simulators are free. The local model uses the machine\'s current characterization: IonQ publishes no rates for this one.'
     : 'IonQ\'s simulators are free. The local model uses the same rates that IonQ documents.';
+  // One job with a circuit per value; the machines take one program at a time here.
+  sweepRow.draw(p, !machine && !p?.mid_measurements);
   form.sync(p);
 }
 
@@ -228,11 +232,12 @@ function drawJobs() {
     <div class="ibm-job${j.id === ionq.open ? ' open' : ''}">
       <button class="ibm-job-head" data-job="${esc(j.id)}" aria-expanded="${j.id === ionq.open}">
         ${chip(j)}<span class="ibm-job-title">${esc(j.title)}</span>
-        <span class="ibm-muted">${esc(j.backend)} · ${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
+        <span class="ibm-muted">${esc(j.backend)} · ${j.sweep ? `${esc(j.sweep.name)} at ${j.sweep.points.length} values · ` : ''}${j.shots.toLocaleString()} shots · ${ago(j.created)}</span>
       </button>
       ${j.id === ionq.open ? detail(j) : ''}
     </div>`).join('');
   for (const b of list.querySelectorAll('[data-job]')) b.onclick = () => { ionq.open = ionq.open === b.dataset.job ? null : b.dataset.job; renderJobs(); };
+  for (const s of list.querySelectorAll('[data-pick]')) s.onchange = () => { ionq.pick[s.dataset.pick] = s.value; renderJobs(); };
   for (const b of list.querySelectorAll('[data-act]')) b.onclick = () => act(b.dataset.id, b.dataset.act);
 }
 
@@ -240,6 +245,7 @@ function detail(j) {
   let body;
   if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
   else if (!j.final) body = `<p class="ibm-muted">${{ Running: j.qpu ? 'The quantum computer is running your circuit.' : 'IonQ is simulating your circuit.', Cancelling: 'IonQ was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (j.sweep) body = sweepDetail(j, ionq.pick[j.id]) + approximateNote(j);
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const noisy = j.backend !== 'ideal';
@@ -314,13 +320,13 @@ async function send(local, accepted) {
   ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = translation.follow();
   fail(''); renderRun();
   try {
-    const key = jobKey();
-    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, accepted, debias: debias(), rounds: translation.rounds, title: programTitle(), local, ticket: ionq.ticket });
+    const key = jobKey(), sweep = local || !accepted ? sweepRow.asked() : null;
+    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, accepted, debias: debias(), sweep, rounds: translation.rounds, title: programTitle(), local, ticket: ionq.ticket });
     ionq.jobs = [job, ...ionq.jobs];
     ionq.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.
-    form.sent(job, local, key);
-    ionq.tab = form.guest ? 'run' : 'jobs';
+    if (!sweep) form.sent(job, local, key);
+    ionq.tab = form.guest && !sweep ? 'run' : 'jobs';
   } catch (e) { fail(e.message); }
   ionq.busy = false;
   translation.done(ionq.ticket);
