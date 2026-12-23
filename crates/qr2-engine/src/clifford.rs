@@ -8,11 +8,15 @@
 //! a **table of bits**.
 //!
 //! ## The tableau (Aaronson–Gottesman, 2004)
-//! `2n + 1` rows × `2n + 1` bits: rows `0..n` are *destabilizers*, rows
-//! `n..2n` are stabilizers and the last one is scratch. Each row stores the
-//! `x`, `z` bits of one Pauli per qubit and a sign bit `r`. Memory is `O(n²)`
-//! bits and each gate costs `O(n)`: 500 qubits fit in ~130 KB, where a
-//! statevector would need `2^500` amplitudes.
+//! `2n` rows × `2n + 1` bits: `n` *destabilizers* and `n` stabilizers. Each row
+//! has the `x`, `z` bits of one Pauli per qubit and a sign bit `r`. Memory is
+//! `O(n²)` bits: 500 qubits fit in ~130 KB, where a statevector would need
+//! `2^500` amplitudes.
+//!
+//! The table is stored **by columns**: the bits of one qubit in all the rows are
+//! together. A gate changes one or two columns, the same way in every row, so 64
+//! rows are updated at once: `2n / 64` steps. A measurement multiplies many rows
+//! by the same one, and that too is done for 64 of them at a time.
 //!
 //! The price: only `H`, `S`, `CNOT` and whatever is built from them (`X`, `Y`,
 //! `Z`, `CZ`, `SWAP`…). A single `T` takes the state out of the stabilizer
@@ -28,11 +32,13 @@ use qr2_lang::OpKind;
 #[derive(Clone)]
 pub struct CliffordTableauBackend {
     n: usize,
-    /// 64-bit words per row.
+    /// 64-bit words for `n` rows.
     w: usize,
+    /// For each qubit, its bits in every row: `w` words of destabilizers and `w` of stabilizers.
     x: Vec<u64>,
     z: Vec<u64>,
-    r: Vec<bool>,
+    /// The sign of every row, in the same order.
+    r: Vec<u64>,
 }
 
 impl CliffordTableauBackend {
@@ -41,92 +47,118 @@ impl CliffordTableauBackend {
             return Err(EngineError(format!("Clifford: invalid number of qubits ({n})")));
         }
         let w = n.div_ceil(64);
-        let mut t = CliffordTableauBackend { n, w, x: vec![0; (2 * n + 1) * w], z: vec![0; (2 * n + 1) * w], r: vec![false; 2 * n + 1] };
+        let mut t = CliffordTableauBackend { n, w, x: vec![0; 2 * n * w], z: vec![0; 2 * n * w], r: vec![0; 2 * w] };
         t.reset();
         Ok(t)
     }
 
-    #[inline]
-    fn bit(v: &[u64], w: usize, row: usize, q: usize) -> bool {
-        (v[row * w + q / 64] >> (q % 64)) & 1 == 1
+    /// Where the words of qubit `q` start.
+    fn column(&self, q: usize) -> usize {
+        q * 2 * self.w
     }
 
     pub fn apply_clifford(&mut self, g: CliffGate) {
-        let w = self.w;
-        for row in 0..2 * self.n {
-            match g {
-                CliffGate::H(a) => {
-                    let (i, m) = (row * w + a as usize / 64, 1u64 << (a % 64));
-                    let (xa, za) = (self.x[i] & m, self.z[i] & m);
-                    self.r[row] ^= xa != 0 && za != 0;
-                    self.x[i] = (self.x[i] & !m) | za;
-                    self.z[i] = (self.z[i] & !m) | xa;
+        let len = 2 * self.w;
+        match g {
+            CliffGate::H(a) => {
+                let a = self.column(a as usize);
+                let (x, z) = (&mut self.x[a..a + len], &mut self.z[a..a + len]);
+                for ((x, z), r) in x.iter_mut().zip(z).zip(&mut self.r) {
+                    *r ^= *x & *z;
+                    std::mem::swap(x, z);
                 }
-                CliffGate::S(a) => {
-                    let (i, m) = (row * w + a as usize / 64, 1u64 << (a % 64));
-                    let xa = self.x[i] & m;
-                    self.r[row] ^= xa != 0 && self.z[i] & m != 0;
-                    self.z[i] ^= xa;
+            }
+            CliffGate::S(a) => {
+                let a = self.column(a as usize);
+                for ((x, z), r) in self.x[a..a + len].iter().zip(&mut self.z[a..a + len]).zip(&mut self.r) {
+                    *r ^= x & *z;
+                    *z ^= x;
                 }
-                CliffGate::Cx(a, b) => {
-                    let (ia, ma) = (row * w + a as usize / 64, 1u64 << (a % 64));
-                    let (ib, mb) = (row * w + b as usize / 64, 1u64 << (b % 64));
-                    let (xa, za, xb, zb) = (self.x[ia] & ma != 0, self.z[ia] & ma != 0, self.x[ib] & mb != 0, self.z[ib] & mb != 0);
-                    self.r[row] ^= xa && zb && (xb == za);
-                    if xa {
-                        self.x[ib] ^= mb;
-                    }
-                    if zb {
-                        self.z[ia] ^= ma;
-                    }
+            }
+            CliffGate::Cx(a, b) => {
+                let (a, b) = (self.column(a as usize), self.column(b as usize));
+                for k in 0..len {
+                    let (xa, zb) = (self.x[a + k], self.z[b + k]);
+                    self.r[k] ^= xa & zb & !(self.x[b + k] ^ self.z[a + k]);
+                    self.x[b + k] ^= xa;
+                    self.z[a + k] ^= zb;
                 }
             }
         }
     }
 
-    /// `row h ← row h · row i`, with the correct sign. The exponent of `i`
-    /// contributed by each qubit is counted in parallel per word with `popcount`.
-    fn rowsum(&mut self, h: usize, i: usize) {
-        let w = self.w;
-        let (mut plus, mut minus) = (0u32, 0u32);
-        for k in 0..w {
-            let (x1, z1) = (self.x[i * w + k], self.z[i * w + k]);
-            let (x2, z2) = (self.x[h * w + k], self.z[h * w + k]);
-            let (y, xo, zo) = (x1 & z1, x1 & !z1, !x1 & z1);
-            plus += ((y & z2 & !x2) | (xo & z2 & x2) | (zo & x2 & !z2)).count_ones();
-            minus += ((y & x2 & !z2) | (xo & z2 & !x2) | (zo & x2 & z2)).count_ones();
-            self.x[h * w + k] = x1 ^ x2;
-            self.z[h * w + k] = z1 ^ z2;
+    /// Multiplies by row `p` (a stabilizer) every row in `rows`, 64 at a time and
+    /// with the correct sign. Each qubit contributes a power of `i` to each
+    /// product: they are added modulo 4 in two bits per row, `low` and `high`.
+    fn multiply_rows(&mut self, rows: &[u64], p: usize) {
+        let (at, bit) = (self.w + p / 64, p % 64);
+        let (mut low, mut high) = (vec![0u64; rows.len()], vec![0u64; rows.len()]);
+        for q in 0..self.n {
+            let c = self.column(q);
+            let (x1, z1) = (self.x[c + at] >> bit & 1 == 1, self.z[c + at] >> bit & 1 == 1);
+            if !x1 && !z1 {
+                continue;
+            }
+            let (xs, zs) = (&mut self.x[c..c + rows.len()], &mut self.z[c..c + rows.len()]);
+            for ((((x, z), m), low), high) in xs.iter_mut().zip(zs).zip(rows).zip(&mut low).zip(&mut high) {
+                let (x2, z2) = (*x, *z);
+                let (plus, minus) = match (x1, z1) {
+                    (true, true) => (z2 & !x2, x2 & !z2),
+                    (true, false) => (z2 & x2, z2 & !x2),
+                    _ => (x2 & !z2, x2 & z2),
+                };
+                *high ^= *low & plus;
+                *low ^= plus;
+                *high ^= !*low & minus;
+                *low ^= minus;
+                *x ^= if x1 { *m } else { 0 };
+                *z ^= if z1 { *m } else { 0 };
+            }
         }
-        let total = (2 * (self.r[h] as u32 + self.r[i] as u32) + plus + 4 * w as u32 * 64 - minus) & 3;
-        self.r[h] = total == 2;
+        let sign = if self.r[at] >> bit & 1 == 1 { !0 } else { 0 };
+        for (((r, m), low), high) in self.r.iter_mut().zip(rows).zip(low).zip(high) {
+            *r = *r & !m | m & !low & (high ^ *r ^ sign);
+        }
     }
 
     /// Expectation value (−1, 0 or +1) of the Hermitian Pauli `X^x Z^z` on `q`
     /// (`x = z = 1` means `Y`).
-    fn expect(&mut self, q: usize, x: bool, z: bool) -> i32 {
-        let (n, w) = (self.n, self.w);
-        let anti = |s: &Self, row: usize| (x && Self::bit(&s.z, w, row, q)) ^ (z && Self::bit(&s.x, w, row, q));
-        // If it anticommutes with some stabilizer, the expectation value is 0.
-        if (n..2 * n).any(|row| anti(self, row)) {
+    fn expect(&self, q: usize, x: bool, z: bool) -> i32 {
+        let (w, c) = (self.w, self.column(q));
+        // The rows that anticommute with it.
+        let anti = |k: usize| (if x { self.z[c + k] } else { 0 }) ^ (if z { self.x[c + k] } else { 0 });
+        // If one of them is a stabilizer, the expectation value is 0.
+        if (w..2 * w).any(|k| anti(k) != 0) {
             return 0;
         }
         // Otherwise ±P is in the group: it is the product of the stabilizers
-        // whose partner destabilizer anticommutes with P.
-        let s = 2 * n;
-        self.x[s * w..].fill(0);
-        self.z[s * w..].fill(0);
-        self.r[s] = false;
-        for i in 0..n {
-            if anti(self, i) {
-                self.rowsum(s, i + n);
+        // whose partner destabilizer anticommutes with P. Written as
+        // `i^(number of Y) · X^x Z^z`, moving each X to the left past the Z of the
+        // rows before it changes the sign.
+        let rows: Vec<(usize, u64)> = (0..w).map(|k| (w + k, anti(k))).filter(|(_, m)| *m != 0).collect();
+        let (mut ys, mut signs) = (0u32, 0u32);
+        for (k, m) in &rows {
+            signs ^= (self.r[*k] & m).count_ones();
+        }
+        for q in 0..self.n {
+            let c = self.column(q);
+            // Is the number of Z in the previous words odd? (all ones, or zero)
+            let mut before = 0u64;
+            for &(k, m) in &rows {
+                let (x, z) = (self.x[c + k] & m, self.z[c + k] & m);
+                ys += (x & z).count_ones();
+                // Bit `i`: the parity of the bits of `z` up to `i`.
+                let mut upto = z;
+                for shift in [1, 2, 4, 8, 16, 32] {
+                    upto ^= upto << shift;
+                }
+                signs ^= (x & (upto << 1 ^ before)).count_ones();
+                before ^= 0u64.wrapping_sub(upto >> 63);
             }
         }
-        if self.r[s] {
-            -1
-        } else {
-            1
-        }
+        // The Y of the result is not a sign.
+        let power = (ys + 4 - u32::from(x && z) + 2 * (signs & 1)) & 3;
+        1 - power as i32
     }
 
     /// Measures all the qubits on a copy: one sample and its probability `2^-k`.
@@ -160,10 +192,11 @@ impl StateBackend for CliffordTableauBackend {
     fn reset(&mut self) {
         self.x.fill(0);
         self.z.fill(0);
-        self.r.fill(false);
+        self.r.fill(0);
         for i in 0..self.n {
-            self.x[i * self.w + i / 64] |= 1 << (i % 64); // destabilizer i = X_i
-            self.z[(i + self.n) * self.w + i / 64] |= 1 << (i % 64); // stabilizer i = Z_i
+            let c = self.column(i) + i / 64;
+            self.x[c] |= 1 << (i % 64); // destabilizer i = X_i
+            self.z[c + self.w] |= 1 << (i % 64); // stabilizer i = Z_i
         }
     }
     fn apply_batch(&mut self, ops: &[&OpKind]) -> Result<(), EngineError> {
@@ -189,23 +222,21 @@ impl StateBackend for CliffordTableauBackend {
         (1.0 - self.expect(q, false, true) as f64) / 2.0
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
-        let (n, w) = (self.n, self.w);
+        let (w, c) = (self.w, self.column(q));
         // A stabilizer that anticommutes with Z_q (has X on q) ⇒ random outcome.
-        let Some(p) = (n..2 * n).find(|&row| Self::bit(&self.x, w, row, q)) else { return };
-        for row in 0..2 * n {
-            if row != p && Self::bit(&self.x, w, row, q) {
-                self.rowsum(row, p);
-            }
-        }
+        let mut rows = self.x[c..c + 2 * w].to_vec();
+        let Some(k) = (0..w).find(|k| rows[w + k] != 0) else { return };
+        let bit = 1u64 << rows[w + k].trailing_zeros();
+        rows[w + k] &= !bit;
+        self.multiply_rows(&rows, k * 64 + bit.trailing_zeros() as usize);
         // The old stabilizer becomes a destabilizer and ±Z_q comes in.
-        let (d, src) = ((p - n) * w, p * w);
-        self.x.copy_within(src..src + w, d);
-        self.z.copy_within(src..src + w, d);
-        self.r[p - n] = self.r[p];
-        self.x[src..src + w].fill(0);
-        self.z[src..src + w].fill(0);
-        self.z[src + q / 64] = 1 << (q % 64);
-        self.r[p] = outcome == 1;
+        let retire = |words: &mut [u64]| {
+            words[k] = words[k] & !bit | words[w + k] & bit;
+            words[w + k] &= !bit;
+        };
+        self.x.chunks_exact_mut(2 * w).chain(self.z.chunks_exact_mut(2 * w)).chain([&mut self.r[..]]).for_each(retire);
+        self.z[c + w + k] |= bit;
+        self.r[w + k] |= if outcome == 1 { bit } else { 0 };
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
         // Exact Bloch vector of each qubit: <X>, <Y>, <Z> ∈ {−1, 0, +1}.
@@ -255,6 +286,6 @@ impl StateBackend for CliffordTableauBackend {
         true
     }
     fn memory_bytes(&self) -> usize {
-        (self.x.len() + self.z.len()) * 8 + self.r.len()
+        (self.x.len() + self.z.len() + self.r.len()) * 8
     }
 }
