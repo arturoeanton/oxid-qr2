@@ -1949,6 +1949,20 @@ fn per_operation_noise() {
         }
     }
     // 5. A model of another size is rejected.
+    // With matrix product states, the same noise: here with qubits that are not neighbours,
+    // a decision, and coherence that lasts more and less than the energy.
+    let src = "qreg q[4]; creg c[4]; h q[0]; cnot q[0], q[3]; ry(0.9) q[1]; cnot q[1], q[2]; cnot q[3], q[1]; ry(0.4) q[2]; cnot q[2], q[0]; measure q[0] -> c[0]; if (c[0] == 1) { h q[1]; } h q[3]; measure q[1] -> c[1]; measure q[2] -> c[2]; measure q[3] -> c[3];";
+    let mixed = Arc::new(qr2_lang::compile(src, &CompileOptions { fusion: Fusion::Off, arity2: true, ..CompileOptions::exact() }).unwrap());
+    for (t1, t2) in [(1.0, 1.7), (1.0, 0.6)] {
+        let sites: Vec<SiteNoise> = mixed.ops.iter().map(|op| SiteNoise { decay: op.qubits().iter().map(|q| (*q, Decay::during(0.15, t1, t2))).collect(), depolarize: 0.05, flip: [0.03, 0.08] }).collect();
+        let run = |kind| run_shots_sites(&mixed, kind, &cfg, &sites, 21, 30_000, 1 << 30, &go).unwrap();
+        let (whole, bonds) = (run(BackendKind::ExactSoa), run(BackendKind::Mps));
+        let d = spread(&whole.counts, &bonds.counts, 30_000);
+        assert!(d < 0.02 && bonds.fidelity > 0.999, "T2 = {t2}·T1: matrix product states differ by {d}");
+        // Out of time before the first run: nothing, and no error.
+        let none = qr2_engine::run_shots_sites_until(&mixed, BackendKind::Mps, &cfg, &sites, 1, 100, 1 << 30, Some(std::time::Instant::now()), &go).unwrap();
+        assert!(none.counts.is_empty());
+    }
     assert!(run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &[], 1, 10, 1 << 30, &go).is_err());
     // Stopped from outside: an error at once, not half a histogram.
     let halt = AtomicBool::new(true);

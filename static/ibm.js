@@ -4,7 +4,7 @@
 // The API key is typed here once and sent to this computer's own server,
 // which stores it in a private file and talks to IBM. It is never kept in
 // the browser and never comes back.
-import { keepPlace, programTitle as ibmTitle, rewrites } from './js/remote.js';
+import { approximateNote, keepPlace, programTitle as ibmTitle, rewrites, TOO_SPREAD } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
@@ -372,7 +372,7 @@ function jobDetail(j) {
     const top = Math.max(1, ...j.rows.map((r) => Math.max(r.device, r.ideal, r.model)));
     const label = (r) => r.cregs.length > 1 ? r.cregs.map((c) => `${esc(c.name)}=${c.value}`).join(' ') : '';
     const rates = j.model_rates ? `${j.model_calibrated ? 'on the chosen qubits, ' : 'chip medians: '}two-qubit error ${pct(j.model_rates.two_qubit)}, readout ${pct(j.model_rates.readout)}` : '';
-    const head = j.local
+    const head = j.too_spread ? `<p class="ibm-fidelity">${TOO_SPREAD}</p>` : j.local
       ? `<p class="ibm-fidelity"><b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IBM: the native circuit ran on this computer with ${isPractice(j.backend) ? 'the calibration this practice copy keeps' : 'the device\'s latest calibration'} (${rates}).</span></p>`
       : (j.fidelity != null ? `<p class="ibm-fidelity"><b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
           (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; device and model agree with each other ${pct(j.model_vs_device, 1)}.</span>` : ' <span class="ibm-muted">The difference is the noise of the real machine.</span>') + '</p>' : '');
@@ -389,7 +389,7 @@ function jobDetail(j) {
           <span class="ibm-count">${[j.local ? '' : num('device', r.device), j.has_model ? num('model', r.model) : '', j.has_ideal ? num('ideal', r.ideal) : ''].filter(Boolean).join(' ')}</span>
         </div>`).join('') + '</div>' +
       (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
-      mitigationNote(j) +
+      mitigationNote(j) + approximateNote(j) +
       (j.has_model ? `<p class="ibm-muted">${j.model_calibrated
         ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). Waiting qubits lose energy and phase, also while others are read. It leaves out crosstalk between neighbours and systematic errors, so the real device usually does a little worse.'
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');

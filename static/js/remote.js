@@ -20,6 +20,19 @@ export function rewrites(p) {
     (p.cut_rounds ? `<label>Write the loop out <input type="number" data-rounds min="1" max="${p.most_rounds}" value="${p.cut_rounds}"> times <span class="ibm-muted">(up to ${p.most_rounds}; more rounds, more gates)</span></label>` : '') +
     '<span class="ibm-muted">The results are read back into the program\'s own registers, as here.</span></div>';
 }
+/** How a large circuit was simulated here with noise, when it was not the usual way. */
+export function approximateNote(j) {
+  const a = j.approximate;
+  const lines = [];
+  if (a) {
+    lines.push('The simulation with noise used matrix product states, because the whole state would not fit.' +
+      (a.runs < j.shots ? ` There was time for ${a.runs.toLocaleString('en-US')} of the ${j.shots.toLocaleString('en-US')} runs: its bars are scaled.` : '') +
+      (a.kept < 0.9999 ? ` It is approximate: it kept ${pct(a.kept, 1)} of the state.` : ''));
+  }
+  return lines.map((l) => `<p class="ibm-muted">${l}</p>`).join('');
+}
+/** The first line of a result whose outcomes are too many for an agreement figure. */
+export const TOO_SPREAD = 'Almost every run gives a different outcome, so counting how many coincide says nothing about the agreement. Look at expectation values instead, or measure fewer qubits.';
 /** Draws part of the dialog again without losing the keyboard's place or what was unfolded. */
 export function keepPlace(draw) {
   const box = $('ibm'), name = (e) => e.id || e.tagName + JSON.stringify(e.dataset) + (e.tagName === 'SUMMARY' ? e.textContent : '');

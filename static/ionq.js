@@ -5,7 +5,7 @@
 // The API key is typed here once and sent to this computer's own server, which
 // stores it in a private file and talks to IonQ. It is never kept in the
 // browser and never comes back.
-import { ago, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, wait } from './js/remote.js';
+import { ago, approximateNote, call, histogram, keepPlace, pct, plural, programTitle, rewrites, setupDialog, TOO_SPREAD, wait } from './js/remote.js';
 import { jobKey, RemoteForm } from './js/remote_form.js';
 import { noiseLine, Translation, usable } from './js/translation.js';
 const { app, esc } = window.qr2ide;
@@ -196,7 +196,7 @@ function detail(j) {
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const noisy = j.backend !== 'ideal';
-    const head = j.local
+    const head = j.too_spread ? TOO_SPREAD : j.local
       ? `<b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IonQ: the native circuit ran on this computer (${ratesText(j.rates)}).</span>`
       : j.fidelity == null ? '' : `<b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
         (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; IonQ and this computer agree with each other ${pct(j.model_vs_device, 1)}.</span>`
@@ -205,7 +205,7 @@ function detail(j) {
     if (!j.local) series.push(['device', noisy ? `IonQ, with the noise of ${j.backend}` : 'IonQ, ideal']);
     if (j.has_model) series.push(['model', 'this computer, with noise']);
     if (j.has_ideal) series.push(['ideal', 'this computer, ideal']);
-    body = `<p class="ibm-fidelity">${head}</p>` + histogram(j, series) +
+    body = `<p class="ibm-fidelity">${head}</p>` + histogram(j, series) + approximateNote(j) +
       (j.has_model ? '<p class="ibm-muted">The local model puts a random error after each gate, with one rate for one-qubit gates and one for two-qubit gates. It is the model IonQ documents, a simplification: a real machine has other errors too.</p>' : '');
   }
   const foot = [plural(j.qubits, 'qubit'), `${plural(j.two_qubit_gates, 'two-qubit gate')} in ${plural(j.two_qubit_depth, 'layer')}`, j.native ? 'native gates' : 'OpenQASM 3', j.local ? '' : `job ${esc(j.id)}`, j.seed == null ? '' : `noise seed ${j.seed}`].filter(Boolean).join(' · ');

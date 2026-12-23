@@ -40,7 +40,7 @@ pub use metal::MetalZeroCopyBackend;
 pub use machine::{create_backend, estimate_bytes, metal_available, EngineConfig, Event, Machine, NoiseModel};
 pub use mps::MpsSvdBackend;
 pub use pauli::clifford_gates;
-pub use shots::{terminal_measurements, run_shots, run_shots_unless, run_shots_sites, Decay, ShotsReport, SiteNoise};
+pub use shots::{terminal_measurements, run_shots, run_shots_unless, run_shots_sites, run_shots_sites_until, Decay, ShotsReport, SiteNoise};
 pub use soa::{CpuSoaBackend, HybridOracleBackend};
 pub use telemetry::{BasisEntry, BondInfo, QubitTelemetry, Snapshot};
 

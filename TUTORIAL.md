@@ -543,6 +543,8 @@ A perfect Bell pair gives only `00` and `11`. The device also returned some `01`
 
 **Simulate here first**, next to the Run button, produces only the two local series without sending anything to IBM. Use it to see what to expect before spending device time. While it runs, the same button says **■ Stop** and ends it. It also stops a job for the device while its local prediction is being computed, and then nothing is sent to IBM. The model uses the calibration of the chosen qubits (gate errors, readout errors, and how fast each qubit loses its state while it waits). It ignores crosstalk between neighbours, so the real device usually does a little worse than predicted.
 
+Circuits of more than 24 qubits are simulated too, with matrix product states, for 30 seconds at most. The result says when there was not time for all the runs, or when the simulation is approximate. Try it with lesson 6 (60 qubits) on `fake_kingston`.
+
 Things to try: send lesson 3 (teleportation) or lesson 4 (Grover) and watch the agreement drop as the circuit gets deeper. Then compare with lesson 14, where you set the noise yourself.
 
 If something goes wrong (no device time left, the device is reserved, the key was revoked), the dialog says what happened and what to do next. If the list of devices cannot be loaded, **Try again** asks IBM once more.

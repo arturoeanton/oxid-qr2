@@ -70,7 +70,7 @@
 //! their noise, exactly as "Simulate here first" does for the real device.
 
 use qr2_lang::device::{decides, defer, measure_everything, unroll_up_to, ForDevice, Readout};
-use crate::work::{self, fits, with_ticket, Errors, Work};
+use crate::work::{self, fits, with_ticket, Approximate, Errors, Work};
 use qr2_lang::isa::{to_isa_watched, Calibration, IsaCircuit, Target};
 use qr2_lang::watch::{Stage, Watch};
 use qr2_lang::{compile_with, CompileEnv, CompileOptions, Fusion, Program};
@@ -169,6 +169,9 @@ pub struct JobRecord {
     /// The model used the calibration of each qubit (not the chip medians).
     #[serde(default)]
     pub model_calibrated: bool,
+    /// The model was a large one: how it was simulated.
+    #[serde(default)]
+    pub approximate: Option<Approximate>,
     /// Result from the device, once it has finished (bits → count).
     #[serde(default)]
     pub counts: Option<BTreeMap<String, u64>>,
@@ -1041,6 +1044,14 @@ pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
     (program.ops.len() as f64) * (shots as f64) * (1u64 << program.n_qubits.min(40)) as f64 > 4e10
 }
 
+/// Of two simulations, how the less exact one was done.
+fn less_exact(a: Option<Approximate>, b: Option<Approximate>) -> Option<Approximate> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(Approximate { runs: a.runs.min(b.runs), kept: a.kept.min(b.kept) }),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Too long to even translate again for a simulation that would not be done.
 fn hopeless(program: &Program, shots: u64) -> bool {
     program.ops.len() > 200_000 && too_much_work(program, shots)
@@ -1048,14 +1059,23 @@ fn hopeless(program: &Program, shots: u64) -> bool {
 
 /// The same, on the ideal simulator: the reference the device is compared against.
 pub(crate) fn ideal_counts(source: &str, params: &[(String, f64)], shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
-    let options = CompileOptions { max_qubits: 24, ..CompileOptions::exact() };
-    let Ok(mut program) = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }) else { return BTreeMap::new() };
-    // A program that measures nothing is measured whole on the device too.
-    measure_everything(&mut program);
+    let options = CompileOptions { max_qubits: work::WHOLE_QUBITS, ..CompileOptions::exact() };
+    let whole = compile_with(source, &options, CompileEnv { params, assets: Some(&no_panel) }).ok().map(|mut program| {
+        // A program that measures nothing is measured whole on the device too.
+        measure_everything(&mut program);
+        program
+    });
     // One simulation is enough if everything is measured at the end.
-    if qr2_engine::terminal_measurements(&program).is_none() && too_much_work(&program, shots) {
-        return BTreeMap::new();
-    }
+    let whole = whole.filter(|p| qr2_engine::terminal_measurements(p).is_some() || !too_much_work(p, shots));
+    let Some(program) = whole else {
+        let Ok(mut program) = compile_for_hardware(source, params) else { return BTreeMap::new() };
+        measure_everything(&mut program);
+        let n = program.n_clbits;
+        if n > 64 || hopeless(&program, shots) {
+            return BTreeMap::new();
+        }
+        return work::large_ideal_counts(program, shots, stop).into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect();
+    };
     let n = program.n_clbits;
     let report = qr2_engine::run_shots_unless(&Arc::new(program), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), None, 7, shots, 0, crate::system::default_guard_bytes(), stop);
     report.map(|r| r.counts.into_iter().map(|(bits, count)| (bit_string(bits, n), count)).collect()).unwrap_or_default()
@@ -1227,19 +1247,17 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
     sites
 }
 
-/// Simulates the native circuit here with the calibrated noise of its qubits.
-fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, readout: Option<&Readout>, cal: &DeviceCal, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
-    let options = CompileOptions { max_qubits: 26, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
-    let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
-    // Each shot is a full simulation: if it is too much work, there is no model.
-    if too_much_work(&native, shots) {
-        return BTreeMap::new();
-    }
+/// Simulates the native circuit here with the calibrated noise of its qubits,
+/// for `seconds` at most when it is a large one (see [`work::noisy_counts`]).
+#[allow(clippy::too_many_arguments)]
+fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, readout: Option<&Readout>, cal: &DeviceCal, shots: u64, seconds: f64, stop: &AtomicBool) -> (BTreeMap<String, u64>, Option<Approximate>) {
+    let options = CompileOptions { max_qubits: 4096, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return Default::default() };
     let sites = model_sites(&native, &isa_virtual.physical, cal);
     let n = program.n_clbits;
     let read = program_bits(&native, readout);
-    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
-    report.map(|r| merge(r.counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count)))).unwrap_or_default()
+    let (counts, approximate) = work::noisy_counts(native, &sites, shots, seconds, stop);
+    (merge(counts.into_iter().map(|(bits, count)| (bit_string(read(bits), n), count))), approximate)
 }
 
 /// Seconds since 1970 as an ISO-8601 date (UTC), without dependencies.
@@ -1392,7 +1410,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     let mut first: Option<(Program, IsaCircuit, Option<Readout>)> = None;
     let mut points = Vec::new();
     let mut circuits = Vec::new();
-    let (mut rates, mut calibrated) = (None, false);
+    let (mut rates, mut calibrated, mut approximate) = (None, false, None);
     for (value, at) in &runs {
         let mut program = compile_for_hardware(source, at)?;
         measure_everything(&mut program);
@@ -1413,7 +1431,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         // The same circuit with `q[i]` names, to simulate it here with noise.
         // With per-qubit calibration, the model uses the rates of the chosen
         // qubits; if IBM did not provide it, the chip medians.
-        let virtual_isa = if sent.n_qubits <= 24 && !hopeless(&sent, shots) { translate_for(&sent, backend, &device, quality, false, &work.watch).ok() } else { None };
+        let virtual_isa = if !hopeless(&sent, shots) { translate_for(&sent, backend, &device, quality, false, &work.watch).ok() } else { None };
         drop(turn);
         work.check()?;
         work.watch.begin(Stage::Simulating, 0, 0);
@@ -1424,7 +1442,9 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
                 let read = mean(isa.read.iter().filter_map(|q| cal.quality.readout(*q)).collect());
                 rates = read.map(|r| (two.unwrap_or(0.0), r));
                 calibrated = true;
-                calibrated_counts(&program, v, readout.as_ref(), cal, shots, &work.watch.stop)
+                let (counts, how) = calibrated_counts(&program, v, readout.as_ref(), cal, shots, work::NOISY_SECONDS / runs.len().min(10) as f64, &work.watch.stop);
+                approximate = less_exact(approximate, how);
+                counts
             }
             (Some(v), None) => {
                 let median = creds.as_ref().and_then(|creds| device_rates(creds, backend));
@@ -1451,7 +1471,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
     let (options, applied) = sampler_options(if local { Mitigation::default() } else { mitigation }, &IsaCircuit { mid_measurements: circuits.iter().any(|c| c.mid_measurements), ..worst });
     let id = if local {
         if points.iter().any(|p| p.model.is_empty()) {
-            return Err("This program is too large to simulate here with the device's noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into());
+            return Err("This program is too large to simulate here with the device's noise: its qubits get too entangled, or a single run takes too long. Try with fewer qubits or gates.".into());
         }
         local_id()
     } else {
@@ -1467,6 +1487,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         model: if single { points[0].model.clone() } else { BTreeMap::new() },
         model_rates: rates,
         model_calibrated: calibrated,
+        approximate,
         local,
         backend: backend.to_string(),
         title: title.chars().take(80).collect(),
@@ -1562,7 +1583,7 @@ fn sampler_options(asked: Mitigation, isa: &IsaCircuit) -> (Value, Vec<String>) 
 /// too large to simulate here or there is no calibration.
 fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal, observables: &[crate::estimator::Observable], asked: Mitigation, shots: u64, stop: &AtomicBool) -> (Vec<f64>, Vec<f64>, Vec<String>) {
     use crate::estimator::{extrapolate, fold, groups, mean_parity, measured_in, NOISE_FACTORS};
-    if bare.n_qubits > 24 || hopeless(bare, shots) {
+    if bare.n_qubits > work::WHOLE_QUBITS || hopeless(bare, shots) {
         return (Vec::new(), Vec::new(), Vec::new());
     }
     let (settings, which) = groups(observables, bare.n_qubits);
@@ -1576,7 +1597,7 @@ fn model_values(bare: &Program, backend: &str, device: &Device, cal: &DeviceCal,
         let mut counts = Vec::new();
         for &f in factors {
             let folded = IsaCircuit { qasm: fold(&isa.qasm, f), ..isa.clone() };
-            let c = calibrated_counts(&read, &folded, None, cal, shots, stop);
+            let c = calibrated_counts(&read, &folded, None, cal, shots, work::NOISY_SECONDS, stop).0;
             if c.is_empty() {
                 return (Vec::new(), Vec::new(), Vec::new());
             }
@@ -1735,6 +1756,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         model: BTreeMap::new(),
         model_rates: None,
         model_calibrated: !p0.model_values.is_empty(),
+        approximate: None,
         local,
         backend: backend.to_string(),
         title: title.chars().take(80).collect(),
@@ -1871,6 +1893,8 @@ pub(crate) fn job_json(job: &JobRecord) -> Value {
         out["has_counts"] = json!(done && job.estimator.is_none());
         out["sweep"] = json!({"name": sweep.name, "points": points});
     }
+    out["approximate"] = json!(job.approximate);
+    out["too_spread"] = json!(job.ideal.len() as u64 * 3 > job.ideal.values().sum::<u64>().max(30));
     out
 }
 
@@ -1903,9 +1927,13 @@ fn job_json_one(job: &JobRecord) -> Value {
         let overlap: f64 = a.iter().map(|(bits, n)| (*n as f64 / total_a * *b.get(bits).unwrap_or(&0) as f64 / total_b).sqrt()).sum();
         overlap * overlap
     };
-    let fidelity = job.counts.as_ref().filter(|_| !job.ideal.is_empty()).map(|counts| agreement(counts, &job.ideal));
-    let model_fidelity = (!job.model.is_empty() && !job.ideal.is_empty()).then(|| agreement(&job.model, &job.ideal));
-    let model_vs_device = job.counts.as_ref().filter(|_| !job.model.is_empty()).map(|counts| agreement(counts, &job.model));
+    // When almost every run of the ideal simulation gives a different outcome, two
+    // samples of the very same distribution share next to none: there is nothing to compare.
+    let spread = job.ideal.len() as u64 * 3 > job.ideal.values().sum::<u64>().max(30);
+    let agreement = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| (!spread).then(|| agreement(a, b));
+    let fidelity = job.counts.as_ref().filter(|_| !job.ideal.is_empty()).and_then(|counts| agreement(counts, &job.ideal));
+    let model_fidelity = (!job.model.is_empty() && !job.ideal.is_empty()).then(|| agreement(&job.model, &job.ideal)).flatten();
+    let model_vs_device = job.counts.as_ref().filter(|_| !job.model.is_empty()).and_then(|counts| agreement(counts, &job.model));
     json!({
         "id": job.id, "backend": job.backend, "title": job.title, "created": job.created, "shots": job.shots,
         "status": job.status, "final": is_final(&job.status), "error": job.error,
@@ -2374,7 +2402,7 @@ mod tests {
         let job = JobRecord {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 1, n_clbits: 64,
             cregs: vec![("c".into(), 0, 64)], qubits: 1, physical: vec![0],
-            two_qubit_gates: 0, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
+            two_qubit_gates: 0, fractional_gates: 0, two_qubit_depth: 0, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false, approximate: None,
             ideal: BTreeMap::new(), status: "Completed".into(), counts: Some([(bits, 1)].into_iter().collect()), error: None, max_seconds: 60, used_seconds: None, estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
             imported: false,
@@ -2393,7 +2421,7 @@ mod tests {
         let job = JobRecord {
             id: "x".into(), backend: "b".into(), title: "t".into(), created: iso_now(), shots: 4, n_clbits: 3,
             cregs: vec![("a".into(), 0, 2), ("b".into(), 2, 1)], qubits: 3, physical: vec![0, 1, 2],
-            two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false,
+            two_qubit_gates: 1, fractional_gates: 0, two_qubit_depth: 1, swaps: 0, model: BTreeMap::new(), model_rates: None, local: false, model_calibrated: false, approximate: None,
             ideal: [("011".to_string(), 2u64), ("000".to_string(), 2u64)].into_iter().collect(),
             status: "Completed".into(), counts: Some(counts), error: None, max_seconds: 0, used_seconds: Some(2.0), estimated_seconds: None, mitigation: vec![], estimator: None,
             sweep: None,
@@ -2502,7 +2530,7 @@ mod tests {
         let program = compile_for_hardware(source, &[]).unwrap();
         let (device, cal) = device_for("fake_kingston").unwrap();
         let isa = translate_for(&program, "fake_kingston", &device, cal.as_deref().map(|c| &c.quality), false, &Watch::default()).unwrap();
-        let counts = calibrated_counts(&program, &isa, None, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
+        let counts = calibrated_counts(&program, &isa, None, cal.as_deref().unwrap(), 4000, work::NOISY_SECONDS, &AtomicBool::new(false)).0;
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
         let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "", None, 0).unwrap_err();
@@ -2572,7 +2600,7 @@ mod tests {
         for wanted in [false, true] {
             let d = device.with_fractional(wanted);
             let v = translate_for(&program, "fake_kingston", &d, Some(&cal.quality), false, &Watch::default()).unwrap();
-            let m = calibrated_counts(&program, &v, None, &cal, 20_000, &stop);
+            let m = calibrated_counts(&program, &v, None, &cal, 20_000, work::NOISY_SECONDS, &stop).0;
             seen.push(agree(&m));
         }
         println!("agreement with the ideal: cz {:.4}, rzz {:.4}", seen[0], seen[1]);

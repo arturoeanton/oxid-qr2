@@ -101,7 +101,7 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
         m.set_noise(noise);
         Ok(m)
     };
-    trajectories(shots, seed, threads, prepare, |m, _| {
+    trajectories(shots, seed, threads, None, prepare, |m, _| {
         m.run_unless(stop)?;
         Ok(m.noise_events)
     })
@@ -114,12 +114,15 @@ const BLOCKS: u64 = 256;
 /// seed belongs to the block, not to the thread: the same seed gives the same
 /// counts on a computer with any number of cores.
 ///
+/// After `until` no more runs are started: the report has the ones there were time for.
+///
 /// `one` makes a run on a machine already at the start, with an extra generator
 /// for its own draws, and returns the errors it injected.
 fn trajectories(
     shots: u64,
     seed: u64,
     threads: usize,
+    until: Option<std::time::Instant>,
     prepare: impl Fn() -> Result<Machine, EngineError> + Sync,
     one: impl Fn(&mut Machine, &mut Rng64) -> Result<u64, EngineError> + Sync,
 ) -> Result<ShotsReport, EngineError> {
@@ -134,6 +137,9 @@ fn trajectories(
             m.reseed(seed);
             let mut rng = Rng64::new(extra);
             for _ in 0..count {
+                if until.is_some_and(|t| std::time::Instant::now() >= t) {
+                    return Ok((counts, events, fidelity));
+                }
                 m.reset();
                 events += one(&mut m, &mut rng)?;
                 fidelity = fidelity.min(m.backend.fidelity());
@@ -170,7 +176,10 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
         if stop.load(Ordering::Relaxed) {
             return Err(EngineError("stopped".into()));
         }
-        if m.exec_batch(first - m.pc, None)? == 0 {
+        // A dense backend goes over its whole state for each batch: the longer, the better.
+        // The others gain nothing from it, and this way they can be stopped.
+        let most = if matches!(kind, BackendKind::Mps | BackendKind::Camps) { 256 } else { usize::MAX };
+        if m.exec_batch((first - m.pc).min(most), None)? == 0 {
             m.exec_next()?;
         }
     }
@@ -237,13 +246,21 @@ pub struct SiteNoise {
 /// Another thread can end it with `stop`.
 #[allow(clippy::too_many_arguments)]
 pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
+    run_shots_sites_until(program, kind, cfg, sites, seed, shots, ram_budget, None, stop)
+}
+
+/// [`run_shots_sites`] with a time limit: no run starts after `until`, so the
+/// counts can add up to fewer than `shots`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_shots_sites_until(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, sites: &[SiteNoise], seed: u64, shots: u64, ram_budget: u64, until: Option<std::time::Instant>, stop: &AtomicBool) -> Result<ShotsReport, EngineError> {
     if sites.len() != program.ops.len() {
         return Err(EngineError(format!("the noise model describes {} operations and the program has {}", sites.len(), program.ops.len())));
     }
     let bytes = estimate_bytes(kind, program.n_qubits, cfg).max(1);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let mut threads = cores.min((ram_budget / bytes).max(1) as usize).min(shots.max(1) as usize);
-    if bytes > (8 << 20) {
+    // A large dense state already uses every core for each gate.
+    if bytes > (8 << 20) && kind != BackendKind::Mps {
         threads = 1;
     }
     let pauli = |m: &mut Machine, q: u32, which: u64| -> Result<(), EngineError> {
@@ -255,7 +272,7 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
         m.backend.apply(&OpKind::Gate { name, m: mat, target: q, controls: vec![] })
     };
     let prepare = || Ok(Machine::new(Arc::clone(program), create_backend(kind, program.n_qubits, cfg)?, Some(seed)));
-    trajectories(shots, seed, threads, prepare, |m, rng| {
+    trajectories(shots, seed, threads, until, prepare, |m, rng| {
         let mut events = 0;
         while !m.finished() {
             if stop.load(Ordering::Relaxed) {

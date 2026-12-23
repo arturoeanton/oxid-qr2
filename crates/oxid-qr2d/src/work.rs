@@ -7,9 +7,12 @@ use qr2_lang::device::ROUNDS;
 use qr2_lang::size::{size_with_params, survival, useful_limit, Size, NOISE};
 use qr2_lang::watch::{Stage, Watch};
 use qr2_lang::CompileEnv;
+use qr2_engine::{BackendKind, EngineConfig};
+use qr2_lang::Program;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::sync::{atomic::Ordering, Arc, LazyLock, Mutex, MutexGuard};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// From this many two-qubit gates on, a program whose answer would be noise is
@@ -189,6 +192,104 @@ pub(crate) fn excerpt(text: &str) -> String {
     let end = text[..SHOWN].rfind('\n').unwrap_or(0);
     let left = text[end..].lines().filter(|l| !l.is_empty()).count();
     format!("{}\n// … and {} lines more, not shown here", &text[..end], grouped(left as u64))
+}
+
+/// Up to here the state of every qubit is kept whole. Beyond, or when that would
+/// take too long, the simulation uses matrix product states: exact while the
+/// qubits are not too entangled, and approximate (and it says how much) after.
+pub(crate) const WHOLE_QUBITS: usize = 24;
+/// The most entanglement those states keep: their time grows with its cube.
+const BONDS: usize = 64;
+/// The time a simulation with noise may take, in seconds, for each job.
+pub(crate) const NOISY_SECONDS: f64 = 30.0;
+/// The time the ideal simulation of a large program may take, in seconds.
+const IDEAL_SECONDS: f64 = 20.0;
+/// Memory for those states, all threads together.
+const BONDS_MEMORY: u64 = 2 << 30;
+/// Below this, what an approximate simulation gives is not shown.
+const TRUSTED: f64 = 0.8;
+
+/// How a local simulation was done, when it was not the usual one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Approximate {
+    /// Runs there was time for; the counts are scaled to the ones asked for.
+    pub runs: u64,
+    /// How much of the state the simulation kept, in the worst run (1: all of it).
+    pub kept: f64,
+}
+
+/// Simulates `native` with the noise of each of its operations. Too large for the
+/// whole state, it uses matrix product states, for `seconds` at most. Empty when it cannot be done.
+pub(crate) fn noisy_counts(native: Program, sites: &[qr2_engine::SiteNoise], shots: u64, seconds: f64, stop: &AtomicBool) -> (BTreeMap<u64, u64>, Option<Approximate>) {
+    let native = Arc::new(native);
+    if native.n_qubits <= WHOLE_QUBITS && !crate::ibm::too_much_work(&native, shots) {
+        let report = qr2_engine::run_shots_sites(&native, BackendKind::ExactSoa, &EngineConfig::default(), sites, 11, shots, crate::system::default_guard_bytes(), stop);
+        return (report.map(|r| r.counts).unwrap_or_default(), None);
+    }
+    let cfg = EngineConfig { chi_max: BONDS, ..EngineConfig::default() };
+    let memory = BONDS_MEMORY.min(crate::system::default_guard_bytes());
+    let until = Instant::now() + Duration::from_secs_f64(seconds);
+    let fewest = shots.min(100);
+    let run = |shots: u64, stop: &AtomicBool| qr2_engine::run_shots_sites_until(&native, BackendKind::Mps, &cfg, sites, 11, shots, memory, Some(until), stop);
+    // One run first: it says whether there is time for enough of them.
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
+    // (all the cores at once go slower than one alone: half the time, to be on the safe side).
+    match within(seconds * cores / 2.0 / fewest.max(1) as f64, stop, |stop| run(1, stop)) {
+        Ok(one) if one.fidelity >= TRUSTED => {}
+        _ => return Default::default(),
+    }
+    // The last ones may start just before the time is up.
+    let Ok(report) = within(seconds * 1.5, stop, |stop| run(shots, stop)) else { return Default::default() };
+    let runs: u64 = report.counts.values().sum();
+    if runs < fewest || report.fidelity < TRUSTED {
+        return Default::default();
+    }
+    (scaled(report.counts, runs, shots), Some(Approximate { runs, kept: report.fidelity }))
+}
+
+/// The ideal counts of a program too large for the whole state: with a tableau
+/// if all its gates are Clifford, otherwise with matrix product states, and
+/// only when they lose nothing. Empty when it cannot be done in the time there is.
+pub(crate) fn large_ideal_counts(program: Program, shots: u64, stop: &AtomicBool) -> BTreeMap<u64, u64> {
+    let program = Arc::new(program);
+    let cfg = EngineConfig { chi_max: 2 * BONDS, ..EngineConfig::default() };
+    within(IDEAL_SECONDS, stop, |stop| {
+        let run = |kind| qr2_engine::run_shots_unless(&program, kind, &cfg, None, 7, shots, 0, BONDS_MEMORY, stop);
+        run(BackendKind::Clifford).or_else(|_| run(BackendKind::Mps)).ok().filter(|r| r.fidelity > 0.999).map(|r| r.counts).unwrap_or_default()
+    })
+}
+
+/// Counts of `runs` runs as if they had been `shots`, which is what they add up to.
+fn scaled(counts: BTreeMap<u64, u64>, runs: u64, shots: u64) -> BTreeMap<u64, u64> {
+    let (mut seen, mut given) = (0, 0);
+    counts.into_iter().map(|(bits, n)| {
+        seen += n;
+        let upto = (seen as u128 * shots as u128 / runs.max(1) as u128) as u64;
+        let n = upto - given;
+        given = upto;
+        (bits, n)
+    }).filter(|(_, n)| *n > 0).collect()
+}
+
+/// Does `work`, which looks at the flag it is given: it goes up after `seconds`, or with `stop`.
+fn within<T>(seconds: f64, stop: &AtomicBool, work: impl FnOnce(&AtomicBool) -> T) -> T {
+    let (flag, over) = (AtomicBool::new(false), AtomicBool::new(false));
+    let until = Instant::now() + Duration::from_secs_f64(seconds);
+    std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                if stop.load(Ordering::Relaxed) || Instant::now() >= until {
+                    return flag.store(true, Ordering::Relaxed);
+                }
+                std::thread::park_timeout(Duration::from_millis(20));
+            }
+        });
+        // Also after a panic, or the watcher would go on until the time is up.
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&flag)));
+        over.store(true, Ordering::Relaxed);
+        watcher.thread().unpark();
+        done.unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
 }
 
 #[cfg(test)]

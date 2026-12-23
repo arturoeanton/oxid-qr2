@@ -36,9 +36,9 @@
 //! The one IonQ documents: a depolarizing channel after each gate, with one
 //! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
 
-use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
+use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
 use qr2_lang::watch::Stage;
-use crate::work::{self, fits, with_ticket, Errors, Work};
+use crate::work::{self, fits, with_ticket, Approximate, Errors, Work};
 use qr2_lang::device::{decides, defer, defer_all, goes_on_after_measuring, measure_everything, measures_a_bit_twice, unroll_up_to, ForDevice, Readout};
 use qr2_lang::ion::{to_ions_watched, Entangler, IonCircuit, Native};
 use qr2_lang::{OpKind, Program};
@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 const API: &str = "https://api.ionq.co/v0.4";
 const PROBABILITIES: &str = "ionq.result.probabilities.json.v2";
@@ -329,7 +329,7 @@ impl Translated {
 /// practice copy only runs here, where measuring in the middle is no problem:
 /// there the room is what this computer simulates.
 fn at_the_end(unrolled: ForDevice, machine: &Machine) -> ForDevice {
-    let room = if machine.practice { machine.qubits.min(LOCAL_QUBITS) } else { machine.qubits };
+    let room = if machine.practice { machine.qubits.min(work::WHOLE_QUBITS) } else { machine.qubits };
     match defer_all(unrolled.clone()) {
         Ok(d) if d.program.n_qubits <= room => d,
         _ => unrolled,
@@ -462,15 +462,9 @@ pub fn outcomes(id: &str) -> Result<Value, String> {
     Ok(crate::ibm::outcomes_json(&job.common))
 }
 
-/// The most qubits simulated here with noise.
-const LOCAL_QUBITS: usize = 24;
-
 /// Simulates the native circuit here with those rates.
-fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
+fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> (BTreeMap<String, u64>, Option<Approximate>) {
     let native = t.ions.native_program(&t.sent);
-    if native.n_qubits > LOCAL_QUBITS || too_much_work(&native, shots) {
-        return BTreeMap::new();
-    }
     let sites: Vec<qr2_engine::SiteNoise> = native.ops.iter().map(|op| {
         let mut site = qr2_engine::SiteNoise::default();
         match op.kind {
@@ -483,13 +477,13 @@ fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> 
         site
     }).collect();
     let n = t.program.n_clbits;
-    let report = qr2_engine::run_shots_sites(&Arc::new(native), qr2_engine::BackendKind::ExactSoa, &qr2_engine::EngineConfig::default(), &sites, 11, shots, crate::system::default_guard_bytes(), stop);
+    let (counts, approximate) = work::noisy_counts(native, &sites, shots, work::NOISY_SECONDS, stop);
     let mut out = BTreeMap::new();
-    for (bits, count) in report.map(|r| r.counts).unwrap_or_default() {
+    for (bits, count) in counts {
         let bits = t.readout().map_or(bits, |r| r.program_bits(bits));
         *out.entry(bit_string(bits, n)).or_insert(0) += count;
     }
-    out
+    (out, approximate)
 }
 
 // ───────────────────────────── Jobs ─────────────────────────────
@@ -525,12 +519,12 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     if local && rates.is_none() {
         return Err(if machine.name == "ideal" { "The ideal simulator has no noise to imitate: Run in the IDE already gives that result.".into() } else { format!("IonQ publishes no noise rates for {backend}, and this account cannot read the machine's characterization. Send it to IonQ, or simulate forte-1 here.") });
     }
-    let model = rates.map(|r| model_counts(&t, r, shots, &work.watch.stop)).unwrap_or_default();
+    let (model, approximate) = rates.map(|r| model_counts(&t, r, shots, &work.watch.stop)).unwrap_or_default();
     work.check()?;
     let ideal = ideal_counts(source, params, shots, &work.watch.stop);
     work.commit()?;
     let id = match &creds {
-        None if model.is_empty() => return Err("This program is too large to simulate here with noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into()),
+        None if model.is_empty() => return Err("This program is too large to simulate here with noise: its qubits get too entangled, or a single run takes too long. Try with fewer qubits or gates.".into()),
         None => local_id(),
         Some(creds) => {
             let answer = api(creds, "POST", "/jobs", Some(&job_body(machine.name, ions, shots)))?;
@@ -552,6 +546,7 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
             ideal,
             status: if local { "Simulated".into() } else { "Queued".into() },
             model,
+            approximate,
             local,
             readout: t.readout().cloned(),
             // The rest is IBM's: placement, calibration, device time, mitigation.
@@ -757,11 +752,11 @@ mod tests {
         let t = translate(BELL, &[], machine("fake_forte").unwrap(), &Work::default()).unwrap();
         let rates = Rates { one: 0.0, two: 0.2, readout: 0.0 };
         let shots = 40_000;
-        let counts = model_counts(&t, rates, shots, &AtomicBool::new(false));
+        let counts = model_counts(&t, rates, shots, &AtomicBool::new(false)).0;
         let odd = (counts.get("01").unwrap_or(&0) + counts.get("10").unwrap_or(&0)) as f64 / shots as f64;
         // The pair becomes a random one: wrong parity half of the time.
         assert!((odd - 0.1).abs() < 0.01, "{odd}");
-        let clean = model_counts(&t, Rates { one: 0.0, two: 0.0, readout: 0.0 }, 500, &AtomicBool::new(false));
+        let clean = model_counts(&t, Rates { one: 0.0, two: 0.0, readout: 0.0 }, 500, &AtomicBool::new(false)).0;
         assert!(clean.keys().all(|k| k == "00" || k == "11"), "{clean:?}");
         assert!(prepare(BELL, &[], "fake_aria").unwrap()["circuit"].as_str().unwrap().contains("\"ms\""));
     }
