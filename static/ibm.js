@@ -551,7 +551,7 @@ const sendIbm = async (local) => {
     const observables = estimating() ? ibmEl('ibm-observables').value : '';
     if (estimating()) localStorage.setItem(obsKey(), observables);
     const sweep = sweepAsked(), key = jobKey();
-    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, title: ibmTitle(), local, ticket: ibm.ticket, observables, sweep });
+    const job = await ibmCall('jobs', { source: app.docs[0].text, params: app.params, backend: ibm.device, shots: +ibmEl('ibm-shots').value, max_seconds: +ibmEl('ibm-limit').value, mitigation, rounds: translation.rounds, title: ibmTitle(), local, ticket: ibm.ticket, observables, sweep });
     ibm.jobs = [job, ...ibm.jobs];
     ibm.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.

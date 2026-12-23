@@ -17,6 +17,7 @@ export function rewrites(p) {
   const note = (n) => esc(n).replace(/`([^`]+)`/g, '<code>$1</code>');
   return `<div class="remote-rewrites"><b>Rewritten to run on this device</b>${cost ? ` <span class="remote-cost">${cost}</span>` : ''}` +
     `<ul>${p.rewrites.map((n) => `<li>${note(n)}</li>`).join('')}</ul>` +
+    (p.cut_rounds ? `<label>Write the loop out <input type="number" data-rounds min="1" max="${p.most_rounds}" value="${p.cut_rounds}"> times <span class="ibm-muted">(up to ${p.most_rounds}; more rounds, more gates)</span></label>` : '') +
     '<span class="ibm-muted">The results are read back into the program\'s own registers, as here.</span></div>';
 }
 /** Draws part of the dialog again without losing the keyboard's place or what was unfolded. */

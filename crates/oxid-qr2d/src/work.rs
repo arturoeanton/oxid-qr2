@@ -3,6 +3,7 @@
 //! here it is estimated, limited, followed and stopped. Shared by [`crate::ibm`]
 //! and [`crate::ionq`].
 
+use qr2_lang::device::ROUNDS;
 use qr2_lang::size::{size_with_params, survival, useful_limit, Size, NOISE};
 use qr2_lang::watch::{Stage, Watch};
 use qr2_lang::CompileEnv;
@@ -27,11 +28,13 @@ pub(crate) struct Work {
     /// From here on the job is on its way: too late to stop it here.
     sent: Mutex<bool>,
     since: Instant,
+    /// How many times a `while` without a limit is written out for a device.
+    pub(crate) rounds: usize,
 }
 
 impl Default for Work {
     fn default() -> Self {
-        Work { watch: Watch::default(), sent: Mutex::new(false), since: Instant::now() }
+        Work { watch: Watch::default(), sent: Mutex::new(false), since: Instant::now(), rounds: ROUNDS }
     }
 }
 
@@ -76,9 +79,9 @@ impl Work {
 }
 
 /// Does `work` in a way that [`stop`] can interrupt with the same `ticket`.
-/// `stopped` is the error of what was interrupted.
-pub(crate) fn with_ticket(ticket: &str, stopped: &str, work: impl FnOnce(&Work) -> Result<Value, String>) -> Result<Value, String> {
-    let shared = Arc::new(Work::default());
+/// `stopped` is the error of what was interrupted. `rounds`: see [`Work::rounds`]; 0 for the usual ones.
+pub(crate) fn with_ticket(ticket: &str, stopped: &str, rounds: usize, work: impl FnOnce(&Work) -> Result<Value, String>) -> Result<Value, String> {
+    let shared = Arc::new(Work { rounds: if rounds == 0 { ROUNDS } else { rounds }, ..Work::default() });
     let known = !ticket.is_empty();
     if known {
         WORK.lock().unwrap_or_else(|e| e.into_inner()).insert(ticket.to_string(), Arc::clone(&shared));
@@ -194,7 +197,7 @@ mod tests {
 
     #[test]
     fn work_is_followed_and_stopped_by_its_ticket() {
-        let outcome = with_ticket("work-test", "It was stopped.", |work| {
+        let outcome = with_ticket("work-test", "It was stopped.", 0, |work| {
             work.watch.begin(Stage::Writing, 4, 0);
             work.watch.finish_one();
             let p = progress("work-test");
@@ -206,7 +209,7 @@ mod tests {
         assert_eq!(outcome.unwrap_err(), "It was stopped.");
         assert!(progress("work-test").is_null());
         assert!(stop("work-test", "IBM").is_err());
-        let sent = with_ticket("work-sent", "", |work| { work.commit()?; stop("work-sent", "IBM") });
+        let sent = with_ticket("work-sent", "", 0, |work| { work.commit()?; stop("work-sent", "IBM") });
         assert!(sent.unwrap_err().contains("already on its way to IBM"));
     }
 

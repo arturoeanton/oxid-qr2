@@ -882,10 +882,16 @@ def ionq_says_what_it_rewrites_and_what_it_does_not_run(ide):
     ide.wait("!!document.querySelector('#ionq-prep .remote-rewrites')", what="the rewrite")
     check("deferred measurement" in ide.text("#ionq-prep .remote-rewrites"), ide.text("#ionq-prep"))
     check(not ide.js("document.getElementById('ionq-local').disabled"), "a rewritten program can be simulated")
-    # A loop that runs as long as the coin says cannot be written out.
+    # A loop that runs as long as the coin says is written out some times, and how many can be chosen.
     ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }'")
     ide.click("[data-device=forte-1]")
-    ide.wait("document.getElementById('ionq-prep').textContent.includes('fixed limit')", what="the reason")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('written out 8 times')", what="the loop written out")
+    ide.js("(() => { const i = document.querySelector('#ionq-prep [data-rounds]'); i.value = 99; i.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('written out 16 times')", what="the most rounds there can be")
+    # Too many decisions cannot be written out.
+    ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[1]; int ones = 0;'")
+    ide.click("[data-device=forte-1]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('too many to write')", what="the reason")
     check(ide.js("document.getElementById('ionq-send').disabled && document.getElementById('ionq-local').disabled"), "a refused program cannot be sent")
     # Measured in the middle: the measurement moves to the end, with one more qubit…
     ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];'")
@@ -1245,11 +1251,11 @@ def ibm_measures_programs_that_measure_nothing(ide):
     check("measured at the end" in ide.text("#ibm-prep .remote-rewrites"), ide.text("#ibm-prep"))
     ide.wait("!document.getElementById('ibm-send').disabled", what="the Run button")
     # What cannot be written out keeps Run disabled, and says why.
-    set_source(ide, "qreg q[1];\ncreg c[1];\nmeasure q[0] -> c[0];\nwhile (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }\n")
+    set_source(ide, "qreg q[1];\ncreg c[1];\nint ones = 0;\n")
     ide.click("#ibm-close")
     ide.click("#btn-ibm")
     ide.wait("!!document.querySelector('#ibm-prep .ibm-warn')", what="the explanation")
-    check("fixed limit" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
+    check("too many to write" in ide.text("#ibm-prep"), ide.text("#ibm-prep"))
     check(ide.js("document.getElementById('ibm-send').disabled"), "Run must stay disabled when the program cannot be sent")
 
 

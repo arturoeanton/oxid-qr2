@@ -34,6 +34,13 @@ export class Translation {
   constructor({ call, box, again, open }) {
     Object.assign(this, { call, box, open });
     this.ticket = null; this.since = 0; this.now = null; this.allowed = new Set(); this.timer = 0; this.key = '';
+    /** How many times a loop without a limit is written out; `undefined`, the usual ones. It goes with the job too. */
+    this.rounds = undefined;
+    box.addEventListener('change', (ev) => {
+      if (!ev.target.matches('[data-rounds]')) return;
+      this.rounds = Math.min(+ev.target.max, Math.max(1, Math.round(+ev.target.value) || 1));
+      again();
+    });
     box.addEventListener('click', (ev) => {
       const what = ev.target.closest('[data-tr]')?.dataset.tr;
       if (what === 'cancel') this.cancel();
@@ -48,7 +55,7 @@ export class Translation {
     this.key = JSON.stringify([body.source, body.params, body.backend]);
     const ticket = this.follow();
     try {
-      return await this.call('prepare', { ...body, ticket, anyway: this.allowed.has(this.key) });
+      return await this.call('prepare', { ...body, ticket, rounds: this.rounds, anyway: this.allowed.has(this.key) });
     } catch (e) {
       return this.cancelled === ticket ? { stopped: true } : { error: e.message };
     } finally { this.done(ticket); }

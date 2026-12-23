@@ -69,7 +69,7 @@
 //! compute time: a program is translated for them and simulated here with
 //! their noise, exactly as "Simulate here first" does for the real device.
 
-use qr2_lang::device::{decides, defer, measure_everything, unroll, ForDevice, Readout};
+use qr2_lang::device::{decides, defer, measure_everything, unroll_up_to, ForDevice, Readout};
 use crate::work::{self, fits, with_ticket, Errors, Work};
 use qr2_lang::isa::{to_isa_watched, Calibration, IsaCircuit, Target};
 use qr2_lang::watch::{Stage, Watch};
@@ -537,7 +537,8 @@ fn translate_for(program: &Program, backend: &str, device: &Device, quality: Opt
 /// as it is; otherwise its classical part worked out (and, on a device that
 /// decides nothing while the circuit runs, its decisions as controlled gates).
 /// See `qr2_lang::device`.
-fn for_device(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, watch: &Watch) -> Result<(Program, IsaCircuit, Option<ForDevice>), String> {
+fn for_device(program: &Program, backend: &str, device: &Device, quality: Option<&Calibration>, work: &Work) -> Result<(Program, IsaCircuit, Option<ForDevice>), String> {
+    let watch = &work.watch;
     let first = match translate_for(program, backend, device, quality, true, watch) {
         Ok(isa) => return Ok((program.clone(), isa, None)),
         Err(e) => e,
@@ -547,9 +548,13 @@ fn for_device(program: &Program, backend: &str, device: &Device, quality: Option
     }
     // When it is the classical part that does not fit, the rewrite says best why not.
     let classical = ["`int`", "`while`", "inside another `if`", "does not run circuits that decide"].iter().any(|w| first.contains(w));
-    let unrolled = unroll(program).map_err(|why| if classical { why } else { first.clone() })?;
+    let unrolled = unroll_up_to(program, work.rounds).map_err(|why| if classical { why } else { first.clone() })?;
     if device.dynamic {
         if let Ok(isa) = translate_for(&unrolled.program, backend, device, quality, true, watch) {
+            let mut unrolled = unrolled;
+            if unrolled.notes.is_empty() {
+                unrolled.notes.push("The decisions were written as separate `if` blocks on measured bits, so that qubits can be moved between them.".into());
+            }
             return Ok((unrolled.program.clone(), isa, Some(unrolled)));
         }
     }
@@ -564,6 +569,8 @@ pub(crate) fn rewrite_json(notes: &[String], rewrite: Option<&ForDevice>) -> Val
     all.extend(rewrite.into_iter().flat_map(|r| r.notes.iter().cloned()));
     json!({
         "rewrites": all,
+        "cut_rounds": rewrite.and_then(|r| r.cut),
+        "most_rounds": qr2_lang::device::MOST_ROUNDS,
         "extra_qubits": rewrite.map_or(0, |r| r.extra_qubits),
         "extra_two_qubit_gates": rewrite.map_or(0, |r| r.extra_two_qubit_gates),
     })
@@ -940,7 +947,7 @@ fn errors_of(cal: Option<&DeviceCal>) -> Errors {
 
 /// Translates the program for `backend` without submitting it, however long it takes.
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool) -> Result<Value, String> {
-    prepare_with_ticket(source, params, backend, expectation, fractional, true, "")
+    prepare_with_ticket(source, params, backend, expectation, fractional, true, "", 0)
 }
 
 /// Translates the program for `backend` without submitting it: what the IDE shows before confirming.
@@ -949,9 +956,10 @@ pub fn prepare(source: &str, params: &[(String, f64)], backend: &str, expectatio
 ///
 /// First it is estimated. When it is long and its answer would be noise, it is
 /// not translated unless `anyway`: the answer is `{held: true, estimate, …}`.
+/// A `while` without a limit is written out `rounds` times (0: the usual ones).
 #[allow(clippy::too_many_arguments)]
-pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool, anyway: bool, ticket: &str) -> Result<Value, String> {
-    with_ticket(ticket, qr2_lang::watch::STOPPED, |work| prepare_work(source, params, backend, expectation, fractional, anyway, work))
+pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, expectation: bool, fractional: bool, anyway: bool, ticket: &str, rounds: usize) -> Result<Value, String> {
+    with_ticket(ticket, qr2_lang::watch::STOPPED, rounds, |work| prepare_work(source, params, backend, expectation, fractional, anyway, work))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -982,7 +990,7 @@ fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, expectati
         if program.n_clbits > 64 {
             return Err(TOO_MANY_BITS.into());
         }
-        let (sent, isa, r) = for_device(&program, backend, &device, quality, watch)?;
+        let (sent, isa, r) = for_device(&program, backend, &device, quality, work)?;
         rewrite = r;
         program.n_qubits = sent.n_qubits;
         isa
@@ -1261,8 +1269,8 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 /// With `observables`, an Estimator job: their expectation values.
 /// With `sweep` (a `param` name and its values), one circuit per value travels in the same job.
 #[allow(clippy::too_many_arguments)]
-pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str, sweep: Option<(String, Vec<f64>)>) -> Result<Value, String> {
-    with_ticket(ticket, STOPPED, |work| {
+pub fn submit_with_ticket(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max_seconds: u64, mitigation: Mitigation, title: &str, local: bool, ticket: &str, observables: &str, sweep: Option<(String, Vec<f64>)>, rounds: usize) -> Result<Value, String> {
+    with_ticket(ticket, STOPPED, rounds, |work| {
         if observables.trim().is_empty() {
             submit(source, params, backend, shots, max_seconds, mitigation, title, local, work, sweep.as_ref())
         } else {
@@ -1392,7 +1400,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
             return Err(TOO_MANY_BITS.into());
         }
         let turn = work.turn(&size)?;
-        let (sent, isa, rewrite) = for_device(&program, backend, &device, quality, &work.watch)?;
+        let (sent, isa, rewrite) = for_device(&program, backend, &device, quality, work)?;
         let readout = rewrite.map(|r| r.readout);
         if let Some((p, _, r)) = &first {
             if p.n_clbits != program.n_clbits {
@@ -2497,7 +2505,7 @@ mod tests {
         let counts = calibrated_counts(&program, &isa, None, cal.as_deref().unwrap(), 4000, &AtomicBool::new(false));
         let agree = counts.get("00").unwrap_or(&0) + counts.get("11").unwrap_or(&0);
         assert!((3700..4000).contains(&agree), "{counts:?}");
-        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "", None).unwrap_err();
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "practice-test", "", None, 0).unwrap_err();
         assert!(refused.contains("practice copy"), "{refused}");
     }
 
@@ -2525,9 +2533,9 @@ mod tests {
         let (options, applied) = estimator_options(asked, 500, &isa);
         assert_eq!((options["resilience"]["measure_mitigation"].clone(), options["twirling"]["enable_measure"].clone(), options["default_shots"].clone()), (json!(true), json!(true), json!(500)));
         assert_eq!(applied.len(), 2);
-        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII", None).unwrap_err();
+        let refused = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", false, "estimator-test", "ZZII", None, 0).unwrap_err();
         assert!(refused.contains("practice copy"), "{refused}");
-        let wrong = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "estimator-test", "ZZ", None).unwrap_err();
+        let wrong = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "estimator-test", "ZZ", None, 0).unwrap_err();
         assert!(wrong.contains("4 qubits"), "{wrong}");
         let results = json!({"results": [{"data": {"evs": [0.9, -0.1], "stds": [0.01, 0.02]}}]});
         assert_eq!(decode_values(&results, 0), Some((vec![0.9, -0.1], Some(vec![0.01, 0.02]))));
@@ -2590,7 +2598,7 @@ mod tests {
         let source = "param theta = 0.5;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n";
         let values = vec![0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI];
         let ask = Some(("theta".to_string(), values.clone()));
-        let job = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation::default(), "sweep", true, "sweep-test", "", ask.clone()).unwrap();
+        let job = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation::default(), "sweep", true, "sweep-test", "", ask.clone(), 0).unwrap();
         let points = job["sweep"]["points"].as_array().unwrap();
         assert_eq!((job["sweep"]["name"].as_str(), points.len()), (Some("theta"), 3));
         let share = |p: &Value, bits: &str, series: &str| p["rows"].as_array().unwrap().iter().find(|r| r["bits"] == bits).map_or(0.0, |r| r[series].as_f64().unwrap() / 2000.0);
@@ -2599,7 +2607,7 @@ mod tests {
         assert!(share(&points[2], "11", "model") > 0.9 && share(&points[2], "11", "model") < 1.0, "the model has noise");
         assert_eq!(points[1]["value"], json!(std::f64::consts::FRAC_PI_2));
         // Expectation values along the sweep: ⟨ZZ⟩ = 1 always, ⟨ZI⟩ = cos θ.
-        let est = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation { trex: true, ..Default::default() }, "sweep", true, "sweep-test", "ZZ\nIZ", ask).unwrap();
+        let est = submit_with_ticket(source, &[], "fake_kingston", 2000, 30, Mitigation { trex: true, ..Default::default() }, "sweep", true, "sweep-test", "ZZ\nIZ", ask, 0).unwrap();
         let points = est["sweep"]["points"].as_array().unwrap();
         for (p, theta) in points.iter().zip(&values) {
             let rows = p["estimator"]["rows"].as_array().unwrap();
@@ -2607,9 +2615,9 @@ mod tests {
             assert!((rows[0]["corrected"].as_f64().unwrap() - 1.0).abs() < 0.08, "{p}");
         }
         // What is refused, and why.
-        let few = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("theta".into(), vec![1.0]))).unwrap_err();
+        let few = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("theta".into(), vec![1.0])), 0).unwrap_err();
         assert!(few.contains("between 2 and"), "{few}");
-        let none = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("phi".into(), vec![1.0, 2.0]))).unwrap_err();
+        let none = submit_with_ticket(source, &[], "fake_kingston", 100, 30, Mitigation::default(), "t", true, "sweep-test", "", Some(("phi".into(), vec![1.0, 2.0])), 0).unwrap_err();
         assert!(none.contains("no `param phi`"), "{none}");
         // One result per circuit, in order.
         let results = json!({"results": [{"data": {"c": {"samples": ["0x0", "0x0"]}}}, {"data": {"c": {"samples": ["0x3"]}}}]});
@@ -2621,13 +2629,13 @@ mod tests {
     /// the end, and the hidden register is not shown.
     #[test]
     fn a_reset_leaves_no_trace_in_the_results() {
-        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; h q[0]; reset q[0]; x q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None).unwrap();
+        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; h q[0]; reset q[0]; x q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None, 0).unwrap();
         let rows = job["rows"].as_array().unwrap();
         let ideal: Vec<_> = rows.iter().filter(|r| r["ideal"].as_u64() > Some(0)).collect();
         assert_eq!((ideal.len(), ideal[0]["bits"].as_str(), ideal[0]["ideal"].as_u64()), (1, Some("10"), Some(500)), "{job}");
         assert_eq!(ideal[0]["cregs"], json!([{"name": "meas", "value": 2}]));
         // With a measurement of its own, only that one is there.
-        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; bit[1] c; h q[0]; reset q[0]; x q[1]; c[0] = measure q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None).unwrap();
+        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; bit[1] c; h q[0]; reset q[0]; x q[1]; c[0] = measure q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None, 0).unwrap();
         assert_eq!(job["rows"].as_array().unwrap().iter().filter(|r| r["ideal"].as_u64() > Some(0)).count(), 1, "{job}");
         assert_eq!(job["rows"][0]["cregs"], json!([{"name": "c", "value": 1}]));
     }

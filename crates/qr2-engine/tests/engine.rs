@@ -2306,6 +2306,14 @@ fn rewrites_for_devices_keep_the_ideal_result() {
         "qreg q[2]; creg ok[1]; creg f[1]; int n = 0; while (ok[0] == 0 && n < 4) { h q[0]; measure_reset q[0] -> ok[0]; n = n + 1; } x q[1]; if (n == 2) { x q[1]; } measure q[1] -> f[0];",
         // An `int` that adds measured bits, and a bit assigned from it (majority).
         "qreg q[3]; creg out[3]; creg maj[1]; int ones = 0; int spent = 0; h q[0]; ry(1.0) q[1]; ry(2.0) q[2]; measure q -> out; spent = spent + 1; ones = (out & 1) + ((out >> 1) & 1) + ((out >> 2) & 1); if (ones >= 2) { maj[0] = 1; } else { maj[0] = 0; }",
+        // A `swap` under a decision, also of two bits.
+        "qreg q[4]; creg c[4]; h q[0]; ry(0.8) q[1]; h q[3]; measure q[0] -> c[0]; measure q[3] -> c[3]; if (c[0] == 1) { swap q[1], q[2]; if (c[3] == 1) { swap q[2], q[1]; h q[1]; } } measure q[1] -> c[1]; measure q[2] -> c[2];",
+        // `if` inside `if`, three deep, bits read as a number, and a `switch`.
+        "qreg q[4]; creg c[4]; h q[0]; h q[1]; h q[2]; measure q[0] -> c[0]; measure q[1] -> c[1]; measure q[2] -> c[2]; if (c[0] == 1) { if (c[1] == 1) { if (c[2] == 0) { x q[3]; } } else { h q[3]; } } measure q[3] -> c[3];",
+        "qreg q[4]; creg c[3]; creg d[1]; h q[0]; h q[1]; h q[2]; measure q[0] -> c[0]; measure q[1] -> c[1]; measure q[2] -> c[2]; if (c > 4) { x q[3]; } if (c[0] + c[1] == 1) { h q[3]; } measure q[3] -> d[0];",
+        "qreg q[3]; creg c[2]; creg d[1]; h q[0]; h q[1]; measure q[0] -> c[0]; measure q[1] -> c[1]; switch (c) { case 0 { x q[2]; } case 1, 2 { h q[2]; } default { } } measure q[2] -> d[0];",
+        // An `int` that counts measured bits.
+        "qreg q[4]; creg c[3]; creg d[1]; int ones = 0; h q[0]; h q[1]; h q[2]; for k in 0..3 { measure q[k] -> c[k]; if (c[k] == 1) { ones = ones + 1; } } if (ones >= 2) { x q[3]; } measure q[3] -> d[0];",
         // A two-qubit gate and a measurement under a decision of two bits.
         "qreg q[4]; creg c[3]; h q[0]; h q[1]; measure q[0] -> c[0]; measure q[1] -> c[1]; if (c[0] == 1 && c[1] == 1) { h q[2]; cnot q[2], q[3]; measure q[3] -> c[2]; }",
     ];
@@ -2345,6 +2353,40 @@ fn rewrites_for_devices_keep_the_ideal_result() {
     let endless = compile("qreg q[1]; creg c[1]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }", &opts).unwrap();
     let why = unroll(&endless).err().unwrap();
     assert!(why.contains("Line 1") && why.contains("fixed limit"), "{why}");
+    // Unless it is told where to stop: it is then the same program with that limit.
+    use qr2_lang::device::{unroll_up_to, MOST_ROUNDS};
+    let read = |fd: &qr2_lang::device::ForDevice| {
+        let mut out = std::collections::BTreeMap::new();
+        for (bits, n) in bits_of(&fd.program, shots, 9) {
+            *out.entry(fd.readout.program_bits(bits)).or_insert(0) += n;
+        }
+        out
+    };
+    let body = "{ reset q; ry(0.9) q[0]; cnot q[0], q[1]; measure q[0] -> ok[0]; n = n + 1; } h q[1]; if (n == 2) { x q[1]; } measure q[1] -> d[0];".replace("reset q;", "measure_reset q[0] -> t[0]; measure_reset q[1] -> t[0];");
+    let head = "qreg q[2]; creg ok[1]; creg d[1]; creg t[1]; int n = 0;";
+    for rounds in [1, 3, 5] {
+        let free = compile(&format!("{head} while (ok[0] == 0) {body}"), &opts).unwrap();
+        let limited = compile(&format!("{head} while (ok[0] == 0 && n < {rounds}) {body}"), &opts).unwrap();
+        let cut = unroll_up_to(&free, rounds).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cut.cut, Some(rounds));
+        assert!(cut.notes[0].contains("no limit of its own") && cut.notes[0].contains(&format!("written out {rounds} time")), "{:?}", cut.notes);
+        let d = spread(&bits_of(&limited, shots, 5), &read(&cut), shots);
+        assert!(d < 0.04, "cut after {rounds}: distributions differ by {d}");
+        if rounds < 5 {
+            let d = spread(&bits_of(&limited, shots, 5), &read(&defer(cut).unwrap()), shots);
+            assert!(d < 0.04, "cut after {rounds} and deferred: distributions differ by {d}");
+        }
+        // One that has a limit is not cut.
+        assert_eq!(unroll_up_to(&limited, 1).unwrap().cut, None);
+    }
+    // Two of them, one after the other and one inside the other, and more rounds than can be.
+    let two = compile("qreg q[2]; creg c[2]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }\nwhile (c[1] == 0) { h q[1]; measure q[1] -> c[1]; }", &opts).unwrap();
+    let cut = unroll_up_to(&two, 6).unwrap();
+    let got = read(&cut);
+    assert!((cut.notes.iter().filter(|n| n.contains("no limit")).count(), got.keys().all(|b| *b < 4)) == (2, true) && *got.get(&3).unwrap() > shots * 9 / 10, "{:?} {got:?}", cut.notes);
+    let inside = compile("qreg q[2]; creg c[2]; while (c[0] == 0) { c[1] = 0; while (c[1] == 0) { h q[1]; measure q[1] -> c[1]; } h q[0]; measure q[0] -> c[0]; }", &opts).unwrap();
+    assert!(read(&unroll_up_to(&inside, 2).unwrap()).keys().all(|b| *b < 4));
+    assert_eq!(unroll_up_to(&endless, 1000).unwrap().cut, Some(MOST_ROUNDS));
 }
 
 /// A program that measures nothing gets every qubit measured at the end.

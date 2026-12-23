@@ -619,6 +619,8 @@ body[data-mode="lab"] .say { display: none; }
 .remote-rewrites { margin-top: 8px; padding: 6px 10px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 4px; }
 .remote-rewrites ul { margin: 4px 0; padding-left: 18px; }
 .remote-rewrites li { margin: 2px 0; }
+.remote-rewrites label { display: block; margin: 6px 0; }
+.remote-rewrites input { width: 56px; }
 .remote-cost { color: var(--dim); font-weight: normal; }
 
 /* ── Loading, empty and offline states ── */

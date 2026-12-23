@@ -93,9 +93,9 @@ fn the_whole_cycle_without_a_network() {
     assert_eq!(ionq::status()["connected"], false);
     let list = ionq::devices().unwrap();
     assert_eq!((kinds(&list, "practice").len(), list["devices"].as_array().unwrap().len()), (2, 2));
-    let local = ionq::submit(bell, &[], "fake_forte", 2000, "Bell", true, "a").unwrap();
+    let local = ionq::submit(bell, &[], "fake_forte", 2000, "Bell", true, "a", 0).unwrap();
     assert!(local["model_fidelity"].as_f64().unwrap() > 0.97 && local["local"] == true && local["practice"] == true, "{local}");
-    assert!(ionq::submit(bell, &[], "forte-1", 100, "Bell", false, "b").unwrap_err().contains("Not connected"));
+    assert!(ionq::submit(bell, &[], "forte-1", 100, "Bell", false, "b", 0).unwrap_err().contains("Not connected"));
     assert!(seen.lock().unwrap().is_empty(), "practice must not use the network");
 
     // A wrong key is not stored; a good one is, for its owner only, and is never shown.
@@ -118,7 +118,7 @@ fn the_whole_cycle_without_a_network() {
     assert!(list["devices"].as_array().unwrap().iter().all(|d| d["kind"] != "qpu" || d["online"] == false));
 
     // Sent, finished and compared.
-    let sent = ionq::submit(bell, &[], "forte-1", 1000, "My secret title", false, "c").unwrap();
+    let sent = ionq::submit(bell, &[], "forte-1", 1000, "My secret title", false, "c", 0).unwrap();
     assert_eq!((sent["status"].as_str(), sent["final"].as_bool(), sent["has_model"].as_bool()), (Some("Queued"), Some(false), Some(true)));
     // Asked to cancel, but it had finished already: its results still arrive,
     // and asking again does not take them away.
@@ -138,7 +138,7 @@ fn the_whole_cycle_without_a_network() {
     assert!(prep["rewrites"][0].as_str().unwrap().contains("moved to the end"), "{prep}");
     // Without room for it, OpenQASM 3, and its results come from the artifact.
     let middle = &small.replace("q[1]", "q[25]");
-    ionq::submit(middle, &[], "aria-1", 100, "t", false, "d").unwrap();
+    ionq::submit(middle, &[], "aria-1", 100, "t", false, "d", 0).unwrap();
     let done = ionq::refresh(MIDDLE).unwrap();
     assert_eq!(done["native"], false);
     let mut bits: Vec<&str> = done["rows"].as_array().unwrap().iter().filter(|r| r["device"] == 50).map(|r| r["bits"].as_str().unwrap()).collect();
@@ -150,7 +150,7 @@ fn the_whole_cycle_without_a_network() {
     assert!((prep["rates"]["two"].as_f64().unwrap() - 0.008).abs() < 1e-9, "{prep}");
 
     // A failure is explained, and a job can be cancelled and forgotten.
-    ionq::submit(bell, &[], "ideal", 13, "t", false, "e").unwrap();
+    ionq::submit(bell, &[], "ideal", 13, "t", false, "e", 0).unwrap();
     assert!(ionq::refresh(WRONG).unwrap()["error"].as_str().unwrap().contains("fewer qubits"));
     assert_eq!(ionq::cancel(NATIVE).unwrap()["status"], "Completed");
     assert!(ionq::cancel("unknown").is_err());

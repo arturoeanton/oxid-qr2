@@ -94,9 +94,9 @@ pub fn router() -> Router {
         .route("/api/ibm/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::connect(text(b, "api_key"), text(b, "crn"), text(b, "region")), b)))
         .route("/api/ibm/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::disconnect()), Value::Null)))
         .route("/api/ibm/devices", get(|h: HeaderMap| guarded(h, |_| crate::ibm::devices(), Value::Null)))
-        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true, b["fractional"] == true, b["anyway"] == true, text(b, "ticket")), b)))
+        .route("/api/ibm/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ibm::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["estimator"] == true, b["fractional"] == true, b["anyway"] == true, text(b, "ticket"), rounds(b)), b)))
         .route("/api/ibm/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ibm::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true, fractional: b["mitigation"]["fractional"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables"), sweep(b)), b)
+            guarded(h, |b| crate::ibm::submit_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), b["max_seconds"].as_u64().unwrap_or(0), crate::ibm::Mitigation { twirling: b["mitigation"]["twirling"] == true, dd: b["mitigation"]["dd"] == true, trex: b["mitigation"]["trex"] == true, zne: b["mitigation"]["zne"] == true, fractional: b["mitigation"]["fractional"] == true }, text(b, "title"), b["local"] == true, text(b, "ticket"), text(b, "observables"), sweep(b), rounds(b)), b)
         }))
         .route("/api/ibm/progress", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| Ok(crate::work::progress(text(b, "ticket"))), b)))
         .route("/api/ionq/progress", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| Ok(crate::work::progress(text(b, "ticket"))), b)))
@@ -111,9 +111,9 @@ pub fn router() -> Router {
         .route("/api/ionq/connect", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::connect(text(b, "api_key")), b)))
         .route("/api/ionq/disconnect", post(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::disconnect()), Value::Null)))
         .route("/api/ionq/devices", get(|h: HeaderMap| guarded(h, |_| crate::ionq::devices(), Value::Null)))
-        .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["anyway"] == true, text(b, "ticket")), b)))
+        .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["anyway"] == true, text(b, "ticket"), rounds(b)), b)))
         .route("/api/ionq/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            guarded(h, |b| crate::ionq::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket")), b)
+            guarded(h, |b| crate::ionq::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket"), rounds(b)), b)
         }))
         .route("/api/ionq/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::stop(text(b, "ticket")), b)))
         .route("/api/ionq/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::refresh(text(id, "id")), json!({"id": id}))))
@@ -128,7 +128,11 @@ fn text<'a>(body: &'a Value, key: &str) -> &'a str {
     body[key].as_str().unwrap_or("")
 }
 
-/// `{"params": {"name": 1.5}}` → the program's parameter list.
+/// `{"rounds": 8}`: how many times a `while` without a limit is written out for a device.
+fn rounds(body: &Value) -> usize {
+    body["rounds"].as_u64().unwrap_or(0) as usize
+}
+
 /// `{"sweep": {"name": "theta", "values": [0, 0.5, …]}}`, when the job sweeps a parameter.
 fn sweep(body: &Value) -> Option<(String, Vec<f64>)> {
     let s = &body["sweep"];

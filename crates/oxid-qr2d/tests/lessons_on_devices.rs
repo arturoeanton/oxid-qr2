@@ -194,10 +194,10 @@ fn lessons_on_practice_copies_with_noise() {
             Err(e) => format!("no: {}", short(&e)),
         };
         let ibm = if !goes_to(&lesson, "ibm") { "-".into() } else {
-            agreement(ibm::submit_with_ticket(&lesson.source, &[], "fake_kingston", 1000, 60, Default::default(), &lesson.id, true, "t-ibm", "", None))
+            agreement(ibm::submit_with_ticket(&lesson.source, &[], "fake_kingston", 1000, 60, Default::default(), &lesson.id, true, "t-ibm", "", None, 0))
         };
         let ionq = if !goes_to(&lesson, "ionq") { "-".into() } else {
-            agreement(ionq::submit(&lesson.source, &[], "fake_forte", 1000, &lesson.id, true, "t-ionq"))
+            agreement(ionq::submit(&lesson.source, &[], "fake_forte", 1000, &lesson.id, true, "t-ionq", 0))
         };
         rows.push(format!("| {} | {ibm} | {ionq} |", lesson.id));
     }

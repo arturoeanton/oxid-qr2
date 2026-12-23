@@ -39,7 +39,7 @@
 use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
 use qr2_lang::watch::Stage;
 use crate::work::{self, fits, with_ticket, Errors, Work};
-use qr2_lang::device::{decides, defer, defer_all, goes_on_after_measuring, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
+use qr2_lang::device::{decides, defer, defer_all, goes_on_after_measuring, measure_everything, measures_a_bit_twice, unroll_up_to, ForDevice, Readout};
 use qr2_lang::ion::{to_ions_watched, Entangler, IonCircuit, Native};
 use qr2_lang::{OpKind, Program};
 use serde::{Deserialize, Serialize};
@@ -348,12 +348,12 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &W
         return Err(format!("The program needs {} qubits and {} has {}.", program.n_qubits, machine.name, machine.qubits));
     }
     let rewrite = if decides(&program) || measures_a_bit_twice(&program) {
-        let unrolled = unroll(&program)?;
+        let unrolled = unroll_up_to(&program, work.rounds)?;
         let decides = unrolled.program.ops.iter().any(|o| o.cond.is_some());
         let whole = at_the_end(unrolled.clone(), machine);
         Some(if decides && whole.program.ops.iter().any(|o| o.cond.is_some()) { defer(unrolled)? } else { whole })
     } else if goes_on_after_measuring(&program) {
-        Some(at_the_end(unroll(&program)?, machine)).filter(|r| !r.notes.is_empty())
+        Some(at_the_end(unroll_up_to(&program, work.rounds)?, machine)).filter(|r| !r.notes.is_empty())
     } else {
         None
     };
@@ -411,14 +411,14 @@ fn errors_of(machine: &Machine) -> Option<Errors> {
 
 /// Translates the program without sending it, however long it takes.
 pub fn prepare(source: &str, params: &[(String, f64)], backend: &str) -> Result<Value, String> {
-    prepare_with_ticket(source, params, backend, true, "")
+    prepare_with_ticket(source, params, backend, true, "", 0)
 }
 
 /// Translates the program without sending it: what the IDE shows before
 /// confirming. As with IBM, a long one whose answer would be noise is only
 /// estimated unless `anyway` (see [`crate::ibm::prepare_with_ticket`]).
-pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, anyway: bool, ticket: &str) -> Result<Value, String> {
-    with_ticket(ticket, qr2_lang::watch::STOPPED, |work| prepare_work(source, params, backend, anyway, work))
+pub fn prepare_with_ticket(source: &str, params: &[(String, f64)], backend: &str, anyway: bool, ticket: &str, rounds: usize) -> Result<Value, String> {
+    with_ticket(ticket, qr2_lang::watch::STOPPED, rounds, |work| prepare_work(source, params, backend, anyway, work))
 }
 
 fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, anyway: bool, work: &Work) -> Result<Value, String> {
@@ -501,8 +501,8 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 
 /// Sends the program to one of IonQ's simulators or, with `local`, only
 /// simulates it here. [`stop`] interrupts it with the same `ticket`.
-pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str) -> Result<Value, String> {
-    with_ticket(ticket, STOPPED, |work| submit_work(source, params, backend, shots, title, local, work))
+pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize) -> Result<Value, String> {
+    with_ticket(ticket, STOPPED, rounds, |work| submit_work(source, params, backend, shots, title, local, work))
 }
 
 fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
@@ -703,10 +703,10 @@ mod tests {
             assert_eq!((body["backend"].as_str(), body["noise"]["model"].as_str()), (Some("simulator"), Some(m.name)));
         }
         for qpu in ["qpu.forte-1", "qpu.forte-enterprise-1", "qpu.aria-1"] {
-            assert!(submit(BELL, &[], qpu, 100, "t", false, "qpu-test").unwrap_err().contains("only sends programs to IonQ's simulators"));
+            assert!(submit(BELL, &[], qpu, 100, "t", false, "qpu-test", 0).unwrap_err().contains("only sends programs to IonQ's simulators"));
             assert!(prepare(BELL, &[], qpu).is_err());
         }
-        assert!(submit(BELL, &[], "fake_forte", 100, "t", false, "fake-test").unwrap_err().contains("practice copy"));
+        assert!(submit(BELL, &[], "fake_forte", 100, "t", false, "fake-test", 0).unwrap_err().contains("practice copy"));
     }
 
     #[test]
@@ -772,9 +772,11 @@ mod tests {
         // Deciding on measured bits is rewritten as controlled gates, and said.
         let rewritten = prepare(decides, &[], "fake_forte").unwrap();
         assert!(rewritten["rewrites"][0].as_str().unwrap().contains("deferred measurement"), "{rewritten}");
-        // A loop that can go on as long as the coin says cannot be written out.
+        // A loop that can go on as long as the coin says is cut, and it is said.
         let endless = "qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c[0] == 0) { h q[0]; measure q[0] -> c[0]; }";
-        assert!(prepare(endless, &[], "fake_forte").unwrap_err().contains("fixed limit"));
+        let cut = prepare_with_ticket(endless, &[], "fake_forte", true, "", 5).unwrap();
+        assert!(cut["rewrites"][0].as_str().unwrap().contains("written out 5 times") && cut["cut_rounds"] == 5, "{cut}");
+        assert_eq!(prepare(endless, &[], "fake_forte").unwrap()["cut_rounds"], qr2_lang::device::ROUNDS);
         assert!(prepare("qreg q[26]; creg c[26]; h q; measure q -> c;", &[], "fake_aria").unwrap_err().contains("has 25"));
         assert!(explain_failure(&json!({"code": "SimulationTimeout", "message": "x"})).contains("fewer qubits"));
         // As IonQ answered: it does not say whose fault it is, and neither do we.

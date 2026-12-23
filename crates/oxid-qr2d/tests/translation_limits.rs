@@ -40,7 +40,7 @@ fn a_huge_program_is_refused_at_once_and_takes_no_memory() {
     let before = memory();
     for anyway in [false, true] {
         let start = Instant::now();
-        let answer = ibm::prepare_with_ticket(&source, &key(3_734_001.0), "fake_kingston", false, true, anyway, "").unwrap();
+        let answer = ibm::prepare_with_ticket(&source, &key(3_734_001.0), "fake_kingston", false, true, anyway, "", 0).unwrap();
         at_once(start);
         assert!(answer["held"] == true && answer["qasm"].is_null(), "{answer}");
         assert!(answer["too_long"].as_str().unwrap().contains("memory of this computer"), "{answer}");
@@ -49,7 +49,7 @@ fn a_huge_program_is_refused_at_once_and_takes_no_memory() {
     }
     let start = Instant::now();
     assert!(ionq::prepare(&source, &key(3_734_001.0), "fake_forte").unwrap_err().contains("needs 47 qubits"));
-    let refused = ibm::submit_with_ticket(&source, &key(3_734_001.0), "fake_kingston", 100, 30, Default::default(), "t", true, "huge", "", None).unwrap_err();
+    let refused = ibm::submit_with_ticket(&source, &key(3_734_001.0), "fake_kingston", 100, 30, Default::default(), "t", true, "huge", "", None, 0).unwrap_err();
     assert!(refused.contains("at most 1,000,000 are translated"), "{refused}");
     at_once(start);
     let grown = memory() - before;
@@ -62,7 +62,7 @@ fn a_sweep_is_limited_as_a_whole() {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let source = "param theta = 0.5; qreg q[2]; creg c[2]; for i in 0..60000 { ry(theta) q[0]; } cnot q[0], q[1]; measure q -> c;";
     let sweep = Some(("theta".to_string(), (0..25).map(f64::from).collect()));
-    let refused = ibm::submit_with_ticket(source, &[], "fake_kingston", 100, 30, Default::default(), "t", true, "long-sweep", "", sweep).unwrap_err();
+    let refused = ibm::submit_with_ticket(source, &[], "fake_kingston", 100, 30, Default::default(), "t", true, "long-sweep", "", sweep, 0).unwrap_err();
     assert!(refused.contains("These 25 circuits") && refused.contains("fewer values"), "{refused}");
 }
 
@@ -73,14 +73,14 @@ fn a_long_translation_asks_first_and_can_be_stopped() {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let source = vault();
     let start = Instant::now();
-    let answer = ibm::prepare_with_ticket(&source, &key(8633.0), "fake_kingston", false, true, false, "").unwrap();
+    let answer = ibm::prepare_with_ticket(&source, &key(8633.0), "fake_kingston", false, true, false, "", 0).unwrap();
     at_once(start);
     assert!(answer["held"] == true && answer["too_long"].is_null(), "{answer}");
     let estimate = &answer["estimate"];
     assert!(estimate["two_qubit_gates"].as_u64().unwrap() > 500_000 && (1_000..5_000).contains(&estimate["useful_limit"].as_u64().unwrap()), "{estimate}");
 
     let (outcome, seen) = std::thread::scope(|scope| {
-        let translating = scope.spawn(|| ibm::prepare_with_ticket(&source, &key(8633.0), "fake_kingston", false, true, true, "vault"));
+        let translating = scope.spawn(|| ibm::prepare_with_ticket(&source, &key(8633.0), "fake_kingston", false, true, true, "vault", 0));
         let mut seen = false;
         // As soon as the native circuit is being written, enough.
         for _ in 0..6000 {
@@ -110,14 +110,14 @@ fn a_long_translation_asks_first_and_can_be_stopped() {
 fn small_programs_are_translated_without_asking() {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let bell = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
-    let on_ibm = ibm::prepare_with_ticket(bell, &[], "fake_kingston", false, true, false, "").unwrap();
-    let on_ionq = ionq::prepare_with_ticket(bell, &[], "fake_forte", false, "").unwrap();
+    let on_ibm = ibm::prepare_with_ticket(bell, &[], "fake_kingston", false, true, false, "", 0).unwrap();
+    let on_ionq = ionq::prepare_with_ticket(bell, &[], "fake_forte", false, "", 0).unwrap();
     for (answer, circuit) in [(&on_ibm, "qasm"), (&on_ionq, "circuit")] {
         assert!(answer["held"].is_null() && answer[circuit].is_string() && answer["two_qubit_gates"] == 1, "{answer}");
         assert!(answer["estimate"]["noise"] == false && answer["estimate"]["survival"].as_f64().unwrap() > 0.9, "{answer}");
     }
     // Shor for 15 takes a moment: it is translated, and the dialog warns.
     let shor = examples::all().into_iter().find(|l| l.id == "07_shor_n15_pure_gates").unwrap().source;
-    let answer = ibm::prepare_with_ticket(&shor, &[], "fake_kingston", false, true, false, "").unwrap();
+    let answer = ibm::prepare_with_ticket(&shor, &[], "fake_kingston", false, true, false, "", 0).unwrap();
     assert!(answer["held"].is_null() && answer["qasm"].is_string() && answer["estimate"]["noise"] == true, "{}", answer["estimate"]);
 }

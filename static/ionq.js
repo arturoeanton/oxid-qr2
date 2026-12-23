@@ -267,7 +267,7 @@ async function send(local) {
   fail(''); renderRun();
   try {
     const key = jobKey();
-    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, title: programTitle(), local, ticket: ionq.ticket });
+    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, rounds: translation.rounds, title: programTitle(), local, ticket: ionq.ticket });
     ionq.jobs = [job, ...ionq.jobs];
     ionq.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.

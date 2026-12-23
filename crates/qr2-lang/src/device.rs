@@ -74,6 +74,8 @@ pub struct ForDevice {
     pub extra_qubits: usize,
     /// Two-qubit gates added to turn decisions into controls (before routing).
     pub extra_two_qubit_gates: usize,
+    /// Rounds written out of the loops that have no limit, if there was any.
+    pub cut: Option<usize>,
 }
 
 /// Measures every qubit at the end, into a new register, when the program
@@ -147,6 +149,10 @@ const MAX_DECISIONS: usize = 16;
 const MAX_PATHS: usize = 256;
 /// Most rounds of a `while`.
 const MAX_ROUNDS: usize = 64;
+/// Rounds written out of a `while` that has no limit of its own, unless told otherwise.
+pub const ROUNDS: usize = 8;
+/// The most that can be asked for: each round decides on one more measured bit.
+pub const MOST_ROUNDS: usize = MAX_DECISIONS;
 /// The device returns the hidden bits as one 64-bit number.
 const MAX_HIDDEN: u32 = 64;
 /// Most bits one expression may read in a single decision.
@@ -259,6 +265,11 @@ struct Unroller<'a> {
     out: Vec<Op>,
     hidden: u32,
     rounds: Vec<(u32, usize)>,
+    /// Lines of the `while` loops without a limit, cut after `most` rounds.
+    cut: Vec<u32>,
+    most: usize,
+    /// The line of the `while` that went on too long.
+    endless: Option<u32>,
     worked_out: bool,
     /// How deep [`Unroller::run`] is: at the top, one path with no guard frees every decision bit.
     depth: usize,
@@ -441,6 +452,19 @@ impl<'a> Unroller<'a> {
             self.out.push(new(None));
             return Ok(());
         }
+        // A `swap` only renames two qubits, which cannot depend on a measurement:
+        // under a decision it is written with three gates.
+        if let OpKind::Swap { a, b, controls } = &op.kind {
+            for (target, control) in [(*a, *b), (*b, *a), (*a, *b)] {
+                let mut all = vec![control];
+                // Only the middle one needs the controls: without it, the other two undo each other.
+                if (target, control) == (*b, *a) {
+                    all.extend(controls);
+                }
+                self.emit(&Op { kind: OpKind::Gate { name: "x", m: gate_x(), target, controls: all }, ..op.clone() }, paths)?;
+            }
+            return Ok(());
+        }
         for cube in guard.cubes(self.decision.len()) {
             let bits = cube.iter().map(|(v, _)| self.decision[*v]).collect();
             let value = cube.iter().enumerate().fold(0, |acc, (i, (_, b))| acc | ((*b as u64) << i));
@@ -492,6 +516,14 @@ impl<'a> Unroller<'a> {
         Ok(out)
     }
 
+    /// Notes which `while` made the rewrite fail: the innermost one is the first to say so.
+    fn goes_on<T>(&mut self, line: u32, too_long: bool, result: Result<T, String>) -> Result<T, String> {
+        if too_long && result.is_err() && self.endless.is_none() {
+            self.endless = Some(line);
+        }
+        result
+    }
+
     /// Runs the operations `lo..hi` on every path.
     fn run(&mut self, lo: usize, hi: usize, paths: Vec<Path>) -> Result<Vec<Path>, String> {
         self.depth += 1;
@@ -533,21 +565,30 @@ impl<'a> Unroller<'a> {
                     let mut reads = Vec::new();
                     bits_read(&cond, &mut reads);
                     let (mut exits, mut rounds) = (Vec::new(), 0);
+                    let (cut, mut too_long) = (self.cut.contains(&op.line), false);
                     let endless = |rounds: usize| format!("Line {}: this `while` can repeat {} times or more, whatever is measured. A device cannot repeat a loop that depends on measurements: give it a fixed limit (`while (… && i < 8)`), or write a `for`.", op.line, rounds);
                     loop {
                         let c = cond.clone();
-                        let (yes, no) = self.split(paths, &reads, op.line, &move |b, v| c.eval(b, v)).map_err(|e| if rounds > 0 { endless(rounds) } else { e })?;
+                        let split = self.split(paths, &reads, op.line, &move |b, v| c.eval(b, v)).map_err(|e| if rounds > 0 { too_long = true; endless(rounds) } else { e });
+                        let (yes, no) = self.goes_on(op.line, too_long, split)?;
                         exits.extend(no);
                         if yes.is_empty() {
                             break;
                         }
+                        // Out of rounds: whoever would go on leaves the loop as it is.
+                        if cut && rounds == self.most {
+                            exits.extend(yes);
+                            break;
+                        }
                         rounds += 1;
                         if rounds > MAX_ROUNDS {
-                            return Err(endless(rounds));
+                            return self.goes_on(op.line, true, Err(endless(rounds)));
                         }
                         // Running out of room inside the loop means it goes on too long.
-                        let after = self.run(pc + 1, end, yes).map_err(|e| if e.contains(" in all") || e.contains("different paths") { endless(rounds) } else { e })?;
-                        paths = self.merge(after, pc).map_err(|_| endless(rounds))?;
+                        let after = self.run(pc + 1, end, yes).map_err(|e| if e.contains(" in all") || e.contains("different paths") { too_long = true; endless(rounds) } else { e });
+                        let after = self.goes_on(op.line, too_long, after)?;
+                        let merged = self.merge(after, pc).map_err(|_| endless(rounds));
+                        paths = self.goes_on(op.line, merged.is_err(), merged)?;
                     }
                     self.rounds.push((op.line, rounds));
                     paths = self.merge(exits, end + 1)?;
@@ -586,10 +627,30 @@ impl<'a> Unroller<'a> {
     }
 }
 
-/// Works out the classical part of the program (see the module's comment).
+/// Works out the classical part of the program (see the module's comment). A
+/// `while` that can go on as long as the measurements say is refused.
 pub fn unroll(program: &Program) -> Result<ForDevice, String> {
+    unrolled(program, &[], 0).map_err(|(why, _)| why)
+}
+
+/// Like [`unroll`], and a `while` without a limit is written out `rounds` times
+/// (at most [`MOST_ROUNDS`]): a run that would go on leaves the loop there,
+/// with the bits it has. [`ForDevice::cut`] says that it happened.
+pub fn unroll_up_to(program: &Program, rounds: usize) -> Result<ForDevice, String> {
+    let rounds = rounds.clamp(1, MOST_ROUNDS);
+    let mut cut = Vec::new();
+    loop {
+        match unrolled(program, &cut, rounds) {
+            Err((_, Some(line))) if !cut.contains(&line) => cut.push(line),
+            done => return done.map_err(|(why, _)| why),
+        }
+    }
+}
+
+/// On error, also the line of the `while` to blame, if it was one.
+fn unrolled(program: &Program, cut: &[u32], most: usize) -> Result<ForDevice, (String, Option<u32>)> {
     if program.n_clbits > 64 {
-        return Err("Programs with more than 64 classical bits cannot be rewritten for a device yet.".into());
+        return Err(("Programs with more than 64 classical bits cannot be rewritten for a device yet.".into(), None));
     }
     let mut marks = HashMap::new();
     for (i, op) in program.ops.iter().enumerate() {
@@ -597,11 +658,11 @@ pub fn unroll(program: &Program) -> Result<ForDevice, String> {
             marks.insert((*id, mark(*kind)), i);
         }
     }
-    let mut u = Unroller { p: program, marks, live: Vec::new(), decision: Vec::new(), out: Vec::new(), hidden: 0, rounds: Vec::new(), worked_out: false, depth: 0 };
+    let mut u = Unroller { p: program, marks, live: Vec::new(), decision: Vec::new(), out: Vec::new(), hidden: 0, rounds: Vec::new(), cut: cut.to_vec(), most, endless: None, worked_out: false, depth: 0 };
     u.liveness();
     let start = Path { guard: Guard::all(), vars: vec![0; program.n_slots], bits: vec![Source::Zero; program.n_clbits] };
-    let end = u.run(0, program.ops.len(), vec![start])?;
-    let end = u.merge(end, program.ops.len())?;
+    let end = u.run(0, program.ops.len(), vec![start]).map_err(|why| (why, u.endless))?;
+    let end = u.merge(end, program.ops.len()).map_err(|why| (why, None))?;
     let branches = end
         .iter()
         .map(|p| Branch {
@@ -611,8 +672,13 @@ pub fn unroll(program: &Program) -> Result<ForDevice, String> {
         .collect();
     let mut notes = Vec::new();
     for (line, rounds) in &u.rounds {
+        if cut.contains(line) {
+            notes.push(format!("The `while` on line {line} has no limit of its own, and a device needs one: it was written out {rounds} time{}. A run that needs more leaves the loop there, with the bits it has, so the results differ a little from the program's.", if *rounds == 1 { "" } else { "s" }));
+            continue;
+        }
         notes.push(format!("The `while` on line {line} was written out: it runs at most {rounds} time{}, and the measured bits decide how many.", if *rounds == 1 { "" } else { "s" }));
     }
+    notes.dedup();
     if u.worked_out {
         notes.push("The `int` variables and assignments were worked out here, following each path the measurements can take with its own values.".into());
     }
@@ -626,7 +692,7 @@ pub fn unroll(program: &Program) -> Result<ForDevice, String> {
     out.cregs = vec![Reg { name: "c".into(), start: 0, size: hidden, ancilla: false }];
     out.vars = Vec::new();
     out.n_slots = 0;
-    Ok(ForDevice { program: out, readout: Readout { hidden, branches }, notes, extra_qubits: 0, extra_two_qubit_gates: 0 })
+    Ok(ForDevice { program: out, readout: Readout { hidden, branches }, notes, extra_qubits: 0, extra_two_qubit_gates: 0, cut: (!cut.is_empty()).then_some(most) })
 }
 
 // ───────────────────────────── Deferring ─────────────────────────────
@@ -771,5 +837,5 @@ fn deferred(unrolled: ForDevice, all: bool) -> Result<ForDevice, String> {
             if extra_two_qubit_gates == 1 { "" } else { "s" }
         ));
     }
-    Ok(ForDevice { program, readout: unrolled.readout, notes, extra_qubits, extra_two_qubit_gates })
+    Ok(ForDevice { program, readout: unrolled.readout, notes, extra_qubits, extra_two_qubit_gates, cut: unrolled.cut })
 }
