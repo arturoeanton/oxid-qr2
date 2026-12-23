@@ -257,16 +257,19 @@ pub fn estimate(census: Census, a: Assumptions) -> Estimate {
     let t_per_rotation = if census.rotations == 0 { 0 } else { (3.0 * (census.rotations as f64 / share).log2()).ceil().max(1.0) as u64 };
     let t_count = census.t_gates + T_PER_TOFFOLI * census.toffolis + t_per_rotation * census.rotations;
     let qubits = (census.logical_qubits + census.multi_control_ancillas) as f64;
-    let feasible = a.physical_error_rate > 0.0 && a.physical_error_rate < THRESHOLD && a.error_budget > 0.0 && a.error_budget < 1.0;
+    let mut feasible = a.physical_error_rate > 0.0 && a.physical_error_rate < THRESHOLD && a.error_budget > 0.0 && a.error_budget < 1.0;
 
     // Logical volume: each T occupies all the qubits for ~d cycles. A
     // program without T still takes its depth.
     let steps = (t_count.max(census.depth as u64).max(1)) as f64;
     let ratio = a.physical_error_rate / THRESHOLD;
     let mut d = 3u32;
-    while feasible && d < 201 && qubits * steps * d as f64 * PREFACTOR * ratio.powf((d as f64 + 1.0) / 2.0) > share {
+    let fails = |d: u32| qubits * steps * d as f64 * PREFACTOR * ratio.powf((d as f64 + 1.0) / 2.0) > share;
+    while feasible && d < 201 && fails(d) {
         d += 2;
     }
+    // So close to the threshold that no reasonable code is enough.
+    feasible &= !fails(d);
     let tile = 2.0 * (d as f64).powi(2);
 
     // 15-to-1 distillation: error p comes out as 35·p³. Levels are stacked until
@@ -276,6 +279,7 @@ pub fn estimate(census: Census, a: Assumptions) -> Estimate {
         t_error = 35.0 * t_error.powi(3);
         levels += 1;
     }
+    feasible &= t_count == 0 || t_count as f64 * t_error <= share;
     let factory_tiles = match (t_count, levels) {
         (0, _) => 0.0,
         (_, 0 | 1) => FACTORY_TILES_1,

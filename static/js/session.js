@@ -245,7 +245,7 @@ function onEvent(ev) {
         ``,
         e.feasible
           ? `What machine that needs (rough textbook model):\n  code distance    ${e.code_distance}\n  physical qubits  ${big(e.physical_qubits)}  (${big(e.physical_qubits_data)} data + ${big(e.physical_qubits_factory)} T factory)\n  run time         ${time(e.runtime_seconds)}`
-          : `No machine estimate: a physical error rate of ${e.assumptions.physical_error_rate} is not below the surface-code threshold (1e-2).`,
+          : `No machine estimate: ${e.assumptions.physical_error_rate < 1e-2 ? `with a physical error rate of ${e.assumptions.physical_error_rate}, so close to the surface-code threshold (1e-2), no reasonable code reaches the failure budget` : `a physical error rate of ${e.assumptions.physical_error_rate} is not below the surface-code threshold (1e-2)`}.`,
         ``,
         `Assumptions: surface code, error rate ${e.assumptions.physical_error_rate} per operation, ${e.assumptions.cycle_seconds * 1e6} µs cycle, ${e.assumptions.error_budget * 100}% total failure budget, ${e.distillation_levels || 'no'} level(s) of 15-to-1 distillation, one T factory. Good for orders of magnitude, not for exact figures.`,
       ];
