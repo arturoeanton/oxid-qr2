@@ -10,7 +10,7 @@ own server on a free port and never touches a real IBM Quantum account: see
 browser.py.
 """
 import glob, json, os, sys, time, traceback, urllib.request, xml.etree.ElementTree
-from browser import Ide, ROOT
+from browser import Ide, ROOT, Socket
 from fake_model import FakeModel
 
 TESTS = []
@@ -333,6 +333,113 @@ def vault_estimates_keys_too_large_to_simulate(ide):
     check(panel.js("document.getElementById('crack').disabled && !document.getElementById('lock').disabled"), "lock first, then break")
     check(ide.js("window.qr2ide.app.formErrors.length") == 0, str(ide.js("window.qr2ide.app.formErrors")))
     panel.close()
+
+
+def vault_frames(ide):
+    """Every open copy of the vault's form: the panel's, and the remote dialog's when it is open."""
+    out = []
+    for t in ide._targets():
+        if t["type"] != "iframe":
+            continue
+        s = Socket(ide.debug, t["webSocketDebuggerUrl"])
+        if s.js("!!document.getElementById('in-n')"):
+            out.append(s)
+        else:
+            s.close()
+    return out
+
+
+@test
+def vault_breaks_a_key_made_elsewhere(ide):
+    ide.open("11_rsa_vault")
+    panel = ide.panel()
+    panel.wait("typeof checkKey === 'function' && !!document.getElementById('use').onclick", what="the form")
+    js = lambda expr: panel.js(expr)
+    # What the websites show, read as they show it. Values made up for the test.
+    check(js("JSON.stringify(parsePasted('Public key: (n, e) = (2726083, 65537)'))") == '{"n":"2726083","e":"65537"}', "CrypTool's (n, e) = (…)")
+    check(js("JSON.stringify(parsePasted('(e,n) = (16105, 50621) ciphertext: 35582,48321'))") == '{"e":"16105","n":"50621","c":"35582, 48321"}', "CrypTool didactic, e first")
+    check(js("JSON.stringify(parsePasted('C=2411070\\nE=65537\\nN=2726083'))") == '{"c":"2411070","e":"65537","n":"2726083"}', "dCode's labels")
+    check(js("parseBlocks('[0x24ca3e, 2411070;\\n7]').join()") == "2411070,2411070,7", "blocks in hexadecimal and decimal, any separator")
+    # A hand-made key in each format: the private key and the message come back.
+    def opens(p, q, e, n, blocks, conv, opts="{}"):
+        return js(f"(() => {{ const k = openWith({p}, {q}, {e}n, {n}n, parseBlocks({json.dumps(blocks)})); const r = decodeMessage(k.messages, '{conv}', {{n: {n}n, ...{opts}}}); return [String(k.d), String(k.phi), k.messages.join(), r.text, r.how]; }})()")
+    # CrypTool "RSA step by step": one number.
+    d, phi, m, text, how = opens(1361, 2003, 65537, 2726083, "1050319", "number")
+    check((d, phi, m) == ("2717153", "2722720", "1234567"), f"d and φ as CrypTool and dCode show them: {d} {phi} {m}")
+    check(opens(1361, 2003, 65537, 2726083, "1050319", "guess")[3] is None, "a number that is no text stays a number")
+    # One character per block (CrypTool's ASCII, and this IDE's own encryption), in hexadecimal too.
+    check(opens(61, 53, 17, 3233, "3000, 1486", "char")[3] == "HI", "one character per block")
+    check(opens(53, 61, 17, 3233, "0xbb8 0x5ce", "guess")[3] == "HI", "guessed, from hexadecimal")
+    # dCode: the bytes of the text as one number.
+    text, how = opens(1361, 2003, 65537, 2726083, "0x24ca3e", "guess")[3:]
+    check(text == "Hi" and "dCode" in how, f"dCode's bytes: {text} {how}")
+    # CrypTool "RSA didactic": positions in A–Z a–z, two per block, 52-adic.
+    check(opens(227, 223, 16105, 50621, "35582,48321", "alphabet", "{length: 2}")[3] == "HOLA", "CrypTool didactic, as chosen")
+    text, how = opens(227, 223, 16105, 50621, "35582,48321", "guess")[3:]
+    check(text == "HOLA" and "2 per block" in how, f"CrypTool didactic, guessed: {text} {how}")
+    check(opens(227, 223, 16105, 50621, "35582,48321", "char")[3] != "HOLA", "the wrong convention does not pretend")
+    # What is not a key to break, with its reason.
+    def refused(n, e, c):
+        return js(f"(() => {{ try {{ checkKey(parseWhole({json.dumps(n)}, 'N'), parseWhole({json.dumps(e)}, 'e'), parseBlocks({json.dumps(c)})); return 'accepted'; }} catch (x) {{ return x.message; }} }})()")
+    for args, words in [
+        (("3234", "17", "5"), "is even"),
+        (("3229", "17", "5"), "is prime"),
+        (("3249", "17", "5"), "57²"),          # 57² = 3249, and 57 = 3 × 19 is not prime
+        (("6859", "17", "5"), "power of a prime"),   # 19³
+        (("3233", "17", "3233"), "not smaller than N"),
+        (("3233", "17", "5, 9999"), "Block 2"),
+        (("3233", "1", "5"), "greater than 1"),
+        (("3233", "17", "5 abc"), "is not a whole number"),
+        (("32x33", "17", "5"), "N: “32x33” is not a whole number"),
+        (("", "17", "5"), "N is missing"),
+        (("3233", "17", ""), "ciphertext is missing"),
+    ]:
+        got = refused(*args)
+        check(words in got, f"{args}: {got}")
+    check(refused("3233", "17", "5") == "accepted", "a good key")
+    check(js("(() => { try { openWith(3, 1105, 17n, 3315n, [2n]); } catch (x) { return x.message; } })()").endswith("not an RSA key of two primes."), "three primes")
+    check("share the factor" in js("(() => { try { openWith(61, 53, 3n, 3233n, [2n]); } catch (x) { return x.message; } })()"), "e without an inverse")
+    # From end to end: import mode, the three pasted at once, Shor in the simulator, and the message.
+    js("(r => { r.checked = true; r.dispatchEvent(new Event('change')); })(document.querySelector('input[name=mode][value=import]'))")
+    check(js("!document.getElementById('import').hidden && document.getElementById('make').hidden"), "the import fields replace the others")
+    check(js("document.getElementById('crack').disabled"), "nothing to break yet")
+    js("document.getElementById('in-all').value = 'Public key: (n, e) = (3233, 17)\\nc = 3000, 1486'; document.getElementById('fill').click()")
+    check(js("document.getElementById('in-n').value") == "3233" and js("document.getElementById('in-c').value") == "3000, 1486", "the fields filled from the pasted text")
+    check("12-bit RSA modulus" in js("document.getElementById('check').textContent"), js("document.getElementById('check').textContent"))
+    check("13" in js("document.getElementById('cost').innerText"), "the cost is the imported key's")
+    js("document.getElementById('crack').click()")
+    panel.wait("!document.getElementById('opened').hidden", timeout=60, what="the key broken")
+    check("53 × 61" in js("document.getElementById('factors').textContent"), js("document.getElementById('factors').textContent"))
+    summary = js("document.getElementById('summary').textContent")
+    check("φ(N) = (p − 1)(q − 1) = 3120" in summary and "d = e⁻¹ mod φ(N) = 2753" in summary, summary)
+    panel.wait("document.getElementById('plaintext').textContent === 'HI'", what="the message")
+    check("72, 73" in js("document.getElementById('numbers').textContent"), js("document.getElementById('numbers').textContent"))
+    # Read another way: the numbers as they are.
+    js("(s => { s.value = 'number'; s.dispatchEvent(new Event('change')); })(document.getElementById('conv'))")
+    panel.wait("document.getElementById('plaintext').textContent === '72 73'", what="the numbers")
+    # A key larger than this computer can simulate: said, and estimated.
+    big = 1427247692705959880439315947500961989719490561   # (2⁶¹ − 1)(2⁸⁹ − 1): two primes, 150 bits
+    js(f"document.getElementById('in-n').value = '{hex(big)}'; document.getElementById('in-c').value = '5'; document.getElementById('use').click()")
+    text = js("document.getElementById('check').textContent")
+    check("150 bits: the largest this computer can break by simulating is RSA-" in text, text)
+    check("Try to break it" in js("document.getElementById('crack').textContent") and not js("document.getElementById('crack').disabled"), "the attempt, as for a large key made here")
+    check("151" in js("document.getElementById('cost').innerText"), "the cost of 150 bits")
+    js("document.getElementById('in-n').value = 'zz'; document.getElementById('use').click()")
+    check(js("document.getElementById('check').className") == "bad" and js("document.getElementById('crack').disabled"), "a bad key cannot be attacked")
+    panel.close()
+    # The remote dialog's copy of the form: the imported values are the ones sent.
+    ide.click("#btn-ibm")
+    ide.wait("!!document.querySelector('#ibm-form iframe')", what="the form inside the dialog")
+    time.sleep(0.5)
+    frames = [f for f in vault_frames(ide) if not f.js("document.getElementById('in-n').value")]
+    check(frames, "the dialog's copy of the form")
+    dialog = frames[0]
+    dialog.wait("typeof useImported === 'function'", what="the dialog's form")
+    dialog.js("(r => { r.checked = true; r.dispatchEvent(new Event('change')); })(document.querySelector('input[name=mode][value=import]'))")
+    dialog.js("document.getElementById('in-n').value = '3233'; document.getElementById('in-e').value = '17'; document.getElementById('in-c').value = '3000 1486'; document.getElementById('use').click(); document.getElementById('crack').click()")
+    ide.wait("document.querySelector('#ibm-form .rf-state').textContent.includes('N = 3233')", timeout=30, what="the imported N, as it will be sent")
+    dialog.close()
+    ide.click("#ibm-close")
 
 
 @test

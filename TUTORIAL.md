@@ -400,6 +400,18 @@ Lessons 15 to 19 each pair a short circuit with a form that runs it thousands of
 
 ![VQE: the energy curve of H₂ and the path of the optimizer](docs/img/21-vqe.png)
 
+**Lesson 11, a key made on a website.** The vault can make its own keys, but a demo is more convincing when someone else makes the key. They choose two primes on another website, keep p, q and d to themselves, and give you only N, e and the ciphertext. Keep N at about 22 bits or less, so that it breaks in a second or two: two primes near 1,000 to 2,000 give that.
+
+1. On [CrypTool-Online](https://www.cryptool.org/en/cto/rsa-step-by-step/), *RSA (explained step by step)*: enter two primes p and q, an exponent e, and a number m below N. It shows N, e and the ciphertext c in decimal. Its *RSA didactic* page encrypts text instead: each letter becomes its position in an alphabet (A = 0 … z = 51), in blocks of one or two letters, and the ciphertext comes out as numbers separated by commas.
+2. On [dCode](https://www.dcode.fr/rsa-cipher), *RSA Cipher*: a word is written as one number, its bytes one after another (the letters `Hi` are 0x4869 = 18537). The person can compute the ciphertext there, or check your answer afterwards: dCode decrypts C with N, E and the P and Q you found.
+3. In lesson 11, choose **Import a public key**, type N, e and the ciphertext (in decimal, or in hexadecimal starting with `0x`; several blocks separated by commas, spaces or lines), and press **Use this key**. If the website shows the three together, open **Paste the three at once**: it reads `n = … e = … c = …` in any order, and CrypTool's `(n, e) = (…, …)`.
+4. The form checks the key before trying it. It refuses, with the reason: an even N, a prime N, a power of a prime (its root gives the factor: Shor is not needed), e not between 1 and N, and a block not smaller than N. A key larger than this computer can simulate is accepted, measured and estimated, as for a large key made here.
+5. Press **Break the vault with Shor**. The phase bits drop one by one, as for a key made here. Then the form shows p and q, φ(N) = (p − 1)(q − 1), the private exponent d = e⁻¹ mod φ(N) (the same d that CrypTool and dCode show), the message as a number, and as text when it decodes. **How the website turned text into numbers** guesses the convention; choose one to read it another way.
+
+The person who made the key confirms on their own screen that the message is theirs. For example, CrypTool with p = 1361, q = 2003, e = 65537 and m = 1234567 gives N = 2726083 and c = 1050319, and the vault answers m = 1234567 and d = 2717153. With the same key, c = 2411070 is `Hi` in dCode's convention.
+
+![Lesson 11: a key from a website, pasted in and broken](docs/img/52-vault-import.png)
+
 ## 17. A tour of the post-quantum lessons
 
 Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work happens in the form; the circuit shows the quantum side of each story. The numbers are deliberately tiny so that they fit on the screen: these forms explain the schemes and protect nothing.

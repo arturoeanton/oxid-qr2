@@ -354,7 +354,7 @@ The lessons are in English. They are one path, not a list. When a lesson finishe
 8. A first form
 9. An RSA cracker for small keys
 10. Post-quantum cryptography: what breaking RSA-2048 would really take
-11. The vault: factoring RSA keys as large as this machine can take, and real keys of any size up to RSA-2048, with an attack that climbs until it hits that ceiling and a live estimate of what finishing would take
+11. The vault: factoring RSA keys as large as this machine can take, and real keys of any size up to RSA-2048, with an attack that climbs until it hits that ceiling and a live estimate of what finishing would take. It also breaks a key made elsewhere: paste N, e and the ciphertext from CrypTool-Online or dCode, and it shows p, q, d and the message as that website wrote it
 12. OpenQASM as a common language
 13. Deciding on the fly: `while`, `if / else`, `switch`, `def` and `int`
 14. Noise and error correction: a three-qubit code, and the threshold of the surface code

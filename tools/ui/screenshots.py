@@ -205,6 +205,23 @@ def post_quantum(ide):
         time.sleep(3 if lesson.startswith("23") else 1.5)
         save(ide, name)
 
+@shot("52-vault-import")
+def vault_import(ide):
+    # A key made on a website (dCode's convention: the bytes of "Hi" as one
+    # number), pasted in and broken. Made-up values: N = 1361 × 2003.
+    ide.open("11_rsa_vault")
+    in_panel(ide, ["(r => { r.checked = true; r.dispatchEvent(new Event('change')); })(document.querySelector('input[name=mode][value=import]'))",
+                   "document.getElementById('paste').open = true; document.getElementById('in-all').value = 'C=2411070\\nE=65537\\nN=2726083'",
+                   click("#fill"), click("#crack")],
+             "!document.getElementById('opened').hidden && document.getElementById('plaintext').textContent === 'Hi'", timeout=120)
+    # Tall enough for the key, as pasted, and the vault opened below it.
+    ide.resize(1600, 1500)
+    ide.click("[data-panel=ui] .btn-max")
+    in_panel(ide, ["document.getElementById('paste').open = false; scrollTo(0, 0)"], "true")
+    save(ide, "52-vault-import")
+    ide.click("[data-panel=ui] .btn-max")
+    ide.resize(1600, 1000)
+
 @shot("41-remote-form")
 def remote_form(ide):
     # Lesson 8's form inside the dialog, simulated on a practice copy.

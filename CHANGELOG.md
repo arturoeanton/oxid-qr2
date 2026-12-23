@@ -48,6 +48,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - A picker with a card for every lesson, exercise and project, and a search box (`Ctrl O`, or **Open…** in the menu; **Exercises…** and **My projects…** show one section).
 - 26 lessons and 34 exercises with a grader, which also works from the command line.
 - The RSA vault makes real keys of any size up to RSA-2048. Breaking one climbs with real keys until the memory of the computer runs out, and two live clocks show what finishing would take: a fault-tolerant quantum computer against this simulator. How far it can go is now read from the RAM guard and from the exact arithmetic, instead of a fixed number.
+- The RSA vault breaks a key made elsewhere: **Import a public key** takes N, e and the ciphertext from CrypTool-Online or dCode (decimal or `0x` hexadecimal, one or several blocks, or the three pasted at once), refuses with the reason what is not an RSA key worth Shor (even, prime, a power of a prime, a block not below N), and after the attack shows p, q, φ(N), d and the message as that website encoded it. It also works from the form inside the dialog of remote devices.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.
 - Programs on IBM Quantum devices, next to a local prediction with the device's noise that can be stopped.
 - Programs that decide at run time run on IBM devices as dynamic circuits (`if` / `else` on measured bits).

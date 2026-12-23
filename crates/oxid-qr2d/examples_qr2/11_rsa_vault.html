@@ -28,11 +28,55 @@
   .lane .bar { height: 8px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; margin: 3px 0; }
   .lane .bar i { display: block; height: 100%; width: 0; background: var(--accent); }
   .lane.slow .bar i { background: var(--warn); min-width: 1px; }
+  [hidden] { display: none !important; }   /* .row's flex must not show a hidden row */
+  .mode label { flex-direction: row; align-items: center; gap: 5px; flex: 0 1 auto; font-size: 12px; color: var(--soft); }
+  #import textarea { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font: inherit; width: 100%; min-width: 0; resize: vertical; box-sizing: border-box; }
+  #paste { margin: 6px 0; }
+  #paste summary { cursor: pointer; color: var(--soft); font-size: 12px; }
+  #paste button { margin-top: 4px; }
+  #check { white-space: pre-wrap; margin-top: 6px; }
+  #check.bad { color: var(--err); }
+  #check.over { color: var(--warn); }
+  #numbers { color: var(--soft); overflow-wrap: anywhere; margin-top: 4px; }
   .lane .num { color: var(--soft); font-variant-numeric: tabular-nums; font-size: 11.5px; }
 </style>
 
 <fieldset>
   <legend>1 · Lock the vault</legend>
+  <div class="row mode" role="radiogroup" aria-label="Where the key comes from">
+    <label><input type="radio" name="mode" value="make" checked> Make a key here</label>
+    <label><input type="radio" name="mode" value="import"> Import a public key</label>
+  </div>
+  <div id="import" hidden>
+    <div class="note">Try a key made elsewhere: generate one at CrypTool-Online or dCode, keep p, q and d secret, and paste only N, e and the ciphertext. Numbers in decimal, or in hexadecimal starting with 0x.</div>
+    <div class="row"><label class="wide">N <input id="in-n" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="for example 2726083"></label></div>
+    <div class="row"><label class="wide">e <input id="in-e" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="65537"></label></div>
+    <div class="row"><label class="wide">Ciphertext <textarea id="in-c" rows="2" spellcheck="false" placeholder="One block, or several separated by commas, spaces or lines"></textarea></label></div>
+    <details id="paste">
+      <summary>Paste the three at once</summary>
+      <textarea id="in-all" rows="3" spellcheck="false" placeholder="n = 2726083&#10;e = 65537&#10;c = 1050319"></textarea>
+      <button id="fill">Fill N, e and the ciphertext</button>
+    </details>
+    <div class="row">
+      <label class="wide">How the website turned text into numbers
+        <select id="conv">
+          <option value="guess">Guess it</option>
+          <option value="number">Only numbers: show them as they are</option>
+          <option value="char">One character per block, by its code (CrypTool “RSA step by step”, this IDE)</option>
+          <option value="bytes">The bytes of the text as one number (dCode “RSA Cipher”)</option>
+          <option value="alphabet">Positions in an alphabet (CrypTool “RSA didactic”)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row" id="alpha-opts" hidden>
+      <label class="wide">Alphabet <input id="alpha" type="text" spellcheck="false" value="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"></label>
+      <label>Encoding <select id="radix"><option value="size">52-adic</option><option value="100">100-adic</option></select></label>
+      <label>Block length <input id="blen" type="number" min="1" max="8" value="1" style="width:4em"></label>
+    </div>
+    <button id="use">Use this key</button>
+    <div id="check" role="status"></div>
+  </div>
+  <div id="make">
   <div class="row">
     <label>Secret <input id="msg" type="text" maxlength="32" value="THE GOLD IS IN THE BASEMENT"></label>
   </div>
@@ -64,6 +108,7 @@
     </label>
   </div>
   <div class="note">Times per quantum measurement; sometimes two or three are needed.</div>
+  </div>
   <div class="kv" id="key">A random RSA key is generated and the private part is thrown away: only N, e and the ciphertext remain.</div>
   <div class="kv" id="ciphertext"></div>
 </fieldset>
@@ -90,6 +135,7 @@
 <div id="opened" hidden>
   <div id="factors"></div>
   <span id="plaintext"></span>
+  <div id="numbers"></div>
   <div class="note" id="summary"></div>
 </div>
 
@@ -237,7 +283,7 @@ function sinceNow(log10s) {          // when it would end if it started now
   return years < 12 ? `the year ${grouped(year + 10 ** years)}` : `about 10^${Math.floor(years)} years from now`;
 }
 function renderCost() {
-  const n = +$('bits').value, ref = reference();
+  const n = targetBits(), ref = reference();
   const rows = [
     ['Qubits in this simulator', `${grouped(n + 1)}`],
     ['Its memory', bytes(n + 1 + 4)],
@@ -270,7 +316,7 @@ function stopRace() {
   race = 0;
 }
 function startRace() {
-  const n = +$('bits').value, t0 = performance.now();
+  const n = targetBits(), t0 = performance.now();
   const q = Math.log10(quantumSeconds(n));
   $('race').hidden = false;
   $('race-note').textContent = `If both started now, the quantum computer would finish ${sinceNow(q)}, and this simulator ${sinceNow(log10SimSeconds(n))}${n + 1 + 4 > 40 ? ', if a memory that large existed' : ''}.`;
@@ -297,7 +343,7 @@ let climbing = false;
 const STEP_BUDGET = 120;      // a step that would take longer than this is not started
 
 async function attempt() {
-  const target = +$('bits').value, top = ceiling();
+  const target = targetBits(), top = ceiling();
   $('live').hidden = false;
   $('trace').textContent = '';
   $('dial').textContent = '';
@@ -358,9 +404,10 @@ function stopAttempt() {
 
 let busy = false;           // a key is being made, or a vault broken
 function syncButtons() {
-  const big = +$('bits').value > ceiling();
-  for (const id of ['lock', 'bits', 'any']) $(id).disabled = busy;
-  $('crack').disabled = busy ? true : big ? false : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
+  const imp = importing(), big = imp ? !!vault && vault.bits > ceiling() : +$('bits').value > ceiling();
+  for (const id of ['lock', 'bits', 'any', 'use', 'fill', 'in-n', 'in-e', 'in-c']) $(id).disabled = busy;
+  for (const radio of document.querySelectorAll('input[name=mode]')) radio.disabled = busy || climbing;
+  $('crack').disabled = busy ? true : big ? false : imp ? !(vault && vault.imported) : !(vault && vault.ciphertext && vault.bits === +$('bits').value);
   $('crack').textContent = !big ? '⚛ Break the vault with Shor' : climbing || race ? '■ Stop the attempt' : '⚛ Try to break it: watch how far this machine gets';
 }
 // Any size from 27 bits: it becomes the selected option, so the rest of the
@@ -393,6 +440,10 @@ function sizeChanged() {
   syncButtons();
 }
 function refreshSize() {
+  if (importing()) {                // the imported key's size is its own: only the texts that depend on the machine change
+    if (vault?.imported) describeFit(vault.bits);
+    return renderCost();
+  }
   if (+$('bits').value > ceiling()) { $('any').value = $('bits').value; }
   $('any-bits').textContent = `RSA-${$('any').value}`;
   if (+$('bits').value > ceiling()) {
@@ -407,6 +458,266 @@ function refreshSize() {
   renderCost();
 }
 $('bits').onchange = sizeChanged;
+
+// ── 1 · Or a key made elsewhere: N, e and the ciphertext ─────────────────
+// Websites such as CrypTool-Online and dCode show textbook RSA in decimal;
+// hexadecimal is accepted with 0x. Everything is read as BigInt, so that a
+// key too large to break is still read and measured.
+const importing = () => document.querySelector('input[name=mode]:checked').value === 'import';
+/** The size the rest of the form works with: the imported key's, or the chosen one. */
+const targetBits = () => (importing() && vault?.imported ? vault.bits : +$('bits').value);
+
+function parseWhole(text, what) {
+  const t = String(text).trim();
+  if (/^0x[0-9a-f]+$/i.test(t)) return BigInt(t);
+  if (/^[0-9]+$/.test(t)) return BigInt(t);
+  throw new Error(t ? `${what}: “${t.length > 24 ? t.slice(0, 24) + '…' : t}” is not a whole number (write it in decimal, or in hexadecimal starting with 0x).` : `${what} is missing.`);
+}
+/** One or more blocks, separated by commas, semicolons, spaces or lines; brackets are ignored. */
+function parseBlocks(text) {
+  const parts = String(text).replace(/[[\]()]/g, ' ').split(/[\s,;]+/).filter(Boolean);
+  if (!parts.length) throw new Error('The ciphertext is missing: paste at least one block.');
+  if (parts.length > 256) throw new Error(`${parts.length} blocks are too many: up to 256.`);
+  return parts.map((t, i) => parseWhole(t, parts.length > 1 ? `Ciphertext block ${i + 1}` : 'The ciphertext'));
+}
+/**
+ * N, e and c out of text copied from a website: “n = …, e = …, c = …” in any
+ * order and case (also modulus, exponent, ciphertext), or CrypTool's
+ * “(n, e) = (…, …)”. Returns the fields it found, as text.
+ */
+function parsePasted(text) {
+  const out = {};
+  const pair = /\(\s*([ne])\s*,\s*([ne])\s*\)\s*=\s*\(\s*([0-9a-fx]+)\s*,\s*([0-9a-fx]+)\s*\)/i.exec(text);
+  if (pair && pair[1].toLowerCase() !== pair[2].toLowerCase()) {
+    out[pair[1].toLowerCase()] = pair[3];
+    out[pair[2].toLowerCase()] = pair[4];
+    text = text.replace(pair[0], ' ');
+  }
+  const names = { n: 'n', modulus: 'n', e: 'e', exponent: 'e', c: 'c', cipher: 'c', ciphertext: 'c' };
+  const label = /(^|[^a-z0-9])(n|modulus|e|exponent|c|cipher|ciphertext)\s*[=:]/gi;
+  const found = [...text.matchAll(label)];
+  found.forEach((m, i) => {
+    const key = names[m[2].toLowerCase()];
+    const value = text.slice(m.index + m[0].length, i + 1 < found.length ? found[i + 1].index + found[i + 1][1].length : text.length);
+    if (key === 'c') out.c = (value.match(/0x[0-9a-f]+|[0-9]+/gi) || []).join(', ');
+    else if (!out[key]) out[key] = (value.match(/0x[0-9a-f]+|[0-9]+/i) || [''])[0];
+  });
+  return out;
+}
+
+const bitsOf = (x) => x.toString(2).length;
+/** ⌊n^(1/k)⌋ by bisection: exact for any size. */
+function iroot(n, k) {
+  let lo = 1n, hi = 1n << BigInt(Math.ceil(bitsOf(n) / k) + 1);
+  while (lo < hi) {
+    const mid = (lo + hi + 1n) >> 1n;
+    if (mid ** BigInt(k) <= n) lo = mid; else hi = mid - 1n;
+  }
+  return lo;
+}
+/** N = r^k with k ≥ 2, the largest such k, or null. */
+function perfectPower(n) {
+  for (let k = bitsOf(n); k >= 2; k--) {
+    const r = iroot(n, k);
+    if (r > 1n && r ** BigInt(k) === n) return { r, k };
+  }
+  return null;
+}
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const sup = (k) => String(k).replace(/\d/g, (d) => SUP[d]);
+
+/**
+ * Checks a public key and its ciphertext. Throws with the reason a key cannot
+ * be (or need not be) broken by Shor; otherwise `{n, e, blocks, bits, fits}`.
+ */
+function checkKey(n, e, blocks) {
+  const bits = bitsOf(n);
+  if (n < 15n) throw new Error(`N = ${n} is too small: the smallest number made of two different odd primes is 15 = 3 × 5.`);
+  if (!(n & 1n)) throw new Error(`N = ${n} is even: 2 divides it, no need for Shor. An RSA modulus is the product of two odd primes.`);
+  if (probablyPrime(n)) throw new Error(`N = ${n} is prime: it has no factors to find, so it cannot be an RSA modulus.`);
+  const power = perfectPower(n);
+  if (power) {
+    throw new Error(probablyPrime(power.r)
+      ? `N = ${power.r}${sup(power.k)} is a power of a prime: its ${power.k === 2 ? 'square' : power.k === 3 ? 'cube' : `${power.k}-th`} root gives the factor at once, Shor is not needed. An RSA modulus has two different primes.`
+      : `N = ${power.r}${sup(power.k)} is a perfect power: the root ${power.r} already splits it, Shor is not needed.`);
+  }
+  if (e <= 1n || e >= n) throw new Error(`e = ${e} must be greater than 1 and smaller than N.`);
+  blocks.forEach((c, i) => {
+    if (c >= n) throw new Error(`${blocks.length > 1 ? `Block ${i + 1} of the ciphertext` : 'The ciphertext'} (${c}) is not smaller than N: it cannot come from this key. Check that N and the ciphertext belong together.`);
+  });
+  return { n, e, blocks, bits, fits: bits <= ceiling() };
+}
+
+// ── After the break: the private key, and the message as the website wrote it
+function egcd(a, b) {
+  let [r0, r1, s0, s1] = [a, b, 1n, 0n];
+  while (r1) { const q = r0 / r1; [r0, r1, s0, s1] = [r1, r0 - q * r1, s1, s0 - q * s1]; }
+  return { g: r0, x: s0 };
+}
+/**
+ * From the factors: φ(N), d = e⁻¹ mod φ(N) (as CrypTool and dCode compute it)
+ * and every block decrypted. Throws if the factors do not make an RSA key.
+ */
+function openWith(p, q, e, n, blocks) {
+  p = BigInt(p); q = BigInt(q);
+  if (p > q) [p, q] = [q, p];
+  if (!probablyPrime(p) || !probablyPrime(q)) {
+    throw new Error(`N = ${p} × ${q}, but ${probablyPrime(p) ? q : p} is not prime: N has more than two prime factors, so it is not an RSA key of two primes.`);
+  }
+  const phi = (p - 1n) * (q - 1n), { g, x } = egcd(e % phi, phi);
+  if (g !== 1n) throw new Error(`e = ${e} and φ(N) = ${phi} share the factor ${g}: there is no d, so this is not a valid RSA key.`);
+  const d = ((x % phi) + phi) % phi;
+  return { p, q, phi, d, messages: blocks.map((c) => modPow(c, d, n)) };
+}
+
+// How websites turn text into numbers. Each one returns the text, or null if
+// the numbers cannot have been made that way.
+const ASCII = /^[\x20-\x7e\t\r\n]+$/;
+function asChars(ms) {             // one character per block, its code (ASCII, Unicode)
+  if (ms.some((m) => m > 0x10ffffn || (m >= 0xd800n && m <= 0xdfffn))) return null;
+  return ms.map((m) => String.fromCodePoint(Number(m))).join('');
+}
+function asBytes(ms) {             // the bytes of the text, most significant first (dCode)
+  const bytes = [];
+  for (let m of ms) {
+    const one = [];
+    do { one.unshift(Number(m & 0xffn)); m >>= 8n; } while (m > 0n);
+    bytes.push(...one);
+  }
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(bytes)); } catch { return null; }
+}
+/** Positions in an alphabet, `length` of them per block, in base `radix` (CrypTool “RSA didactic”). */
+function asAlphabet(ms, alphabet, radix, length) {
+  const letters = [...alphabet], R = BigInt(radix);
+  if (!letters.length || length < 1) return null;
+  let text = '';
+  for (let m of ms) {
+    const block = [];
+    for (let i = 0; i < length; i++) { block.unshift(Number(m % R)); m /= R; }
+    if (m > 0n || block.some((k) => k >= letters.length)) return null;
+    text += block.map((k) => letters[k]).join('');
+  }
+  return text;
+}
+const alphabetRadix = (choice, alphabet) => (choice === '100' ? 100 : [...alphabet].length);
+/**
+ * The message as text in the convention chosen, or guessed. `{text, how}`,
+ * with `text` null when it does not decode that way.
+ */
+function decodeMessage(ms, conv, opts = {}) {
+  const alphabet = opts.alphabet ?? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  const radixChoice = opts.radix ?? 'size', length = opts.length ?? 1;
+  const ab = (r, l) => `positions in the alphabet (${alphabetRadix(r, alphabet)}-adic, ${l} per block), as CrypTool “RSA didactic” does`;
+  if (conv === 'number') return { text: null, how: 'numbers only' };
+  if (conv === 'char') return { text: asChars(ms), how: 'one character per block, by its code' };
+  if (conv === 'bytes') return { text: asBytes(ms), how: 'the bytes of the text as one number, as dCode does' };
+  if (conv === 'alphabet') return { text: asAlphabet(ms, alphabet, alphabetRadix(radixChoice, alphabet), length), how: ab(radixChoice, length) };
+  // Guess: readable ASCII first, as one character or as bytes; then an alphabet.
+  const chars = asChars(ms);
+  if (chars && ASCII.test(chars)) return { text: chars, how: 'guessed: one character per block, by its code', guessed: 'char' };
+  const bytes = asBytes(ms);
+  if (bytes && ASCII.test(bytes)) return { text: bytes, how: 'guessed: the bytes of the text as one number, as dCode does', guessed: 'bytes' };
+  // Only block lengths whose largest block fits below N, as CrypTool allows:
+  // in base 52 any number reads as some letters, so longer ones prove nothing.
+  for (const r of [radixChoice, radixChoice === '100' ? 'size' : '100']) {
+    for (let l = 1; l <= 8 && (opts.n == null || BigInt(alphabetRadix(r, alphabet)) ** BigInt(l) <= opts.n); l++) {
+      const t = asAlphabet(ms, alphabet, alphabetRadix(r, alphabet), l);
+      if (t) return { text: t, how: 'guessed: ' + ab(r, l), guessed: 'alphabet', radix: r, length: l };
+    }
+  }
+  return { text: null, how: 'no text convention fits it: a number' };
+}
+
+let opened = null;                 // { messages } of the last imported key broken, to decode again
+function showMessage() {
+  if (!opened) return;
+  const ms = opened.messages;
+  const r = decodeMessage(ms, $('conv').value, { alphabet: $('alpha').value, radix: $('radix').value, length: +$('blen').value || 1, n: opened.n });
+  $('numbers').textContent = `Message as number${ms.length === 1 ? '' : 's'}: ${ms.join(', ')} · ${r.text == null && !['number', 'guess'].includes($('conv').value) ? `it does not decode as ${r.how}` : r.how}`;
+  typeOut($('plaintext'), r.text ?? ms.join(' '));
+}
+
+/** Whether this computer can break a key of this size, said with the lesson's own limits. */
+function describeFit(bits) {
+  const fits = bits <= ceiling();
+  $('check').className = fits ? '' : 'over';
+  $('check').textContent = fits
+    ? `✓ A ${bits}-bit RSA modulus: odd, not prime, not a power of a prime. Shor needs ${bits + 1} qubits for it here.`
+    : `This key has ${bits} bits: the largest this computer can break by simulating is RSA-${ceiling()}${ceiling() < ARITH_MAX ? ', for lack of memory' : ', where the exact arithmetic of the language ends'}. The cost below says what it would take; “Try to break it” climbs as far as this machine gets.`;
+}
+function useImported() {
+  $('check').className = '';
+  let key;
+  try {
+    key = checkKey(parseWhole($('in-n').value, 'N'), parseWhole($('in-e').value, 'e'), parseBlocks($('in-c').value));
+  } catch (err) {
+    vault = null;
+    $('check').className = 'bad';
+    $('check').textContent = '✗ ' + err.message;
+    $('key').textContent = '';
+    $('ciphertext').textContent = '';
+    renderCost();
+    return syncButtons();
+  }
+  stopRace();
+  $('race').hidden = true;
+  for (const id of ['live', 'opened', 'scale']) $(id).hidden = true;
+  const small = key.bits <= 53;
+  vault = {
+    imported: true, bits: key.bits, nBig: key.n, eBig: key.e, blocks: key.blocks,
+    n: small ? Number(key.n) : null, e: small ? Number(key.e) : null,
+    ciphertext: small ? key.blocks.map(Number) : key.blocks,
+  };
+  describeFit(key.bits);
+  $('key').textContent = `Imported ${key.bits}-bit public key:  e = ${key.e}   N = `;
+  const shown = document.createElement('b');
+  shown.textContent = key.n.toString();
+  $('key').append(shown);
+  $('ciphertext').textContent = `Ciphertext, ${key.blocks.length} block${key.blocks.length === 1 ? '' : 's'}:\n`;
+  const b = document.createElement('b');
+  b.textContent = key.blocks.join(' ');
+  $('ciphertext').append(b);
+  renderCost();
+  syncButtons();
+}
+$('use').onclick = useImported;
+$('fill').onclick = () => {
+  const got = parsePasted($('in-all').value);
+  if (got.n) $('in-n').value = got.n;
+  if (got.e) $('in-e').value = got.e;
+  if (got.c) $('in-c').value = got.c;
+  const missing = ['n', 'e', 'c'].filter((k) => !got[k]);
+  if (missing.length === 3) {
+    $('check').className = 'bad';
+    $('check').textContent = '✗ No “n =”, “e =” or “c =” found in the pasted text.';
+    return;
+  }
+  useImported();
+  if (missing.length && vault) $('check').textContent += `\nNot found in the pasted text, kept from the fields: ${missing.map((k) => (k === 'n' ? 'N' : k)).join(', ')}.`;
+};
+for (const id of ['in-n', 'in-e', 'in-c']) $(id).onchange = useImported;
+function syncConvention() {
+  $('alpha-opts').hidden = $('conv').value !== 'alphabet';
+  $('radix').options[0].textContent = `${[...$('alpha').value].length}-adic`;
+  showMessage();
+}
+for (const id of ['conv', 'alpha', 'radix', 'blen']) $(id).onchange = syncConvention;
+$('alpha').oninput = syncConvention;
+for (const radio of document.querySelectorAll('input[name=mode]')) radio.onchange = () => {
+  const imp = importing();
+  if (climbing) stopAttempt(); else stopRace();
+  $('import').hidden = !imp;
+  $('make').hidden = imp;
+  vault = null;
+  opened = null;
+  for (const id of ['live', 'opened', 'scale', 'race']) $(id).hidden = true;
+  $('check').textContent = '';
+  $('ciphertext').textContent = '';
+  $('key').textContent = imp ? 'Paste N, e and the ciphertext, then “Use this key”.' : '';
+  if (imp) { if ($('in-n').value.trim()) useImported(); } else refreshSize();
+  renderCost();
+  syncButtons();
+};
 
 // ── 1 · Lock: new key + encryption ───────────────────────────────────────
 async function encrypt() {
@@ -522,12 +833,14 @@ async function shor(N) {
 }
 
 // ── 3 · Reveal and put the result in scale ───────────────────────────────
+let typing = 0;
 function typeOut(target, text) {
+  clearInterval(typing);           // a new text replaces the one being typed
   target.textContent = '';
   let i = 0;
-  const clock = setInterval(() => {
+  typing = setInterval(() => {
     target.textContent = text.slice(0, ++i);
-    if (i >= text.length) clearInterval(clock);
+    if (i >= text.length) clearInterval(typing);
   }, 55);
 }
 function ladder(broken) {
@@ -560,7 +873,7 @@ function ladder(broken) {
 }
 
 $('crack').onclick = async () => {
-  if (+$('bits').value > ceiling()) return climbing || race ? stopAttempt() : startAttempt();
+  if (targetBits() > ceiling()) return climbing || race ? stopAttempt() : startAttempt();
   const b = vault;                     // the vault under attack (it does not change halfway through)
   busy = true;
   syncButtons();
@@ -573,6 +886,7 @@ $('crack').onclick = async () => {
   const clock = setInterval(() => { $('clock').textContent = secs((performance.now() - t0) / 1000); }, 100);
   try {
     const s = await shor(b.n);
+    if (b.imported) return reveal(b, s, (performance.now() - t0) / 1000);
     const priv = await qr2.call('rsa_private_key', s.p, s.q, b.e);
     const plaintext = await qr2.call('rsa_decrypt', b.n, priv.d, b.ciphertext);
     const total = (performance.now() - t0) / 1000;
@@ -587,10 +901,25 @@ $('crack').onclick = async () => {
   } catch (e) {
     current = null;
     trace('✗ ' + e.message);
+  } finally {
+    clearInterval(clock);
+    busy = false;
+    syncButtons();
   }
-  clearInterval(clock);
-  busy = false;
-  syncButtons();
 };
+/** An imported key, broken: p, q, φ(N), d and the message, as the website would show them. */
+function reveal(b, s, total) {
+  timings[b.bits] = s.perMeasurement;
+  const k = openWith(s.p, s.q, b.eBig, b.nBig, b.blocks);
+  $('factors').textContent = `N = ${grouped(b.n)} = ${grouped(Number(k.p))} × ${grouped(Number(k.q))}`;
+  $('numbers').textContent = '';
+  $('summary').textContent = `p = ${k.p}, q = ${k.q} · φ(N) = (p − 1)(q − 1) = ${k.phi} · d = e⁻¹ mod φ(N) = ${k.d}, as CrypTool and dCode compute it · ${s.measurements} quantum measurement${s.measurements === 1 ? '' : 's'} · ${s.qubits} qubits · ${secs(total)} in total`;
+  $('opened').hidden = false;
+  opened = { ...k, n: b.nBig };
+  showMessage();
+  ladder(b);
+  renderCost();
+  $('opened').scrollIntoView({ block: 'nearest' });
+}
 renderCost();
 </script>
