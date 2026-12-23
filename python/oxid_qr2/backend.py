@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +18,7 @@ from typing import Optional
 
 import numpy as np
 from qiskit import QuantumCircuit, qasm3
-from qiskit.circuit import ForLoopOp, IfElseOp, SwitchCaseOp, WhileLoopOp
+from qiskit.circuit import Delay, ForLoopOp, IfElseOp, Parameter, SwitchCaseOp, WhileLoopOp
 from qiskit.circuit.library import get_standard_gate_name_mapping
 from qiskit.providers import BackendV2, JobStatus, JobV1, Options
 from qiskit.result import Result
@@ -59,6 +60,8 @@ def _target() -> Target:
     library = get_standard_gate_name_mapping()
     for name in GATES:
         target.add_instruction(library[name], properties=None, name=name)
+    # Waiting changes nothing here.
+    target.add_instruction(Delay(Parameter("t")), name="delay")
     # Decisions on measured bits and loops: OpenQASM 3 control flow.
     target.add_instruction(IfElseOp, name="if_else")
     target.add_instruction(WhileLoopOp, name="while_loop")
@@ -67,25 +70,30 @@ def _target() -> Target:
     return target
 
 
-def _program_bits(value: int, layout: list, circuit: QuantumCircuit) -> int:
-    """The circuit's own classical bits, clbit i at bit i.
+def _written_bits(text: str, circuit: QuantumCircuit) -> list:
+    """The bits that ``qasm3.dumps`` declares: each name, with the circuit's clbits it holds.
 
-    oxid-qr2 adds bits of its own: ``_reset`` (where ``reset`` measures) and
-    the variables of subroutines copied in at each call. Only the circuit's
-    registers count, and the bits outside registers (which ``qasm3.dumps``
-    names ``_bit0``, ``_bit1``…), in the order the circuit declares them,
-    which is Qiskit's."""
-    own = {reg.name for reg in circuit.cregs}
-    out, width = 0, 0
-    for register in layout:
-        name = register["name"]
-        if name not in own and not (name.startswith("_bit") and name[4:].isdigit()):
-            continue
-        size = register["size"]
-        out |= ((value >> register["start"]) & ((1 << size) - 1)) << width
-        width += size
-    if width != circuit.num_clbits:
-        raise RuntimeError(f"oxid-qr2 returned {width} classical bits for {circuit.name!r}, which has {circuit.num_clbits}.")
+    First come the bits outside registers and then the registers, whatever order they
+    have in the circuit, and a register called like a gate or a keyword gets another
+    name. With registers that share bits, every bit is on its own (they are aliases)."""
+    where = [circuit.find_bit(bit).registers for bit in circuit.clbits]
+    shared = any(len(registers) > 1 for registers in where)
+    holds = [[i] for i, registers in enumerate(where) if shared or not registers]
+    if not shared:
+        holds += [[circuit.find_bit(bit).index for bit in reg] for reg in circuit.cregs if len(reg)]
+    names = [name for size, name in re.findall(r"^bit(?:\[(\d+)\])? ([^\s;]+);", text, re.MULTILINE) if size != "0"]
+    if len(names) != len(holds):
+        raise RuntimeError(f"The classical registers of {circuit.name!r} could not be told apart in its OpenQASM 3.")
+    return list(zip(names, holds))
+
+
+def _program_bits(value: int, layout: dict, written: list) -> int:
+    """The circuit's own classical bits, clbit i at bit i. oxid-qr2 adds bits of its
+    own, which do not count: ``_reset`` (where ``reset`` measures) and others."""
+    out = 0
+    for name, clbits in written:
+        for k, i in enumerate(clbits):
+            out |= ((value >> (layout[name] + k)) & 1) << i
     return out
 
 
@@ -164,19 +172,25 @@ class OxidQR2Backend(BackendV2):
 
     def _run_one(self, circuit: QuantumCircuit, shots: int, seed: int, memory: bool) -> dict:
         start = time.time()
+        if circuit.parameters:
+            names = ", ".join(sorted(p.name for p in circuit.parameters))
+            raise ValueError(f"The circuit {circuit.name!r} has parameters without a value ({names}): give them one with `assign_parameters`.")
+        text = qasm3.dumps(circuit, allow_aliasing=True)
+        written = _written_bits(text, circuit)
         with tempfile.TemporaryDirectory(prefix="oxid-qr2-") as folder:
             path = os.path.join(folder, "circuit.qasm")
             with open(path, "w") as f:
-                f.write(qasm3.dumps(circuit, allow_aliasing=True))
+                f.write(text)
             done = subprocess.run([self._binary, "run", path, "--shots", str(shots), "--seed", str(seed), "--backend", self._simulator],
                                   capture_output=True, text=True)
         if done.returncode:
             message = done.stderr.strip().removeprefix("error: ")
             raise RuntimeError(f"oxid-qr2 could not run {circuit.name!r}: {message}")
         report = json.loads(done.stdout)
+        layout = {register["name"]: register["start"] for register in reversed(report["layout"])}
         counts = {}
         for value, n in report["counts"].items():
-            key = hex(_program_bits(int(value), report["layout"], circuit))
+            key = hex(_program_bits(int(value), layout, written))
             counts[key] = counts.get(key, 0) + n
         data = {"counts": counts}
         if memory:

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np  # noqa: E402
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile  # noqa: E402
-from qiskit.circuit import Parameter  # noqa: E402
+from qiskit.circuit import Clbit, Parameter  # noqa: E402
 from qiskit.circuit.library import get_standard_gate_name_mapping  # noqa: E402
 from qiskit.quantum_info import Statevector  # noqa: E402
 
@@ -58,6 +58,33 @@ class Backend(unittest.TestCase):
         qc.measure([0, 1, 2], [0, 1, 2])
         counts = self.backend.run(qc, shots=50).result().get_counts()
         self.assertEqual(counts, {"1 10": 50})
+
+    def test_bits_outside_registers_and_registers_with_any_name(self):
+        # Between registers, where `qasm3.dumps` does not write them.
+        qc = QuantumCircuit(QuantumRegister(2, "q"), [Clbit()], ClassicalRegister(2, "r"), [Clbit()], ClassicalRegister(1, "z"))
+        qc.x(0)
+        qc.measure([0, 1, 0, 1, 0], [0, 1, 2, 3, 4])
+        value = {int(k, 16) for k in self.backend.run(qc, shots=20).result().data()["counts"]}
+        self.assertEqual(value, {0b10101})
+        for name in ("if", "bit", "measure", "h", "U", "c-1", "meas 1", "θ", "pi", "_bit0"):
+            qc = QuantumCircuit(QuantumRegister(2, "q"), ClassicalRegister(2, name))
+            qc.x(1)
+            qc.reset(0)
+            qc.measure([0, 1], [0, 1])
+            self.assertEqual(self.backend.run(qc, shots=20).result().get_counts(), {"10": 20}, name)
+        # Two registers over the same bits.
+        big = ClassicalRegister(3, "big")
+        qc = QuantumCircuit(QuantumRegister(3, "q"), big, ClassicalRegister(name="part", bits=[big[2], big[0]]))
+        qc.x(2)
+        qc.measure(range(3), range(3))
+        self.assertEqual(set(self.backend.run(qc, shots=20).result().data()["counts"]), {"0x4"})
+
+    def test_waiting_changes_nothing(self):
+        qc = QuantumCircuit(1, 1)
+        qc.x(0)
+        qc.delay(100, 0, "ns")
+        qc.measure(0, 0)
+        self.assertEqual(self.backend.run(transpile(qc, self.backend), shots=20).result().get_counts(), {"1": 20})
 
     def test_reset_does_not_move_the_bits(self):
         # oxid-qr2 measures `reset` into a bit of its own, which must not show.
@@ -149,6 +176,11 @@ class Backend(unittest.TestCase):
         qc.measure(0, 0)
         with self.assertRaisesRegex(TypeError, "noise_model"):
             self.backend.run(qc, noise_model=None)
+        free = QuantumCircuit(1, 1)
+        free.rx(Parameter("angle"), 0)
+        free.measure(0, 0)
+        with self.assertRaisesRegex(ValueError, "angle"):
+            self.backend.run(free)
         with self.assertRaisesRegex(ValueError, "shots"):
             self.backend.run(qc, shots=0)
 
