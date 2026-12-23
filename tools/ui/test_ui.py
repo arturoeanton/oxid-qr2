@@ -384,6 +384,32 @@ def a_dropped_file_opens(ide):
 
 
 @test
+def an_error_is_seen_and_fixed(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    value = "document.getElementById('src').value"
+    broken = "document.getElementById('st-state').dataset.state === 'error'"
+    set_source(ide, "qreg pair[2];\ncreg c[2];\nh pair[0];\ncnot pair[0], pair[1];\nmeasure pair -> c;\n")
+    ide.wait("window.qr2ide.app.compiled?.qubits[0] === 'pair[0]'", what="the program")
+    write(ide, "qreg pair[2];\ncreg c[2];\nh pair[0];\n  cnto pair[0], pair[1];\nmeasure pair -> c;\n")
+    ide.wait(broken, what="the state of the program")
+    check("line 4" in ide.text("#st-state"), ide.text("#st-state"))
+    check(ide.js("window.qr2ide.app.names[0]") == "pair[0]", "what is still drawn keeps its names")
+    # Run shows where the error is, instead of doing nothing.
+    ide.js("document.activeElement.blur()")
+    ide.click("#btn-run")
+    ide.wait("document.activeElement.id === 'src'", what="the caret at the error")
+    check(ide.text("#btn-fix") == "Change to cnot", ide.text("#btn-fix"))
+    ide.click("#btn-fix")
+    ide.wait(f"!({broken}) && !!window.qr2ide.app.compiled", what="the program to compile again")
+    check("  cnot pair[0], pair[1];" in ide.js(value) and ide.js("document.getElementById('btn-fix').hidden"), ide.js(value))
+    # Too many qubits for this simulator: the one that takes them, with a click.
+    write(ide, "qreg q[40];\nh q;\n")
+    ide.wait("document.getElementById('btn-fix').textContent === 'Use MPS' && !document.getElementById('btn-fix').hidden", what="the offer of another simulator")
+    ide.click("#btn-fix")
+    ide.wait("window.qr2ide.app.compiled?.qubits.length === 40", what="the program in MPS")
+
+
+@test
 def the_menu_from_the_keyboard(ide):
     ide.open("01_superposition_and_phase")
     at = lambda: ide.js("document.activeElement.id")

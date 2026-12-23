@@ -169,7 +169,7 @@ function init() {
     const k = app.hover = qubitAt(ev);
     if (k < 0) return '';
     const q = app.frame.qubits, p1 = q[k * 5];
-    return `${app.compiled?.qubits[k] ?? 'q' + k}\nP(|1⟩) = ${(p1 * 100).toFixed(2)}%\nBloch = (${q[k * 5 + 1].toFixed(3)}, ${q[k * 5 + 2].toFixed(3)}, ${(1 - 2 * p1).toFixed(3)})\nφ = ${(q[k * 5 + 3] * 180 / Math.PI).toFixed(1)}°\npurity = ${q[k * 5 + 4].toFixed(4)}\n(click: collapse)`;
+    return `${app.names[k] ?? 'q' + k}\nP(|1⟩) = ${(p1 * 100).toFixed(2)}%\nBloch = (${q[k * 5 + 1].toFixed(3)}, ${q[k * 5 + 2].toFixed(3)}, ${(1 - 2 * p1).toFixed(3)})\nφ = ${(q[k * 5 + 3] * 180 / Math.PI).toFixed(1)}°\npurity = ${q[k * 5 + 4].toFixed(4)}\n(click: collapse)`;
   });
   bindTooltip('cv-spec', 'tip2', (ev, r) => {
     const x = ev.clientX - r.left;

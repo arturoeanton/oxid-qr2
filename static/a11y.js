@@ -101,7 +101,7 @@ function describeDrawings() {
   const app = window.qr2ide?.app;
   if (!app) return;
   const set = (id, text) => { const c = $(id); if (c && c.getAttribute('aria-label') !== text) c.setAttribute('aria-label', text); };
-  set('cv-qubits', describeQubits(app.frame, app.compiled?.qubits));
+  set('cv-qubits', describeQubits(app.frame, app.names));
   const f = app.frame, total = app.compiled?.ops?.length ?? f?.total;
   set('cv-circ', app.compiled ? `Circuit diagram. ${$('circ-info').textContent.trim()}.${f && total ? ` Next statement: ${Math.min(f.pc + 1, total)} of ${total}.` : ''}` : 'Circuit diagram: nothing compiled yet.');
   set('cv-spec', 'Chart of the most likely results. The same numbers are listed in the Log when the program finishes.');

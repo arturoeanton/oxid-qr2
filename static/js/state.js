@@ -13,6 +13,7 @@ export const app = {
   exercise: null,        // id of the open exercise
   system: null,          // /api/system: RAM, cores, GPU
   compiled: null,        // metadata of the last successful `compiled`
+  names: [],             // names of the qubits that are drawn: they outlive an error while typing
   project: null,         // name of the open user project (null = lesson or loose file)
   docs: [],              // editor tabs: the .qr2 and the HTML of every `ui` panel that comes from a file
   doc: 0,                // visible tab

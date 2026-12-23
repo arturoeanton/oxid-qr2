@@ -68,14 +68,47 @@ function onKey(src, ev) {
   return true;
 }
 
+/** Where a line and a column of the program are in its text. */
+function placeOf({ line, col }) {
+  const text = app.docs[0].text, rows = text.split('\n');
+  const start = rows.slice(0, line - 1).reduce((n, r) => n + r.length + 1, 0);
+  return Math.min(text.length, start + [...(rows[line - 1] || '')].slice(0, col - 1).join('').length);
+}
+
+/** What can be done about an error with one click: `[words of the button, action]`, or nothing. */
+function fixFor(error) {
+  const [, wrong, right] = /`([^`]+)` — did you mean `([^`]+)`\?/.exec(error.msg) || [];
+  if (right) {
+    // The error may point at the start of the statement: the word is there or after it, on that line.
+    const text = app.docs[0].text, from = placeOf(error), end = (text + '\n').indexOf('\n', from);
+    const word = new RegExp(`(?<![\\w.])${wrong.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`).exec(text.slice(from, end));
+    if (!word) return null;
+    return [`Change to ${right}`, () => {
+      if (app.doc !== 0) showDoc(0);
+      const src = $('src'), at = from + word.index;
+      src.focus({ preventScroll: true });
+      src.setSelectionRange(at, at + wrong.length);
+      type(right);
+    }];
+  }
+  if (/this backend supports up to \d+.*MPS/.test(error.msg) && $('sel-backend').value !== 'mps') {
+    return ['Use MPS', () => { $('sel-backend').value = 'mps'; $('sel-backend').dispatchEvent(new Event('change')); }];
+  }
+  return null;
+}
+/** Shows the button that corrects `error`, when there is something to do about it. */
+export function offerFix(error) {
+  const b = $('btn-fix'), fix = error && fixFor(error);
+  b.hidden = !fix;
+  if (fix) [b.textContent, b.onclick] = fix;
+}
+
 /** Puts the caret where the compiler found the error. */
 export function goToError() {
   const at = app.compileError;
   if (!at) return;
   if (app.doc !== 0) showDoc(0);
-  const src = $('src'), rows = src.value.split('\n');
-  const start = rows.slice(0, at.line - 1).reduce((n, r) => n + r.length + 1, 0);
-  const caret = Math.min(src.value.length, start + [...(rows[at.line - 1] || '')].slice(0, at.col - 1).join('').length);
+  const src = $('src'), caret = placeOf(at);
   revealLine(at.line);
   src.focus({ preventScroll: true });
   src.setSelectionRange(caret, caret);

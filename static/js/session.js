@@ -1,4 +1,5 @@
 // The session with the server: WebSocket, commands and events.
+import { goToError, offerFix } from './typing.js';
 import { $, app, fmtBytes, fmtMs, fmtRate, wake } from './state.js';
 import { STATE_LABEL, decodeFrame } from './protocol.js';
 import { renderRam, renderTelemetry } from './engine.js';
@@ -253,7 +254,7 @@ function onEvent(ev) {
       showOutput('log', true);
       return log('info mono', 'resource estimate', lines.join('\n'));
     }
-    case 'collapsed': return log('info', 'manual collapse', `${app.compiled?.qubits[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
+    case 'collapsed': return log('info', 'manual collapse', `${app.names[ev.qubit] ?? 'q' + ev.qubit} → |${ev.outcome}⟩   (a real projective measurement: watch the entangled qubits)`);
     case 'error':
       if (ev.lost) app.compiled = null;   // the next command compiles again
       toPanels('error', { msg: ev.msg });
@@ -267,6 +268,8 @@ function onCompiled(ev) {
   renderRam(ev.ram);
   if (!ev.ok) {
     app.compileError = ev.error; $('btn-error').hidden = false;
+    offerFix(ev.error);
+    if (!batches.size && app.frame?.state !== 'running') setState('error');
     app.compiled = null; app.circ = null; $('circ-info').textContent = ''; app.errorLine = ev.error.line; app.activeLine = 0;
     info.className = 'compile-info err';
     info.textContent = `✗ line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`;
@@ -274,17 +277,21 @@ function onCompiled(ev) {
     if (app.fresh && compilesDone >= compilesSent) { app.fresh = false; clearScene(); }
     toPanels('compiled', { ok: false, error: ev.error });
     if (compilesDone < compilesSent) return;
+    // Run was pressed and nothing can run: show why.
+    if (app.pending.some((c) => !c.id)) goToError();
     for (const c of app.pending.splice(0)) if (c.id) onEvent({ type: 'result', id: c.id, ok: false, error: `line ${ev.error.line}: ${ev.error.msg}` });
     return;
   }
   app.compileError = null; $('btn-error').hidden = true;
+  offerFix(null);
+  if (document.body.dataset.broken === 'true') setState('idle');
   layoutCircuit(ev);
   app.vars = [];
   // What was written while it compiled still has to be compiled.
   const last = compilesDone >= compilesSent;
   if (last) app.fresh = false;
   app.dirty = !last || JSON.stringify(compileCmd()) !== compileSent;
-  app.compiled = ev; app.errorLine = 0; app.activeLine = 0; app.disp = []; clearRuns(); app.lastClbits = null;
+  app.compiled = ev; app.names = ev.qubits; app.errorLine = 0; app.activeLine = 0; app.disp = []; clearRuns(); app.lastClbits = null;
   const s = ev.stats;
   const anc = ev.qregs.filter((r) => r.ancilla).reduce((a, r) => a + r.size, 0);
   info.className = 'compile-info';
@@ -351,8 +358,11 @@ function onPerf(ev) {
 }
 
 function setState(s, text) {
+  // A program that does not compile is not ready to run, whatever the qubits show.
+  if (app.compileError && s !== 'running' && s !== 'off') { s = 'error'; text = `error in line ${app.compileError.line}`; }
   const el = $('st-state');
   el.dataset.state = s; el.textContent = text || STATE_LABEL[s] || s;
+  document.body.dataset.broken = String(s === 'error');
   document.body.dataset.running = String(s === 'running');
   $('btn-stop').classList.toggle('on', s === 'running');
 }

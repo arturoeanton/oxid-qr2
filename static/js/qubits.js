@@ -64,7 +64,7 @@ export function drawQubits(time) {
   }
   const L = layout = gridLayout(n, w, h);
   const R = Math.max(5, Math.min(L.cw, L.ch / 1.18) * 0.36);
-  const labels = app.compiled?.qubits || [];
+  const labels = app.names;
   const pulse = 0.5 + 0.5 * Math.sin(time / 420);
   const showText = R >= 16;
   const P = ink();

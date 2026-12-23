@@ -137,6 +137,9 @@ span.chip-btn { border: 1px solid; white-space: nowrap; }
 .statusbar .metrics { min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
 .statusbar .pill { border: 0; padding: 0; background: none !important; text-transform: none; letter-spacing: 0; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
 .statusbar .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+.statusbar .pill[data-state="error"] { color: var(--err); }
+/* What is drawn belongs to the last version that compiled. */
+body[data-broken="true"] :is(#cv-qubits, #creg-line) { opacity: .35; }
 .statusbar .pill[data-state="running"] { color: var(--accent); }
 .statusbar .pill[data-state="idle"] { color: var(--soft); }
 #panels-closed { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
@@ -399,6 +402,8 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 /* The program's message: lesson card or last breakpoint. */
 .say { flex: 0 0 auto; max-height: 34%; overflow: auto; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--soft); white-space: pre-wrap; background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .say b { color: var(--accent); margin-right: 4px; }
+.say.err { background: color-mix(in srgb, var(--err) 8%, transparent); }
+.say.err b { color: var(--err); }
 /* The open exercise: task, hints, solution and verdict. */
 .exercise { flex: 0 0 auto; max-height: 62%; overflow: auto; padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--soft); background: color-mix(in srgb, var(--accent) 4%, transparent); }
 .exercise[hidden], .exercise [hidden] { display: none; }

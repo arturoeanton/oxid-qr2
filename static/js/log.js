@@ -13,7 +13,7 @@ export function log(cls, tag, text) {
   e.append(t, document.createTextNode(text));
   box.append(e);
   // In the Learn view the log is not visible: errors also go to the banner.
-  if (cls.startsWith('err')) say(`Error · ${tag}`, text);
+  if (cls.startsWith('err')) say(tag === 'error' ? 'Error' : `Error · ${tag}`, text, true);
   while (box.children.length > 400) box.firstElementChild.remove();
   e.scrollIntoView({ block: 'nearest' });
   return e;
@@ -30,8 +30,9 @@ export function logRun(text) {
   log('ok', 'run finished', text).dataset.runs = 1;
 }
 /** The message that goes with the program: the lesson card or the last breakpoint. */
-export function say(title, text) {
+export function say(title, text, wrong = false) {
   const el = $('say');
+  el.classList.toggle('err', wrong);
   el.hidden = !title && !text;
   el.innerHTML = '';
   const b = document.createElement('b'); b.textContent = title;

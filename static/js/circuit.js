@@ -58,7 +58,7 @@ function drawCircuit() {
   const mono = 'ui-monospace, Menlo, monospace';
   if (!c || !app.compiled) {
     ctx.fillStyle = ink().hint; ctx.font = `13px ${mono}`; ctx.textAlign = 'center';
-    ctx.fillText('Compile a program to see its circuit', w / 2, h / 2);
+    ctx.fillText(app.compileError ? `Line ${app.compileError.line} has an error: the circuit comes back when it is fixed` : 'Compile a program to see its circuit', w / 2, h / 2);
     return;
   }
   const sc = $('circ-scroll'), { colW, gutter } = CIRC;
