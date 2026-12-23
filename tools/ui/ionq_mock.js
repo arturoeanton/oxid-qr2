@@ -18,15 +18,16 @@
     { name: 'fake_aria', about: 'copy of Aria 1', qubits: 25, rates: aria, kind: 'practice', online: true, status: 'practice' },
   ];
   const machines = [
-    { name: 'qpu.forte-1', kind: 'qpu', qubits: 36, online: false, status: 'unavailable', degraded: false, queue_seconds: 94637 },
-    { name: 'qpu.forte-enterprise-1', kind: 'qpu', qubits: 36, online: false, status: 'available', degraded: false, queue_seconds: 22033 },
+    { name: 'qpu.forte-1', about: 'trapped ions', kind: 'qpu', qubits: 36, rates: forte, online: true, available: false, sends: false, status: 'unavailable', degraded: false, queue_seconds: 94637 },
+    { name: 'qpu.forte-enterprise-1', about: 'trapped ions', kind: 'qpu', qubits: 36, rates: null, online: true, available: true, sends: false, status: 'available', degraded: false, queue_seconds: 22033 },
   ];
   const circuit = '{"gateset": "native", "qubits": 2, "circuit": [\n  {"gate":"gpi2","phase":0.25,"target":0},\n  {"gate":"gpi2","phase":0.25,"target":1},\n  {"angle":0.25,"gate":"zz","targets":[0,1]},\n  {"gate":"gpi2","phase":0.0,"target":1}\n]}';
   const row = (bits, device, model, ideal) => ({ bits, device, model, ideal, cregs: [{ name: 'c', value: parseInt(bits, 2) }] });
-  const rates = (name) => [...simulators, ...practice].find((d) => d.name === name).rates;
+  const rates = (name) => [...simulators, ...practice, ...machines].find((d) => d.name === name).rates;
   const job = (id, body) => ({
     id, title: body.title, backend: body.backend, shots: body.shots, created: new Date().toISOString(), practice: /^fake_/.test(body.backend),
     status: body.local ? 'Simulated' : 'Queued', final: !!body.local, local: !!body.local, error: null, native: true, seed: null, rates: rates(body.backend),
+    qpu: /^qpu/.test(body.backend) && !body.local, debiased: !!body.accepted && !!body.debias, estimated: body.accepted || null, cost: null,
     has_counts: false, has_ideal: true, has_model: !!rates(body.backend), hidden_rows: 0, one_qubit_gates: 3,
     rows: [row('00', 0, 515, 514), row('11', 0, 504, 510), row('10', 0, 3, 0), row('01', 0, 2, 0)],
     fidelity: null, model_fidelity: 0.995, model_vs_device: null, qubits: 2, two_qubit_gates: 1, two_qubit_depth: 1,
@@ -35,6 +36,8 @@
     status: 'Completed', final: true, has_counts: true, fidelity: 0.991, model_vs_device: 0.998, seed: 481516,
     rows: [row('00', 498, 515, 514), row('11', 517, 504, 510), row('10', 5, 3, 0), row('01', 4, 2, 0)],
   });
+  const price = (body) => ({ value: 0.01 * body.shots + (body.debias ? 5 : 0), unit: 'usd', seconds: 2.4, queue_seconds: 22033 });
+  state.sends = (on) => machines.forEach((m) => { m.sends = on; });
   const fail = (error) => ({ ok: false, error });
   const ok = (value) => ({ ok: true, value });
 
@@ -63,10 +66,13 @@
       const r = rates(body.backend);
       return ok({ backend: body.backend, estimate: { two_qubit_gates: 1, survival: (1 - (r?.two ?? 0.005)), noise: false, useful_limit: 900, typical: !r }, qubits: 2, one_qubit_gates: 3, two_qubit_gates: 1, two_qubit_depth: 1, two_qubit_name: /aria/.test(body.backend) ? 'ms' : 'zz', mid_measurements: middle && !room, circuit, rewrites, cut_rounds: cut, most_rounds: 16, extra_qubits: middle && room ? 1 : 0, extra_two_qubit_gates: rewrites.length > 0 && /if\s*\(/.test(body.source) ? 2 : 0, rates: rates(body.backend), has_model: !!rates(body.backend), params: [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] })) });
     }
+    if (path === 'estimate') { state.lastEstimate = body; return ok(price(body)); }
     if (path === 'jobs' && method === 'GET') return ok(state.jobs);
     if (path === 'stop') { state.stop?.(body.ticket); return ok({ stopped: true }); }
     if (path === 'jobs') {
-      if (/^qpu/.test(body.backend)) throw new Error('the page tried to send a job to a quantum computer');
+      // As the server: turned off (tests turn it on with `__ionq.sends(true)`), and never without the price accepted.
+      const machine = machines.find((d) => d.name === body.backend);
+      if (machine && !body.local && !(machine.sends && body.accepted?.value === price(body).value)) throw new Error('the page tried to send a job to a quantum computer');
       state.lastBody = body;
       const made = job((body.local ? 'local-' : 'example') + (++state.sent), body);
       state.jobs.unshift(made);

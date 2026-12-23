@@ -852,7 +852,8 @@ def compare_devices(ide):
     text = ide.text("#remote-compare")
     check("Recommended: ibm_example_a" in text and "fake_forte" in text and "forte-1" in text, text)
     check("34 jobs" in text and "about 3 s of your time at IBM" in text and "typical rates" in text, text)
-    check("qpu." not in text and "\nideal" not in text, "only what can be used and makes errors: " + text)
+    check("qpu.forte-enterprise-1" in text and "about 10.24 USD" in text and "not sent by this version" in text, text)
+    check("qpu.forte-1" not in text and "\nideal" not in text, "only what can be used and makes errors: " + text)
     check(ide.js("document.querySelector('#remote-compare tr.best th').textContent").startswith("ibm_example_a"), "the recommended row is marked")
     check(ide.js("window.__ibm.sent + window.__ionq.sent") == 0, "comparing sends nothing")
     check(ide.js("document.getElementById('ibm-main').getClientRects().length + document.getElementById('ionq-main').getClientRects().length") == 0, "only the comparison shows")
@@ -876,7 +877,6 @@ def compare_devices(ide):
 def ionq_send_and_compare(ide):
     ionq_tab(ide)
     ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'forte-1'", what="a noisy simulator picked first")
-    check(ide.js("[...document.querySelectorAll('#ionq-machines [data-device^=\"qpu.\"]')].map((b) => b.disabled).join()") == "true,true", "quantum computers are only shown")
     ide.wait("!document.getElementById('ionq-send').disabled", what="the Send button")
     check("no swaps" in ide.text("#ionq-prep"), ide.text("#ionq-prep"))
     # Without rates there is no local model to offer.
@@ -908,6 +908,42 @@ def ionq_send_and_compare(ide):
     check("300 of the 1,024 runs" in body and "kept 95.0" in body and "different outcome" in body and "99.1" not in body, body)
     ide.click("#ionq-joblist [data-act=forget]")
     ide.wait("document.getElementById('ionq-joblist').textContent.includes('No jobs yet')", what="the job leaving the list")
+    ide.js("window.openRemote('ibm')")
+    ide.click("#ibm-close")
+
+
+@test
+def ionq_quantum_computer_shows_its_price_and_asks(ide):
+    ionq_tab(ide)
+    ide.wait("document.querySelector('#ionq-devices .selected')?.dataset.device === 'forte-1'", what="a simulator picked first, never a machine")
+    ide.js("document.getElementById('ionq-shots').value = 1000; document.querySelector('[data-device=\"qpu.forte-enterprise-1\"]').click()")
+    ide.wait("document.getElementById('ionq-price').textContent.includes('15.00 USD')", what="the price, with debiasing")
+    text = ide.text("#ionq-price")
+    check("queue about 6 h" in text and "does not send it" in text and ide.js("document.getElementById('ionq-send').disabled"), text)
+    # Debiasing needs 500 shots, and the price follows what is asked for.
+    ide.js("const s = document.getElementById('ionq-shots'); s.value = 200; s.dispatchEvent(new Event('input'))")
+    ide.wait("document.getElementById('ionq-price').textContent.includes('2.00 USD')", what="the price of fewer shots")
+    check(ide.js("document.getElementById('ionq-debias').disabled && window.__ionq.lastEstimate.debias === false"), "no debiasing with 200 shots")
+    ide.js("s.value = 1000; s.dispatchEvent(new Event('input'))")
+    ide.wait("document.getElementById('ionq-price').textContent.includes('15.00 USD')", what="the first price again")
+    # Where sending is on: a question first, and "Not now" sends nothing.
+    ide.js("window.__ionq.sends(true); window.openRemote('ionq', 'run')")
+    ide.wait("document.getElementById('ionq-send').textContent.startsWith('Run on qpu.') && !document.getElementById('ionq-send').disabled", what="the Run button")
+    ide.click("#ionq-send")
+    check("Run on qpu.forte-enterprise-1 for about 15.00 USD?" in ide.text("#ionq-price"), ide.text("#ionq-price"))
+    ide.click("#ionq-no")
+    check(ide.js("window.__ionq.jobs.length") == 0 and not ide.js("!!document.getElementById('ionq-pay')"), "Not now sends nothing")
+    ide.click("#ionq-send")
+    ide.click("#ionq-pay")
+    ide.wait("document.querySelector('#ionq-joblist .open .ibm-chip')?.textContent === 'Completed'", timeout=15, what="the job completing")
+    body = ide.text("#ionq-joblist .open")
+    check("qpu.forte-enterprise-1" in body and "debiased" in body and "about 15.00 USD" in body, body)
+    check(ide.js("JSON.stringify(window.__ionq.lastBody.accepted)") == '{"value":15,"unit":"usd"}', "the accepted price travels with the job")
+    ide.js("window.__ionq.sends(false)")
+    ide.click("#ionq-joblist [data-act=forget]")
+    ide.wait("document.getElementById('ionq-joblist').textContent.includes('No jobs yet')", what="the job leaving the list")
+    ide.js("document.getElementById('ionq-shots').value = 1024; window.openRemote('ionq', 'run')")
+    ide.click("[data-device=forte-1]")
     ide.js("window.openRemote('ibm')")
     ide.click("#ibm-close")
 

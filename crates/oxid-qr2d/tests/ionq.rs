@@ -15,6 +15,7 @@ const KEY: &str = "example-key-for-the-tests-only";
 const NATIVE: &str = "7135ca98-176f-48c9-8616-8f53ec505028";
 const MIDDLE: &str = "617a1f8b-59d4-435d-aa33-695433d7155e";
 const WRONG: &str = "aa54e783-13d2-46e0-56b2-e6d29b7c8e0f";
+const PAID: &str = "c4a2a3bb-54b1-4f0a-9d38-1f0d3a8f6a55";
 const ARTIFACT: &str = "b1c4c1a9-2670-4fbd-8783-4b265474bd8f";
 
 /// `(method and path, key, body)` of everything that was asked.
@@ -30,8 +31,16 @@ fn answer(asked: &str, key: &str, body: &Value) -> (u16, Value) {
         "GET /whoami" => json!({"key_id": "e060759f-4348-4767-a645-8c0301265791", "key_name": "My First Key"}),
         "GET /backends" => serde_json::from_str(include_str!("data/ionq_backends.json")).unwrap(),
         "GET /backends/qpu.forte-enterprise-1/characterizations/043c3fed-ee42-32a1-a49d-623fb67d8d3a" => json!({"fidelity": {"1q": {"median": 0.9998}, "2q": {"median": 0.994}, "spam": {"median": 0.9962}}}),
+        _ if asked.starts_with("GET /jobs/estimate?backend=qpu.forte-1&") => {
+            let dear = asked.contains("shots=700&");
+            json!({"estimated_total_cost": if dear { 99.0 } else { 12.5 }, "estimated_unit": "usd", "estimated_execution_time": 2000, "current_predicted_queue_time": 3_600_000, "rate_card": {"id": "x", "rates": []}})
+        }
+        _ if asked == format!("GET /jobs/{PAID}/cost") => json!({"dry_run": false, "estimated_cost": {"unit": "usd", "value": 12.5}, "cost": {"unit": "usd", "value": 12.4}}),
+        _ if asked == format!("GET /jobs/{PAID}") => json!({"id": PAID, "status": "completed", "backend": "qpu.forte-1", "failure": null, "results": probabilities}),
+        _ if asked == format!("GET /jobs/{PAID}/results/probabilities") => json!({"0": 0.48, "2": 0.02, "3": 0.5}),
         "POST /jobs" => {
             let id = match (body["type"].as_str(), body["shots"].as_u64()) {
+                _ if body["backend"] == "qpu.forte-1" => PAID,
                 (_, Some(13)) => WRONG,
                 (Some("ionq.qasm3.v1"), _) => MIDDLE,
                 _ => NATIVE,
@@ -111,11 +120,10 @@ fn the_whole_cycle_without_a_network() {
         assert_eq!(std::fs::metadata(dir.join("ionq.json")).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
-    // The five simulators, and the machines that are not retired, only to be seen.
+    // The five simulators, and the machines that are not retired.
     let list = ionq::devices().unwrap();
     assert_eq!(kinds(&list, "simulator"), ["ideal", "forte-1", "forte-enterprise-1", "aria-1", "aria-2"]);
     assert_eq!(kinds(&list, "qpu"), ["qpu.forte-1", "qpu.forte-enterprise-1", "qpu.forte-enterprise-3"]);
-    assert!(list["devices"].as_array().unwrap().iter().all(|d| d["kind"] != "qpu" || d["online"] == false));
 
     // Sent, finished and compared.
     let sent = ionq::submit(bell, &[], "forte-1", 1000, "My secret title", false, "c", 0).unwrap();
@@ -157,9 +165,30 @@ fn the_whole_cycle_without_a_network() {
     assert_eq!(ionq::forget(NATIVE).as_array().unwrap().len(), 3);
     assert_eq!(ionq::jobs().as_array().unwrap().len(), 3);
 
-    // What left this computer: only simulators, no source, no title.
+    // A quantum computer: only with its price accepted, and with IonQ's answer to it.
+    let accept = |value: f64, debias: bool| ionq::Paid { accepted: Some(ionq::Price { value, unit: "usd".into() }), debias };
+    let pay = |shots: u64, paid: &ionq::Paid| ionq::submit_paid(bell, &[], "qpu.forte-1", shots, "My secret title", false, "f", 0, paid);
+    let price = ionq::estimate("qpu.forte-1", 2, 1000, 5, 1, true).unwrap();
+    assert_eq!((price["value"].as_f64(), price["unit"].as_str(), price["queue_seconds"].as_f64()), (Some(12.5), Some("usd"), Some(3600.0)));
+    assert!(ionq::estimate("qpu.forte-enterprise-1", 2, 1000, 5, 1, true).unwrap_err().contains("no price"));
+    let before = seen.lock().unwrap().iter().filter(|a| a.0 == "POST /jobs").count();
+    assert!(ionq::submit(bell, &[], "qpu.forte-1", 1000, "t", false, "f", 0).unwrap_err().contains("accepted first"));
+    assert!(pay(1000, &accept(12.0, false)).unwrap_err().contains("price changed"));
+    assert!(pay(700, &accept(12.5, false)).unwrap_err().contains("99.00 usd"));
+    assert!(pay(499, &accept(12.5, true)).unwrap_err().contains("500 shots"));
+    assert_eq!(seen.lock().unwrap().iter().filter(|a| a.0 == "POST /jobs").count(), before, "a refused job must not leave");
+    let sent = pay(1000, &accept(12.5, true)).unwrap();
+    assert!(sent["qpu"] == true && sent["debiased"] == true && sent["estimated"]["value"] == 12.5, "{sent}");
+    let done = ionq::refresh(PAID).unwrap();
+    assert!(done["status"] == "Completed" && done["cost"]["value"] == 12.4 && done["fidelity"].as_f64().unwrap() > 0.95, "{done}");
     let asked = seen.lock().unwrap().clone();
-    let bodies: Vec<&Value> = asked.iter().filter(|a| a.0 == "POST /jobs").map(|a| &a.2).collect();
+    let body = &asked.iter().rfind(|a| a.0 == "POST /jobs").unwrap().2;
+    assert!(body["backend"] == "qpu.forte-1" && body["noise"].is_null() && body["settings"]["error_mitigation"]["debiasing"] == true && !body.to_string().contains("secret"), "{body}");
+    ionq::forget(PAID);
+
+    // What left this computer: no source, no title, and only that one to a machine.
+    let asked = seen.lock().unwrap().clone();
+    let bodies: Vec<&Value> = asked.iter().filter(|a| a.0 == "POST /jobs" && a.2["backend"] != "qpu.forte-1").map(|a| &a.2).collect();
     assert_eq!(bodies.len(), 3);
     for body in bodies {
         assert_eq!(body["backend"], "simulator");

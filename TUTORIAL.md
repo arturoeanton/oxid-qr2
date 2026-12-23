@@ -603,7 +603,7 @@ How the lessons do:
 
 ### IonQ: trapped ions
 
-IonQ's computers hold each qubit in an ion, and any two ions can interact directly. The **IonQ** tab sends the open program to IonQ's simulators, which imitate those machines with their noise and are free. This version never sends anything to IonQ's quantum computers.
+IonQ's computers hold each qubit in an ion, and any two ions can interact directly. The **IonQ** tab sends the open program to IonQ's simulators, which imitate those machines with their noise and are free. This version does not send anything to IonQ's quantum computers yet: it translates the program for them and shows what it would cost.
 
 **Without an account**, press **Practice without an account** and pick `fake_forte` or `fake_aria`: copies with the error rates of the noise models that IonQ documents, simulated on your computer.
 
@@ -611,13 +611,17 @@ IonQ's computers hold each qubit in an ion, and any two ions can interact direct
 
 ![IonQ's simulators and the translated program](docs/img/40-ionq-run.png)
 
-- **IonQ's simulators** go from `ideal` (no noise) to the noise of each machine. **Quantum computers** are listed below with their state and queue, only to be seen.
+- **IonQ's simulators** go from `ideal` (no noise) to the noise of each machine. **Quantum computers** come next, with their state and queue.
 - **Program** shows the translation: how many two-qubit gates (`zz` for Forte, `ms` for Aria) in how many layers. There are no swaps to add. A program with too many gates is estimated first, as with IBM. Compare it with the IBM tab in a program that joins distant qubits.
 - **Simulate here first** runs the same native circuit on your computer with the rates shown on the card. Nothing is sent.
 
 Press **Send to IonQ**. The results have the same three series as IBM's: IonQ, this computer with noise, and the ideal result.
 
 ![An IonQ result next to both local simulations](docs/img/41-ionq-results.png)
+
+Pick `qpu.forte-1` to see what a real machine would cost. IonQ gives the price for your account, this program and these shots. **Debiasing** runs several versions of the circuit, each on other ions, and averages them; it needs 500 shots or more. The **Run** button stays off in this version.
+
+![The price of a program on one of IonQ's quantum computers](docs/img/50-ionq-price.png)
 
 When both use the same rates, IonQ and your computer should agree except for chance. For `forte-1` they can differ: IonQ changed that model in September 2025 and has not documented the new one. `forte-enterprise-1` has no published rates, so the local series appears only if your key can read the machine's characterization.
 

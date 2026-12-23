@@ -296,6 +296,16 @@ def ionq(ide):
     ide.key("Escape", vk=27)
 
 
+@shot("50-ionq-price")
+def ionq_price(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ionq.connected = true; window.openRemote('ionq', 'run', 'qpu.forte-enterprise-1')")
+    ide.wait("document.getElementById('ionq-price').textContent.includes('USD')", what="the price")
+    ide.js("document.getElementById('ionq-price').scrollIntoView({block: 'center'})")
+    save(ide, "50-ionq-price")
+    ide.click("#ibm-close")
+
+
 @shot("49-compare-devices")
 def compare_devices(ide):
     ide.open("02_bell_and_spooky_collapse")

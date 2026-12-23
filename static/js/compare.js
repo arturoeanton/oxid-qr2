@@ -3,7 +3,7 @@
 //
 // The server translates one device per call and knows each by a ticket, so the
 // comparison can be cancelled at any moment, and it stops on its own.
-import { call as api, pct, programTitle } from './remote.js';
+import { call as api, pct, programTitle, wait } from './remote.js';
 import { about, newTicket, usable } from './translation.js';
 const { app, esc } = window.qr2ide;
 
@@ -26,11 +26,11 @@ const ibmSeconds = (shots) => 2 + 0.00035 * shots;
 async function devices() {
   const [ibm, ionq] = await Promise.allSettled([api('/api/ibm/devices'), api('/api/ionq/devices')]);
   state.errors = [['IBM', ibm], ['IonQ', ionq]].filter(([, r]) => r.status === 'rejected').map(([who, r]) => `${who}: ${r.reason.message}`);
-  const row = (provider, d, kind, queue) => ({ provider, name: d.name, kind, qubits: d.qubits, queue });
+  const row = (provider, d, kind, queue) => ({ provider, name: d.name, kind, qubits: d.qubits, queue, sends: d.sends !== false });
   return [
     ...(ibm.value?.devices || []).filter((d) => d.online).map((d) => row('ibm', d, d.practice ? 'practice copy' : 'quantum computer', d.practice ? 'none' : d.queue ? `${d.queue} jobs` : 'none')),
     // `ideal` makes no errors: there is nothing to compare it in.
-    ...(ionq.value?.devices || []).filter((d) => d.online && d.kind !== 'qpu' && d.name !== 'ideal').map((d) => row('ionq', d, d.kind === 'practice' ? 'practice copy' : 'simulator', 'none')),
+    ...(ionq.value?.devices || []).filter((d) => d.online && d.name !== 'ideal' && (d.kind !== 'qpu' || d.available)).map((d) => (d.kind === 'qpu' ? row('ionq', d, 'quantum computer', d.queue_seconds ? wait(d.queue_seconds) : 'none') : row('ionq', d, d.kind === 'practice' ? 'practice copy' : 'simulator', 'none'))),
   ];
 }
 
@@ -56,6 +56,9 @@ export async function compare() {
     const look = setInterval(() => { if (!showing()) stop(); }, 300);
     try {
       row.prep = await post(row, 'prepare', { source: app.docs[0].text, params: app.params, backend: row.name, ticket, fractional: localStorage.getItem('qr2.ibm.fractional') !== 'off' });
+      const p = row.prep;
+      // IonQ's own price: it only answers, no job is made.
+      if (row.kind === 'quantum computer' && row.provider === 'ionq' && usable(p)) row.price = await post(row, 'estimate', { backend: row.name, qubits: p.qubits, shots: shots(), one_qubit_gates: p.one_qubit_gates, two_qubit_gates: p.two_qubit_gates, debias: false }).catch((e) => ({ error: e.message }));
     } catch (e) {
       row.prep = { error: row.late ? `Not translated in ${Math.round(Math.min(EACH, left))} seconds.` : e.message };
     }
@@ -79,6 +82,8 @@ function stop(why = '') {
   Object.assign(state, { running: false, ticket: null, stopped: why });
 }
 
+/** For ordering: jobs at IBM, and at IonQ hours. */
+const waiting = (r) => parseInt(r.queue.replace(/^about /, '')) || 0;
 /** The chance of a run without an error; `null` when it is not known. */
 const survival = (r) => (r.prep && !r.prep.error ? r.prep.estimate?.survival ?? null : null);
 /**
@@ -87,10 +92,10 @@ const survival = (r) => (r.prep && !r.prep.error ? r.prep.estimate?.survival ?? 
  * two-qubit gates and then the first of the list.
  */
 export function best(rows) {
-  const known = rows.filter((r) => usable(r.prep) && survival(r) >= NOISE);
+  const known = rows.filter((r) => r.sends && usable(r.prep) && survival(r) >= NOISE);
   const real = known.filter((r) => r.kind === 'quantum computer'), from = real.length ? real : known;
   const top = Math.max(...from.map(survival));
-  return from.filter((r) => survival(r) >= top - EQUAL).sort((a, b) => (parseInt(a.queue) || 0) - (parseInt(b.queue) || 0) || a.prep.two_qubit_gates - b.prep.two_qubit_gates)[0] || null;
+  return from.filter((r) => survival(r) >= top - EQUAL).sort((a, b) => waiting(a) - waiting(b) || a.prep.two_qubit_gates - b.prep.two_qubit_gates)[0] || null;
 }
 
 function cells(r) {
@@ -102,10 +107,12 @@ function cells(r) {
   return `<td>${p.qubits} <span class="ibm-muted">of ${r.qubits}</span></td><td>${held ? `about ${about(p.estimate.two_qubit_gates)}` : p.two_qubit_gates.toLocaleString('en-US')}</td>` +
     `<td>${chance == null ? '–' : chance < NOISE ? '<span class="ibm-warn">under 1&nbsp;%: noise</span>' : pct(chance, 0)}${p.estimate?.typical ? ' <span class="ibm-muted">typical rates</span>' : ''}</td>`;
 }
-const cost = (r, shots) => (r.kind === 'quantum computer' ? `about ${Math.ceil(ibmSeconds(shots))} s of your time at IBM` : r.kind === 'simulator' ? 'free' : 'free, on this computer');
+const shots = () => +document.getElementById('ibm-shots').value || 1024;
+const cost = (r, shots) => (r.provider === 'ionq' && r.kind === 'quantum computer' ? `${r.price?.value != null ? `about ${r.price.value.toFixed(2)} ${r.price.unit === 'usd' ? 'USD' : r.price.unit}` : 'no price for this account'}${r.sends ? '' : '<small>not sent by this version</small>'}`
+  : r.kind === 'quantum computer' ? `about ${Math.ceil(ibmSeconds(shots))} s of your time at IBM` : r.kind === 'simulator' ? 'free' : 'free, on this computer');
 
 function draw() {
-  const shots = +document.getElementById('ibm-shots').value || 1024, pick = state.running ? null : best(state.rows);
+  const runs = shots(), pick = state.running ? null : best(state.rows);
   const done = state.rows.filter((r) => r.prep).length;
   const why = !pick ? '' : `About ${pct(survival(pick), 0)} of its runs would end without an error, with ${pick.prep.two_qubit_gates.toLocaleString('en-US')} two-qubit gate${pick.prep.two_qubit_gates === 1 ? '' : 's'}.` +
     (pick.kind === 'quantum computer' ? '' : pick.kind === 'simulator' ? ' It is a simulator with the noise of that machine.' : ' It is a copy of a real device, simulated on this computer.');
@@ -116,10 +123,10 @@ function draw() {
     ${state.running ? `<div class="tr-working"><span class="ibm-muted ibm-working">${state.rows.length ? `Device ${Math.min(done + 1, state.rows.length)} of ${state.rows.length}…` : 'Asking for the devices…'}</span><button class="ibm-link" data-cmp="cancel">Cancel</button></div>` : ''}
     ${pick ? `<div class="cmp-best"><b>Recommended: ${esc(pick.name)}</b><span>${why}</span></div>`
       : !state.running && done === state.rows.length && done ? '<div class="cmp-best"><b>No device to recommend</b><span>On every one of them the program does not fit or its answer would be noise. Use smaller data, or simulate it here.</span></div>' : ''}
-    ${state.rows.length ? `<div class="cmp-scroll"><table class="cmp-table"><thead><tr><th>Device</th><th>Qubits</th><th>Two-qubit gates</th><th>Runs without an error</th><th>Queue</th><th>Cost for ${shots.toLocaleString('en-US')} runs</th><th></th></tr></thead><tbody>
-      ${state.rows.map((r, i) => `<tr class="${r === pick ? 'best' : ''}"><th scope="row">${esc(r.name)}<small>${r.provider === 'ibm' ? 'IBM' : 'IonQ'} · ${r.kind}</small></th>${cells(r)}<td>${esc(r.queue)}</td><td>${cost(r, shots)}</td><td>${r.prep?.error ? '' : `<button data-cmp="use" data-row="${i}">Use</button>`}</td></tr>`).join('')}
+    ${state.rows.length ? `<div class="cmp-scroll"><table class="cmp-table"><thead><tr><th>Device</th><th>Qubits</th><th>Two-qubit gates</th><th>Runs without an error</th><th>Queue</th><th>Cost for ${runs.toLocaleString('en-US')} runs</th><th></th></tr></thead><tbody>
+      ${state.rows.map((r, i) => `<tr class="${r === pick ? 'best' : ''}"><th scope="row">${esc(r.name)}<small>${r.provider === 'ibm' ? 'IBM' : 'IonQ'} · ${r.kind}</small></th>${cells(r)}<td>${esc(r.queue)}</td><td>${cost(r, runs)}</td><td>${r.prep?.error ? '' : `<button data-cmp="use" data-row="${i}">Use</button>`}</td></tr>`).join('')}
     </tbody></table></div>
-    <p class="ibm-muted">"Runs without an error" counts the two-qubit gates and the readouts with the error rates of each device. A run with an error can still give the right answer, so take it as a way to order the devices, not as the result you will get. IBM's time is IBM's own estimate for a job without advanced error mitigation: 2 s and 0.35 ms per run.</p>` : ''}
+    <p class="ibm-muted">"Runs without an error" counts the two-qubit gates and the readouts with the error rates of each device. A run with an error can still give the right answer, so take it as a way to order the devices, not as the result you will get. IBM's time is IBM's own estimate for a job without advanced error mitigation: 2 s and 0.35 ms per run. The price at IonQ is the one IonQ gives this account.</p>` : ''}
     ${state.errors.map((e) => `<p class="ibm-warn">${esc(e)}</p>`).join('')}
     ${state.stopped ? `<p class="ibm-muted">${esc(state.stopped)}</p>` : ''}
     ${state.running ? '' : '<button data-cmp="again">Compare again</button>'}`;

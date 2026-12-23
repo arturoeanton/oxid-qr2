@@ -114,8 +114,15 @@ pub fn router() -> Router {
         .route("/api/ionq/devices", get(|h: HeaderMap| guarded(h, |_| crate::ionq::devices(), Value::Null)))
         .route("/api/ionq/prepare", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::prepare_with_ticket(text(b, "source"), &params(b), text(b, "backend"), b["anyway"] == true, text(b, "ticket"), rounds(b)), b)))
         .route("/api/ionq/jobs", get(|h: HeaderMap| guarded(h, |_| Ok(crate::ionq::jobs()), Value::Null)).post(|h: HeaderMap, Json(b): Json<Value>| {
-            guarded(h, |b| crate::ionq::submit(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket"), rounds(b)), b)
+            guarded(h, |b| {
+                let accepted = b["accepted"]["value"].as_f64().map(|value| crate::ionq::Price { value, unit: text(&b["accepted"], "unit").into() });
+                crate::ionq::submit_paid(text(b, "source"), &params(b), text(b, "backend"), b["shots"].as_u64().unwrap_or(0), text(b, "title"), b["local"] == true, text(b, "ticket"), rounds(b), &crate::ionq::Paid { accepted, debias: b["debias"] == true })
+            }, b)
         }))
+        .route("/api/ionq/estimate", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| {
+            let n = |key: &str| b[key].as_u64().unwrap_or(0);
+            crate::ionq::estimate(text(b, "backend"), n("qubits"), n("shots"), n("one_qubit_gates"), n("two_qubit_gates"), b["debias"] == true)
+        }, b)))
         .route("/api/ionq/stop", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, |b| crate::ionq::stop(text(b, "ticket")), b)))
         .route("/api/ionq/jobs/{id}", get(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::refresh(text(id, "id")), json!({"id": id}))))
         .route("/api/ionq/jobs/{id}/cancel", post(|h: HeaderMap, Path(id): Path<String>| guarded(h, |id| crate::ionq::cancel(text(id, "id")), json!({"id": id}))))

@@ -807,3 +807,6 @@ body[data-mode="lab"] .say { display: none; }
 #ibm .help-head > div:last-child { flex: none; }
 #ibm .ibm-title { min-width: 0; flex-wrap: wrap; row-gap: 4px; }
 #ionq-main .ibm-devices { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.ionq-ask { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 6px; }
+.ionq-ask p { margin: 6px 0 10px; }
+#ionq-price { margin: 8px 0; }

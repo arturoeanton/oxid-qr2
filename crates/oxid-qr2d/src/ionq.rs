@@ -10,10 +10,12 @@
 //! The translated circuit, the noise model and the number of shots. No source
 //! code, no comments, no titles.
 //!
-//! ## Never a quantum computer
-//! Every job says `"backend": "simulator"`: it is written in [`job_body`] and
-//! does not depend on what the page asks for. The machines are listed to be
-//! seen, and choosing one is refused before anything leaves this computer.
+//! ## Quantum computers cost money
+//! A job for a simulator says `"backend": "simulator"`, whatever the page asks
+//! for ([`job_body`]). For a quantum computer everything is ready: translation,
+//! IonQ's own price, a confirmation, its error mitigation, the results. Sending
+//! is turned off ([`SENDS_TO_QPUS`]). Where it is on, a job leaves only with a
+//! price that the user accepted, asked for again right before sending.
 //!
 //! ## Native gates, and when not
 //! IonQ takes standard gates, which its compiler rewrites and optimizes, or
@@ -27,7 +29,8 @@
 //! ## API (v0.4, docs.ionq.com)
 //! `Authorization: apiKey …`; `GET /whoami` checks a key, `GET /backends`
 //! lists, `POST /jobs` sends, `GET /jobs/{id}` asks, `PUT
-//! /jobs/{id}/status/cancel` cancels. Probabilities come from
+//! /jobs/{id}/status/cancel` cancels, `GET /jobs/estimate`
+//! gives a price and `GET /jobs/{id}/cost` what was charged. Probabilities come from
 //! `/jobs/{id}/results/probabilities` (native) or from the artifact
 //! `ionq.result.probabilities.json.v2` (OpenQASM). There is no time limit per
 //! job to ask for, and the API does not say which machines a plan includes.
@@ -72,7 +75,27 @@ struct Machine {
     entangler: Entangler,
     /// Published in docs.ionq.com, "Simulation with Noise Models".
     rates: Option<Rates>,
-    practice: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// IonQ's own, free.
+    Simulator,
+    /// Simulated on this computer.
+    Practice,
+    /// A quantum computer: it costs money.
+    Qpu,
+}
+
+/// Does this version send programs to IonQ's quantum computers? Everything is
+/// ready for it (translation, price, confirmation, results), but it has only
+/// been tried against a stand-in. See `docs/NIGHT_NOTES.md`.
+const SENDS_TO_QPUS: bool = false;
+
+/// The stand-in of the tests is on this same computer, and costs nothing.
+fn sends_to_qpus() -> bool {
+    SENDS_TO_QPUS || base_url() != API
 }
 
 const ARIA_1: Rates = Rates { one: 0.0005, two: 0.0133, readout: 0.0 };
@@ -80,21 +103,24 @@ const ARIA_2: Rates = Rates { one: 0.000_657_333_333_333_333_2, two: 0.018_56, r
 /// Since September 2025 IonQ's own Forte model is another, not documented yet.
 const FORTE_1: Rates = Rates { one: 0.000_266_666_666_666_666_7, two: 0.004_949_333_333_333_333, readout: 0.0 };
 
-const MACHINES: [Machine; 7] = [
-    Machine { name: "ideal", about: "exact", qubits: 29, entangler: Entangler::Zz, rates: None, practice: false },
-    Machine { name: "forte-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: Some(FORTE_1), practice: false },
-    Machine { name: "forte-enterprise-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: None, practice: false },
-    Machine { name: "aria-1", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), practice: false },
-    Machine { name: "aria-2", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_2), practice: false },
-    Machine { name: "fake_forte", about: "copy of Forte 1", qubits: 36, entangler: Entangler::Zz, rates: Some(FORTE_1), practice: true },
-    Machine { name: "fake_aria", about: "copy of Aria 1", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), practice: true },
+const MACHINES: [Machine; 9] = [
+    Machine { name: "ideal", about: "exact", qubits: 29, entangler: Entangler::Zz, rates: None, kind: Kind::Simulator },
+    Machine { name: "forte-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: Some(FORTE_1), kind: Kind::Simulator },
+    Machine { name: "forte-enterprise-1", about: "noisy", qubits: 29, entangler: Entangler::Zz, rates: None, kind: Kind::Simulator },
+    Machine { name: "aria-1", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), kind: Kind::Simulator },
+    Machine { name: "aria-2", about: "machine retired", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_2), kind: Kind::Simulator },
+    Machine { name: "fake_forte", about: "copy of Forte 1", qubits: 36, entangler: Entangler::Zz, rates: Some(FORTE_1), kind: Kind::Practice },
+    Machine { name: "fake_aria", about: "copy of Aria 1", qubits: 25, entangler: Entangler::Ms, rates: Some(ARIA_1), kind: Kind::Practice },
+    Machine { name: "qpu.forte-1", about: "trapped ions", qubits: 36, entangler: Entangler::Zz, rates: Some(FORTE_1), kind: Kind::Qpu },
+    Machine { name: "qpu.forte-enterprise-1", about: "trapped ions", qubits: 36, entangler: Entangler::Zz, rates: None, kind: Kind::Qpu },
 ];
 
 fn machine(backend: &str) -> Result<&'static Machine, String> {
-    if backend.starts_with("qpu.") {
-        return Err(format!("{backend} is a real quantum computer, and this version only sends programs to IonQ's simulators. Pick the noise model of that machine instead."));
-    }
-    MACHINES.iter().find(|m| m.name == backend).ok_or_else(|| format!("`{backend}` is not one of IonQ's simulators."))
+    MACHINES.iter().find(|m| m.name == backend).ok_or_else(|| if backend.starts_with("qpu.") {
+        format!("This version does not know {backend}. Choose qpu.forte-1 or qpu.forte-enterprise-1, or the simulator forte-1.")
+    } else {
+        format!("`{backend}` is not one of IonQ's devices. Choose one from the list, for example forte-1.")
+    })
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -120,6 +146,13 @@ struct Job {
     /// The seed of IonQ's noise, to repeat the job exactly.
     #[serde(default)]
     seed: Option<i64>,
+    /// The price accepted, and the one IonQ charged; only on a quantum computer.
+    #[serde(default)]
+    estimated: Option<Price>,
+    #[serde(default)]
+    cost: Option<Price>,
+    #[serde(default)]
+    debiased: bool,
 }
 
 // ───────────────────────────── On disk ─────────────────────────────
@@ -257,16 +290,18 @@ fn listing(backends: &Value) -> Vec<Value> {
     let backends = backends.as_array().unwrap_or(&empty);
     let simulator = backends.iter().find(|b| b["backend"] == "simulator");
     let offered = |m: &Machine| match simulator {
-        None => m.practice,
+        None => m.kind == Kind::Practice,
         // Only what IonQ says it has, when it says it.
-        Some(s) => m.practice || s["noise_models"].as_array().is_none_or(|list| list.iter().any(|x| x == m.name)),
+        Some(s) => m.kind == Kind::Practice || s["noise_models"].as_array().is_none_or(|list| list.iter().any(|x| x == m.name)),
     };
-    let mut out: Vec<Value> = MACHINES.iter().filter(|m| offered(m)).map(|m| {
-        let status = if m.practice { "practice" } else { simulator.and_then(|s| s["status"].as_str()).unwrap_or("unknown") };
-        json!({"name": m.name, "about": m.about, "kind": if m.practice { "practice" } else { "simulator" }, "qubits": m.qubits, "online": m.practice || status == "available", "status": status, "rates": m.rates})
+    let mut out: Vec<Value> = MACHINES.iter().filter(|m| m.kind != Kind::Qpu && offered(m)).map(|m| {
+        let status = if m.kind == Kind::Practice { "practice" } else { simulator.and_then(|s| s["status"].as_str()).unwrap_or("unknown") };
+        json!({"name": m.name, "about": m.about, "kind": if m.kind == Kind::Practice { "practice" } else { "simulator" }, "qubits": m.qubits, "online": m.kind == Kind::Practice || status == "available", "status": status, "rates": m.rates})
     }).collect();
     out.extend(backends.iter().filter(|b| b["backend"].as_str().is_some_and(|n| n.starts_with("qpu.")) && b["status"] != "retired").map(|b| {
-        json!({"name": b["backend"], "kind": "qpu", "qubits": b["qubits"], "online": false, "status": b["status"], "degraded": b["degraded"], "queue_seconds": b["average_queue_time"].as_f64().map(|ms| ms / 1000.0)})
+        let known = MACHINES.iter().find(|m| b["backend"] == m.name);
+        // `online`: it can be chosen. A program for it can be prepared while it is being serviced.
+        json!({"name": b["backend"], "about": known.map(|m| m.about), "kind": "qpu", "qubits": b["qubits"], "rates": known.and_then(|m| m.rates), "online": known.is_some(), "available": b["status"] == "available", "sends": sends_to_qpus(), "status": b["status"], "degraded": b["degraded"], "queue_seconds": b["average_queue_time"].as_f64().map(|ms| ms / 1000.0)})
     }));
     out
 }
@@ -283,7 +318,7 @@ fn rates_of(machine: &Machine) -> Option<Rates> {
         return Some(known);
     }
     let creds = credentials().ok()?;
-    let qpu = format!("qpu.{}", machine.name);
+    let qpu = format!("qpu.{}", machine.name.trim_start_matches("qpu."));
     let list = api(&creds, "GET", "/backends", None).ok()?;
     let id = list.as_array()?.iter().find(|b| b["backend"] == qpu.as_str())?["characterization_id"].as_str().filter(|id| plain_id(id))?.to_string();
     let rates = rates_from(&api(&creds, "GET", &format!("/backends/{qpu}/characterizations/{id}"), None).ok()?)?;
@@ -329,7 +364,7 @@ impl Translated {
 /// practice copy only runs here, where measuring in the middle is no problem:
 /// there the room is what this computer simulates.
 fn at_the_end(unrolled: ForDevice, machine: &Machine) -> ForDevice {
-    let room = if machine.practice { machine.qubits.min(work::WHOLE_QUBITS) } else { machine.qubits };
+    let room = if machine.kind == Kind::Practice { machine.qubits.min(work::WHOLE_QUBITS) } else { machine.qubits };
     match defer_all(unrolled.clone()) {
         Ok(d) if d.program.n_qubits <= room => d,
         _ => unrolled,
@@ -380,10 +415,75 @@ fn native_input(ions: &IonCircuit, most: usize) -> Value {
     json!({"gateset": "native", "qubits": ions.n_qubits, "circuit": gates})
 }
 
-/// What is posted to IonQ for one job: always to a simulator.
-fn job_body(noise_model: &str, ions: &IonCircuit, shots: u64) -> Value {
+/// What is posted to IonQ for one job. A quantum computer has no noise model
+/// to choose, and it is the only one with error mitigation.
+fn job_body(machine: &Machine, ions: &IonCircuit, shots: u64, debias: bool) -> Value {
     let (kind, input) = if ions.mid_measurements { ("ionq.qasm3.v1", json!({"data": ions.qasm3()})) } else { ("ionq.circuit.v1", native_input(ions, usize::MAX)) };
-    json!({"type": kind, "backend": "simulator", "noise": {"model": noise_model}, "shots": shots, "input": input})
+    if machine.kind == Kind::Qpu {
+        return json!({"type": kind, "backend": machine.name, "settings": {"error_mitigation": {"debiasing": debias}}, "shots": shots, "input": input});
+    }
+    json!({"type": kind, "backend": "simulator", "noise": {"model": machine.name}, "shots": shots, "input": input})
+}
+
+/// The fewest shots with which IonQ can debias.
+const DEBIAS_SHOTS: u64 = 500;
+
+/// What a job on a quantum computer would cost, as IonQ says it for this
+/// account (`GET /jobs/estimate`). It publishes no prices to work it out here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub value: f64,
+    /// `usd` or `credit`.
+    pub unit: String,
+}
+
+fn price_of(value: &Value) -> Option<Price> {
+    let unit = value["unit"].as_str()?.chars().filter(char::is_ascii_alphabetic).take(12).collect();
+    Some(Price { value: value["value"].as_f64().filter(|v| v.is_finite() && *v >= 0.0)?, unit })
+}
+
+/// Asks IonQ for the price, the time and the queue of a circuit of that size.
+/// It only asks: no job is made. Without a price, nothing can be sent.
+pub fn estimate(backend: &str, qubits: u64, shots: u64, one: u64, two: u64, debias: bool) -> Result<Value, String> {
+    let machine = machine(backend)?;
+    if machine.kind != Kind::Qpu {
+        return Ok(json!({"value": 0.0, "unit": "usd"}));
+    }
+    let path = format!("/jobs/estimate?backend={}&type=ionq.circuit.v1&qubits={qubits}&shots={shots}&1q_gates={one}&2q_gates={two}&error_mitigation={debias}", machine.name);
+    let answer = api(&credentials()?, "GET", &path, None).map_err(|e| if e.contains("does not have that job") { format!("IonQ gives this account no price for {backend}, so its plan probably does not include it. Check it in IonQ Quantum Cloud, or use the simulator {}.", machine.name.trim_start_matches("qpu.")) } else { e })?;
+    let price = price_of(&json!({"value": answer["estimated_total_cost"], "unit": answer["estimated_unit"]})).ok_or("IonQ answered without a price. Try again in a few minutes.")?;
+    let seconds = |what: &str| answer[what].as_f64().map(|ms| ms / 1000.0);
+    Ok(json!({"value": price.value, "unit": price.unit, "seconds": seconds("estimated_execution_time"), "queue_seconds": seconds("current_predicted_queue_time")}))
+}
+
+/// What the user accepted before sending to a quantum computer.
+#[derive(Clone, Debug, Default)]
+pub struct Paid {
+    /// The price on the screen when the user said yes; `None`: nobody said yes.
+    pub accepted: Option<Price>,
+    /// IonQ's error mitigation.
+    pub debias: bool,
+}
+
+/// The last check before spending: the price now is not above the accepted one.
+fn check_price(machine: &Machine, t: &Translated, shots: u64, paid: &Paid) -> Result<Price, String> {
+    if !sends_to_qpus() {
+        return Err(format!("This version prepares programs for {} but does not send them. Simulate it here, or send it to the simulator {}.", machine.name, machine.name.trim_start_matches("qpu.")));
+    }
+    if t.ions.mid_measurements {
+        return Err("This program measures and goes on, and there are not enough qubits left to measure at the end instead: IonQ's machines cannot run it. Use fewer qubits, or measure each one once, at the end.".into());
+    }
+    if paid.debias && shots < DEBIAS_SHOTS {
+        return Err(format!("Debiasing needs {DEBIAS_SHOTS} shots or more. Ask for more shots, or turn it off."));
+    }
+    let accepted = paid.accepted.as_ref().ok_or("A quantum computer costs money: the price has to be accepted first.")?;
+    let now = estimate(machine.name, t.sent.n_qubits as u64, shots, t.ions.one_qubit_gates as u64, t.ions.two_qubit_gates as u64, paid.debias)?;
+    let now = price_of(&now).ok_or("IonQ answered without a price. Try again in a few minutes.")?;
+    // Half a cent of rounding, no more.
+    if now.unit != accepted.unit || now.value > accepted.value + 0.005 {
+        return Err(format!("The price changed while you were deciding: it is now {:.2} {}. Nothing was sent. Look at it again.", now.value, now.unit));
+    }
+    Ok(now)
 }
 
 /// Gates shown in the dialog, at most.
@@ -496,12 +596,19 @@ pub fn stop(ticket: &str) -> Result<Value, String> {
 /// Sends the program to one of IonQ's simulators or, with `local`, only
 /// simulates it here. [`stop`] interrupts it with the same `ticket`.
 pub fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize) -> Result<Value, String> {
-    with_ticket(ticket, STOPPED, rounds, |work| submit_work(source, params, backend, shots, title, local, work))
+    submit_paid(source, params, backend, shots, title, local, ticket, rounds, &Paid::default())
 }
 
-fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, work: &Work) -> Result<Value, String> {
+/// The same, with what a quantum computer needs: a price that the user accepted.
+#[allow(clippy::too_many_arguments)]
+pub fn submit_paid(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, ticket: &str, rounds: usize, paid: &Paid) -> Result<Value, String> {
+    with_ticket(ticket, STOPPED, rounds, |work| submit_work(source, params, backend, shots, title, local, paid, work))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64, title: &str, local: bool, paid: &Paid, work: &Work) -> Result<Value, String> {
     let machine = machine(backend)?;
-    if machine.practice && !local {
+    if machine.kind == Kind::Practice && !local {
         return Err(format!("{backend} is a practice copy: it can only be simulated here. Connect an IonQ account to use IonQ's simulators."));
     }
     let creds = if local { None } else { Some(credentials()?) };
@@ -513,6 +620,10 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     let turn = work.turn(&size)?;
     let t = translate(source, params, machine, work)?;
     drop(turn);
+    // Before the simulation, which can be long: there may be nothing to send.
+    if machine.kind == Kind::Qpu && !local {
+        check_price(machine, &t, shots, paid)?;
+    }
     work.watch.begin(Stage::Simulating, 0, 0);
     let (program, ions) = (&t.program, &t.ions);
     let rates = rates_of(machine);
@@ -522,12 +633,14 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     let (model, approximate) = rates.map(|r| model_counts(&t, r, shots, &work.watch.stop)).unwrap_or_default();
     work.check()?;
     let ideal = ideal_counts(source, params, shots, &work.watch.stop);
+    // And again right before sending: it is the one that counts.
+    let estimated = if machine.kind == Kind::Qpu && !local { Some(check_price(machine, &t, shots, paid)?) } else { None };
     work.commit()?;
     let id = match &creds {
         None if model.is_empty() => return Err("This program is too large to simulate here with noise: its qubits get too entangled, or a single run takes too long. Try with fewer qubits or gates.".into()),
         None => local_id(),
         Some(creds) => {
-            let answer = api(creds, "POST", "/jobs", Some(&job_body(machine.name, ions, shots)))?;
+            let answer = api(creds, "POST", "/jobs", Some(&job_body(machine, ions, shots, paid.debias)))?;
             answer["id"].as_str().filter(|id| plain_id(id)).ok_or("IonQ accepted the job but returned no identifier.")?.to_string()
         }
     };
@@ -557,6 +670,9 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
         rates,
         one_qubit_gates: ions.one_qubit_gates,
         seed: None,
+        debiased: estimated.is_some() && paid.debias,
+        estimated,
+        cost: None,
     };
     let _guard = locked(&STORE);
     let mut jobs = load_jobs();
@@ -570,11 +686,15 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
 
 fn job_json(job: &Job) -> Value {
     let mut out = common_json(&job.common);
-    out["practice"] = json!(MACHINES.iter().any(|m| m.practice && m.name == job.common.backend));
+    out["practice"] = json!(MACHINES.iter().any(|m| m.kind == Kind::Practice && m.name == job.common.backend));
     out["native"] = json!(job.native);
     out["rates"] = json!(job.rates);
     out["one_qubit_gates"] = json!(job.one_qubit_gates);
     out["seed"] = json!(job.seed);
+    out["qpu"] = json!(job.common.backend.starts_with("qpu."));
+    out["estimated"] = json!(job.estimated);
+    out["cost"] = json!(job.cost);
+    out["debiased"] = json!(job.debiased);
     out
 }
 
@@ -655,7 +775,10 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         _ => "Queued",
     };
     let counts = if status == "Completed" { Some(fetch_results(&creds, &known, &remote)?) } else { None };
+    // Only informative: without it the results are shown anyway.
+    let cost = if status == "Completed" && known.estimated.is_some() { api(&creds, "GET", &format!("/jobs/{id}/cost"), None).ok().and_then(|c| price_of(&c["cost"])) } else { None };
     update_job(id, |job| {
+        job.cost = cost;
         job.common.status = still_cancelling(&job.common.status, status);
         job.common.error = (status == "Failed").then(|| explain_failure(&remote["failure"]));
         job.common.counts = counts;
@@ -689,25 +812,33 @@ mod tests {
 
     const BELL: &str = "qreg q[2]; creg c[2]; h q[0]; cnot q[0], q[1]; measure q -> c;";
 
-    /// Whatever is asked for, a job goes to a simulator; a machine is refused.
+    /// A job goes to a simulator, and to a machine only when that is turned on.
     #[test]
     fn no_job_can_reach_a_quantum_computer() {
         for m in MACHINES.iter() {
             let ions = translate(BELL, &[], m, &Work::default()).unwrap().ions;
-            let body = job_body(m.name, &ions, 100);
+            let body = job_body(m, &ions, 100, true);
+            if m.kind == Kind::Qpu {
+                assert!(body["backend"] == m.name && body["noise"].is_null() && body["settings"]["error_mitigation"]["debiasing"] == true, "{body}");
+                continue;
+            }
+            assert!(body["settings"].is_null());
             assert_eq!((body["backend"].as_str(), body["noise"]["model"].as_str()), (Some("simulator"), Some(m.name)));
         }
-        for qpu in ["qpu.forte-1", "qpu.forte-enterprise-1", "qpu.aria-1"] {
-            assert!(submit(BELL, &[], qpu, 100, "t", false, "qpu-test", 0).unwrap_err().contains("only sends programs to IonQ's simulators"));
-            assert!(prepare(BELL, &[], qpu).is_err());
+        // Neither with a price accepted: it is turned off, before an account is even looked for.
+        let paid = Paid { accepted: Some(Price { value: 1e9, unit: "usd".into() }), debias: false };
+        for m in MACHINES.iter().filter(|m| m.kind == Kind::Qpu) {
+            let t = translate(BELL, &[], m, &Work::default()).unwrap();
+            assert!(check_price(m, &t, 100, &paid).unwrap_err().contains("does not send them"));
         }
+        assert!(prepare(BELL, &[], "qpu.aria-1").unwrap_err().contains("does not know"));
         assert!(submit(BELL, &[], "fake_forte", 100, "t", false, "fake-test", 0).unwrap_err().contains("practice copy"));
     }
 
     #[test]
     fn each_kind_of_circuit_travels_in_its_format() {
         let forte = translate(BELL, &[], machine("forte-1").unwrap(), &Work::default()).unwrap().ions;
-        let body = job_body("forte-1", &forte, 500);
+        let body = job_body(machine("forte-1").unwrap(), &forte, 500, false);
         assert_eq!((body["type"].as_str(), body["shots"].as_u64()), (Some("ionq.circuit.v1"), Some(500)));
         assert_eq!((body["input"]["gateset"].as_str(), body["input"]["qubits"].as_u64()), (Some("native"), Some(2)));
         assert!(body["input"]["circuit"].as_array().unwrap().contains(&json!({"gate": "zz", "targets": [0, 1], "angle": 0.25})), "{body}");
@@ -715,7 +846,8 @@ mod tests {
         let aria = native_input(&translate(BELL, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, usize::MAX);
         assert!(aria["circuit"].as_array().unwrap().iter().any(|g| g["gate"] == "ms" && g["phases"].as_array().is_some_and(|p| p.len() == 2)), "{aria}");
         let middle = "qreg q[25]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];"; // no room to measure at the end
-        let body = job_body("aria-1", &translate(middle, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, 10);
+        let aria = machine("aria-1").unwrap();
+        let body = job_body(aria, &translate(middle, &[], aria, &Work::default()).unwrap().ions, 10, false);
         assert_eq!(body["type"], "ionq.qasm3.v1");
         assert!(body["input"]["data"].as_str().unwrap().starts_with("OPENQASM 3.0;"));
     }

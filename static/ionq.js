@@ -64,7 +64,8 @@ async function load() {
   ionq.loading = false;
   if (!chosen()?.online) {
     // A simulator with noise first: it is what this dialog is for.
-    const online = ionq.devices.filter((d) => d.online);
+    // Never a quantum computer by itself: it costs money.
+    const online = ionq.devices.filter((d) => d.online && d.kind !== 'qpu');
     ionq.device = (online.find((d) => d.kind === 'simulator' && d.name !== 'ideal') || online[0])?.name || null;
   }
   render();
@@ -98,7 +99,7 @@ function card(d) {
   const state = d.kind === 'practice' ? '<i></i>practice · simulated here'
     : d.kind === 'qpu' ? `<i></i>${esc(d.status)}${d.degraded ? ', degraded' : ''}${d.queue_seconds ? ` · queue ${wait(d.queue_seconds)}` : ''}`
     : `<i data-on="${d.online ? '1' : ''}"></i>${d.online ? 'available · free' : esc(d.status)}`;
-  const noise = d.kind === 'qpu' ? 'not used by this version' : d.rates ? `gate errors ${pct(d.rates.one, 3)}, ${pct(d.rates.two)}` : d.name === 'ideal' ? 'no errors' : 'rates not published';
+  const noise = d.rates ? `gate errors ${pct(d.rates.one, 3)}, ${pct(d.rates.two)}` : d.name === 'ideal' ? 'no errors' : 'rates not published';
   return `<button class="ibm-device${d.name === ionq.device ? ' selected' : ''}${d.kind === 'practice' ? ' practice' : ''}" data-device="${esc(d.name)}" ${d.online ? '' : 'disabled'}>
       <span class="ibm-device-name">${esc(d.name)}</span>
       <span class="ibm-device-meta">${d.qubits} qubits${d.about ? ` · ${esc(d.about)}` : ''}</span>
@@ -114,14 +115,55 @@ function renderDevices() {
     return cards.length ? `<h4>${title}</h4>${note && `<p class="ibm-muted">${note}</p>`}<div class="ibm-devices">${cards.map(card).join('')}</div>` : '';
   };
   box.innerHTML = ionq.devices.length
-    ? group('IonQ\'s simulators', 'simulator', 'Each one imitates the noise of a machine. The two errors are those of one-qubit and two-qubit gates.') + group('Practice copies', 'practice', ionq.devices.some((d) => d.kind === 'simulator') ? '' : 'The two errors are those of one-qubit and two-qubit gates.')
+    ? group('IonQ\'s simulators', 'simulator', 'Each one imitates the noise of a machine. The two errors are those of one-qubit and two-qubit gates.') + group('Quantum computers', 'qpu', 'They cost money. The price is asked to IonQ for this program, and nothing leaves without your confirmation.') + group('Practice copies', 'practice', ionq.devices.some((d) => d.kind === 'simulator') ? '' : 'The two errors are those of one-qubit and two-qubit gates.')
     : ionq.loadError ? `<div class="ibm-empty"><b>Could not load the devices</b><span>${esc(ionq.loadError)}</span><button id="ionq-retry">Try again</button></div>`
     : '<span class="sr-only">Looking for devices…</span><div class="ibm-devices">' + '<div class="ibm-device ibm-skeleton" aria-hidden="true"><i></i><i></i><i></i><i></i></div>'.repeat(2) + '</div>';
-  // After the program: they are only to be seen.
-  el('machines').innerHTML = group('Quantum computers', 'qpu', 'Shown with their current state. This version never sends a program to them, and IonQ\'s API does not say which ones your plan includes: check it in IonQ Quantum Cloud.');
   box.setAttribute('aria-busy', String(ionq.loading));
   if (el('retry')) el('retry').onclick = load;
   for (const b of box.querySelectorAll('[data-device]')) b.onclick = () => { ionq.device = b.dataset.device; renderRun(); prepare(); };
+}
+
+/** 168.2 usd → "168.20 USD". */
+const money = (p) => `${p.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${p.unit === 'usd' ? 'USD' : plural(p.value, p.unit).replace(/^\S+ /, '')}`;
+const DEBIAS_SHOTS = 500;
+const debias = () => el('debias').checked && +el('shots').value >= DEBIAS_SHOTS;
+
+/** Asks IonQ for the price of the program on the chosen quantum computer. It only asks. */
+async function askPrice() {
+  const p = ionq.prep, body = { backend: ionq.device, qubits: p?.qubits, shots: +el('shots').value, one_qubit_gates: p?.one_qubit_gates, two_qubit_gates: p?.two_qubit_gates, debias: debias() };
+  const key = JSON.stringify(body);
+  if (ionq.priceOf === key) return;
+  Object.assign(ionq, { priceOf: key, price: null, asking: false });
+  clearTimeout(ionq.priceTimer);
+  ionq.priceTimer = setTimeout(async () => {   // the shots may still be being typed
+    let price;
+    try { price = await ask('estimate', body); } catch (e) { price = { error: e.message }; }
+    if (ionq.priceOf !== key) return;
+    ionq.price = price;
+    renderRun();
+  }, 350);
+}
+/** The price, and before sending, the question. */
+function drawPrice(d, p) {
+  const box = el('price'), machine = d?.kind === 'qpu';
+  el('debias-label').hidden = box.hidden = !machine;
+  if (!machine) { ionq.priceOf = null; ionq.asking = false; return; }
+  const few = +el('shots').value < DEBIAS_SHOTS;
+  el('debias').disabled = few;
+  el('debias-label').title = `IonQ runs several versions of the circuit, each on other ions, and averages them, so that part of its errors cancel out. It needs ${DEBIAS_SHOTS} shots or more, and small jobs have a higher minimum price with it.`;
+  if (!usable(p)) { box.innerHTML = ''; ionq.priceOf = null; return; }
+  askPrice();
+  const price = ionq.price;
+  if (!price) { box.innerHTML = '<span class="ibm-muted ibm-working">Asking IonQ for the price…</span>'; return; }
+  if (price.error) { box.innerHTML = `<span class="ibm-warn">${esc(price.error)}</span>`; return; }
+  const times = [price.queue_seconds != null ? `queue ${wait(price.queue_seconds)}` : '', price.seconds != null ? `runs in ${Math.max(1, Math.ceil(price.seconds))} s` : ''].filter(Boolean).join(' · ');
+  box.innerHTML = ionq.asking
+    ? `<div class="ionq-ask" role="alertdialog" aria-label="Confirm the price"><b>Run on ${esc(d.name)} for about ${money(price)}?</b><p>IonQ charges it to your account. ${(+el('shots').value).toLocaleString('en-US')} shots${debias() ? ', with debiasing' : ''}${times ? `, ${times}` : ''}. You can cancel the job while it waits.</p><button id="ionq-pay" class="primary">Run it for about ${money(price)}</button> <button id="ionq-no">Not now</button></div>`
+    : `<b>About ${money(price)}</b> <span class="ibm-muted">IonQ's own estimate for this program and account${times ? ` · ${times}` : ''}</span>${d.sends ? '' : '<p class="ibm-muted">This version prepares the program and shows its price, but does not send it to quantum computers yet. Send it to the simulator of this machine, or simulate it here.</p>'}`;
+  if (ionq.asking) {
+    el('pay').onclick = () => { ionq.asking = false; send(false, { value: price.value, unit: price.unit }); };
+    el('no').onclick = () => { ionq.asking = false; renderRun(); };
+  }
 }
 
 function drawRun() {
@@ -141,14 +183,17 @@ function drawRun() {
   const ready = d && usable(p) && !ionq.busy;
   const send = el('send'), local = el('local');
   send.hidden = practice;
-  send.disabled = !ready;
-  send.textContent = ionq.busy === 'send' ? 'Sending…' : ionq.busy ? 'Simulating…' : 'Send to IonQ';
+  const machine = d?.kind === 'qpu';
+  drawPrice(d, p);
+  send.disabled = !ready || (machine && (!d.sends || !d.available || !ionq.price || !!ionq.price.error || ionq.asking));
+  send.textContent = ionq.busy === 'send' ? 'Sending…' : ionq.busy ? 'Simulating…' : machine ? `Run on ${d.name}…` : 'Send to IonQ';
   local.hidden = !ionq.busy && usable(p) && !p.has_model;
   local.classList.toggle('primary', practice);
   local.disabled = ionq.busy ? ionq.stopping : !ready;
   local.textContent = !ionq.busy ? (practice ? `Simulate on ${ionq.device}` : 'Simulate here first') : ionq.stopping ? 'Stopping…' : '■ Stop';
   local.title = !ionq.busy ? 'Run the same native circuit on this computer, with these error rates. Nothing is sent.' : 'Stop what is being computed here. A job that has not left yet is not sent.';
   el('note').textContent = !d ? ''
+    : machine ? 'A real machine has more errors than the local model, which only knows the error rates of its gates.'
     : practice ? 'Uses the rates of the noise model that IonQ documents for this machine. Nothing is sent.'
     : d.name === 'ideal' ? 'Exact probabilities, scaled to the shots you ask for. IonQ\'s simulators are free.'
     : d.name === 'forte-1' ? 'IonQ\'s simulators are free. Its Forte model changed in September 2025 and the new one is not documented: the local model uses the rates published before, so the two can differ.'
@@ -194,7 +239,7 @@ function drawJobs() {
 function detail(j) {
   let body;
   if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
-  else if (!j.final) body = `<p class="ibm-muted">${{ Running: 'IonQ is simulating your circuit.', Cancelling: 'IonQ was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${{ Running: j.qpu ? 'The quantum computer is running your circuit.' : 'IonQ is simulating your circuit.', Cancelling: 'IonQ was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const noisy = j.backend !== 'ideal';
@@ -202,15 +247,16 @@ function detail(j) {
       ? `<b>${pct(j.model_fidelity, 1)}</b> expected agreement with the ideal result on ${esc(j.backend)}. <span class="ibm-muted">Nothing was sent to IonQ: the native circuit ran on this computer (${ratesText(j.rates)}).</span>`
       : j.fidelity == null ? '' : `<b>${pct(j.fidelity, 1)}</b> agreement with the ideal simulation.` +
         (j.has_model ? ` <span class="ibm-muted">The local noise model predicted ${pct(j.model_fidelity, 1)}; IonQ and this computer agree with each other ${pct(j.model_vs_device, 1)}.</span>`
+          : j.qpu ? ' <span class="ibm-muted">The difference is the noise of the machine, and chance.</span>'
           : noisy ? ' <span class="ibm-muted">The difference is the noise that IonQ simulated, and chance.</span>' : ' <span class="ibm-muted">Neither has noise: the difference is chance.</span>');
     const series = [];
-    if (!j.local) series.push(['device', noisy ? `IonQ, with the noise of ${j.backend}` : 'IonQ, ideal']);
+    if (!j.local) series.push(['device', j.qpu ? j.backend : noisy ? `IonQ, with the noise of ${j.backend}` : 'IonQ, ideal']);
     if (j.has_model) series.push(['model', 'this computer, with noise']);
     if (j.has_ideal) series.push(['ideal', 'this computer, ideal']);
     body = `<p class="ibm-fidelity">${head}</p>` + histogram(j, series) + approximateNote(j) +
       (j.has_model ? '<p class="ibm-muted">The local model puts a random error after each gate, with one rate for one-qubit gates and one for two-qubit gates. It is the model IonQ documents, a simplification: a real machine has other errors too.</p>' : '');
   }
-  const foot = [plural(j.qubits, 'qubit'), `${plural(j.two_qubit_gates, 'two-qubit gate')} in ${plural(j.two_qubit_depth, 'layer')}`, j.native ? 'native gates' : 'OpenQASM 3', j.local ? '' : `job ${esc(j.id)}`, j.seed == null ? '' : `noise seed ${j.seed}`].filter(Boolean).join(' · ');
+  const foot = [plural(j.qubits, 'qubit'), `${plural(j.two_qubit_gates, 'two-qubit gate')} in ${plural(j.two_qubit_depth, 'layer')}`, j.native ? 'native gates' : 'OpenQASM 3', j.local ? '' : `job ${esc(j.id)}`, j.seed == null ? '' : `noise seed ${j.seed}`, j.debiased ? 'debiased' : '', j.cost ? `cost ${money(j.cost)}` : j.estimated ? `about ${money(j.estimated)}` : ''].filter(Boolean).join(' · ');
   return `<div class="ibm-job-body">${body}<p class="ibm-muted ibm-job-foot">${foot}
     ${j.status === 'Cancelling' ? '' : `<button class="ibm-link" data-id="${esc(j.id)}" data-act="${j.final ? 'forget' : 'cancel'}">${j.final ? 'Remove from this list' : 'Cancel job'}</button>`}</p></div>`;
 }
@@ -264,12 +310,12 @@ el('disconnect').onclick = async () => {
   if (!confirm('Forget the IonQ API key stored on this computer?\n\nYour job history stays. To make the key unusable everywhere, revoke it in IonQ Quantum Cloud.')) return;
   try { ionq.status = await ask('disconnect', {}); ionq.devices = []; ionq.device = null; ionq.prep = null; ionq.practice = false; render(); } catch (e) { fail(e.message); }
 };
-async function send(local) {
+async function send(local, accepted) {
   ionq.busy = local ? 'local' : 'send'; ionq.stopping = false; ionq.ticket = translation.follow();
   fail(''); renderRun();
   try {
     const key = jobKey();
-    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, rounds: translation.rounds, title: programTitle(), local, ticket: ionq.ticket });
+    const job = await ask('jobs', { source: app.docs[0].text, params: app.params, backend: ionq.device, shots: +el('shots').value, accepted, debias: debias(), rounds: translation.rounds, title: programTitle(), local, ticket: ionq.ticket });
     ionq.jobs = [job, ...ionq.jobs];
     ionq.open = job.id;
     // A form waiting for this job keeps the Run tab in view: its answer appears there.
@@ -287,7 +333,14 @@ async function stop() {
   ionq.stopping = true; renderRun();
   try { await ask('stop', { ticket: ionq.ticket }); } catch (e) { if (ionq.busy) fail(e.message); }
 }
-el('send').onclick = () => send(false);
+el('send').onclick = () => {
+  if (chosen()?.kind !== 'qpu') { send(false); return; }
+  ionq.asking = true;   // a quantum computer costs money: first, the question
+  renderRun();
+  el('no')?.focus();
+};
+el('shots').addEventListener('input', () => { if (chosen()?.kind === 'qpu') renderRun(); });
+el('debias').onchange = () => renderRun();
 el('local').onclick = (ev) => {   // a double click is not start and stop
   if (ionq.busy) { if (ev.detail < 2) stop(); } else send(true);
 };
