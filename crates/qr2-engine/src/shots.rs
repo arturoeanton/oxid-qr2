@@ -188,14 +188,43 @@ fn sampled(program: &Arc<Program>, kind: BackendKind, cfg: &EngineConfig, seed: 
     Ok(Some(ShotsReport { counts, strategy: "sampled", threads: 1, noise_events: 0, fidelity: m.backend.fidelity() }))
 }
 
+/// What a qubit loses by itself in some time: its energy (T1), which takes it to
+/// `|0>`, and its phase (T2).
+///
+/// It is the exact channel, as a mixture of rare events (falling to `|0>`, or a
+/// `Z`) when T2 ≤ T1. When T2 is longer there is no such mixture, and what is
+/// left of the energy loss is amplitude damping, which touches the state every time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Decay {
+    /// Probability of falling to `|0>`.
+    pub fall: f64,
+    /// Otherwise, probability of a `Z`.
+    pub flip: f64,
+    /// Strength of the amplitude damping.
+    pub damping: f64,
+}
+
+impl Decay {
+    pub fn during(seconds: f64, t1: f64, t2: f64) -> Decay {
+        // Nothing keeps its phase longer than twice its energy.
+        let (t1, t2) = (t1.max(1e-9), t2.max(1e-9).min(2.0 * t1.max(1e-9)));
+        let (energy, phase) = ((-seconds / t1).exp(), (-seconds / t2).exp());
+        if t2 <= t1 {
+            Decay { fall: 1.0 - energy, flip: (1.0 - phase / energy) / 2.0, damping: 0.0 }
+        } else {
+            // (1 − fall)·(1 − damping) = energy and (1 − fall)·√(1 − damping) = phase.
+            Decay { fall: 1.0 - phase * phase / energy, flip: 0.0, damping: 1.0 - (energy / phase).powi(2) }
+        }
+    }
+}
+
 /// Noise specific to ONE program operation: what is needed to mimic a
 /// particular device, where each qubit and each coupling has its own error
 /// rate.
 #[derive(Clone, Debug, Default)]
 pub struct SiteNoise {
-    /// Before the operation: for each qubit that was waiting, the probability
-    /// that it receives an X, a Y or a Z (state decay).
-    pub idle: Vec<(u32, [f64; 3])>,
+    /// Before the operation: what time did to each of these qubits.
+    pub decay: Vec<(u32, Decay)>,
     /// After the operation: probability that its qubits receive a random
     /// non-identity Pauli (3 options with one qubit, 15 with two).
     pub depolarize: f64,
@@ -235,14 +264,19 @@ pub fn run_shots_sites(program: &Arc<Program>, kind: BackendKind, cfg: &EngineCo
             let at = m.pc;
             let site = &sites[at];
             let op = &program.ops[at];
-            let runs = op.cond.is_none() && !op.is_classical();
-            if runs {
-                for &(q, [px, py, pz]) in &site.idle {
-                    let r = rng.next_f64();
-                    if r < px + py + pz {
-                        pauli(m, q, if r < px { 0 } else if r < px + py { 1 } else { 2 })?;
-                        events += 1;
-                    }
+            // Time passes whether or not the condition holds; the gate's error, only if it does.
+            let runs = !op.is_classical() && m.cond_holds(&op.cond);
+            for &(q, d) in &site.decay {
+                let r = rng.next_f64();
+                if r < d.fall {
+                    m.fall(q, rng.next_f64())?;
+                    events += 1;
+                } else if r < d.fall + (1.0 - d.fall) * d.flip {
+                    pauli(m, q, 2)?;
+                    events += 1;
+                }
+                if d.damping > 0.0 && r >= d.fall {
+                    events += u64::from(m.damp_one(q, d.damping, rng.next_f64())?);
                 }
             }
             match m.exec_next()? {

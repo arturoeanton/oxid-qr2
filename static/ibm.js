@@ -382,7 +382,7 @@ function jobDetail(j) {
       (j.hidden_rows ? `<p class="ibm-muted">${j.hidden_rows} less frequent results not shown.</p>` : '') +
       mitigationNote(j) +
       (j.has_model ? `<p class="ibm-muted">${j.model_calibrated
-        ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.'
+        ? 'The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). Waiting qubits lose energy and phase, also while others are read. It leaves out crosstalk between neighbours and systematic errors, so the real device usually does a little worse.'
         : 'The local model uses the chip\'s median error rates (per-qubit calibration was not available), so it tends to be optimistic.'}</p>` : '');
   }
   return `<div class="ibm-job-body">${body}
@@ -404,7 +404,7 @@ function valuesDetail(j) {
   return head + table +
     (hasCorrected ? `<p class="ibm-muted">Corrected here with ${esc(e.corrections.join(' and '))}: what the same corrections should do on the device.</p>` : '') +
     mitigationNote(j) +
-    (hasModel ? '<p class="ibm-muted">The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). It leaves out crosstalk between neighbours and treats every error as a random flip, so the real device usually does a little worse.</p>' : '');
+    (hasModel ? '<p class="ibm-muted">The local model uses each chosen qubit\'s calibrated gate error, readout error and coherence times (T1, T2). Waiting qubits lose energy and phase, also while others are read. It leaves out crosstalk between neighbours and systematic errors, so the real device usually does a little worse.</p>' : '');
 }
 
 /** What the device was asked for, or for a job made elsewhere, where it came from. */

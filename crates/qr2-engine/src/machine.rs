@@ -324,20 +324,35 @@ impl Machine {
         for &q in qubits {
             // Always one draw, so that the sequence does not depend on the state.
             let draw = self.noise_rng.next_f64();
-            let emits = gamma * self.backend.prob_one(q as usize);
-            if emits <= 0.0 {
-                continue;
-            }
-            let (name, m) = if draw < emits {
-                self.backend.collapse(q as usize, 1);
-                self.noise_events += 1;
-                ("x", gate_x())
-            } else {
-                let norm = (1.0 - emits).sqrt();
-                let keep = |a: f64| C64::new(a / norm, 0.0);
-                ("damp", [[keep(1.0), C64::ZERO], [C64::ZERO, keep((1.0 - gamma).sqrt())]])
-            };
-            self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
+            self.noise_events += u64::from(self.damp_one(q, gamma, draw)?);
+        }
+        Ok(())
+    }
+
+    /// Amplitude damping of one qubit, with its `draw`. `true` if it emitted.
+    pub(crate) fn damp_one(&mut self, q: u32, gamma: f64, draw: f64) -> Result<bool, EngineError> {
+        let emits = gamma * self.backend.prob_one(q as usize);
+        if emits <= 0.0 {
+            return Ok(false);
+        }
+        let (name, m) = if draw < emits {
+            self.backend.collapse(q as usize, 1);
+            ("x", gate_x())
+        } else {
+            let norm = (1.0 - emits).sqrt();
+            let keep = |a: f64| C64::new(a / norm, 0.0);
+            ("damp", [[keep(1.0), C64::ZERO], [C64::ZERO, keep((1.0 - gamma).sqrt())]])
+        };
+        self.backend.apply(&OpKind::Gate { name, m, target: q, controls: vec![] })?;
+        Ok(draw < emits)
+    }
+
+    /// The qubit falls to `|0>`, whatever it was, and nobody records what it was.
+    pub(crate) fn fall(&mut self, q: u32, draw: f64) -> Result<(), EngineError> {
+        let one = draw < self.backend.prob_one(q as usize);
+        self.backend.collapse(q as usize, u8::from(one));
+        if one {
+            self.backend.apply(&OpKind::Gate { name: "x", m: gate_x(), target: q, controls: vec![] })?;
         }
         Ok(())
     }
@@ -542,7 +557,7 @@ impl Machine {
     }
 
     /// Does the op's classical control hold (or does it have none)?
-    fn cond_holds(&self, cond: &Option<Cond>) -> bool {
+    pub(crate) fn cond_holds(&self, cond: &Option<Cond>) -> bool {
         cond_holds(cond, self.clbits)
     }
 

@@ -15,6 +15,7 @@ uis=
 for part in 1 2 3; do python3 tools/ui/test_ui.py --part $part/3 > "$OUT/ui$part" 2>&1 & uis="$uis $!"; done
 if [ -x "$PY" ]; then
   "$PY" tools/compare_with_qiskit.py > "$OUT/qiskit" 2>&1 & qiskit=$!
+  "$PY" -W ignore tools/compare_noise.py > "$OUT/noise" 2>&1 & noise=$!
   "$PY" -m unittest discover -s python/tests > "$OUT/package" 2>&1 & package=$!
 fi
 
@@ -30,6 +31,8 @@ done
 if [ -n "$qiskit" ]; then
   if wait $qiskit; then echo "Qiskit: $(tail -1 "$OUT/qiskit")"
   else cat "$OUT/qiskit"; echo "Qiskit comparison failed"; failed=1; fi
+  if wait $noise; then echo "Noise model: the same as Qiskit Aer's"
+  else cat "$OUT/noise"; echo "Noise comparison failed"; failed=1; fi
   if wait $package; then echo "Qiskit package: $(grep -E '^Ran' "$OUT/package")"
   else tail -30 "$OUT/package"; echo "Qiskit package tests failed"; failed=1; fi
 else echo "Qiskit: skipped (no environment at $PY)"; fi

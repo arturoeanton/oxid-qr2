@@ -1900,7 +1900,7 @@ fn with_noise_a_batch_equals_going_one_gate_at_a_time() {
 /// error after a gate always leaves a trace.
 #[test]
 fn per_operation_noise() {
-    use qr2_engine::{run_shots_sites, SiteNoise};
+    use qr2_engine::{run_shots_sites, Decay, SiteNoise};
     use std::sync::atomic::AtomicBool;
     let go = AtomicBool::new(false);
     let cfg = EngineConfig::default();
@@ -1932,9 +1932,22 @@ fn per_operation_noise() {
     // 4. Waiting with loss of phase before the second `h`: h·Z·h = X.
     let wait = compile_plain("qreg q[1]; creg c[1]; h q[0]; h q[0]; measure q -> c;");
     let mut sites = vec![SiteNoise::default(); wait.ops.len()];
-    sites[1].idle = vec![(0, [0.0, 0.0, 0.25])];
+    sites[1].decay = vec![(0, Decay { flip: 0.25, ..Default::default() })];
     let r = run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &sites, 2, 20_000, 1 << 30, &go).unwrap();
     assert!((*r.counts.get(&1).unwrap_or(&0) as f64 / 20_000.0 - 0.25).abs() < 0.02);
+    // Time takes the energy with T1 and the phase with T2, whichever is longer.
+    let excited = compile_plain("qreg q[1]; creg c[1]; x q[0]; x q[0]; x q[0]; measure q -> c;");
+    for (t1, t2) in [(100e-6f64, 60e-6f64), (100e-6, 100e-6), (100e-6, 150e-6), (100e-6, 400e-6)] {
+        let gap: f64 = 50e-6;
+        for (program, expected) in [(&excited, (-gap / t1).exp()), (&wait, (1.0 - (-gap / f64::min(t2, 2.0 * t1)).exp()) / 2.0)] {
+            let mut decayed = vec![SiteNoise::default(); program.ops.len()];
+            let at = program.ops.len() - if program.ops.len() == 4 { 1 } else { 2 };
+            decayed[at].decay = vec![(0, Decay::during(gap, t1, t2))];
+            let r = run_shots_sites(program, BackendKind::ExactSoa, &cfg, &decayed, 4, 40_000, 1 << 30, &go).unwrap();
+            let ones = *r.counts.get(&1).unwrap_or(&0) as f64 / 40_000.0;
+            assert!((ones - expected).abs() < 0.012, "T1 {t1}, T2 {t2}: {ones} instead of {expected}");
+        }
+    }
     // 5. A model of another size is rejected.
     assert!(run_shots_sites(&wait, BackendKind::ExactSoa, &cfg, &[], 1, 10, 1 << 30, &go).is_err());
     // Stopped from outside: an error at once, not half a histogram.

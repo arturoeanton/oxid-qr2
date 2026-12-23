@@ -608,6 +608,8 @@ pub struct DeviceCal {
     /// Duration of each `cz` and of the `sx` pulse, in seconds.
     pub cz_seconds: HashMap<(u32, u32), f64>,
     pub sx_seconds: f64,
+    /// What a readout takes, in seconds.
+    pub read_seconds: f64,
     /// When IBM last calibrated it (ISO-8601).
     pub updated: String,
 }
@@ -624,8 +626,11 @@ fn seconds(value: f64, unit: &str) -> f64 {
     }
 }
 
+/// Readout time of a Heron device, for when the calibration does not say.
+const READ_SECONDS: f64 = 1.5e-6;
+
 fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
-    let mut cal = DeviceCal { sx_seconds: 24e-9, updated: props["last_update_date"].as_str().unwrap_or("").to_string(), ..Default::default() };
+    let mut cal = DeviceCal { sx_seconds: 24e-9, read_seconds: READ_SECONDS, updated: props["last_update_date"].as_str().unwrap_or("").to_string(), ..Default::default() };
     let field = |list: &Value, name: &str| -> Option<(f64, String)> {
         list.as_array()?.iter().find(|p| p["name"] == name).and_then(|p| Some((p["value"].as_f64()?, p["unit"].as_str().unwrap_or("").to_string())))
     };
@@ -645,6 +650,10 @@ fn parse_calibration(props: &Value, n_qubits: usize) -> DeviceCal {
     cal.t1 = per_qubit("T1", 100e-6, true);
     cal.t2 = per_qubit("T2", 100e-6, true);
     cal.sx_error = vec![3e-4; n];
+    // Every qubit takes the same; if one did not, all would wait for the slowest.
+    if let Some(slowest) = qubits.iter().filter_map(|list| field(list, "readout_length")).map(|(v, unit)| seconds(v, &unit)).max_by(f64::total_cmp) {
+        cal.read_seconds = slowest;
+    }
     for gate in props["gates"].as_array().into_iter().flatten() {
         let on: Vec<u32> = gate["qubits"].as_array().map(|q| q.iter().filter_map(|x| x.as_u64().map(|x| x as u32)).collect()).unwrap_or_default();
         let error = field(&gate["parameters"], "gate_error").map(|(v, _)| v);
@@ -768,6 +777,7 @@ fn snapshot_json(based_on: &str, processor: &str, device: &Device, cal: &DeviceC
         "dynamic_circuits": device.dynamic,
         "fractional_gates": device.fractional,
         "sx_seconds": sig(cal.sx_seconds),
+        "read_seconds": sig(cal.read_seconds),
         "coupling_map": edges.iter().map(|&(a, b)| json!([a, b])).collect::<Vec<_>>(),
         "cz": cz.iter().map(|&(a, b, e)| json!([a, b, sig(e), sig(cal.cz_seconds.get(&(a, b)).copied().unwrap_or(84e-9))])).collect::<Vec<_>>(),
         "rzz": rzz.iter().map(|&(a, b, e)| json!([a, b, sig(e)])).collect::<Vec<_>>(),
@@ -781,7 +791,7 @@ fn from_snapshot(text: &str) -> Result<Practice, String> {
     let pair = |p: &Value| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32));
     let n = v["n_qubits"].as_u64().ok_or("no n_qubits")? as usize;
     let edges = v["coupling_map"].as_array().ok_or("no coupling_map")?.iter().filter_map(pair).collect();
-    let mut cal = DeviceCal { sx_seconds: v["sx_seconds"].as_f64().unwrap_or(24e-9), updated: v["taken"].as_str().unwrap_or("").into(), ..Default::default() };
+    let mut cal = DeviceCal { sx_seconds: v["sx_seconds"].as_f64().unwrap_or(24e-9), read_seconds: v["read_seconds"].as_f64().unwrap_or(READ_SECONDS), updated: v["taken"].as_str().unwrap_or("").into(), ..Default::default() };
     for c in v["cz"].as_array().into_iter().flatten() {
         let (Some(key), Some(e)) = (pair(c), c[2].as_f64()) else { continue };
         cal.quality.cz_error.insert(key, e);
@@ -1032,50 +1042,67 @@ fn model_counts(program: &Program, isa_virtual: &str, readout: Option<&Readout>,
 /// The noise of each operation of the native circuit, according to the
 /// calibration of the physical qubits it was given (`physical[i]` is qubit `q[i]`).
 ///
-/// What it models: the error of each `cz` and of each `sx`/`x` pulse as a random
-/// Pauli (the `rz` are virtual and do not fail), readout with its two
-/// different probabilities, and the loss of state (T1, T2) of a qubit
-/// while it waits for its partner to finish another gate or for the measurement
-/// to arrive. What it does NOT model: crosstalk between neighbors, leakage out of
-/// |0>/|1>, coherent errors (every error is a random Pauli), or the
-/// duration of the readout itself.
+/// What it models: the energy and the phase each qubit loses with time (T1, T2),
+/// both in the gates and while it waits; the rest of the error of each `cz` and of
+/// each `sx`/`x` pulse as a random Pauli (the `rz` are virtual and do not fail), so
+/// that each gate errs as much as its calibration says; and readout, with its two
+/// different probabilities and the time it takes when it is not the last thing.
+/// What it does NOT model: crosstalk between neighbors, leakage out of |0>/|1>,
+/// coherent errors, or the time the control electronics take to decide an `if`.
 fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_engine::SiteNoise> {
-    use qr2_lang::OpKind;
+    use qr2_engine::{Decay, SiteNoise};
+    use qr2_lang::{Flow, OpKind};
     let phys = |q: u32| physical.get(q as usize).copied().unwrap_or(q);
-    let n = native.n_qubits;
-    let mut clock = vec![0.0f64; n];
-    let mut started = vec![false; n];
-    // Probabilities of X, Y, Z after waiting `gap` seconds (twirled relaxation channel).
-    let idle = |q: u32, gap: f64| -> [f64; 3] {
-        let (t1, t2) = (cal.t1.get(phys(q) as usize).copied().unwrap_or(100e-6), cal.t2.get(phys(q) as usize).copied().unwrap_or(100e-6));
-        let px = (1.0 - (-gap / t1.max(1e-9)).exp()) / 4.0;
-        let pz = ((1.0 - (-gap / t2.max(1e-9)).exp()) / 2.0 - px).max(0.0);
-        [px, px, pz]
+    let times = |q: u32| (cal.t1.get(phys(q) as usize).copied().unwrap_or(100e-6), cal.t2.get(phys(q) as usize).copied().unwrap_or(100e-6));
+    // Probability of a random Pauli that, on top of what the qubits decay in
+    // `seconds`, gives a gate its average error.
+    let rest = |qubits: &[u32], seconds: f64, error: f64| -> f64 {
+        let size = (1u32 << qubits.len()) as f64;
+        let decay: f64 = qubits.iter().map(|q| {
+            let (t1, t2) = times(*q);
+            1.0 + (-seconds / t1.max(1e-9)).exp() + 2.0 * (-seconds / t2.clamp(1e-9, 2.0 * t1.max(1e-9))).exp()
+        }).product();
+        let wanted = size * ((size + 1.0) * (1.0 - error) - 1.0);
+        ((1.0 - (wanted - 1.0) / (decay - 1.0)) * (1.0 - 1.0 / (size * size))).clamp(0.0, 1.0)
     };
-    // Synchronizes the qubits of an operation: those that arrive early wait.
-    let meet = |qubits: &[u32], duration: f64, site: &mut qr2_engine::SiteNoise, clock: &mut Vec<f64>, started: &mut Vec<bool>| {
-        let start = qubits.iter().filter(|q| started[**q as usize]).map(|q| clock[*q as usize]).fold(0.0, f64::max);
+    let n = native.n_qubits;
+    // When each qubit is free, and up to when its decay is already accounted for.
+    let (mut free, mut paid) = (vec![0.0f64; n], vec![0.0f64; n]);
+    // A qubit that has not done anything yet is in |0>: waiting does not harm it.
+    let mut started = vec![false; n];
+    // The qubits of an operation start together: those that arrive early wait.
+    let mut meet = |qubits: &[u32], not_before: f64, seconds: f64, site: &mut SiteNoise, free: &mut Vec<f64>, reading: bool| {
+        let start = qubits.iter().map(|q| free[*q as usize]).fold(not_before, f64::max);
         for &q in qubits {
-            let gap = start - clock[q as usize];
-            // A qubit that has not done anything yet is in |0>: waiting does not harm it.
-            if started[q as usize] && gap > 0.0 {
-                site.idle.push((q, idle(q, gap)));
+            let k = q as usize;
+            if started[k] && start > paid[k] {
+                let (t1, t2) = times(q);
+                site.decay.push((q, Decay::during(start - paid[k], t1, t2)));
             }
-            started[q as usize] = true;
-            clock[q as usize] = start + duration;
+            started[k] = true;
+            free[k] = start + seconds;
+            // What it decays while it is read is already in the readout error.
+            paid[k] = if reading { start + seconds } else { start };
         }
     };
+    let last_gate = native.ops.iter().rposition(|op| op.is_unitary() || op.is_classical()).unwrap_or(0);
+    // End of the latest readout: whoever depends on it waits for it.
+    let (mut known, mut inside) = (0.0f64, 0);
+    let mut closing = None;
     // `rzz` arriving as `cx · rz · cx`: pairs whose first `cx` was seen.
     let mut open_rzz = std::collections::HashSet::new();
-    native.ops.iter().map(|op| {
-        let mut site = qr2_engine::SiteNoise::default();
+    native.ops.iter().enumerate().map(|(at, op)| {
+        let mut site = SiteNoise::default();
+        let not_before = if inside > 0 || op.cond.is_some() { known } else { 0.0 };
         match &op.kind {
+            OpKind::Flow { kind: Flow::If | Flow::While, .. } => inside += 1,
+            OpKind::Flow { kind: Flow::EndIf | Flow::EndWhile, .. } => inside -= 1,
             OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
                 [] if m[0][1].norm_sqr() < 1e-18 && m[1][0].norm_sqr() < 1e-18 => {} // `rz`: virtual
                 [] => {
-                    // Average gate error → probability of a Pauli: × (d+1)/d with d = 2.
-                    site.depolarize = (cal.sx_error.get(phys(*target) as usize).copied().unwrap_or(3e-4) * 1.5).min(1.0);
-                    meet(&[*target], cal.sx_seconds, &mut site, &mut clock, &mut started);
+                    let error = cal.sx_error.get(phys(*target) as usize).copied().unwrap_or(3e-4);
+                    site.depolarize = rest(&[*target], cal.sx_seconds, error);
+                    meet(&[*target], not_before, cal.sx_seconds, &mut site, &mut free, false);
                 }
                 [c] => {
                     let (a, b) = (phys(*c), phys(*target));
@@ -1087,19 +1114,18 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
                         open_rzz.remove(&key);
                     } else {
                         let error = if from_rzz { cal.rzz_error.get(&key).copied().or(cal.quality.cz(a, b)) } else { cal.quality.cz(a, b) };
-                        site.depolarize = (error.unwrap_or(0.003) * 1.25).min(1.0);
-                        meet(&[*c, *target], cal.cz_seconds.get(&key).copied().unwrap_or(84e-9), &mut site, &mut clock, &mut started);
+                        let seconds = cal.cz_seconds.get(&key).copied().unwrap_or(84e-9);
+                        site.depolarize = rest(&[*c, *target], seconds, error.unwrap_or(0.003));
+                        meet(&[*c, *target], not_before, seconds, &mut site, &mut free, false);
                     }
                 }
                 _ => {}
             },
             OpKind::Measure { q, .. } => {
-                // Readouts happen together: each qubit waits until the end of the last gate.
-                let end = clock.iter().copied().fold(0.0, f64::max);
-                if started[*q as usize] && end > clock[*q as usize] {
-                    site.idle.push((*q, idle(*q, end - clock[*q as usize])));
-                    clock[*q as usize] = end;
-                }
+                // The readouts at the end happen together, when the last gate is done.
+                let end = if at > last_gate { *closing.get_or_insert_with(|| free.iter().copied().fold(0.0, f64::max)) } else { not_before };
+                meet(&[*q], end, cal.read_seconds, &mut site, &mut free, true);
+                known = known.max(free[*q as usize]);
                 let p = phys(*q) as usize;
                 site.flip = [cal.read1_given0.get(p).copied().unwrap_or(0.01), cal.read0_given1.get(p).copied().unwrap_or(0.01)];
             }
@@ -2521,7 +2547,7 @@ mod tests {
     #[test]
     fn a_snapshot_reads_back_as_it_was_written() {
         let device = Device { target: Arc::new(Target { n_qubits: 3, edges: vec![(1, 0), (1, 2), (0, 1)], fractional: false }), dynamic: true, fractional: false };
-        let mut cal = DeviceCal { sx_seconds: 3.6e-8, updated: "2026-12-22T17:26:40Z".into(), ..Default::default() };
+        let mut cal = DeviceCal { sx_seconds: 3.6e-8, read_seconds: 1.6e-6, updated: "2026-12-22T17:26:40Z".into(), ..Default::default() };
         cal.quality.cz_error = [((0, 1), 0.004969), ((1, 2), 0.001467)].into_iter().collect();
         cal.cz_seconds = [((0, 1), 6.8e-8), ((1, 2), 6.8e-8)].into_iter().collect();
         cal.quality.readout_error = vec![0.01086, 0.02, 0.0123456];
@@ -2538,7 +2564,7 @@ mod tests {
         assert!(back.device.dynamic);
         assert_eq!(back.cal.quality.cz(1, 0), Some(0.004969));
         assert_eq!(back.cal.quality.readout_error[2], 0.01235, "4 significant digits");
-        assert_eq!((back.cal.t1[0], back.cal.sx_seconds, back.cal.updated.as_str()), (2.339e-4, 3.6e-8, "2026-12-22T17:26:40Z"));
+        assert_eq!((back.cal.t1[0], back.cal.sx_seconds, back.cal.read_seconds, back.cal.updated.as_str()), (2.339e-4, 3.6e-8, 1.6e-6, "2026-12-22T17:26:40Z"));
         assert!(from_snapshot(&text.replace("\"n_qubits\": 3", "\"n_qubits\": 4")).is_err());
     }
 
