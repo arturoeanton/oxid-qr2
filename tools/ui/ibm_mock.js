@@ -82,11 +82,12 @@
       state.lastPrepare = body;
       // As the server: a loop on measured bits with no limit is written out some times, too many decisions cannot be written out,
       // and a program that measures nothing is measured at the end.
-      if (!body.estimator && /int\s+ones/.test(body.source)) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device.');
+      if (!body.estimator && /int\s+ones/.test(body.source)) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device. Where a measured bit only flips or turns a qubit, a controlled gate before measuring does the same and decides nothing: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`.');
+      if (/int\s+tries/.test(body.source) && (body.rounds ?? 8) > 5) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device. Where a measured bit only flips or turns a qubit, a controlled gate before measuring does the same: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`. With the loop written out 5 times, it fits.');
       const cut = !body.estimator && /while\s*\(/.test(body.source) ? body.rounds ?? 8 : null;
       const rewrites = !body.estimator && !/measure/.test(body.source) ? ['The program measures nothing, so every qubit is measured at the end, into a new register `meas`.'] : [];
       if (cut) rewrites.unshift(`The \`while\` on line 1 has no limit of its own, and a device needs one: it was written out ${cut} times. A run that needs more leaves the loop there, with the bits it has, so the results differ a little from the program's.`);
-      if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs.');
+      if (body.estimator && /if\s*\(/.test(body.source)) return fail('Expectation values need a circuit that measures only at the end and decides nothing while it runs: its final measurements are left out, and the observables are measured instead. Choose Measured counts, where such a program is rewritten for the device.');
       // A controlled rotation (`ctrl(…) ry`) is where `rzz` saves a gate.
       const params = [...body.source.matchAll(/param\s+(\w+)\s*=\s*([-\d.]+)/g)].map((m) => ({ name: m[1], value: body.params?.[m[1]] ?? +m[2] }));
       const rotates = /ctrl\([^)]*\)\s*r[xyz]|cphase|crz/.test(body.source), frac = body.fractional && rotates && !/if\s*\(/.test(body.source);

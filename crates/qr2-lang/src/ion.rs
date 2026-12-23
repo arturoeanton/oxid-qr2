@@ -127,7 +127,7 @@ pub fn to_ions_watched(program: &Program, entangler: Entangler, watch: &Watch) -
             watch.advance(PULSE as u64)?;
         }
         if op.cond.is_some() || op.is_classical() {
-            return Err(format!("Line {}: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Loops with a fixed count (`for`) are fine.", op.line));
+            return Err(format!("Line {}: IonQ runs no program that decides while it runs (`if`, `while` or `int` variables on measured bits), on any device or simulator. Use a controlled gate instead, `cnot q[0], q[1];` for `if (c[0] == 1) x q[1];`, and measure at the end. Loops with a fixed count (`for`) are fine.", op.line));
         }
         if op.is_unitary() && !matches!(&op.kind, OpKind::Swap { controls, .. } if controls.is_empty()) {
             mid_measurements |= op.qubits().iter().any(|q| read[ion[*q as usize] as usize]);
@@ -161,12 +161,12 @@ pub fn to_ions_watched(program: &Program, entangler: Entangler, watch: &Watch) -
         }
     }
     if measured.is_empty() {
-        return Err("The program measures nothing. Add a `measure` so the device has something to return.".into());
+        return Err("The program measures nothing. Add a `measure` so the device has something to return, for example `measure q -> c;`.".into());
     }
     let mut bits: Vec<u32> = measured.iter().map(|m| m.1).collect();
     bits.sort_unstable();
     if bits.windows(2).any(|w| w[0] == w[1]) {
-        return Err("Two measurements write the same classical bit, and IonQ keeps only one result per bit. Give each measurement its own bit.".into());
+        return Err("Two measurements write the same classical bit, and IonQ keeps only one result per bit. Give each measurement its own bit: `measure q[0] -> c[0]; measure q[1] -> c[1];`.".into());
     }
     let steps = simplify(steps, n);
     watch.advance(program.ops.len() as u64)?;

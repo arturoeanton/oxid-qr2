@@ -219,6 +219,8 @@ Every lesson as it is written, and the solution of every exercise, translated fo
 
 The four that are left out need more qubits than the device has: lesson 6b on both, and lessons 6 and 11 on IonQ. [docs/DEVICES.md](docs/DEVICES.md) has the table program by program, with what was rewritten in each. The tests translate them all again and fail if the table is no longer true.
 
+What a device cannot take is refused with what to change and a short example, and a test checks that following the advice works. Where there is a way to do it at once, the dialog has a button for it: fewer rounds of a loop, or measured counts instead of expectation values.
+
 ## Performance
 
 [BENCHMARKS.md](BENCHMARKS.md) compares the CPU backend with Qiskit Aer on QFT, random, QAOA and GHZ circuits from 12 to 28 qubits, on one Apple Silicon machine, with the script to reproduce it. Read the notes there before quoting a number: it is one machine and four circuit families. The script records the version and commit it measured and refuses to start if the machine is busy.

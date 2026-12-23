@@ -531,7 +531,7 @@ fn translate_for(program: &Program, backend: &str, device: &Device, quality: Opt
     let target = if simple { plain = device.with_fractional(false); &plain.target } else { &device.target };
     let isa = to_isa_watched(program, target, quality, physical, true, watch)?;
     if isa.conditionals > 0 && !device.dynamic {
-        return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device."));
+        return Err(format!("{backend} does not run circuits that decide while they run (`if` on a measured bit). Pick another device, or use a controlled gate and measure at the end: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`."));
     }
     Ok(isa)
 }
@@ -589,7 +589,7 @@ fn target_of(creds: &Credentials, backend: &str) -> Result<Device, String> {
     let config = api(creds, "GET", &format!("/v1/backends/{backend}/configuration"), None)?;
     let gates: Vec<&str> = config["basis_gates"].as_array().map(|g| g.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     if let Some(missing) = ["cz", "rz", "sx", "x"].iter().find(|g| !gates.contains(g)) {
-        return Err(format!("{backend} does not offer the `{missing}` gate. Only devices with native cz, rz, sx and x are supported for now."));
+        return Err(format!("{backend} does not offer the `{missing}` gate. Only devices with native cz, rz, sx and x are supported for now, such as the Heron ones: pick another from the list, or the practice copy `fake_kingston`."));
     }
     let edges = config["coupling_map"].as_array().map(|pairs| pairs.iter().filter_map(|p| Some((p[0].as_u64()? as u32, p[1].as_u64()? as u32))).collect()).unwrap_or_default();
     let offers = |gate: &str| config["supported_instructions"].as_array().is_some_and(|a| a.iter().any(|v| v == gate));
@@ -888,7 +888,7 @@ pub(crate) fn no_panel(_: &str) -> Option<String> {
 }
 
 /// The results of a run are kept in 64 bits.
-pub(crate) const TOO_MANY_BITS: &str = "Programs with more than 64 classical bits cannot be sent yet: measure fewer qubits.";
+pub(crate) const TOO_MANY_BITS: &str = "Programs with more than 64 classical bits cannot be sent yet. Measure only the qubits you need, for example `creg c[2]; measure q[0] -> c[0]; measure q[1] -> c[1];`.";
 
 /// Compiled as a device needs it. How many qubits fit is not decided here: each
 /// device says so when the program is translated for it.
@@ -970,7 +970,7 @@ fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, expectati
     let (size, listed) = work::measure(source, params)?;
     let (offered, cal) = device_for(backend)?;
     if size.qubits > offered.target.n_qubits {
-        return Err(format!("The program needs {} qubits and this device has {}.", size.qubits, offered.target.n_qubits));
+        return Err(format!("The program needs {} qubits and this device has {}. Make its registers smaller, for example `qreg q[{}];`.", size.qubits, offered.target.n_qubits, offered.target.n_qubits));
     }
     let errors = errors_of(cal.as_deref());
     let readouts = if expectation { 0 } else { size.measurements };
@@ -1359,7 +1359,7 @@ pub(crate) fn sweep_params(source: &str, params: &[(String, f64)], sweep: Option
     }
     let program = compile_for_hardware(source, params)?;
     if !program.params.iter().any(|p| &p.name == name) {
-        return Err(format!("This program has no `param {name}` to sweep."));
+        return Err(format!("This program has no `param {name}` to sweep. Declare it at the top, `param {name} = 1.0;`, and use it in a gate, `ry({name}) q[0];`."));
     }
     Ok(values.iter().map(|&v| {
         let mut at: Vec<(String, f64)> = params.iter().filter(|(k, _)| k != name).cloned().collect();
@@ -1422,7 +1422,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         let readout = rewrite.map(|r| r.readout);
         if let Some((p, _, r)) = &first {
             if p.n_clbits != program.n_clbits {
-                return Err(format!("At {} = {value} the program has a different number of classical bits: every value of a sweep must measure the same bits.", sweep.map_or("", |s| &s.0)));
+                return Err(format!("At {} = {value} the program has a different number of classical bits: every value of a sweep must measure the same bits. Sweep an angle, as in `ry(theta) q[0];`, not a size.", sweep.map_or("", |s| &s.0)));
             }
             if *r != readout {
                 return Err(format!("At {} = {value} the program had to be rewritten differently for the device: sweep a parameter that does not change its decisions, or send each value on its own.", sweep.map_or("", |s| &s.0)));
@@ -1705,7 +1705,7 @@ fn submit_estimator(source: &str, params: &[(String, f64)], backend: &str, shots
         if parsed.is_empty() {
             parsed = crate::estimator::parse(observables, bare.n_qubits)?;
         } else if circuits.first().is_some_and(|(_, n)| *n != bare.n_qubits) {
-            return Err("Every value of a sweep must give a program with the same number of qubits.".into());
+            return Err("Every value of a sweep must give a program with the same number of qubits. Sweep an angle, as in `ry(theta) q[0];`, not a size.".into());
         }
         let turn = work.turn(&size)?;
         let isa = to_isa_watched(&bare, &device.target, quality, true, false, &work.watch)?;

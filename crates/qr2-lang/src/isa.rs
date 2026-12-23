@@ -772,7 +772,7 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
 pub fn to_isa_watched(program: &Program, target: &Target, calibration: Option<&Calibration>, physical_names: bool, require_measure: bool, watch: &Watch) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
     if n > target.n_qubits {
-        return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
+        return Err(format!("The program needs {n} qubits and this device has {}. Make its registers smaller, for example `qreg q[{}];`, or choose a larger device.", target.n_qubits, target.n_qubits));
     }
     let chip = route::Chip::new(target, calibration);
     // With fractional gates, the plain translation is tried too: on a row a
@@ -1000,7 +1000,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
             Step::Op(k) => k as usize,
             Step::Swap(p, q) => {
                 if in_flow {
-                    return Err("Two qubits that are not neighbours meet inside an `if` block, and nothing can be moved inside a decision.".into());
+                    return Err("Two qubits that are not neighbours meet inside an `if` block, and nothing can be moved inside a decision. Write that gate before the `if`, or as a one-line `if (c[0] == 1) cnot q[0], q[1];`.".into());
                 }
                 if open.take().is_some() {
                     b.close_if();
@@ -1032,7 +1032,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         }
         if let Some(cond) = &op.cond {
             if in_flow {
-                return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one.", op.line));
+                return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one, as in `if (c[0] == 1 && c[1] == 1) x q[2];`.", op.line));
             }
             // Two qubits that are apart are brought together before the `if`: inside, nothing may move.
             if paired(k) && b.apart(cw, tw) {
@@ -1054,7 +1054,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
             OpKind::Breakpoint { .. } => {}
             OpKind::Flow { kind: Flow::If, cond, .. } => {
                 if in_flow || open.is_some() {
-                    return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one.", op.line));
+                    return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one, as in `if (c[0] == 1 && c[1] == 1) x q[2];`.", op.line));
                 }
                 let condition = cond.as_ref().ok_or_else(|| format!("Line {}: internal error, an `if` without a condition.", op.line))?;
                 let text = cexpr_qasm(condition, n_clbits).map_err(|why| format!("Line {}: {why}", op.line))?;
@@ -1067,10 +1067,10 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
                 in_flow = false;
             }
             OpKind::Flow { .. } => {
-                return Err(format!("Line {}: a `while` loop. IBM's hardware runs no loops that depend on measurements; a `for` with a fixed count works.", op.line));
+                return Err(format!("Line {}: a `while` loop. IBM's hardware runs no loops that depend on measurements; a loop with a fixed count works, for example `for k in 0..4`.", op.line));
             }
             OpKind::Assign { .. } => {
-                return Err(format!("Line {}: an `int` variable changed at run time. IBM's hardware can only decide on measured bits.", op.line));
+                return Err(format!("Line {}: an `int` variable changed at run time. IBM's hardware can only decide on measured bits: compare them directly, for example `if (c == 3)`.", op.line));
             }
             OpKind::Gate { m, controls, .. } => match controls.as_slice() {
                 [] => {
@@ -1086,7 +1086,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
                 _ => return Err(format!("Line {}: internal error, a gate with {} controls reached the hardware translator.", op.line, controls.len())),
             },
             OpKind::Swap { .. } if b.block.is_some() => {
-                return Err(format!("Line {}: a `swap` inside an `if`. It only renames qubits, and that cannot depend on a measurement: write it before or after the `if`.", op.line));
+                return Err(format!("Line {}: a `swap` inside an `if`. It only renames qubits, and that cannot depend on a measurement: write it before or after the `if`, or as three gates: `cnot a, b; cnot b, a; cnot a, b;`.", op.line));
             }
             OpKind::Swap { controls, .. } if controls.is_empty() => {
                 // A `swap` needs no gates: from here on its two qubits are on
@@ -1114,7 +1114,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
     }
     if b.measurements == 0 {
         if require_measure {
-            return Err("The program measures nothing. Add a `measure` so the device has something to return.".into());
+            return Err("The program measures nothing. Add a `measure` so the device has something to return, for example `measure q -> c;`.".into());
         }
         // Without measurements (tests): emit what is pending so that the final state is the same.
         for i in 0..line.len() {

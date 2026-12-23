@@ -220,7 +220,8 @@ function qualityLine(q, practice) {
   return `<div class="ibm-muted ibm-quality">Qubits picked from ${source}: ${pair}readout error ${pct(q.readout_error)} (chip median ${pct(q.device_readout_error)}).</div>`;
 }
 
-const translation = new Translation({ call: ibmCall, box: ibmEl('ibm-prep'), again: () => prepareIbm(), open: () => !ibmEl('ibm').hidden && ibmEl('ibm').dataset.provider === 'ibm' });
+const translation = new Translation({ call: ibmCall, box: ibmEl('ibm-prep'), again: () => prepareIbm(), open: () => !ibmEl('ibm').hidden && ibmEl('ibm').dataset.provider === 'ibm',
+  counts: () => ibmEl('ibm-kind').querySelector('[data-kind=sampler]').click() });
 function prepareIbm() { return (ibm.preparing = translateIbm()); }
 async function translateIbm() {
   if (!ibm.device || ibmEl('ibm').hidden) return;

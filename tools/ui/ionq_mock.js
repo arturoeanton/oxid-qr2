@@ -62,7 +62,8 @@
       // As the server: decisions on measured bits become controlled gates, a loop
       // on them with no limit is written out some times, and a program that measures
       // nothing is measured at the end. Too many decisions cannot be written out.
-      if (/int\s+ones/.test(body.source)) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device.');
+      if (/int\s+ones/.test(body.source)) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device. Where a measured bit only flips or turns a qubit, a controlled gate before measuring does the same and decides nothing: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`.');
+      if (/int\s+tries/.test(body.source) && (body.rounds ?? 8) > 5) return fail('Line 1: the program decides on more than 16 measured bits in all, too many to write the paths out for a device. Where a measured bit only flips or turns a qubit, a controlled gate before measuring does the same: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`. With the loop written out 5 times, it fits.');
       const cut = /while\s*\(/.test(body.source) ? body.rounds ?? 8 : null;
       const loop = cut ? [`The \`while\` on line 1 has no limit of its own, and a device needs one: it was written out ${cut} times. A run that needs more leaves the loop there, with the bits it has, so the results differ a little from the program's.`] : [];
       // Measured in the middle: at the end if there is a qubit left for it.

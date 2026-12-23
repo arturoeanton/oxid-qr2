@@ -155,6 +155,8 @@ pub const ROUNDS: usize = 8;
 pub const MOST_ROUNDS: usize = MAX_DECISIONS;
 /// The device returns the hidden bits as one 64-bit number.
 const MAX_HIDDEN: u32 = 64;
+/// How a rejection says that fewer rounds would do; the dialog offers them with a button.
+pub const FEWER_ROUNDS: &str = "With the loop written out";
 /// Most bits one expression may read in a single decision.
 const MAX_READ: usize = 10;
 
@@ -356,12 +358,12 @@ impl<'a> Unroller<'a> {
             return Ok(vec![(f(constant(&path), &path.vars).map_err(at)?, path)]);
         }
         if hidden.len() > MAX_READ {
-            return Err(at(format!("this decision reads {} measured bits at once; a device can follow at most {MAX_READ}.", hidden.len())));
+            return Err(at(format!("this decision reads {} measured bits at once; a device can follow at most {MAX_READ}. Ask about fewer at a time, for example `if (c[0] == 1 && c[1] == 1)` instead of the whole register.", hidden.len())));
         }
         for h in &hidden {
             if !self.decision.contains(h) {
                 if self.decision.len() == MAX_DECISIONS {
-                    return Err(at(format!("the program decides on more than {MAX_DECISIONS} measured bits in all, too many to write the paths out for a device.")));
+                    return Err(at(format!("the program decides on more than {MAX_DECISIONS} measured bits in all, too many to write the paths out for a device. Where a measured bit only flips or turns a qubit, a controlled gate before measuring does the same and decides nothing: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`.")));
                 }
                 self.decision.push(*h);
             }
@@ -425,7 +427,7 @@ impl<'a> Unroller<'a> {
             }
         }
         if out.len() > MAX_PATHS {
-            return Err(format!("The program can take more than {MAX_PATHS} different paths, too many to write out for a device."));
+            return Err(format!("The program can take more than {MAX_PATHS} different paths, too many to write out for a device. Keep fewer variables that change while it runs: for example one counter, `int ones = 0;`, instead of an array."));
         }
         Ok(out)
     }
@@ -439,7 +441,7 @@ impl<'a> Unroller<'a> {
         let mut kind = op.kind.clone();
         if let OpKind::Measure { c, .. } = &mut kind {
             if self.hidden == MAX_HIDDEN {
-                return Err(format!("Line {}: the program makes more than {MAX_HIDDEN} measurements in all, and a device returns at most {MAX_HIDDEN} bits here.", op.line));
+                return Err(format!("Line {}: the program makes more than {MAX_HIDDEN} measurements in all, and a device returns at most {MAX_HIDDEN} bits here. Repeat fewer times, for example `for k in 0..8`, or measure only the qubits you need.", op.line));
             }
             for p in paths.iter_mut() {
                 p.bits[*c as usize] = Source::Hidden(self.hidden);
@@ -642,7 +644,11 @@ pub fn unroll_up_to(program: &Program, rounds: usize) -> Result<ForDevice, Strin
     loop {
         match unrolled(program, &cut, rounds) {
             Err((_, Some(line))) if !cut.contains(&line) => cut.push(line),
-            done => return done.map_err(|(why, _)| why),
+            done => return done.map_err(|(why, _)| {
+                // Would it fit with the loops written out fewer times?
+                let fits = if cut.is_empty() { None } else { (1..rounds).rev().find(|r| unrolled(program, &cut, *r).is_ok()) };
+                fits.map_or(why.clone(), |r| format!("{why} {FEWER_ROUNDS} {r} times, it fits."))
+            }),
         }
     }
 }
@@ -650,7 +656,7 @@ pub fn unroll_up_to(program: &Program, rounds: usize) -> Result<ForDevice, Strin
 /// On error, also the line of the `while` to blame, if it was one.
 fn unrolled(program: &Program, cut: &[u32], most: usize) -> Result<ForDevice, (String, Option<u32>)> {
     if program.n_clbits > 64 {
-        return Err(("Programs with more than 64 classical bits cannot be rewritten for a device yet.".into(), None));
+        return Err(("Programs with more than 64 classical bits cannot be rewritten for a device yet. Measure only the qubits you need, for example `creg c[2]; measure q[0] -> c[0];`.".into(), None));
     }
     let mut marks = HashMap::new();
     for (i, op) in program.ops.iter().enumerate() {

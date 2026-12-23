@@ -176,10 +176,10 @@ fn pauli(text: &str, n: usize) -> Result<Pauli, String> {
 pub fn without_measurements(program: &Program) -> Result<Program, String> {
     let measures = program.ops.iter().filter(|o| matches!(o.kind, OpKind::Measure { .. })).count();
     if measures > 0 && qr2_engine::terminal_measurements(program).is_none() {
-        return Err("Expectation values need a circuit that measures only at the end and decides nothing while it runs: its final measurements are left out, and the observables are measured instead.".into());
+        return Err("Expectation values need a circuit that measures only at the end and decides nothing while it runs: its final measurements are left out, and the observables are measured instead. Choose Measured counts, where such a program is rewritten for the device, or replace the decision with a gate: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`.".into());
     }
     if program.ops.iter().any(|o| o.cond.is_some() || o.is_classical()) {
-        return Err("Expectation values need a circuit that decides nothing while it runs.".into());
+        return Err("Expectation values need a circuit that decides nothing while it runs. Choose Measured counts, where such a program is rewritten for the device, or replace the decision with a gate: `cnot q[0], q[1];` instead of `if (c[0] == 1) x q[1];`.".into());
     }
     let mut out = program.clone();
     out.ops.retain(|o| !matches!(o.kind, OpKind::Measure { .. } | OpKind::Breakpoint { .. }));

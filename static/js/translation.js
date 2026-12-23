@@ -30,9 +30,9 @@ export function noiseLine(p) {
 }
 
 export class Translation {
-  /** `call(path, body)`: the provider's part of the server. `box`: where it is shown. `again()` translates once more. `open()`: is it on screen? */
-  constructor({ call, box, again, open }) {
-    Object.assign(this, { call, box, open });
+  /** `call(path, body)`: the provider's part of the server. `box`: where it is shown. `again()` translates once more. `open()`: is it on screen? `counts()`: asks for measured counts instead of expectation values. */
+  constructor({ call, box, again, open, counts }) {
+    Object.assign(this, { call, box, open, counts });
     this.ticket = null; this.since = 0; this.now = null; this.allowed = new Set(); this.timer = 0; this.key = '';
     /** How many times a loop without a limit is written out; `undefined`, the usual ones. It goes with the job too. */
     this.rounds = undefined;
@@ -45,6 +45,8 @@ export class Translation {
       const what = ev.target.closest('[data-tr]')?.dataset.tr;
       if (what === 'cancel') this.cancel();
       else if (what === 'again') again();
+      else if (what === 'fewer') { this.rounds = +ev.target.dataset.times; again(); }
+      else if (what === 'counts') this.counts();
       else if (what === 'anyway') { this.allowed.add(this.key); again(); }
     });
   }
@@ -122,7 +124,12 @@ export class Translation {
   notice(p) {
     if (!p) return this.working();
     if (p.stopped) return '<span class="ibm-muted">The translation was stopped.</span> <button class="ibm-link" data-tr="again">Translate again</button>';
-    if (p.error) return `<span class="ibm-warn">${esc(p.error)}</span>`;
+    if (p.error) {
+      const fewer = /With the loop written out (\d+) times, it fits/.exec(p.error)?.[1];
+      return `<span class="ibm-warn">${esc(p.error).replace(/`([^`]+)`/g, '<code>$1</code>')}</span>` +
+        (fewer ? `<p><button data-tr="fewer" data-times="${fewer}">Write the loop out ${fewer} times</button></p>` : '') +
+        (this.counts && p.error.includes('Choose Measured counts') ? '<p><button data-tr="counts">Measured counts</button></p>' : '');
+    }
     if (!p.held) return null;
     return `<div class="tr-held"><b class="ibm-warn">${p.too_long ? 'Too large to translate' : 'Not translated: the answer would be noise'}</b><p>${esc(heldBecause(p))}</p>` +
       `<p class="ibm-muted">${p.estimate.noise ? 'Fewer than 1 run in 100 would end without an error. ' : ''}Counted without translating${p.estimate.typical ? ', with typical error rates' : ''}: ${p.qubits} qubits, ${about(p.two_qubit_depth)} layers. On a device, the swaps come on top.</p>` +

@@ -913,6 +913,29 @@ def ionq_send_and_compare(ide):
 
 
 @test
+def a_refusal_offers_what_can_be_done(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    # Fewer rounds of a loop, with one click, on both sides.
+    set_source(ide, "qreg q[1]; creg ok[1]; int tries = 0; while (ok[0] == 0) { h q[0]; measure q[0] -> ok[0]; }")
+    ide.js("window.__ionq.connected = true")
+    for provider, device in (("ionq", "forte-1"), ("ibm", "ibm_example_a")):
+        ide.js(f"window.openRemote('{provider}', 'run', '{device}')")
+        ide.wait(f"!!document.querySelector('#{provider}-prep [data-tr=fewer]')", what="the offer of fewer rounds")
+        check(ide.js(f"document.querySelector('#{provider}-prep code').textContent").startswith("cnot"), "the example is shown as code")
+        ide.click(f"#{provider}-prep [data-tr=fewer]")
+        ide.wait(f"document.querySelector('#{provider}-prep [data-rounds]')?.value === '5'", what="the program with five rounds")
+    # Expectation values do not take decisions: measured counts, with one click.
+    set_source(ide, "qreg q[2]; creg c[1]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) x q[1];")
+    ide.js("window.openRemote('ibm', 'run')")
+    ide.wait("!document.getElementById('ibm-send').disabled", what="the program for measured counts")
+    ide.click("[data-kind=estimator]")
+    ide.wait("!!document.querySelector('#ibm-prep [data-tr=counts]')", what="the offer of measured counts")
+    ide.click("#ibm-prep [data-tr=counts]")
+    ide.wait("!document.getElementById('ibm-send').disabled && document.querySelector('[data-kind=sampler]').classList.contains('active')", what="the program for measured counts")
+    ide.click("#ibm-close")
+
+
+@test
 def ionq_sweep_in_one_job(ide):
     ide.open("02_bell_and_spooky_collapse")
     set_source(ide, "param theta = 0.5;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\ncnot q[0], q[1];\nmeasure q -> c;\n")

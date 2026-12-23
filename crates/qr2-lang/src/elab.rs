@@ -542,7 +542,7 @@ impl<'a> Elab<'a> {
                 }
                 if classical {
                     if self.nc as u64 + size > 64 {
-                        return Err(Diag::new(pos, "the MVP supports up to 64 classical bits in total"));
+                        return Err(Diag::new(pos, "a program has at most 64 classical bits in all: measure only the qubits you need, for example `creg c[2]; measure q[0] -> c[0];`"));
                     }
                     self.cregs.push(Reg { name: name.clone(), start: self.nc, size: size as u32, ancilla: false });
                     self.nc += size as u32;

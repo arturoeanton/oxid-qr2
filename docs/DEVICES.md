@@ -16,8 +16,8 @@ Every lesson as it is written, and the solution of every exercise, translated fo
 | 03_quantum_teleportation | yes | yes: decisions as controlled gates |
 | 04_grover_search | yes | yes |
 | 05_qft_waves_of_colour | yes | yes: one bit per measurement, measurements moved to the end (+8 qubits) |
-| 06_mps_60_qubits | yes | **no**: The program needs 60 qubits and fake_forte has 36. |
-| 06b_clifford_200_qubits | **no**: The program needs 200 qubits and this device has 156. | **no**: The program needs 200 qubits and fake_forte has 36. |
+| 06_mps_60_qubits | yes | **no**: The program needs 60 qubits and fake_forte has 36 |
+| 06b_clifford_200_qubits | **no**: The program needs 200 qubits and this device has 156 | **no**: The program needs 200 qubits and fake_forte has 36 |
 | 07_shor_n15_pure_gates | yes | yes |
 | 08_hello_form | yes | yes |
 | 09_rsa_cracker | yes | yes: decisions as controlled gates (+7 qubits) |

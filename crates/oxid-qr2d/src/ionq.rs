@@ -373,6 +373,13 @@ fn at_the_end(unrolled: ForDevice, machine: &Machine) -> ForDevice {
     }
 }
 
+/// What to do with a program that does not fit in `machine`.
+fn smaller(machine: &Machine) -> String {
+    let most = MACHINES.iter().filter(|m| m.kind == machine.kind).map(|m| m.qubits).max().unwrap_or(0);
+    let other = MACHINES.iter().find(|m| m.kind == machine.kind && m.name != "ideal" && m.qubits == most && most > machine.qubits);
+    format!(" Make its registers smaller, for example `qreg q[{}];`{}.", machine.qubits, other.map_or(String::new(), |m| format!(", or choose {}, with {most}", m.name)))
+}
+
 /// IonQ decides nothing while the circuit runs and keeps one result per bit:
 /// such a program is rewritten (`qr2_lang::device`) with the same ideal result.
 fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &Work) -> Result<Translated, String> {
@@ -382,7 +389,7 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &W
         return Err(TOO_MANY_BITS.into());
     }
     if program.n_qubits > machine.qubits {
-        return Err(format!("The program needs {} qubits and {} has {}.", program.n_qubits, machine.name, machine.qubits));
+        return Err(format!("The program needs {} qubits and {} has {}.{}", program.n_qubits, machine.name, machine.qubits, smaller(machine)));
     }
     let rewrite = if decides(&program) || measures_a_bit_twice(&program) {
         let unrolled = unroll_up_to(&program, work.rounds)?;
@@ -396,7 +403,7 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &W
     };
     let sent = rewrite.as_ref().map_or_else(|| program.clone(), |r| r.program.clone());
     if sent.n_qubits > machine.qubits {
-        return Err(format!("Written without decisions, the program needs {} qubits ({} of them keep measured values) and {} has {}.", sent.n_qubits, sent.n_qubits - program.n_qubits, machine.name, machine.qubits));
+        return Err(format!("Written without decisions, the program needs {} qubits ({} of them keep measured values) and {} has {}. Each measured qubit that is used again needs one more: measure at the end where you can, or repeat the loops fewer times, for example `for k in 0..4`.", sent.n_qubits, sent.n_qubits - program.n_qubits, machine.name, machine.qubits));
     }
     work.check()?;
     let ions = to_ions_watched(&sent, machine.entangler, &work.watch)?;
@@ -484,7 +491,7 @@ fn check_price(machine: &Machine, t: &Translated, shots: u64, paid: &Paid) -> Re
         return Err(format!("This version prepares programs for {} but does not send them. Simulate it here, or send it to the simulator {}.", machine.name, machine.name.trim_start_matches("qpu.")));
     }
     if t.ions.mid_measurements {
-        return Err("This program measures and goes on, and there are not enough qubits left to measure at the end instead: IonQ's machines cannot run it. Use fewer qubits, or measure each one once, at the end.".into());
+        return Err("This program measures and goes on, and there are not enough qubits left to measure at the end instead: IonQ's machines cannot run it. Use fewer qubits, or measure each one once, at the end: `measure q -> c;`.".into());
     }
     if paid.debias && shots < DEBIAS_SHOTS {
         return Err(format!("Debiasing needs {DEBIAS_SHOTS} shots or more. Ask for more shots, or turn it off."));
@@ -538,7 +545,7 @@ fn prepare_work(source: &str, params: &[(String, f64)], backend: &str, anyway: b
     let machine = machine(backend)?;
     let (size, listed) = work::measure(source, params)?;
     if size.qubits > machine.qubits {
-        return Err(format!("The program needs {} qubits and {} has {}.", size.qubits, machine.name, machine.qubits));
+        return Err(format!("The program needs {} qubits and {} has {}.{}", size.qubits, machine.name, machine.qubits, smaller(machine)));
     }
     let errors = errors_of(machine);
     let estimate = work::outlook(size.two_qubit_gates(true), size.measurements, errors);
