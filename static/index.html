@@ -147,8 +147,8 @@
 
   <section data-panel="editor" data-title="Editor" data-zone="left">
     <div class="panel-tools">
-      <label class="check" title="Wrap long lines instead of scrolling horizontally"><input type="checkbox" id="chk-wrap"> wrap lines</label>
-      <label class="check" title="Show the program in the other language next to the editor: OpenQASM 3 for a .qr2 program, .qr2 for an OpenQASM one"><input type="checkbox" id="chk-twin"> side by side</label>
+      <label class="check" title="Wrap long lines instead of scrolling horizontally"><input type="checkbox" id="chk-wrap"> wrap<span class="wide"> lines</span></label>
+      <label class="check" title="Show the program in the other language next to the editor: OpenQASM 3 for a .qr2 program, .qr2 for an OpenQASM one"><input type="checkbox" id="chk-twin"> <span class="wide">side by </span>side</label>
     </div>
     <div class="panel-body editor-body">
       <div class="doc-tabs" id="doc-tabs" role="tablist" aria-label="Program files"></div>
@@ -171,13 +171,13 @@
 
   <section data-panel="qubits" data-title="Live qubits" data-zone="center">
     <div class="panel-tools">
-      <span class="legend">
+      <span class="legend" title="The colour of the needle is the phase; the ring, the probability of 1; the violet glow, entanglement">
         <i style="--c:hsl(0 90% 60%)"></i>+1
         <i style="--c:hsl(120 80% 55%)"></i>+i
         <i style="--c:hsl(180 85% 55%)"></i>−1
         <i style="--c:hsl(270 90% 68%)"></i>−i
         <i class="ring"></i>P₁
-        <i class="halo"></i>entangled
+        <i class="halo"></i><span class="wide">entangled</span>
       </span>
     </div>
     <div class="panel-body">

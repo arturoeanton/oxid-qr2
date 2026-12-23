@@ -293,7 +293,11 @@ button.mini { padding: 0 7px; font-size: 11px; min-height: 24px; }
   display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 12px; min-height: 32px;
   border-bottom: 1px solid var(--line); background: transparent; font-size: 12px; cursor: grab; user-select: none;
 }
-.panel-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.panel-title { font-weight: 600; white-space: nowrap; flex: none; }
+/* In a narrow panel the tools say it with fewer words: the title is never cut. */
+.panel { container: panel / inline-size; }
+@container panel (max-width: 400px) { .legend .wide { display: none; } }
+@container panel (max-width: 350px) { .panel-head .wide { display: none; } .panel-tools { gap: 6px; } }
 
 .panel-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; min-width: 0; overflow: hidden; }
 .panel-btns { display: flex; gap: 2px; flex: 0 0 auto; position: relative; }

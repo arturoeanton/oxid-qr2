@@ -63,17 +63,20 @@ export function drawQubits(time) {
     } else app.disp[i] += (f.qubits[i] - app.disp[i]) * 0.25;
   }
   const L = layout = gridLayout(n, w, h);
-  const R = Math.max(5, Math.min(L.cw, L.ch / 1.18) * 0.36);
   const labels = app.names;
+  // The names take room above the spheres and P₁ below them: with little height,
+  // smaller spheres before names over the next row.
+  const whole = Math.max(5, Math.min(L.cw, L.ch / 1.18) * 0.36);
+  const named = Math.min(whole, L.ch / 2 - (whole >= 24 ? 18 : 12)), showText = whole >= 14 && named >= 11;
+  const R = showText ? named : whole, drop = showText && whole < 24 ? 4 : 0;
   const pulse = 0.5 + 0.5 * Math.sin(time / 420);
-  const showText = R >= 16;
   const P = ink();
 
   // Entropy bridges (MPS only): thickness ∝ S_k of the cut k | k+1.
   for (let k = 0; k + 1 < n && k * 2 < f.bonds.length; k++) {
     const S = f.bonds[k * 2];
     if (S < 0.01) continue;
-    const [x0, y0] = cellCenter(L, k), [x1, y1] = cellCenter(L, k + 1);
+    const [x0, y0] = cellCenter(L, k, drop), [x1, y1] = cellCenter(L, k + 1, drop);
     ctx.strokeStyle = alpha(P.now, Math.min(0.85, 0.25 + S * 0.3));
     ctx.lineWidth = Math.min(R * 0.5, 1 + S * 2.5);
     ctx.beginPath();
@@ -83,7 +86,7 @@ export function drawQubits(time) {
   }
 
   for (let k = 0; k < n; k++) {
-    const [cx, cy] = cellCenter(L, k);
+    const [cx, cy] = cellCenter(L, k, drop);
     const p1 = app.disp[k * 5], x = app.disp[k * 5 + 1], y = app.disp[k * 5 + 2], phi = app.disp[k * 5 + 3], pur = app.disp[k * 5 + 4];
     const z = 1 - 2 * p1;
     const ent = Math.max(0, Math.min(1, (1 - pur) * 2)); // 0 = pure, 1 = maximally entangled
@@ -136,8 +139,8 @@ export function drawQubits(time) {
     }
   }
 }
-function cellCenter(L, k) {
-  return [(k % L.cols + 0.5) * L.cw, L.oy + (Math.floor(k / L.cols) + 0.5) * L.ch];
+function cellCenter(L, k, drop) {
+  return [(k % L.cols + 0.5) * L.cw, L.oy + (Math.floor(k / L.cols) + 0.5) * L.ch + drop];
 }
 export function qubitAt(ev) {
   if (!layout || !app.frame) return -1;
