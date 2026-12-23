@@ -21,11 +21,11 @@
 
 use crate::machine::{create_backend, estimate_bytes, EngineConfig, Machine, NoiseModel};
 use crate::rng::Rng64;
-use crate::shared::{count_states, wiring, Noise, Tally, Walker};
+use crate::shared::{count_states, wiring, Crew, Noise, Tally};
 use crate::{BackendKind, EngineError};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Result of a batch of shots.
@@ -92,15 +92,16 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
     trajectories(program, kind, cfg, source, seed, shots, max_threads, ram_budget, None, stop)
 }
 
-/// Blocks a batch of trajectories is divided into, at most.
-const BLOCKS: u64 = 256;
+/// Runs that start together, at most: what they share hardly grows with more, and
+/// this way the ones that never differ are also spread over the cores.
+const TOGETHER: u64 = 1 << 14;
 /// Memory each thread may use for the states of runs that wait their turn.
 const WAITING: u64 = 96 << 20;
 
 /// Simulates `shots` runs that are not all alike, together while they are (see
-/// [`crate::shared`]) and spread over the cores. The runs are divided into blocks and
-/// the seed belongs to the block, not to the thread: the same seed gives the same
-/// counts on a computer with any number of cores.
+/// [`crate::shared`]) and spread over the cores. The random numbers belong to the runs,
+/// not to the thread: the same seed gives the same counts on a computer with any
+/// number of cores.
 ///
 /// After `until` no more runs are started: the report has the ones there were time for.
 #[allow(clippy::too_many_arguments)]
@@ -111,37 +112,17 @@ fn trajectories(program: &Program, kind: BackendKind, cfg: &EngineConfig, noise:
     let alone = kind == BackendKind::Metal || bytes > (8 << 20) && !matches!(kind, BackendKind::Mps | BackendKind::Camps);
     // With `states` states, up to 2^(states − 1) runs can go together (see `shared`).
     let states = (if alone { ram_budget } else { WAITING.min(ram_budget) } / bytes).clamp(1, 24);
-    let mut together = 1u64 << (states - 1);
+    let mut together = (1u64 << (states - 1)).min(TOGETHER);
     if until.is_some() {
         // Those that start together end together: few, not to go far beyond the time.
         together = together.min(8);
     }
-    // Sharing wants large blocks; spreading the work, many of them.
-    let blocks = if alone { shots.div_ceil(together).min(BLOCKS) } else { shots.min(32).max((shots / 64).min(BLOCKS)) };
-    let blocks = if until.is_some() { shots.div_ceil(together).min(BLOCKS) } else { blocks };
     let mut threads = if max_threads == 0 { cores } else { max_threads.min(cores) };
-    threads = if alone { 1 } else { threads.min((ram_budget / (bytes * states)).max(1) as usize).min(blocks.max(1) as usize) };
-
-    let mut seeds = Rng64::new(seed);
-    let plan: Vec<(u64, u64)> = (0..blocks).map(|b| (shots / blocks + u64::from(b < shots % blocks), seeds.next_u64())).collect();
-    let next = AtomicUsize::new(0);
-    let work = || -> Result<Tally, EngineError> {
-        let mut first = create_backend(kind, program.n_qubits, cfg)?;
-        let together = if together > 1 && first.fork().is_none() { 1 } else { together };
-        let mut walker = Walker::new(program, noise, first, stop);
-        while let Some(&(mut left, seed)) = plan.get(next.fetch_add(1, Ordering::Relaxed)) {
-            walker.reseed(seed);
-            while left > 0 {
-                if until.is_some_and(|t| std::time::Instant::now() >= t) {
-                    return Ok(walker.finish());
-                }
-                let count = left.min(together);
-                walker.walk(count)?;
-                left -= count;
-            }
-        }
-        Ok(walker.finish())
-    };
+    // One state more per thread: the ones left for other threads.
+    threads = if alone { 1 } else { threads.min((ram_budget / (bytes * (states + 1))).max(1) as usize).min(shots.max(1) as usize) };
+    let make = || create_backend(kind, program.n_qubits, cfg);
+    let crew = Crew::new(program, noise, &make, seed, shots, together, until, stop)?;
+    let work = || crew.work();
     let parts: Vec<_> = if threads == 1 {
         vec![work()]
     } else {

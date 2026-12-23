@@ -1462,10 +1462,40 @@ fn counts_do_not_depend_on_the_number_of_threads() {
             assert_eq!((&other.counts, other.noise_events), (&reference.counts, reference.noise_events), "{kind:?} with {threads} threads");
         }
     }
-    // Batches smaller than the number of blocks, or of threads.
+    // Fewer runs than threads, or none.
     for shots in [0, 1, 2, 255, 257] {
         assert_eq!(shots_of(src, BackendKind::ExactSoa, None, shots, 0).counts.values().sum::<u64>(), shots);
     }
+}
+
+/// Threads wait for the groups of runs that others leave: one that fails, or a stop,
+/// must end them all. And with decisions the runs split into thousands of groups, that
+/// change hands: the counts are still the same with any number of threads.
+#[test]
+fn threads_that_share_runs_end_together() {
+    let steps = "for d in 0..9 { for i in 0..9 { ry(0.4 + 0.2*i + 0.1*d) q[i]; } for i in 0..8 { cz q[i], q[i+1]; } measure q[d] -> c[d]; if (c[d] == 1) { x q[d]; } }";
+    let program = |rest: &str| Arc::new(compile(&format!("qreg q[9]; creg c[9]; int n = 0; int a[4]; {steps} {rest}"), &CompileOptions::exact()).unwrap());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let run = |p: &Arc<_>, seed, threads| qr2_engine::run_shots_unless(p, BackendKind::ExactSoa, &EngineConfig::default(), None, seed, 3000, threads, 1 << 30, &stop);
+    let fine = program("measure q -> c;");
+    // Only the few runs that measured seven ones or more fail.
+    let fails = program("for i in 0..9 { if (c[i] == 1) { n = n + 1; } } if (n > 6) { a[n] = 1; }");
+    for seed in 0..12 {
+        let one = run(&fine, seed, 1).unwrap();
+        assert_eq!(one.counts.values().sum::<u64>(), 3000);
+        for threads in [2, 8] {
+            assert_eq!(run(&fine, seed, threads).unwrap().counts, one.counts, "seed {seed}, {threads} threads");
+            assert!(run(&fails, seed, threads).unwrap_err().0.contains("line"), "seed {seed}, {threads} threads");
+        }
+    }
+    let endless = program("while (n < 1) { h q[0]; }");
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert_eq!(run(&endless, 1, 8).unwrap_err().0, "stopped");
+    });
 }
 
 /// Density matrix of `n` qubits: the exact answer that trajectories sample.

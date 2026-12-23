@@ -16,6 +16,11 @@
 //!   larger one waits, so every state that waits has at least as many runs as all
 //!   the later ones together. With `count` runs at most `log2(count)` wait.
 //!
+//! The groups that wait are also how the work is shared among the cores: a thread
+//! with nothing to do takes one from another thread (see [`Crew`]). Each group has its
+//! own random numbers, seeded by the group it comes from, so the results are the
+//! same whoever simulates it.
+//!
 //! The measurements at the end need no states at all. From there on nothing
 //! brings amplitudes together again, so each run draws one basis state, and what
 //! is left (more decay, readout errors) happens to its bits.
@@ -27,7 +32,9 @@ use crate::{BackendKind, EngineError, StateBackend};
 use qr2_lang::math::{mat2_mul, C64};
 use qr2_lang::{OpKind, Program};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Instant;
 
 /// Where the errors come from.
 #[derive(Clone, Copy)]
@@ -65,6 +72,7 @@ enum Act {
 /// Runs with the same past, and therefore with the same state.
 struct Group {
     backend: Box<dyn StateBackend>,
+    rng: Rng64,
     count: u64,
     pc: usize,
     /// How far into the random events around operation `pc` it is.
@@ -77,7 +85,11 @@ struct Group {
     split: Vec<(u64, Act)>,
 }
 
-pub(crate) struct Walker<'a> {
+/// Makes a new state.
+pub(crate) type Make<'a> = &'a (dyn Fn() -> Result<Box<dyn StateBackend>, EngineError> + Sync);
+
+/// The runs to make, and what the threads that make them have in common.
+pub(crate) struct Crew<'a> {
     program: &'a Program,
     noise: Noise<'a>,
     /// For each operation, the qubits an error after it can fall on.
@@ -88,14 +100,37 @@ pub(crate) struct Walker<'a> {
     longest: usize,
     fuses: bool,
     stop: &'a AtomicBool,
-    rng: Rng64,
-    /// States not in use now.
-    spare: Vec<Box<dyn StateBackend>>,
-    tally: Tally,
+    /// After this moment no more runs are started.
+    until: Option<Instant>,
+    make: Make<'a>,
+    desk: Mutex<Desk>,
+    bell: Condvar,
+    /// Threads waiting for work: a hint, to look at the desk only if there are any.
+    idle: AtomicUsize,
 }
 
-impl<'a> Walker<'a> {
-    pub fn new(program: &'a Program, noise: Noise<'a>, mut first: Box<dyn StateBackend>, stop: &'a AtomicBool) -> Self {
+/// Where the threads leave and find work.
+struct Desk {
+    /// Runs not started yet, how many start together, and where their seeds come from.
+    left: u64,
+    together: u64,
+    seeds: Rng64,
+    /// Groups somebody left for whoever has nothing to do.
+    waiting: Vec<Group>,
+    /// States not in use now.
+    spare: Vec<Box<dyn StateBackend>>,
+    working: usize,
+    idle: usize,
+    /// Everything is done, or something failed.
+    over: bool,
+}
+
+impl<'a> Crew<'a> {
+    /// `together` runs start as one group, if the backend can copy its state.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(program: &'a Program, noise: Noise<'a>, make: Make<'a>, seed: u64, shots: u64, together: u64, until: Option<Instant>, stop: &'a AtomicBool) -> Result<Self, EngineError> {
+        let mut first = make()?;
+        let together = if together > 1 && first.fork().is_none() { 1 } else { together.max(1) };
         let ops = &program.ops;
         let noisy = !matches!(noise, Noise::None);
         let places = ops.iter().map(|op| match noise {
@@ -109,7 +144,7 @@ impl<'a> Walker<'a> {
         let tail = if draws { ops.iter().rposition(|op| !plain(op)).map_or(0, |i| i + 1) } else { usize::MAX };
         let kind = first.kind();
         let dense = matches!(kind, BackendKind::ExactSoa | BackendKind::HybridOracle | BackendKind::Metal | BackendKind::BlockFp16);
-        Walker {
+        Ok(Crew {
             program,
             noise,
             places,
@@ -121,33 +156,126 @@ impl<'a> Walker<'a> {
             // cnot` as one gate is one instead of two, and is truncated once.
             fuses: noisy && (dense && program.n_qubits >= crate::pairs::MIN_QUBITS || kind == BackendKind::Mps),
             stop,
-            rng: Rng64::new(0),
-            spare: vec![first],
-            tally: Tally { counts: BTreeMap::new(), events: 0, fidelity: 1.0 },
+            until,
+            make,
+            desk: Mutex::new(Desk { left: shots, together, seeds: Rng64::new(seed), waiting: Vec::new(), spare: vec![first], working: 0, idle: 0, over: false }),
+            bell: Condvar::new(),
+            idle: AtomicUsize::new(0),
+        })
+    }
+
+    /// One thread's share of the work, until there is none left. All the threads call it.
+    pub fn work(&self) -> Result<Tally, EngineError> {
+        /// If this thread fails, the others must not wait for it.
+        struct Leaving<'c, 'a>(&'c Crew<'a>, bool);
+        impl Drop for Leaving<'_, '_> {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.desk().over = true;
+                    self.0.bell.notify_all();
+                }
+            }
+        }
+        let mut leaving = Leaving(self, false);
+        let mut walker = Walker { crew: self, waiting: Vec::new(), spare: Vec::new(), tally: Tally { counts: BTreeMap::new(), events: 0, fidelity: 1.0 } };
+        while let Some(group) = self.take()? {
+            walker.walk(group)?;
+            let mut desk = self.desk();
+            desk.working -= 1;
+            if desk.working == 0 && desk.idle > 0 {
+                self.bell.notify_all();
+            }
+        }
+        leaving.1 = true;
+        Ok(walker.tally)
+    }
+
+    fn desk(&self) -> MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Something to do, waiting for it if others may still leave some. `None` at the end.
+    fn take(&self) -> Result<Option<Group>, EngineError> {
+        let mut desk = self.desk();
+        loop {
+            if desk.over {
+                return Ok(None);
+            }
+            if let Some(group) = desk.waiting.pop() {
+                desk.working += 1;
+                return Ok(Some(group));
+            }
+            if self.until.is_some_and(|t| Instant::now() >= t) {
+                desk.left = 0;
+            }
+            if desk.left > 0 {
+                let count = desk.left.min(desk.together);
+                desk.left -= count;
+                let rng = Rng64::new(desk.seeds.next_u64());
+                desk.working += 1;
+                let spare = desk.spare.pop();
+                drop(desk);
+                let mut backend = match spare {
+                    Some(used) => used,
+                    None => (self.make)()?,
+                };
+                backend.reset();
+                return Ok(Some(Group { backend, rng, count, pc: 0, stage: 0, clbits: 0, vars: vec![0; self.program.n_slots], ticks: 0, measured: 0, split: Vec::new() }));
+            }
+            if desk.working == 0 {
+                return Ok(None);
+            }
+            desk.idle += 1;
+            self.idle.store(desk.idle, Ordering::Relaxed);
+            desk = self.bell.wait(desk).unwrap_or_else(|e| e.into_inner());
+            desk.idle -= 1;
+            self.idle.store(desk.idle, Ordering::Relaxed);
         }
     }
 
-    pub fn reseed(&mut self, seed: u64) {
-        self.rng = Rng64::new(seed);
-    }
-
-    pub fn finish(self) -> Tally {
-        self.tally
-    }
-
-    /// Makes `count` runs from the start to the end of the program.
-    pub fn walk(&mut self, count: u64) -> Result<(), EngineError> {
-        if count == 0 {
-            return Ok(());
+    /// Leaves the group that has waited the longest, which is the largest, if somebody
+    /// has nothing to do.
+    fn share(&self, waiting: &mut Vec<Group>) {
+        if self.idle.load(Ordering::Relaxed) == 0 || waiting.is_empty() {
+            return;
         }
-        let mut backend = self.spare.pop().ok_or_else(|| EngineError("no state to start from".into()))?;
-        backend.reset();
-        let mut waiting = vec![Group { backend, count, pc: 0, stage: 0, clbits: 0, vars: vec![0; self.program.n_slots], ticks: 0, measured: 0, split: Vec::new() }];
-        while let Some(mut group) = waiting.pop() {
+        let mut desk = self.desk();
+        if desk.idle > desk.waiting.len() {
+            desk.waiting.push(waiting.remove(0));
+            self.bell.notify_one();
+        }
+    }
+
+    /// P(record 1 | outcome 0) and P(record 0 | outcome 1).
+    fn readout(&self, op: usize) -> [f64; 2] {
+        match self.noise {
+            Noise::None => [0.0; 2],
+            Noise::Model(m) => [m.readout; 2],
+            Noise::Sites(sites) => sites[op].flip,
+        }
+    }
+}
+
+/// What a thread needs to simulate groups.
+struct Walker<'c, 'a> {
+    crew: &'c Crew<'a>,
+    /// Groups that this thread left for later.
+    waiting: Vec<Group>,
+    /// States this thread has just used: they are still in its cache.
+    spare: Vec<Box<dyn StateBackend>>,
+    tally: Tally,
+}
+
+impl<'a> Walker<'_, 'a> {
+    /// Takes a group to the end of the program, with all the ones it splits into
+    /// except those that other threads take.
+    fn walk(&mut self, group: Group) -> Result<(), EngineError> {
+        self.waiting.push(group);
+        while let Some(mut group) = self.waiting.pop() {
             loop {
                 if group.split.len() > 1 {
                     let (small, large) = self.divide(group)?;
-                    waiting.push(large);
+                    self.waiting.push(large);
                     group = small;
                     continue;
                 }
@@ -156,7 +284,13 @@ impl<'a> Walker<'a> {
                 }
             }
             self.tally.fidelity = self.tally.fidelity.min(group.backend.fidelity());
-            self.spare.push(group.backend);
+            // A few for this thread; the rest, for any: the ones that take groups from
+            // others would pile up states that the others are missing.
+            if self.spare.len() < 2 {
+                self.spare.push(group.backend);
+            } else {
+                self.crew.desk().spare.push(group.backend);
+            }
         }
         Ok(())
     }
@@ -168,28 +302,27 @@ impl<'a> Walker<'a> {
         let one = vec![group.split.swap_remove(most)];
         let others = std::mem::take(&mut group.split);
         let count = others.iter().map(|(n, _)| n).sum();
-        let mut spare = self.spare.pop();
+        let mut spare = self.spare.pop().or_else(|| self.crew.desk().spare.pop());
         if !spare.as_mut().is_some_and(|s| s.copy_from(&mut *group.backend)) {
             spare = group.backend.fork();
         }
         let backend = spare.ok_or_else(|| EngineError("this backend cannot copy its state".into()))?;
-        let rest = Group { backend, count, split: others, vars: group.vars.clone(), ..group };
+        // The new group gets its own random numbers, whoever simulates it.
+        let rng = Rng64::new(group.rng.next_u64());
+        let rest = Group { backend, rng, count, split: others, vars: group.vars.clone(), ..group };
         let main = Group { count: one[0].0, split: one, ..group };
         Ok(if rest.count <= main.count { (rest, main) } else { (main, rest) })
     }
 
-    /// How many of `n` runs something with probability `p` happens to.
-    fn hits(&mut self, n: u64, p: f64) -> u64 {
-        hits(&mut self.rng, n, p)
-    }
-
     /// Goes on until the runs of the group differ, or end (`true`).
     fn advance(&mut self, g: &mut Group) -> Result<bool, EngineError> {
-        let program = self.program;
+        let program = self.crew.program;
         let ops = &program.ops;
         let mut batch: Vec<Gate<'a>> = Vec::new();
         let mut since_look = 0;
         loop {
+            // Here and not only after a split: a run that is already alone has none.
+            self.crew.share(&mut self.waiting);
             if g.split.len() > 1 {
                 return Ok(false);
             }
@@ -197,17 +330,17 @@ impl<'a> Walker<'a> {
             if let Some((_, act)) = g.split.pop() {
                 self.act(g, act, &mut batch)?;
             }
-            if batch.len() >= self.longest {
+            if batch.len() >= self.crew.longest {
                 self.flush(g, &mut batch)?;
             }
             since_look += 1;
             if batch.is_empty() || since_look >= 4096 {
                 since_look = 0;
-                if self.stop.load(Ordering::Relaxed) {
+                if self.crew.stop.load(Ordering::Relaxed) {
                     return Err(EngineError("stopped".into()));
                 }
             }
-            if g.pc >= self.tail && g.stage == 0 {
+            if g.pc >= self.crew.tail && g.stage == 0 {
                 self.flush(g, &mut batch)?;
                 if self.draw_the_end(g) {
                     return Ok(true);
@@ -218,7 +351,7 @@ impl<'a> Walker<'a> {
                 *self.tally.counts.entry(g.clbits).or_default() += g.count;
                 return Ok(true);
             };
-            let decays: &[(u32, Decay)] = if let Noise::Sites(sites) = self.noise { &sites[at].decay } else { &[] };
+            let decays: &[(u32, Decay)] = if let Noise::Sites(sites) = self.crew.noise { &sites[at].decay } else { &[] };
 
             // 1. What time did to the qubits before the operation: two events each.
             if g.stage < 2 * decays.len() {
@@ -231,8 +364,8 @@ impl<'a> Walker<'a> {
                     }
                     continue;
                 }
-                let falls = self.hits(g.count, d.fall);
-                let flips = self.hits(g.count - falls, d.flip);
+                let falls = hits(&mut g.rng, g.count, d.fall);
+                let flips = hits(&mut g.rng, g.count - falls, d.flip);
                 if falls + flips == 0 {
                     continue;
                 }
@@ -241,7 +374,7 @@ impl<'a> Walker<'a> {
                 if falls > 0 {
                     self.flush(g, &mut batch)?;
                     let p = g.backend.prob_one(q as usize);
-                    ones = self.hits(falls, p);
+                    ones = hits(&mut g.rng, falls, p);
                 }
                 self.tell_apart(g, &mut batch, [(g.count - falls - flips, Act::Nothing), (flips, Act::Flip(q)), (ones, Act::Fall { q, one: true }), (falls - ones, Act::Fall { q, one: false })])?;
                 continue;
@@ -271,9 +404,9 @@ impl<'a> Walker<'a> {
                     g.measured += 1;
                     self.flush(g, &mut batch)?;
                     let p = g.backend.prob_one(q as usize);
-                    let ones = self.hits(g.count, p);
-                    let flip = self.readout(at);
-                    let wrong = [self.hits(g.count - ones, flip[0]), self.hits(ones, flip[1])];
+                    let ones = hits(&mut g.rng, g.count, p);
+                    let flip = self.crew.readout(at);
+                    let wrong = [hits(&mut g.rng, g.count - ones, flip[0]), hits(&mut g.rng, ones, flip[1])];
                     self.tally.events += wrong[0] + wrong[1];
                     let result = |outcome, seen| Act::Measured { op: at, outcome, seen };
                     self.tell_apart(g, &mut batch, [(g.count - ones - wrong[0], result(0, 0)), (wrong[0], result(0, 1)), (ones - wrong[1], result(1, 1)), (wrong[1], result(1, 0))])?;
@@ -285,8 +418,8 @@ impl<'a> Walker<'a> {
             }
 
             // 3. The errors after a gate.
-            let qubits = &self.places[at];
-            let (p, trials, codes, gamma) = match self.noise {
+            let qubits = &self.crew.places[at];
+            let (p, trials, codes, gamma) = match self.crew.noise {
                 Noise::None => (0.0, 0, 0, 0.0),
                 Noise::Model(m) => (if qubits.len() == 1 { m.p1 } else { m.p2 }, if (if qubits.len() == 1 { m.p1 } else { m.p2 }) > 0.0 { qubits.len() } else { 0 }, 3, m.damping),
                 // One error for the whole gate, on any of its qubits but never on none.
@@ -304,15 +437,15 @@ impl<'a> Walker<'a> {
                 self.damp(g, q, gamma, &mut batch)?;
                 continue;
             }
-            let failed = self.hits(g.count, p);
+            let failed = hits(&mut g.rng, g.count, p);
             if failed == 0 {
                 continue;
             }
             self.tally.events += failed;
             let mut parts = vec![(g.count - failed, Act::Nothing)];
-            let shift = if matches!(self.noise, Noise::Model(_)) { 2 * event as u32 } else { 0 };
+            let shift = if matches!(self.crew.noise, Noise::Model(_)) { 2 * event as u32 } else { 0 };
             for _ in 0..failed {
-                let act = Act::Errors { op: at, code: (1 + self.rng.next_u64() % codes) << shift };
+                let act = Act::Errors { op: at, code: (1 + g.rng.next_u64() % codes) << shift };
                 match parts.iter_mut().find(|(_, a)| *a == act) {
                     Some((n, _)) => *n += 1,
                     None => parts.push((1, act)),
@@ -335,7 +468,7 @@ impl<'a> Walker<'a> {
         self.flush(g, batch)?;
         let emits = gamma * g.backend.prob_one(q as usize);
         if emits > 0.0 {
-            let emitted = self.hits(g.count, emits);
+            let emitted = hits(&mut g.rng, g.count, emits);
             self.tally.events += emitted;
             self.tell_apart(g, batch, [(g.count - emitted, Act::Kept { q, gamma, emits }), (emitted, Act::Emitted(q))])?;
         }
@@ -349,7 +482,7 @@ impl<'a> Walker<'a> {
             Act::Nothing => {}
             Act::Flip(q) => push(batch, Gate::Own(pauli_gate(q, 2))),
             Act::Errors { op, code } => {
-                for (k, &q) in self.places[op].iter().take(31).enumerate() {
+                for (k, &q) in self.crew.places[op].iter().take(31).enumerate() {
                     if let which @ 1..=3 = (code >> (2 * k) & 3) as u8 {
                         push(batch, Gate::Own(pauli_gate(q, which - 1)));
                     }
@@ -375,7 +508,7 @@ impl<'a> Walker<'a> {
                 push(batch, Gate::Own(OpKind::Gate { name: "damp", m: [[keep(1.0), C64::ZERO], [C64::ZERO, keep((1.0 - gamma).sqrt())]], target: q, controls: vec![] }));
             }
             Act::Measured { op, outcome, seen } => {
-                let OpKind::Measure { q, c, reset } = self.program.ops[op].kind else { return Ok(()) };
+                let OpKind::Measure { q, c, reset } = self.crew.program.ops[op].kind else { return Ok(()) };
                 self.flush(g, batch)?;
                 g.backend.collapse(q as usize, outcome);
                 if reset && outcome == 1 {
@@ -394,8 +527,8 @@ impl<'a> Walker<'a> {
         let ops: Vec<&OpKind> = batch.iter().map(Gate::kind).collect();
         // Noisy programs are compiled without fusion, because every gate can fail:
         // between two errors, the dense backends are better off fusing.
-        if self.fuses && ops.len() > 1 {
-            let fused = crate::pairs::fuse(&ops, self.program.n_qubits);
+        if self.crew.fuses && ops.len() > 1 {
+            let fused = crate::pairs::fuse(&ops, self.crew.program.n_qubits);
             g.backend.apply_batch(&fused.iter().collect::<Vec<_>>())?;
         } else {
             g.backend.apply_batch(&ops)?;
@@ -404,25 +537,16 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
-    /// P(record 1 | outcome 0) and P(record 0 | outcome 1).
-    fn readout(&self, op: usize) -> [f64; 2] {
-        match self.noise {
-            Noise::None => [0.0; 2],
-            Noise::Model(m) => [m.readout; 2],
-            Noise::Sites(sites) => sites[op].flip,
-        }
-    }
-
     /// The measurements at the end: a basis state for each run, and what happens to
     /// its bits. `false` if the backend cannot draw them.
     fn draw_the_end(&mut self, g: &mut Group) -> bool {
-        let ops = &self.program.ops[g.pc..];
+        let ops = &self.crew.program.ops[g.pc..];
         if ops.is_empty() {
             return false;
         }
-        let draws = self.rng.sorted_f64(g.count as usize);
+        let draws = g.rng.sorted_f64(g.count as usize);
         let Some(states) = g.backend.sample_basis(&draws) else { return false };
-        let quiet = match self.noise {
+        let quiet = match self.crew.noise {
             Noise::None => true,
             Noise::Model(m) => m.readout <= 0.0,
             Noise::Sites(sites) => sites[g.pc..].iter().all(|s| s.decay.is_empty() && s.flip == [0.0; 2]),
@@ -434,9 +558,9 @@ impl<'a> Walker<'a> {
         for mut basis in states {
             let mut clbits = g.clbits;
             for (i, op) in ops.iter().enumerate() {
-                if let Noise::Sites(sites) = self.noise {
+                if let Noise::Sites(sites) = self.crew.noise {
                     for &(q, d) in &sites[g.pc + i].decay {
-                        let r = self.rng.next_f64();
+                        let r = g.rng.next_f64();
                         if r < d.fall {
                             basis &= !(1 << q);
                             self.tally.events += 1;
@@ -444,7 +568,7 @@ impl<'a> Walker<'a> {
                             // A phase: the measurement does not see it.
                             self.tally.events += 1;
                         }
-                        if d.damping > 0.0 && r >= d.fall && basis >> q & 1 == 1 && self.rng.next_f64() < d.damping {
+                        if d.damping > 0.0 && r >= d.fall && basis >> q & 1 == 1 && g.rng.next_f64() < d.damping {
                             basis &= !(1 << q);
                             self.tally.events += 1;
                         }
@@ -452,8 +576,8 @@ impl<'a> Walker<'a> {
                 }
                 if let OpKind::Measure { q, c, .. } = op.kind {
                     let mut seen = basis >> q & 1;
-                    let flip = self.readout(g.pc + i)[seen as usize];
-                    if flip > 0.0 && self.rng.next_f64() < flip {
+                    let flip = self.crew.readout(g.pc + i)[seen as usize];
+                    if flip > 0.0 && g.rng.next_f64() < flip {
                         seen ^= 1;
                         self.tally.events += 1;
                     }
