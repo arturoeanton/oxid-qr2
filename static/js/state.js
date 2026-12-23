@@ -22,6 +22,8 @@ export const app = {
   dirty: true,           // the source, the parameters or the engine changed since the last compilation
   pending: [],           // commands to send as soon as it compiles
   params: {},            // values injected by the panel (`set_params`)
+  fields: {},            // what was typed in the forms of the open lesson: panel → { field: value }
+  news: null,            // files of the open lesson or exercise that changed since they were edited: name → new text
   frame: null,           // last decoded frame
   disp: [],              // interpolated values that are actually drawn
   activeLine: 0,

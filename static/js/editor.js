@@ -74,6 +74,7 @@ export function renderTabs() {
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(i === app.doc));
     b.title = d.kind === 'html' ? `HTML of the “${d.panel}” panel. You can edit it: Compile (${keyNames('Ctrl Enter')}) reloads it.`
+      : d.news ? 'The version that comes with oxid-qr2 now (read-only: yours is in the other tab)'
       : d.kind === 'export' ? 'Translation of the program (read-only: a copy to take away)' : 'Program';
     b.onclick = () => showDoc(i);
     box.append(b);
@@ -95,7 +96,7 @@ export function renderTabs() {
     b.onclick = () => { curDoc().text = curDoc().original; showDoc(app.doc); recompile(); };
     box.append(b);
   }
-  if (d.kind === 'export') {
+  if (d.kind === 'export' && !d.news) {
     mini('open as program', 'Opens this translation as a program of its own, to run and change it', () => document.dispatchEvent(new CustomEvent('qr2:open-text', { detail: { name: d.name.replace('.export.', '.').replace('.hardware.', '.'), text: d.text } })));
     mini('download', 'Saves this translation as a file', () => saveFile(d.name, d.text));
     if (/^include "qr2\.inc";/m.test(d.text)) mini('qr2.inc', 'Saves the gates that this program includes. Keep the file next to the program: other tools need it, oxid-qr2 has it already', async () => saveFile('qr2.inc', await (await fetch('qr2.inc')).text()));
@@ -151,7 +152,7 @@ function paintLines(hl, lines) {
 
 export function refreshEditor() {
   const hl = $('hl');
-  const lines = curDoc().kind === 'html' ? highlightHtml($('src').value) : highlightLines($('src').value);
+  const lines = /\.html$/.test(curDoc().name) ? highlightHtml($('src').value) : highlightLines($('src').value);
   paintLines(hl, lines);
   app.lineEls = hl.children;
   // Width of the number column according to the number of lines.

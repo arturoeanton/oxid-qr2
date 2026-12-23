@@ -172,12 +172,13 @@ Things to know about projects:
 - A project is one program plus its forms. Each one is a tab in the editor.
 - The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
 - The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
-- A lesson is not saved, but what you change in it is still there when you come back from another one, until you reload the page. **Menu ▾ → Restore the original lesson** undoes it.
+- **What you change in a lesson is kept too**, in this browser, along with what you typed in its form: it is there when you come back from another one, when you reload the page and tomorrow. The lesson itself is never touched, and its card in the picker says **Modified**. **Menu ▾ → Restore the original lesson** asks, and then deletes your changes. The answers to the exercises are kept with your projects instead, so they follow you to any browser; there the entry says **Restore the original exercise**.
+- If a new version of oxid-qr2 brings a different version of a lesson that you had changed, a line above the editor says so: **See the new one** opens it in another tab, next to yours, and **Keep mine** goes on with what you had. If the browser has no room left to keep your changes, it says that as well: save a copy.
 - Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Menu ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
-- To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode, theme and finished lessons; your projects stay) and **Delete all projects…**.
-- **Save a copy…** turns whatever is open (a lesson, for example) into a project of your own that you can modify.
+- To go back to a clean start, the menu has **Restore the original lesson** (deletes your changes to the open lesson), **Reset all settings…** (layout, view mode, theme and finished lessons; your projects and your changes to the lessons stay) and **Delete all projects…**.
+- **Save a copy…** turns whatever is open (a lesson with your changes, for example) into a project of your own.
 - **Archive** hides a project from the main list without deleting it; it can be restored later. **Delete** removes it permanently. Both appear in the menu only while a project is open.
 - **remove form**, in the tab bar, deletes the form of the current tab together with its `ui` line.
 - **Open file…** loads a `.qr2` or OpenQASM file from your disk. Dropping the file on the page does the same.

@@ -30,10 +30,12 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("chrome.js", include_str!("../../../static/js/chrome.js")),
     ("compare.js", include_str!("../../../static/js/compare.js")),
     ("circuit.js", include_str!("../../../static/js/circuit.js")),
+    ("drafts.js", include_str!("../../../static/js/drafts.js")),
     ("exercises.js", include_str!("../../../static/js/exercises.js")),
     ("editor.js", include_str!("../../../static/js/editor.js")),
     ("engine.js", include_str!("../../../static/js/engine.js")),
     ("footer.js", include_str!("../../../static/js/footer.js")),
+    ("lesson_note.js", include_str!("../../../static/js/lesson_note.js")),
     ("log.js", include_str!("../../../static/js/log.js")),
     ("picker.js", include_str!("../../../static/js/picker.js")),
     ("panel.js", include_str!("../../../static/js/panel.js")),
@@ -76,6 +78,13 @@ pub fn router() -> Router {
         .route("/api/translate", post(|h: HeaderMap, Json(b): Json<Value>| guarded(h, crate::session::translate, b)))
         .route("/qr2.inc", get(|| async { asset("text/plain; charset=utf-8", qr2_lang::qasm::QR2_INC) }))
         .route("/api/examples", get(examples))
+        .route("/api/examples/forms/{name}", get(|Path(name): Path<String>| async move {
+            match crate::examples::form(&name) {
+                // Text for the page to compare, never a page of its own.
+                Some(html) => asset("text/plain; charset=utf-8", html),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }))
         .route("/api/exercises", get(|| async { Json(crate::exercises::list()) }))
         .route("/api/exercises/{id}/check", post(|h: HeaderMap, Path(id): Path<String>, Json(b): Json<Value>| {
             guarded(h, |b| crate::exercises::check(text(b, "id"), text(b, "source")).map(|v| v.json()), json!({"id": id, "source": b["source"]}))

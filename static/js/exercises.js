@@ -3,6 +3,7 @@
 import { ask } from './ask.js';
 import { $, app } from './state.js';
 import { chooseEngine, recompile } from './engine.js';
+import { paintNote } from './lesson_note.js';
 import { isQasm, markLines, setSource, showDoc } from './editor.js';
 import { say } from './log.js';
 import { openEntry, refreshSelector, showNextLesson } from './projects.js';
@@ -11,13 +12,18 @@ import { setSpecMode } from './chrome.js';
 
 const current = () => app.exercises.find((e) => e.id === app.exercise);
 export const exerciseDone = (id) => !!allExercises()[id]?.done;
+/** The answer in progress of an exercise, if it is not the starting code. */
+const answerOf = (e) => { const kept = allExercises()[e.id]; return kept && kept.source !== (kept.from ?? e.source) && kept.source !== e.source ? kept : null; };
+export const exerciseChanged = (e) => !!answerOf(e);
+/** `from` is the starting code it was written on, which a later version may change. */
+const keep = (e, done, source) => saveExerciseData(e.id, { done, source, from: app.docs[0].original });
 
 /** Stores the answer being written, unless it is still the starting code. */
 export function saveDraft() {
   const e = current();
   if (!e) return;
   const old = allExercises()[e.id], source = app.docs[0].text;
-  if (old || source !== e.source) saveExerciseData(e.id, { done: !!old?.done, source });
+  if (old || source !== e.source) keep(e, !!old?.done, source);
 }
 export function closeExercise() {
   app.exercise = null;
@@ -31,7 +37,11 @@ export function openExercise(id) {
   app.exercise = id;
   Dock.open('qubits');   // the task is written there
   showNextLesson(false);
-  setSource(`${id}.${isQasm(e.source) ? 'qasm' : 'qr2'}`, allExercises()[id]?.source ?? e.source);
+  const answer = answerOf(e);
+  setSource(`${id}.${isQasm(e.source) ? 'qasm' : 'qr2'}`, answer?.source ?? e.source);
+  app.docs[0].original = answer?.from ?? e.source;
+  app.news = app.docs[0].original === e.source ? null : { [app.docs[0].name]: e.source };
+  paintNote();
   // Exercises are about the ideal case.
   chooseEngine();
   app.params = {};
@@ -95,7 +105,7 @@ export async function checkExercise() {
     if (!reply.ok) throw new Error(reply.error);
     const v = reply.value;
     if (v.passed) {
-      saveExerciseData(e.id, { done: true, source });
+      keep(e, true, source);
       saveDraft();                                 // what was typed while it was being graded
       refreshSelector(`e:${e.id}`);
       const hints = [...$('ex-hints').children], solution = $('ex-solution').hidden;
@@ -136,10 +146,13 @@ export function initExercises() {
     hintButton(e);
   };
   $('btn-ex-solution').onclick = () => showSolution($('ex-solution').hidden);
-  $('btn-ex-restart').onclick = async () => {
-    const e = current();
-    if (app.docs[0].text !== e.source && !await ask({ title: 'Go back to the starting code?', text: 'What you wrote in this exercise is lost.', yes: 'Start over', danger: true })) return;
-    saveExerciseData(e.id, { done: exerciseDone(e.id), source: e.source });
-    openExercise(e.id);
-  };
+  $('btn-ex-restart').onclick = startOver;
+}
+export async function startOver() {
+  const e = current();
+  if (app.docs[0].text !== e.source && !await ask({ title: 'Go back to the starting code?', text: 'What you wrote in this exercise is lost.', yes: 'Start over', danger: true })) return;
+  if (app.exercise !== e.id) return;
+  app.docs[0].text = app.docs[0].original = e.source;
+  saveDraft();
+  openExercise(e.id);
 }

@@ -83,6 +83,11 @@ pub fn all() -> Vec<Example> {
         .collect()
 }
 
+/// The form of a lesson, by the name of its file.
+pub fn form(name: &str) -> Option<&'static str> {
+    FILES.iter().find(|(file, _)| *file == name && file.ends_with(".html")).map(|(_, html)| *html)
+}
+
 /// Largest panel read from disk.
 const MAX_PANEL: u64 = 4 << 20;
 

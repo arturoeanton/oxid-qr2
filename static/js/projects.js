@@ -5,7 +5,9 @@ import { IDEAL, chooseEngine, engineChoice, recompile } from './engine.js';
 import { curDoc, isQasm, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say, withCode } from './log.js';
 import { setSpecMode } from './chrome.js';
-import { closeExercise, exerciseDone, openExercise, saveDraft } from './exercises.js';
+import { draftOf, initDrafts, isModified, keepDraft } from './drafts.js';
+import { closeExercise, exerciseChanged, exerciseDone, openExercise, saveDraft, startOver } from './exercises.js';
+import { paintNote } from './lesson_note.js';
 import { redrawPicker } from './picker.js';
 import { allProjects, clearTable, isLeaving, onOtherTab, removeProjectData, saveProjectData, saveSetting, setting } from './store.js';
 
@@ -19,8 +21,9 @@ import { allProjects, clearTable, isLeaving, onOtherTab, removeProjectData, save
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]{0,39}$/;
 
 export const loadProjects = allProjects;
-/** Stores what is in the tabs of the open project. */
+/** Stores what is in the tabs: a project, an answer or the changes to a lesson. */
 export function saveProject() {
+  if (app.lesson) return keepLesson();
   if (isLeaving()) return;
   if (app.exercise) return saveDraft();
   if (!app.project) return;
@@ -30,7 +33,7 @@ export function saveProject() {
 }
 let saveTimer = 0;
 export function scheduleSave() {
-  if (!app.project && !app.exercise) return;
+  if (!app.project && !app.exercise && !app.lesson) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = 0; saveProject(); }, 400);
 }
@@ -48,15 +51,21 @@ function changedElsewhere(name, project) {
   if (mine.length !== files.length || !mine.every((d) => d.name in project.files)) return openProject(name);
   const engine = JSON.stringify(engineChoice());
   chooseEngine(project);
-  if (mine.every((d) => d.text === project.files[d.name])) return JSON.stringify(engineChoice()) === engine ? undefined : recompile();
-  for (const d of mine) d.text = project.files[d.name];
+  if (!replaceTexts((d) => project.files[d.name] ?? d.text) && JSON.stringify(engineChoice()) !== engine) recompile();
+}
+/** Gives every file the text of another tab, without moving the caret. Answers whether any changed. */
+function replaceTexts(textOf) {
+  const docs = app.docs.filter((d) => d.kind !== 'export' && textOf(d) !== d.text);
+  if (!docs.length) return false;
+  for (const d of docs) d.text = textOf(d);
   const box = $('editor'), at = [box.scrollTop, box.scrollLeft], src = $('src'), caret = src.selectionStart;
   showDoc(app.doc);
   [box.scrollTop, box.scrollLeft] = at;
   src.setSelectionRange(caret, caret);
   recompile();
+  return true;
 }
-export const initProjects = () => onOtherTab(changedElsewhere);
+export const initProjects = () => { onOtherTab(changedElsewhere); initDrafts(lessonElsewhere); };
 
 /** Asks for a valid, free name. Answers null if cancelled. */
 const askName = (title, suggestion, taken, valid = NAME_RE, rule = 'letters, digits, hyphens and underscores, starting with a letter') => ask({
@@ -76,6 +85,7 @@ function deviceMark(lesson) {
 }
 
 const hasForm = (source) => /^[ \t]*(?:(?:\/\/\s*@|pragma\s+)qr2\s+)?ui\s+\w+/m.test(source);
+const MODIFIED = ['Modified', 'It has changes of yours. Menu ▾ → Restore the original brings back the first version', 'modified'];
 const plain = (text) => text.replace(/`/g, '');
 /** The first comment of a program that says something, as its summary. */
 function firstComment(source) {
@@ -93,10 +103,10 @@ export function entries() {
   const lessons = app.examples.map((e) => {
     const [, number = '', title = e.title] = /^(\w+) · (.*)$/.exec(e.title) || [];
     const devices = e.devices.map((p) => [PROVIDERS[p], `Runs on ${PROVIDERS[p]}'s devices${e.devices_why ? `. ${e.devices_why}` : ''}`]);
-    const marks = [...(hasForm(e.source) ? [['Form', 'It brings its own form']] : []), ...(devices.length ? devices : [['Simulator only', e.devices_why]])];
+    const marks = [...(isModified(e.id) ? [MODIFIED] : []), ...(hasForm(e.source) ? [['Form', 'It brings its own form']] : []), ...(devices.length ? devices : [['Simulator only', e.devices_why]])];
     return { value: e.id, section: 'lesson', number, title: plain(title), name: e.title, summary: e.summary, topic: '', done: done.has(e.id), marks };
   });
-  const exercises = app.exercises.map((e) => ({ value: `e:${e.id}`, section: 'exercise', number: '', title: e.title, name: e.title, summary: plain(e.task), topic: e.topic, done: exerciseDone(e.id), marks: [] }));
+  const exercises = app.exercises.map((e) => ({ value: `e:${e.id}`, section: 'exercise', number: '', title: e.title, name: e.title, summary: plain(e.task), topic: e.topic, done: exerciseDone(e.id), marks: exerciseChanged(e) ? [MODIFIED] : [] }));
   const names = Object.keys(all).sort((x, y) => all[x].archived - all[y].archived || x.localeCompare(y));
   const projects = names.map((n) => {
     const p = all[n], forms = Object.keys(p.files).length - 1;
@@ -122,29 +132,61 @@ export function refreshSelector(selected) {
   chip.title = mark ? `As written, this lesson does not run on every remote device. ${lesson.devices_why}` : '';
   const p = app.project && all[app.project];
   $('btn-archive').hidden = $('btn-delete').hidden = !p;
-  $('btn-reload').hidden = !!app.project || !app.lesson;
+  $('btn-reload').hidden = !app.lesson && !app.exercise;
+  $('btn-reload').textContent = `Restore the original ${app.exercise ? 'exercise' : 'lesson'}`;
   if (p) $('btn-archive').textContent = p.archived ? 'Restore' : 'Archive';
 }
 
-// Lessons are not saved, but what was changed in one is still there when the
-// user comes back to it. Until the page is reloaded.
-const edits = new Map();         // lesson id → { source, forms: { name: { text, original } } }
+// What is changed in a lesson is kept in this browser (drafts.js), apart from the lesson.
 export function keepLesson() {
   const ex = !app.project && !app.exercise && app.examples.find((e) => e.id === app.lesson);
   if (!ex) return;
-  const forms = {};
-  for (const d of app.docs) if (d.kind === 'html' && d.text !== d.original) forms[d.name] = { text: d.text, original: d.original };
-  if (app.docs[0].text !== ex.source || Object.keys(forms).length) edits.set(ex.id, { source: app.docs[0].text, forms });
-  else edits.delete(ex.id);
+  const main = app.docs[0], files = {};
+  if (main.text !== ex.source) files[main.name] = { text: main.text, original: main.original };
+  for (const d of app.docs) if (d.kind === 'html' && (d.local || d.text !== d.original)) files[d.name] = d.local ? { text: d.text, local: true } : { text: d.text, original: d.original };
+  keepDraft(ex.id, { files, fields: app.fields });
+  paintNote();
+}
+/** The changes to a lesson were stored or discarded from another tab of the browser. */
+function lessonElsewhere(id) {
+  redrawPicker();
+  if (app.lesson !== id || saveTimer) return;   // being written here right now: this is the latest version
+  const draft = draftOf(id), main = app.docs[0];
+  if (Object.entries(draft?.files || {}).some(([name, f]) => f.local && !app.docs.some((d) => d.name === name))) return;
+  app.fields = structuredClone(draft?.fields || {});
+  const source = app.examples.find((e) => e.id === id).source;
+  replaceTexts((d) => draft?.files[d.name]?.text ?? (d === main ? source : d.local ? d.text : d.original));
+}
+/** Did the original of what is open change since it was edited? Then it is said. */
+async function lookForNews(files) {
+  const opened = app.opened, news = {};
+  const formOf = async (name) => { const r = await fetch(`/api/examples/forms/${encodeURIComponent(name)}`); return r.ok ? r.text() : null; };
+  for (const [name, f] of Object.entries(files)) {
+    if (f.local || f.original === undefined) continue;
+    const now = name === app.docs[0].name ? originalSource() : await formOf(name).catch(() => null);
+    if (now !== null && now !== f.original && now !== f.text) news[name] = now;
+  }
+  if (app.opened !== opened || !Object.keys(news).length) return;
+  app.news = news;
+  paintNote();
+}
+/** The program of the open lesson or exercise, as it comes with oxid-qr2. */
+const originalSource = () => (app.exercise ? app.exercises.find((e) => e.id === app.exercise) : app.examples.find((e) => e.id === app.lesson))?.source ?? null;
+/** Back to the lesson or exercise that comes with oxid-qr2. */
+export async function restoreOriginal() {
+  if (app.exercise) return startOver();
+  const id = app.lesson;
+  keepLesson();
+  if (!id || (draftOf(id) && !await ask({ title: 'Restore the original lesson?', text: 'Your changes to it, and what you typed in its form, are deleted. To keep them, cancel and save a copy first.', yes: 'Restore', danger: true }))) return;
+  if (app.lesson === id) openEntry(id, true);
 }
 
-/** Opens an entry of the picker: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
-export function openEntry(value, again = false) {
-  keepLesson();
-  if (again) edits.delete(value);
+/** Opens an entry of the picker: `p:<name>` is a project, `e:<id>` an exercise, the rest
+ *  are lessons. `original`: without the changes made to the lesson, which are forgotten. */
+export function openEntry(value, original = false) {
   clearTimeout(saveTimer);
   saveTimer = 0;
-  saveProject();
+  if (original) keepDraft(value, null); else saveProject();
   closeExercise();
   if (value.startsWith('p:')) openProject(value.slice(2));
   else if (value.startsWith('e:')) openExercise(value.slice(2));
@@ -159,6 +201,7 @@ function openProject(name) {
   app.lesson = null;                // what is typed now is not a change to the last lesson
   showNextLesson(false);
   setSource(p.main, p.files[p.main] ?? '');
+  paintNote();
   for (const [file, text] of Object.entries(p.files)) {
     if (file !== p.main) app.docs.push({ kind: 'html', local: true, name: file, panel: file.replace(/\.html$/, ''), text, original: text });
   }
@@ -308,7 +351,7 @@ export async function deleteProject() {
 }
 const reset = (table) => clearTable(table).catch((e) => log('err', 'reset', `Nothing was reset: ${e.message}`));
 export async function resetSettings() {
-  if (await ask({ title: 'Reset all settings?', text: 'The layout, the view mode, the theme and the finished lessons are forgotten. Your projects stay as they are.', yes: 'Reset', danger: true })) reset('settings');
+  if (await ask({ title: 'Reset all settings?', text: 'The layout, the view mode, the theme and the finished lessons are forgotten. Your projects, and what you changed in the lessons, stay as they are.', yes: 'Reset', danger: true })) reset('settings');
 }
 export async function deleteAllProjects() {
   const n = Object.keys(loadProjects()).length;
@@ -357,9 +400,13 @@ function loadExample(id) {
   app.lesson = id;
   showNextLesson(false);
   refreshSelector(id);
-  const edited = edits.get(id);
-  setSource(ex.file, edited?.source ?? ex.source);
-  for (const [name, form] of Object.entries(edited?.forms || {})) app.docs.push({ kind: 'html', name, panel: name.replace(/\.html$/, ''), ...form });
+  const draft = structuredClone(draftOf(id)), files = draft?.files || {};
+  setSource(ex.file, files[ex.file]?.text ?? ex.source);
+  app.docs[0].original = files[ex.file]?.original ?? ex.source;
+  app.fields = draft?.fields || {};
+  for (const [name, form] of Object.entries(files)) if (name !== ex.file) app.docs.push({ kind: 'html', name, panel: name.replace(/\.html$/, ''), ...form, original: form.local ? form.text : form.original });
+  paintNote();
+  lookForNews(files);
   // `camps` is the MPS backend with the "Absorb Cliffords" switch on. A lesson
   // may also ask for noise (`//! noise: …`).
   chooseEngine({ backend: ex.backend === 'camps' ? 'mps' : ex.backend, camps: ex.backend === 'camps', noise: (ex.noise || []).map((p) => +(p * 100).toFixed(4)) });
@@ -372,7 +419,7 @@ function loadExample(id) {
   card.append(h, ...withCode(text));
   say(ex.title, text);
   $('log').innerHTML = '';
-  if (edited) log('info', 'lesson', 'This is the lesson with your changes. Menu ▾ → Restore the original lesson brings back the first version.');
+  if (isModified(id)) log('info', 'lesson', 'This is the lesson with your changes. Menu ▾ → Restore the original lesson brings back the first version.');
   setSpecMode('state');
   recompile();
 }

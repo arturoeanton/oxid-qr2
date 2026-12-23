@@ -28,7 +28,7 @@ This project was built with [Claude Code](https://claude.com/claude-code).
 - **A noise model** — depolarizing errors after gates, energy decay (amplitude damping) and readout errors, sampled run by run, so you can see why error correction is needed.
 - **A resource estimator** — how many T gates a program has, and roughly what fault-tolerant machine it would need.
 - **Forms declared by the program** — a `.qr2` can bring its own HTML panel, which runs isolated in a sandboxed iframe and talks to the IDE through a small message bridge.
-- **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored on your computer, in a SQLite file (`~/.config/oxid-qr2/oxid-qr2.db`), so they are the same from any browser. The same menu restores a lesson to its original text, resets the settings or deletes every project.
+- **Your own projects** — create, copy, archive and delete projects (a program plus its forms) from the IDE. They are stored on your computer, in a SQLite file (`~/.config/oxid-qr2/oxid-qr2.db`), so they are the same from any browser. What you change in a lesson is kept too, in your browser, until you restore the original from the same menu.
 - **Twenty-five guided lessons**, from a single qubit to Shor's algorithm, error correction, chemistry (VQE), optimization (QAOA), quantum key distribution and post-quantum cryptography (LWE, ML-KEM, hash-based signatures).
 - **Thirty-one exercises with a grader** — from flipping one qubit to Grover, the Fourier transform and error correction. The grader runs your answer instead of comparing its text, says which input fails and why, and also works from the command line for a course.
 - **An AI assistant at your side.** It sees the program, the error, the exercise or the qubits you attach with `@`, answers questions, fixes code, builds the HTML form of a program, runs it to check, and points at the control you are looking for. Every change is shown as a difference you keep or undo. Bring your own model: Ollama on your computer or in its cloud, any OpenAI-compatible service, or the Anthropic API.
@@ -342,7 +342,7 @@ Why not `QiskitRuntimeService(url=…)` pointed at this computer: Qiskit Runtime
 
 ## Lessons
 
-The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick. **Open…** in the menu at the top left (`Ctrl O`) opens the picker, with a card for each lesson, exercise and project and a search box.
+The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick, and the ones you changed a mark. **Open…** in the menu at the top left (`Ctrl O`) opens the picker, with a card for each lesson, exercise and project and a search box.
 
 1. Superposition and phase
 2. Bell pairs and collapse

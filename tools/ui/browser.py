@@ -11,7 +11,7 @@ Everything here is isolated from the person running it:
     `ibm_mock.js` and `ionq_mock.js`, so
     no job can reach a real device and no network is needed.
 """
-import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,6 +25,8 @@ CHROME_CANDIDATES = [
     shutil.which("google-chrome") or "", shutil.which("chromium") or "", shutil.which("chromium-browser") or "",
 ]
 
+# `?fresh` in the address: without what earlier tests changed in the lessons.
+FRESH = ("try { if (location.search.includes('fresh')) for (const k of Object.keys(localStorage)) if (k.startsWith('oxid-qr2.lesson.')) localStorage.removeItem(k) } catch {}")
 ERROR_HOOK = ("window.__errors = [];"
               "addEventListener('error', e => __errors.push(e.message + ' @' + e.lineno));"
               "addEventListener('unhandledrejection', e => __errors.push('rejected: ' + e.reason));")
@@ -143,7 +145,7 @@ class Ide(Socket):
             self.call("Emulation.setCPUThrottlingRate", rate=float(os.environ["SLOW"]))
         # The system's theme, as the page sees it. Dark unless a test asks otherwise.
         self.system_theme("dark")
-        self.call("Page.addScriptToEvaluateOnNewDocument", source=ERROR_HOOK)
+        self.call("Page.addScriptToEvaluateOnNewDocument", source=FRESH + ERROR_HOOK)
         if mock_ibm:
             mock = open(os.path.join(HERE, "ibm_mock.js")).read().replace("__MODE__", mock_ibm)
             self.call("Page.addScriptToEvaluateOnNewDocument", source=mock)
@@ -177,7 +179,7 @@ class Ide(Socket):
     def open(self, lesson, mode="learn"):
         """Loads a lesson from scratch and waits until it is compiled."""
         self.collect_errors()
-        self.call("Page.navigate", url=f"{self.base}/?t={time.time()}#{lesson}")
+        self.call("Page.navigate", url=f"{self.base}/?fresh={time.time()}#{lesson}")
         self.wait("document.readyState === 'complete' && !!window.qr2ide", what="the page")
         self.wait(f"window.qr2ide?.app.entry === '{lesson}' && !!window.qr2ide.app.compiled", what=f"lesson {lesson}")
         if self.js("document.body.dataset.mode") != mode:
@@ -207,6 +209,11 @@ class Ide(Socket):
         """A connection to the lesson's panel (a sandboxed iframe, its own process)."""
         frames = self._until(lambda: [t for t in self._targets() if t["type"] == "iframe"], "the lesson panel")
         return Socket(self.debug, frames[-1]["webSocketDebuggerUrl"])
+
+    def new_tab(self, url):
+        """A connection to another tab of the same browser."""
+        r = urllib.request.Request(f"http://127.0.0.1:{self.debug}/json/new?{urllib.parse.quote(url, safe='')}", method="PUT")
+        return Socket(self.debug, json.load(urllib.request.urlopen(r))["webSocketDebuggerUrl"])
 
     def collect_errors(self):
         try:

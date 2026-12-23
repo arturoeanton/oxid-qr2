@@ -77,7 +77,7 @@ function commands() {
     ...panelEntries().map((p) => [`Panel: ${p.open ? 'close' : 'open'} ${p.title}`, p.toggle]),
     ['Panel: open them all', () => Dock.openAll()],
     ['Reset layout', click('btn-layout-reset')],
-    ...(lessonThread().current ? [['Restore the original lesson', click('btn-reload')]] : []),
+    ...($('btn-reload').hidden ? [] : [[$('btn-reload').textContent, click('btn-reload')]]),
     ['Reset all settings…', click('btn-reset-settings')],
     ['Delete all projects…', click('btn-delete-all')],
     ['Reset all exercises…', click('btn-reset-exercises')],

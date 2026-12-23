@@ -4,7 +4,7 @@
 // between them as they are laid out, and typing goes back to the box. Enter in
 // the box opens the best match, which is the highlighted one.
 import { $, app } from './state.js';
-import { entries, openEntry } from './projects.js';
+import { entries, openEntry, saveProject } from './projects.js';
 import { matches, wordsOf, fold } from './search.js';
 
 const SECTIONS = [['lesson', 'Lessons'], ['exercise', 'Exercises'], ['project', 'Your projects']];
@@ -40,8 +40,8 @@ function cardOf(entry) {
     marks.append(el('span', 'pick-mark now', 'Open now'));
   }
   if (entry.done) marks.append(el('span', 'pick-mark done', '✓ Done'));
-  for (const [text, why] of entry.marks) {
-    const mark = el('span', 'pick-mark', text);
+  for (const [text, why, cls] of entry.marks) {
+    const mark = el('span', cls ? `pick-mark ${cls}` : 'pick-mark', text);
     if (why) mark.title = why;
     marks.append(mark);
   }
@@ -108,6 +108,7 @@ function choose(value) {
 
 export function openPicker(section = '') {
   only = section;
+  saveProject();   // what was just typed counts
   $('pick-input').value = '';
   $('picker').hidden = false;
   draw();

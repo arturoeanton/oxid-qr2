@@ -842,6 +842,8 @@ def nothing_of_a_program_acts_on_the_next_one(ide):
     open_entry(ide, "01_superposition_and_phase")
     check("// mine" in ide.js("document.getElementById('src').value"), "changes to a lesson should survive a visit to another one")
     ide.js("document.getElementById('btn-reload').click()")
+    ide.click("#ask-yes")
+    ide.wait("document.getElementById('src').value.includes('LESSON 1')", what="the original")
     check("// mine" not in ide.js("document.getElementById('src').value"), "the original lesson should come back when asked for")
 
 
@@ -1892,6 +1894,7 @@ def resets_go_back_to_the_server_content(ide):
     original = ide.js("document.getElementById('src').value")
     set_source(ide, "qreg q[1];\nx q[0];\n")
     ide.click("#btn-reload")
+    ide.click("#ask-yes")
     ide.wait(f"document.getElementById('src').value === {json.dumps(original)}", what="the original lesson")
     # Settings go; projects stay.
     ide.click("[data-mode=lab]")
@@ -2321,6 +2324,128 @@ def what_is_edited_stays_where_it_was_edited(ide):
     check(ide.js(value).endswith("<!-- mine -->"), "the change to the form was lost")
     ide.js("[...document.querySelectorAll('#doc-tabs button')].find(b => b.textContent === 'discard changes').click()")
     check(ide.js(value) == html, ide.js(value)[:60])
+
+
+def again(ide, entry):
+    """The page loaded once more, as after closing the browser: what was kept is still there."""
+    ide.collect_errors()
+    ide.call("Page.navigate", url=f"{ide.base}/?again={time.time()}#{entry}")
+    ide.wait(f"document.readyState === 'complete' && window.qr2ide?.app.entry === {json.dumps(entry)} && !!window.qr2ide.app.compiled", what=f"{entry} once more")
+
+def marks_of(ide, entry):
+    open_picker(ide)
+    marks = ide.js(f"[...document.querySelectorAll('.pick-card[data-entry=' + JSON.stringify({json.dumps(entry)}) + '] .pick-mark')].map(m => m.textContent)")
+    ide.click("#btn-pick-close")
+    return marks
+
+@test
+def changes_to_a_lesson_survive_a_reload(ide):
+    bell, value = "02_bell_and_spooky_collapse", "document.getElementById('src').value"
+    note = "(document.getElementById('lesson-note').hidden ? '' : document.getElementById('lesson-note-text').textContent)"
+    ide.open(bell)
+    original = ide.js(value)
+    check("Modified" not in marks_of(ide, bell), "nothing was changed yet")
+    write(ide, original + "\n// kept\n")
+    check("Modified" in marks_of(ide, bell), "the card should say that the lesson was changed")
+    again(ide, bell)
+    check(ide.js(value) == original + "\n// kept\n", "the change was lost with the page")
+    check("Modified" in marks_of(ide, bell) and "Modified" not in marks_of(ide, "01_superposition_and_phase"), "the mark goes only on what was changed")
+    check(ide.js("window.qr2ide.app.examples.find(e => e.id === window.qr2ide.app.entry).source") == original, "the lesson itself is never touched")
+    # Restoring asks first, in the page.
+    ide.click("#btn-reload")
+    ide.click("#ask-no")
+    check("// kept" in ide.js(value), "cancelled, nothing changes")
+    ide.click("#btn-reload")
+    ide.click("#ask-yes")
+    ide.wait(f"{value} === {json.dumps(original)}", what="the original")
+    check("Modified" not in marks_of(ide, bell) and ide.js("Object.keys(localStorage).filter(k => k.startsWith('oxid-qr2.lesson.')).length") == 0, "what was kept should be gone")
+    again(ide, bell)
+    check(ide.js(value) == original, "and stay gone")
+    # With nothing to lose, it does not ask.
+    ide.click("#btn-reload")
+    check(ide.js("document.getElementById('ask').hidden"), "there was nothing to ask about")
+    # An exercise is the same, though its answer lives on the server.
+    ide.open("e:103_minus")
+    start = ide.js(value)
+    write(ide, start + "// kept too\n")
+    check("Modified" in marks_of(ide, "e:103_minus"), "an exercise is marked as well")
+    ide.wait(f"{STORED}.then(d => d.exercises['103_minus']?.source.includes('kept too'))", what="the answer on the server")
+    again(ide, "e:103_minus")
+    check("// kept too" in ide.js(value), "the answer was lost with the page")
+    check(ide.text("#btn-reload") == "Restore the original exercise", ide.text("#btn-reload"))
+    ide.click("#btn-reload")
+    ide.click("#ask-yes")
+    ide.wait(f"{value} === {json.dumps(start)}", what="the starting code")
+    check("Modified" not in marks_of(ide, "e:103_minus"), "the mark should go away")
+    # The version of a lesson that was edited is not the one that comes now.
+    draft = {"files": {f"{bell}.qr2": {"text": original + "// mine", "original": "an older one"}}, "fields": {}}
+    ide.open("01_superposition_and_phase")
+    ide.js(f"localStorage.setItem('oxid-qr2.lesson.{bell}', {json.dumps(json.dumps(draft))})")
+    again(ide, bell)
+    button = lambda text: ide.js(f"[...document.querySelectorAll('#lesson-note button')].find(b => b.textContent === '{text}').click()")
+    check(ide.js(note) == "This lesson changed since you edited it.", ide.js(note))
+    button("See the new one")
+    check(ide.js(value) == original and "Yours is still kept" in ide.js(note), "the new one should be on screen")
+    button("Keep mine")
+    check(ide.js(value).endswith("// mine") and ide.js(note) == "", "back to one's own")
+    again(ide, bell)
+    check(ide.js(value).endswith("// mine") and ide.js(note) == "", "once answered, it is not asked again")
+    # The same for a form that comes in its own file; and this time the new one is taken.
+    tab = "[...document.querySelectorAll('#doc-tabs .tab')][1]"
+    rsa = "09_rsa_cracker"
+    draft = {"files": {f"{rsa}.html": {"text": "<p>mine</p>", "original": "<p>older</p>"}}, "fields": {}}
+    ide.js(f"localStorage.setItem('oxid-qr2.lesson.{rsa}', {json.dumps(json.dumps(draft))})")
+    again(ide, rsa)
+    ide.wait(f"{note} === 'This lesson changed since you edited it.'", what="the notice about the form")
+    ide.js(f"{tab}.click()")
+    check(ide.js(value) == "<p>mine</p>", ide.js(value)[:60])
+    button("See the new one")
+    check("<style" in ide.js(value) or "<div" in ide.js(value), ide.js(value)[:60])
+    button("Use the new one")
+    ide.click("#ask-yes")
+    ide.wait(f"{note} === '' && !localStorage.getItem('oxid-qr2.lesson.{rsa}')", what="the original")
+    # Another tab of the browser changes the lesson that is open here.
+    ide.open(bell)
+    other = ide.new_tab(f"{ide.base}/#{bell}")
+    other.wait("!!window.qr2ide?.app.compiled", what="the other tab")
+    write(other, other.js(value) + "\n// from the other tab")
+    ide.wait(f"{value}.endsWith('// from the other tab')", what="the change made in the other tab")
+    other.js("setTimeout(() => window.close()); 1")
+    other.close()
+    # Without room, it is said where the person is looking, and it is stored once there is.
+    ide.open(bell)
+    ide.js("window.__set = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError') }")
+    write(ide, original + "\n// no room\n")
+    ide.wait(f"{note}.includes('no room for your changes')", what="the warning")
+    ide.js("Storage.prototype.setItem = window.__set")
+    write(ide, original + "\n// there is room\n")
+    ide.wait(f"{note} === '' && localStorage.getItem('oxid-qr2.lesson.{bell}').includes('there is room')", what="the change to be stored")
+
+
+@test
+def what_was_typed_in_a_form_comes_back(ide):
+    ide.open("08_hello_form")
+    ide.wait("window.qr2ide.app.panels.length === 1", what="the form")
+    panel = ide.panel()
+    # A real click, which the panels may dodge while they are still settling in their places.
+    for _ in range(40):
+        at = panel.wait("(() => { const r = document.querySelector('input[type=range]')?.getBoundingClientRect(); return r && r.width && [r.x + r.width * .8, r.y + r.height / 2] })()", what="the slider")
+        x, y, w, h = ide.rect("#ui-host iframe")
+        ide.mouse(x + at[0], y + at[1])
+        time.sleep(.2)
+        value = panel.js("document.querySelector('input[type=range]').value")
+        if float(value) > 1.8:
+            break
+    check(float(value) > 1.8, f"the slider did not move: {value}")
+    readout = panel.js("document.body.innerText")
+    panel.close()
+    ide.wait("Object.keys(window.qr2ide.app.fields).length === 1", what="the IDE to know it")
+    check("Modified" not in marks_of(ide, "08_hello_form"), "using a form does not change the lesson")
+    again(ide, "08_hello_form")
+    panel = ide.panel()
+    panel.wait(f"document.querySelector('input[type=range]')?.value === '{value}'", what="the value to come back")
+    check(panel.js("document.body.innerText") == readout, "the form should answer to it as when it was moved")
+    panel.close()
 
 
 @test

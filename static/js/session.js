@@ -171,6 +171,8 @@ export function leaveProgram() {
   app.fresh = true;
   app.pending = [];
   app.params = {};
+  app.fields = {};
+  app.news = null;
   unmountPanels();
 }
 /** The program just opened does not compile: what is drawn belongs to another one. */
@@ -227,7 +229,7 @@ function onEvent(ev) {
       if (!ev.ok) return log('err', 'export', `line ${ev.error.line}, col ${ev.error.col}: ${ev.error.msg}`);
       // The translation opens in its own tab, next to the program.
       const name = app.docs[0].name.replace(/\.[^.]*$/, '') + (ev.format === 'qr2' ? '.export.qr2' : ev.hardware ? '.hardware.qasm' : '.export.qasm');
-      app.docs = app.docs.filter((d) => d.kind !== 'export');
+      app.docs = app.docs.filter((d) => d.kind !== 'export' || d.news);
       app.docs.push({ kind: 'export', name, text: ev.text });
       showDoc(app.docs.length - 1);
       if (ev.format === 'qr2') return log('ok', 'converted to .qr2', `${ev.text.split('\n').length} lines in the “${name}” tab, checked to be the same circuit. To go on with it, choose “open as program” in that tab.`);

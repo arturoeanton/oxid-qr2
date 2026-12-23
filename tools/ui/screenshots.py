@@ -153,7 +153,9 @@ def side_by_side(ide):
 
 @shot("44-picker", "09-export-qasm", "10-project")
 def export_and_project(ide):
-    ide.open("02_bell_and_spooky_collapse")
+    ide.open("01_superposition_and_phase")
+    # One lesson with changes, to show its mark.
+    ide.js("(() => { const s = document.getElementById('src'); s.value += '\\n// mine\\n'; s.dispatchEvent(new Event('input')); })()")
     ide.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'o', ctrlKey: true, bubbles: true}))")
     save(ide, "44-picker")
     ide.click("#btn-pick-close")

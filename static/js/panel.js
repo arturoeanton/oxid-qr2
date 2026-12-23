@@ -2,6 +2,7 @@
 import { $, app } from './state.js';
 import { compileCmd, exec, send, stopAll } from './session.js';
 import { log } from './log.js';
+import { scheduleSave } from './projects.js';
 import { colorScheme, onTheme } from './theme.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -20,10 +21,12 @@ import { colorScheme, onTheme } from './theme.js';
 //
 // Protocol (every message carries `qr2: 1`):
 //   panel → IDE   set_params {params}, compile, run, step, reset, stop,
-//                 call {id, fn, args}, log {text}, failed {text}, stopped
+//                 call {id, fn, args}, log {text}, failed {text}, stopped,
+//                 fields {fields}: what a person typed in the form's controls
 //   IDE → panel   compiled {ok, ram, …stats | error}, measurement {cregs, pc, total},
 //                 finished {cregs, elapsed_ms}, error {msg}, log {text},
-//                 result {id, ok, value | error}, stop, theme {scheme}
+//                 result {id, ok, value | error}, stop, theme {scheme},
+//                 fields {fields}: what was typed the last time, to fill it in
 //   In the remote devices dialog (js/remote_form.js) the same form also gets
 //   `source` in `finished` and in a `shots` result, and remote_result {source,
 //   shots, results} when a job ends.
@@ -80,6 +83,7 @@ function panelBridge() {
   addEventListener('message', (ev) => {
     const m = ev.data;
     if (ev.source !== parent || !m || m.qr2 !== 1) return;
+    if (m.type === 'fields') { kept = { ...m.fields }; builds.observe(document, { childList: true, subtree: true }); giveBack(); return; }
     if (m.type === 'theme') { document.documentElement.style.colorScheme = m.scheme; return; }
     if (m.type === 'result') {
       const c = calls.get(m.id);
@@ -99,6 +103,32 @@ function panelBridge() {
     waiters = waiters.filter((w) => !hit.includes(w));
     hit.forEach((w) => w.resolve(m));
   });
+  // What a person types in the form: told to the IDE, which gives it back when the
+  // lesson is opened again. Passwords and files are nobody else's business.
+  const typed = {};
+  let kept = {};
+  const FIELDS = 'input, select, textarea';
+  const nameOf = (e) => (e.type === 'radio' ? `radio:${e.name}` : e.id || e.name || `${e.tagName}#${[...document.querySelectorAll(e.tagName)].indexOf(e)}`);
+  const typing = (ev) => {
+    const e = ev.target;
+    if (!ev.isTrusted || !e.matches?.(FIELDS) || e.type === 'password' || e.type === 'file') return;
+    typed[nameOf(e)] = e.type === 'checkbox' ? e.checked : e.value;
+    post('fields', { fields: typed });
+  };
+  for (const what of ['input', 'change']) addEventListener(what, typing);
+  /** Fills in the fields that are there; the form may build others later. */
+  const giveBack = () => {
+    for (const e of document.querySelectorAll(FIELDS)) {
+      const name = nameOf(e), value = kept[name];
+      if (value === undefined || (e.type === 'radio' && e.value !== value) || (e.tagName === 'SELECT' && ![...e.options].some((o) => o.value === value))) continue;
+      delete kept[name];
+      typed[name] = value;
+      if (e.type === 'radio' || e.type === 'checkbox') e.checked = value !== false; else e.value = value;
+      for (const what of ['input', 'change']) e.dispatchEvent(new Event(what, { bubbles: true }));
+    }
+    if (!Object.keys(kept).length) builds.disconnect();
+  };
+  const builds = new MutationObserver(giveBack);
   const next = (...types) => new Promise((resolve) => waiters.push({ types, resolve }));
   const expect = async (type) => {
     for (;;) {
@@ -178,7 +208,10 @@ export function mountPanels(list) {
     keepsTheme(iframe);
     const panel = { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
     // A Stop from before the form could listen gets no answer, and there was nothing to stop.
-    iframe.addEventListener('load', () => { panel.stopping = false; });
+    iframe.addEventListener('load', () => {
+      panel.stopping = false;
+      if (app.fields[u.name]) post(panel, 'fields', { fields: app.fields[u.name] });
+    });
     $('ui-host').append(iframe);
     return panel;
   });
@@ -223,6 +256,11 @@ export function onPanelMessage(ev) {
   const panel = app.panels.find((p) => p.iframe.contentWindow === ev.source);
   if (!panel || !m || m.qr2 !== 1 || typeof m.type !== 'string') return;
   if (m.type === 'stopped') { panel.stopping = false; return; }
+  if (m.type === 'fields') {
+    if (!app.lesson || !m.fields || typeof m.fields !== 'object' || JSON.stringify(m.fields).length > 100000) return;
+    app.fields[panel.name] = { ...app.fields[panel.name], ...m.fields };
+    return scheduleSave();
+  }
   if (panel.stopping && m.type !== 'log' && m.type !== 'failed') return;
   switch (m.type) {
     case 'set_params': {

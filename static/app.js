@@ -14,7 +14,7 @@ import { specHit } from './js/spectrum.js';
 import { circuitItemAt, revealLine, saveCircuit, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
-import { deleteAllProjects, deleteProject, initProjects, keepLesson, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { deleteAllProjects, deleteProject, initProjects, keepLesson, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, restoreOriginal, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initPicker } from './js/picker.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
@@ -23,6 +23,7 @@ import { initTyping } from './js/typing.js';
 import { initTwin } from './js/twin.js';
 import { initExplain } from './js/explain.js';
 import { closeExercise, initExercises } from './js/exercises.js';
+import { paintNote } from './js/lesson_note.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -53,12 +54,12 @@ async function openFile(file) {
 /** A program that is not in any list: a file, or a translation. */
 function openText(name, text, note) {
   saveProject();
-  keepLesson();
   closeExercise();
   app.project = null;
   app.lesson = null;                // it is not part of the lesson path
   showNextLesson(false);
   setSource(name, text);
+  paintNote();
   refreshSelector('');
   chooseEngine();
   app.params = {};
@@ -96,7 +97,7 @@ function init() {
   $('btn-svg').onclick = saveCircuit;
   initProjects();
   $('btn-layout-reset').onclick = () => Dock.reset();
-  $('btn-reload').onclick = () => openEntry(app.lesson, true);
+  $('btn-reload').onclick = restoreOriginal;
   $('btn-reset-settings').onclick = resetSettings;
   $('btn-delete-all').onclick = deleteAllProjects;
   $('btn-reset-exercises').onclick = resetExercises;
@@ -139,7 +140,9 @@ function init() {
   $('btn-archive').onclick = toggleArchive;
   $('btn-delete').onclick = deleteProject;
   for (const id of ['sel-backend', 'eng-camps', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', scheduleSave);
-  window.addEventListener('beforeunload', (ev) => { if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
+  // A phone may close the page without saying so: it only hides it.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keepLesson(); });
+  window.addEventListener('beforeunload', (ev) => { keepLesson(); if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
   $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
   const translate = (how) => () => send({ cmd: 'export', ...how, source: app.docs[0].text, params: app.params, assets: editedAssets() });
   $('btn-export').onclick = translate({});

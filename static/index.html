@@ -35,10 +35,10 @@
         <hr>
         <button id="btn-palette" role="menuitem" title="Search every command and lesson">All commands… <kbd>Ctrl K</kbd></button>
         <hr>
-        <button id="btn-reload" role="menuitem" title="Undo your changes to this lesson: back to the version that comes with oxid-qr2">Restore the original lesson</button>
+        <button id="btn-reload" role="menuitem" title="Delete your changes: back to the version that comes with oxid-qr2">Restore the original lesson</button>
         <button id="btn-layout-reset" role="menuitem" title="Back to the original panel arrangement">Reset layout</button>
         <hr>
-        <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode, the theme and the finished lessons. Your projects stay.">Reset all settings…</button>
+        <button id="btn-reset-settings" role="menuitem" title="Forget the layout, the view mode, the theme and the finished lessons. Your projects, and your changes to the lessons, stay.">Reset all settings…</button>
         <button id="btn-reset-exercises" role="menuitem" title="Forget your answers and start every exercise again">Reset all exercises…</button>
         <button id="btn-delete-all" role="menuitem" title="Delete every project of yours, archived ones included">Delete all projects…</button>
       </div>
@@ -152,6 +152,7 @@
     </div>
     <div class="panel-body editor-body">
       <div class="doc-tabs" id="doc-tabs" role="tablist" aria-label="Program files"></div>
+      <div class="lesson-note" id="lesson-note" role="status" hidden><span id="lesson-note-text"></span><span id="lesson-note-buttons"></span></div>
       <div class="param-strip" id="param-strip" hidden></div>
       <div class="twin-row">
         <div class="editor" id="editor">
@@ -488,7 +489,8 @@ measure q -> c;         // measure both qubits</pre>
         <h4>Menu</h4>
         <table>
           <tr><td>Open… / Exercises… / My projects…</td><td>Open the picker, with everything or with one section. <kbd>Ctrl O</kbd> does the same as <b>Open…</b>. The bar at the bottom says what is open.</td></tr>
-          <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored on this computer, in a database of the oxid-qr2 server, and are the same from any browser. <b>Restore the original lesson</b>, <b>Reset all settings…</b> and <b>Delete all projects…</b>, in the same menu, take you back to a clean start.</td></tr>
+          <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored on this computer, in a database of the oxid-qr2 server, and are the same from any browser.</td></tr>
+          <tr><td>Restore the original lesson</td><td>What you change in a lesson is kept in this browser, and its card says <b>Modified</b>. This deletes your changes and brings back the first version. <b>Reset all settings…</b> and <b>Delete all projects…</b>, in the same menu, take you back to a clean start.</td></tr>
           <tr><td>Archive / Delete</td><td>Hide a project, or remove it for good.</td></tr>
           <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file. Dropping it on the page does the same.</td></tr>
           <tr><td>Download this file</td><td>Save the visible tab on your disk.</td></tr>
