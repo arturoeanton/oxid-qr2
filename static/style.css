@@ -10,9 +10,9 @@
   --line-2: light-dark(#b9c3cf, #2f3b4c);
   --text: light-dark(#18212c, #d7dee8);
   --soft: light-dark(#364252, #b6c0cc);
-  --dim: light-dark(#5b6776, #7b8794);
+  --dim: light-dark(#556170, #8894a1);
   --faint: light-dark(#6b7785, #707c89);
-  --accent: light-dark(#087f70, #37e0c8);
+  --accent: light-dark(#066a5d, #37e0c8);
   --accent-2: light-dark(#6a48c9, #b48cff);
   --warn: light-dark(#9a5b00, #ffb454);
   --err: light-dark(#c42b3c, #ff5d6c);
@@ -132,7 +132,8 @@ span.chip-btn { border: 1px solid; white-space: nowrap; }
   display: flex; align-items: center; gap: 4px 12px; padding: 3px 10px; min-height: 30px;
   border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--dim);
 }
-.statusbar button, .statusbar select { font-size: 12px; padding: 1px 8px; }
+.statusbar button, .statusbar select { font-size: 12px; padding: 1px 8px; min-height: 24px; }
+.statusbar .menu-list button { padding: 6px 10px; }
 .statusbar .metrics { min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
 .statusbar .pill { border: 0; padding: 0; background: none !important; text-transform: none; letter-spacing: 0; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
 .statusbar .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
@@ -242,9 +243,9 @@ button.primary { background: color-mix(in srgb, var(--accent) 12%, transparent);
 #spec-tools:not([hidden]), #shots-tools:not([hidden]) { display: flex; align-items: center; gap: 8px; }
 #shots-tools select { width: auto; padding: 0 4px; font-size: 11px; }
 #btn-many { font-variant-numeric: tabular-nums; }
-button.mini { padding: 0 7px; font-size: 11px; }
+button.mini { padding: 0 7px; font-size: 11px; min-height: 24px; }
 .seg { display: inline-flex; }
-.seg button { border-radius: 0; padding: 0 8px; font-size: 11px; color: var(--dim); margin-left: -1px; }
+.seg button { min-height: 24px; border-radius: 0; padding: 0 8px; font-size: 11px; color: var(--dim); margin-left: -1px; }
 .seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
 .seg button:last-child { border-radius: 0 5px 5px 0; }
 .seg button:only-child { border-radius: 5px; }
@@ -363,7 +364,7 @@ button.mini { padding: 0 7px; font-size: 11px; }
 .tk-tag { color: var(--accent-2); }
 .tk-attr { color: var(--tk-fn); }
 .doc-tabs { display: flex; gap: 2px; align-items: center; flex: 0 0 auto; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.doc-tabs .tab { font-family: var(--mono); border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; background: transparent; color: var(--dim); padding: 2px 10px; font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-tabs .tab { min-height: 24px; font-family: var(--mono); border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; background: transparent; color: var(--dim); padding: 2px 10px; font-size: 11.5px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-tabs .tab.active { color: var(--accent); background: var(--sunken); border-color: var(--line); }
 .doc-tabs .tab.edited::after { content: " ●"; color: var(--warn); }
 .doc-tabs .spacer { flex: 1 0 0; }
@@ -672,7 +673,7 @@ body[data-mode="lab"] .say { display: none; }
 #ai { flex: 0 0 var(--ai-width, 400px); min-width: 0; margin: 10px 10px 10px 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .ai-head { display: flex; align-items: center; gap: 2px; padding: 5px 6px 5px 12px; border-bottom: 1px solid var(--line); }
 .ai-head b { margin-right: auto; }
-.ai-head button { border: 0; background: transparent; color: var(--dim); font-size: 12px; padding: 3px 8px; }
+.ai-head button { min-width: 28px; min-height: 28px; border: 0; background: transparent; color: var(--dim); font-size: 12px; padding: 3px 8px; }
 #ai-chat { flex: 1; min-height: 0; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 16px; font-size: 13.5px; line-height: 1.55; color: var(--soft); overflow-wrap: anywhere; }
 #ai-chat:focus-visible { outline-offset: -3px; }
 .ai-turn { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
