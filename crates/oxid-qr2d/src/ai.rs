@@ -479,7 +479,10 @@ fn request_body(kind: Kind, account: &Account, messages: &[Value], tools: &[Valu
                         blocks.extend(calls(m).iter().map(|c| json!({"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["args"]})));
                         blocks.into()
                     });
-                    out.push(json!({"role": "assistant", "content": content}));
+                    // An empty message is refused, and would block the conversation for good.
+                    if content.as_array().is_none_or(|c| !c.is_empty()) {
+                        out.push(json!({"role": "assistant", "content": content}));
+                    }
                 }
                 Some("tool") => {
                     let block = json!({"type": "tool_result", "tool_use_id": m["id"], "content": text(m), "is_error": m["failed"] == true});
@@ -559,6 +562,8 @@ struct Reply {
     text: String,
     thinking: String,
     calls: Vec<Call>,
+    /// OpenAI style: where the pieces of an index go now, if its number was used for another call before.
+    moved: BTreeMap<usize, usize>,
     /// Anthropic only: the content blocks as they arrive.
     blocks: Vec<Value>,
     reason: String,
@@ -567,7 +572,7 @@ struct Reply {
 
 impl Reply {
     fn new(kind: Kind, model: &str) -> Reply {
-        Reply { kind, model: model.into(), text: String::new(), thinking: String::new(), calls: vec![], blocks: vec![], reason: String::new(), finished: false }
+        Reply { kind, model: model.into(), text: String::new(), thinking: String::new(), calls: vec![], moved: BTreeMap::new(), blocks: vec![], reason: String::new(), finished: false }
     }
 
     /// Consumes one line of the stream: NDJSON (Ollama) or SSE (the others).
@@ -654,12 +659,20 @@ impl Reply {
         let thought = d["reasoning_content"].as_str().or(d["reasoning"].as_str()).unwrap_or("");
         let mut out: Vec<Value> = [self.think(thought), self.say(d["content"].as_str().unwrap_or(""))].into_iter().flatten().collect();
         for c in d["tool_calls"].as_array().into_iter().flatten() {
-            let i = c["index"].as_u64().map_or(self.calls.len(), |i| i as usize).min(63);
+            let index = c["index"].as_u64().map_or(self.calls.len(), |i| i as usize).min(63);
+            // Some servers give every call the index 0: a new id is a new call,
+            // and the pieces without one belong to the latest.
+            let id = c["id"].as_str().filter(|id| !id.is_empty());
+            let mut i = self.moved.get(&index).copied().unwrap_or(index);
+            if id.is_some_and(|id| self.calls.get(i).is_some_and(|call| !call.id.is_empty() && call.id != id)) {
+                i = self.calls.len();
+                self.moved.insert(index, i);
+            }
             while self.calls.len() <= i {
                 self.calls.push(Call::default());
             }
             let call = &mut self.calls[i];
-            if let Some(id) = c["id"].as_str() {
+            if let Some(id) = id {
                 call.id = id.into();
             }
             if let Some(name) = c["function"]["name"].as_str().filter(|n| !n.is_empty()) {
@@ -668,7 +681,11 @@ impl Reply {
                 }
                 call.name = name.into();
             }
-            call.args += c["function"]["arguments"].as_str().unwrap_or("");
+            match &c["function"]["arguments"] {
+                Value::Null => {}
+                Value::String(piece) => call.args += piece,
+                whole => call.args = whole.to_string(),
+            }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
             self.reason = reason.into();
@@ -829,6 +846,16 @@ mod tests {
             "data: [DONE]",
         ]);
         assert_eq!(done["tool_calls"], json!([{"id": "a1", "name": "edit_file", "args": {"file": "a.qr2"}}]));
+        // Two calls with the same index, and arguments already as an object.
+        let (_, done) = play(Kind::OpenAi, &[
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"compile","arguments":"{}"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"b","function":{"name":"run_program","arguments":"{\"shots\""}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":5}"}}]}}]}"#,
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c","function":{"name":"run","arguments":{"shots":7}}}]}}]}"#,
+            "data: [DONE]",
+        ]);
+        let args: Vec<_> = done["tool_calls"].as_array().unwrap().iter().map(|c| (c["id"].as_str().unwrap(), c["args"].to_string())).collect();
+        assert_eq!(args, [("a", "{}".into()), ("b", r#"{"shots":5}"#.into()), ("c", r#"{"shots":7}"#.into())]);
         // Broken arguments are reported, never guessed.
         let (_, done) = play(Kind::OpenAi, &[r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a1","function":{"name":"x","arguments":"{\"file\":"}}]},"finish_reason":"length"}]}"#, "data: [DONE]"]);
         assert_eq!((done["reason"].as_str(), done["tool_calls"][0]["invalid"].as_str()), (Some("length"), Some("{\"file\":")));
@@ -862,6 +889,8 @@ mod tests {
         let same = request_body(Kind::Anthropic, &account("m"), &history, &[]);
         assert_eq!(&same["messages"][1]["content"], raw);
         assert_eq!(same["messages"][2]["content"].as_array().unwrap().len(), 2);
+        let blank = request_body(Kind::Anthropic, &account("m"), &[json!({"role": "user", "content": "a"}), json!({"role": "assistant", "content": "\n\n"}), json!({"role": "user", "content": "b"})], &[]);
+        assert!(blank["messages"].as_array().unwrap().iter().all(|m| !m["content"].as_array().unwrap().is_empty()));
         let other = request_body(Kind::Anthropic, &account("other"), &history, &[]);
         assert_eq!(other["messages"][1]["content"][0]["type"], "text");
     }
