@@ -28,6 +28,7 @@ export function openExercise(id) {
   if (!e) return openEntry(app.examples[0].id);
   app.project = app.lesson = null;
   app.exercise = id;
+  Dock.open('qubits');   // the task is written there
   showNextLesson(false);
   setSource(`${id}.qr2`, allExercises()[id]?.source ?? e.source);
   // Exercises are about the ideal case.

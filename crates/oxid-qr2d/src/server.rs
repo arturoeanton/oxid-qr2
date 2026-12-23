@@ -31,6 +31,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("exercises.js", include_str!("../../../static/js/exercises.js")),
     ("editor.js", include_str!("../../../static/js/editor.js")),
     ("engine.js", include_str!("../../../static/js/engine.js")),
+    ("footer.js", include_str!("../../../static/js/footer.js")),
     ("log.js", include_str!("../../../static/js/log.js")),
     ("panel.js", include_str!("../../../static/js/panel.js")),
     ("projects.js", include_str!("../../../static/js/projects.js")),

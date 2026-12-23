@@ -1061,6 +1061,51 @@ def usable_without_a_mouse_or_without_seeing_the_drawings(ide):
 
 
 @test
+def panels_close_and_come_back_from_the_bar_below(ide):
+    ide.resize(1440, 900)
+    try:
+        ide.open("02_bell_and_spooky_collapse", mode="lab")
+        ide.js("Dock.reset()")
+        width = lambda p: ide.rect(f"[data-panel={p}]")[2]
+        chips = lambda: ide.js("[...document.querySelectorAll('#panels-closed button')].map(b => b.textContent)")
+        check(chips() == [], f"nothing is closed yet: {chips()}")
+        height = ide.rect("[data-panel=qubits]")[3]
+        ide.click("[data-panel=circuit] .btn-close")
+        check(width("circuit") == 0 and ide.rect("[data-panel=qubits]")[3] > height + 100, "the room of a closed panel goes to its neighbour")
+        check(ide.js("document.activeElement.id") == "btn-panels", "the keyboard goes on from the Panels button")
+        # Alone in the centre, a panel of little weight still fills it.
+        ide.click("#panels-closed button")
+        ide.click("[data-panel=qubits] .btn-close")
+        ide.click("[data-panel=output] .btn-close")
+        check(ide.rect("[data-panel=circuit]")[3] > 700, "the only panel of the centre fills it")
+        ide.click("[data-panel=circuit] .btn-close")
+        check(width("editor") > 1400, "the editor alone takes the whole width")
+        ide.click("[data-panel=editor] .btn-close")
+        check(ide.rect(".dock-blank")[2] > 0 and len(chips()) == 4, f"with everything closed there is a way back: {chips()}")
+        # It is remembered, and the menu brings each one back.
+        ide.open("02_bell_and_spooky_collapse")
+        check(width("editor") == 0, "closed panels stay closed after reloading")
+        ide.click("#btn-panels")
+        ide.js("[...document.querySelectorAll('#panels-list button')].find(b => b.textContent === 'Editor').click()")
+        check(width("editor") > 1400 and ide.js("document.querySelector('#panels-list [aria-checked=true]').textContent") == "Editor", "the menu opens the editor again")
+        ide.click(".topbar")
+        check(ide.js("document.getElementById('panels-list').hidden"), "a click elsewhere closes the menu")
+        ide.js("Dock.openAll()")
+        # Maximized, a panel leaves both bars in view.
+        ide.click("[data-panel=circuit] .btn-max")
+        top, bottom = ide.rect("[data-panel=circuit]")[1], sum(ide.rect("[data-panel=circuit]")[1::2])
+        check(top >= ide.rect(".topbar")[3] - 1 and bottom <= ide.rect(".statusbar")[1] + 1, "a maximized panel must not cover the bars")
+        ide.key("Escape", vk=27)
+        # The bar on top is a single row, however wide the window is.
+        for w in (1000, 1200, 1728):
+            ide.resize(w, 900)
+            check(ide.rect(".topbar")[3] < 50, f"at {w} the top bar takes {ide.rect('.topbar')[3]} px")
+        ide.js("Dock.reset()")
+    finally:
+        ide.resize(1600, 1000)
+
+
+@test
 def fits_small_windows_and_phones(ide):
     inside = """(() => { const W = innerWidth; return [...document.querySelectorAll('header *, .panel-head *, #ibm:not([hidden]) .help-box *')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.right > W + 1 || r.left < -1); }).map(e => e.id || e.className || e.tagName).join(', '); })()"""
     try:
@@ -1079,7 +1124,7 @@ def fits_small_windows_and_phones(ide):
         check(qubits < editor and qubits < 400, f"the qubits should come first and be visible without scrolling (qubits at {qubits}, editor at {editor})")
         # The run controls stay on screen while reading further down.
         ide.js("scrollTo(0, 600)")
-        ide.wait("scrollY > 300", what="the page to scroll")
+        ide.wait("scrollY > 150", what="the page to scroll")
         top = ide.rect("#btn-run")[1]
         check(0 <= top < 200, f"the Run button should stay in view after scrolling (at {top})")
         # Dialogs use the whole screen and nothing in them is cut off.
@@ -1196,9 +1241,18 @@ def projects_live_on_the_server(ide):
     check(not ide.js("window.__broken"), "text inside a project must never run as code of the page")
 
 
+def only_projects(ide, *wanted):
+    """Leaves on the server these projects and no other, whatever ran before."""
+    ide.js("fetch('/api/store/projects', { method: 'DELETE' }).then(r => r.json())")
+    for name in wanted:
+        project = {"main": "a.qr2", "backend": "exact", "archived": False, "files": {"a.qr2": "qreg q[1]; h q[0];"}}
+        ide.js(f"fetch('/api/store/projects/{name}', {{ method: 'PUT', headers: {{ 'content-type': 'application/json' }}, body: JSON.stringify({json.dumps(project)}) }}).then(r => r.json())")
+
+
 @test
 def browser_projects_of_older_versions_move_to_the_server(ide):
     ide.open("01_superposition_and_phase")
+    only_projects(ide, "kept")
     old = {"kept": {"main": "a.qr2", "backend": "exact", "archived": False, "files": {"a.qr2": "qreg q[1]; x q[0];"}},
            "older": {"main": "b.qr2", "backend": "exact", "archived": False, "files": {"b.qr2": "qreg q[1]; h q[0];"}}}
     ide.js(f"localStorage.setItem('oxid-qr2.projects.v1', JSON.stringify({json.dumps(old)})); localStorage.setItem('oxid-qr2.mode', 'lab'); localStorage.setItem('oxid-qr2.lessons-done', '[]')")
@@ -1211,6 +1265,8 @@ def browser_projects_of_older_versions_move_to_the_server(ide):
 @test
 def resets_go_back_to_the_server_content(ide):
     ide.open("01_superposition_and_phase")
+    only_projects(ide, "one", "two")
+    ide.open("01_superposition_and_phase")
     original = ide.js("document.getElementById('src').value")
     set_source(ide, "qreg q[1];\nx q[0];\n")
     ide.click("#btn-reload")
@@ -1219,7 +1275,7 @@ def resets_go_back_to_the_server_content(ide):
     ide.click("[data-mode=lab]")
     ide.wait(f"{STORED}.then(d => d.settings.mode === 'lab')", what="the view mode on the server")
     before = names(ide)
-    check(before, "the earlier tests should have left projects")
+    check(before == ["one", "two"], f"the projects to begin with: {before}")
     ide.js("window.__old = 1; window.confirm = () => true")
     ide.click("#btn-reset-settings")
     ide.wait("!window.__old && document.readyState === 'complete' && !!window.qr2ide && !!window.qr2ide.app.compiled", what="the page to start again")
@@ -1249,6 +1305,8 @@ def unsaved_changes_are_retried(ide):
 
 @test
 def one_refused_change_does_not_hold_up_the_others(ide):
+    ide.open("01_superposition_and_phase")
+    only_projects(ide)
     ide.open("01_superposition_and_phase")
     ide.js("window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).includes('/projects/too_big') ? Promise.resolve(new Response('', { status: 413 })) : window.__fetch(u, o))")
     ide.js("window.prompt = () => 'too_big'; document.getElementById('btn-new').click()")
@@ -1613,7 +1671,13 @@ def the_page_rests_when_nothing_changes(ide):
 
 def main():
     wanted = sys.argv[1:]
-    chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)]
+    # `--part 2/3` runs one third of them: check.sh runs the parts side by side.
+    part, parts = 1, 1
+    if "--part" in wanted:
+        at = wanted.index("--part")
+        part, parts = map(int, wanted[at + 1].split("/"))
+        del wanted[at:at + 2]
+    chosen = [t for t in TESTS if not wanted or any(w in t.__name__ for w in wanted)][part - 1::parts]
     ide = Ide()
     failed = 0
     try:

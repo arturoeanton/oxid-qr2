@@ -191,7 +191,7 @@ export function revealLine(line) {
   if (app.doc !== 0) showDoc(0);
   const el = app.lineEls[line - 1];
   if (!el) return;
-  if (Dock.isCollapsed('editor')) Dock.collapse('editor', false);
+  Dock.open('editor');
   const box = $('editor').getBoundingClientRect(), r = el.getBoundingClientRect();
   $('editor').scrollTop += r.top - box.top - box.height / 2;
   el.classList.add('peek');
@@ -201,7 +201,7 @@ export function revealLine(line) {
 export function tick(time) {
   requestAnimationFrame(tick);   // first: a drawing that fails must not stop the others
   if (!timeToDraw(time)) return;
-  if (!Dock.isCollapsed('circuit')) drawCircuit();
-  if (!Dock.isCollapsed('qubits')) drawQubits(time);
-  if (app.out === 'spectrum' && !Dock.isHidden('output') && !Dock.isCollapsed('output')) drawSpectrum();
+  if (Dock.isOpen('circuit')) drawCircuit();
+  if (Dock.isOpen('qubits')) drawQubits(time);
+  if (app.out === 'spectrum' && Dock.isOpen('output')) drawSpectrum();
 }

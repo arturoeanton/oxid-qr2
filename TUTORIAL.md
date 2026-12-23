@@ -88,7 +88,7 @@ The other transport buttons:
 
 - `▶` (**run**) executes the program to the end without pausing.
 - `⏸` (**pause**) interrupts a long run; `▶` continues it.
-- `■ Stop` ends whatever is running and goes back to the start: the program, many runs, or what a form was doing (such as breaking a key in lesson 11). It turns red while there is something to stop.
+- `■` (Stop) ends whatever is running and goes back to the start: the program, many runs, or what a form was doing (such as breaking a key in lesson 11). It turns red while there is something to stop.
 - `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
 - `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
 
@@ -269,7 +269,7 @@ The tabs of the Output panel:
 - **Log** keeps every breakpoint message, result and error of the session. **clear** empties it.
 - **Spectrum** has two modes. **Amplitudes** draws the probability of each basis state, with the colour of the bar giving its phase; **CSV** saves them as a table (the 64 most likely). **Measurements** draws a histogram of the results of the runs so far.
 
-One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and **■ Stop** ends it. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
+One run of a quantum program gives one answer; the probabilities only show after many. Press `×1000` in the top bar: the program runs a thousand times without drawing each one, and the histogram opens. Each press adds to the count, and **■** ends it. Next to the histogram you can choose how many runs each press makes, look at one classical register or at all of them together, and save the table with **CSV**. Point at a bar to read its count and its statistical error (± one standard deviation). The count starts again when the program or the engine changes.
 
 ![A thousand runs of the Fourier transform lesson: only multiples of 32 come out](docs/img/35-many-runs.png)
 
@@ -623,7 +623,7 @@ When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), th
 | `⏭` | Step: execute one statement |
 | `⏮` | Step back: undo the last statement |
 | `⏪` | Go back to the previous breakpoint |
-| `■ Stop` | Stop whatever is running and go back to the start |
+| `■` | Stop whatever is running and go back to the start |
 | `⏸` | Pause a run |
 | `↺` | Reset to `|00…0⟩` |
 | `×1000` | Run many times and count the measurements |

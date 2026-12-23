@@ -142,12 +142,15 @@ onTheme(() => { for (const p of [...app.panels, ...guests]) post(p, 'theme', { s
 // A guest is the same isolated iframe, with the same bridge; only who answers
 // its messages changes: `onMessage(m)` gets each one, already checked.
 const guests = [];
+/** A change of theme while the form was loading would be lost: it is told again. */
+const keepsTheme = (iframe) => iframe.addEventListener('load', () => post({ iframe }, 'theme', { scheme: colorScheme() }));
 export function mountGuest(host, panel, onMessage) {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', 'allow-scripts');
   iframe.setAttribute('referrerpolicy', 'no-referrer');
   iframe.title = `Program form: ${panel.name}`;
   iframe.srcdoc = panelDoc(panel.html);
+  keepsTheme(iframe);
   host.append(iframe);
   const guest = { name: panel.name, html: panel.html, iframe, key: `g${++panelSeq}`, onMessage };
   guests.push(guest);
@@ -172,6 +175,7 @@ export function mountPanels(list) {
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.title = `Program panel: ${u.name}`;
     iframe.srcdoc = panelDoc(u.html);
+    keepsTheme(iframe);
     $('ui-host').append(iframe);
     return { name: u.name, html: u.html, iframe, key: `p${++panelSeq}` };
   });
@@ -189,7 +193,7 @@ export function mountPanels(list) {
   Dock.setTitle('ui', list.length === 1 ? `Program panel · ${list[0].name}` : 'Program panel');
   // Without a form the panel does not exist: there is nothing to show.
   Dock.setHidden('ui', list.length === 0);
-  if (list.length) Dock.collapse('ui', false);
+  if (list.length) Dock.open('ui');
 }
 function showPanel(index) {
   app.panels.forEach((p, i) => { p.iframe.hidden = i !== index; });

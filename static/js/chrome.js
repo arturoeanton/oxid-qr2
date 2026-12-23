@@ -9,6 +9,7 @@ import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
 import { initTheme, setTheme } from './theme.js';
+import { panelEntries } from './footer.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Project menu, engine drawer, view modes and command palette
@@ -64,6 +65,8 @@ function commands() {
     ['Clear the log', click('btn-log-clear')],
     ...(app.runs.total ? [['Download the counted runs (CSV)', click('btn-csv')]] : []),
     ['Wrap long lines: toggle', () => $('chk-wrap').click()],
+    ...panelEntries().map((p) => [`Panel: ${p.open ? 'close' : 'open'} ${p.title}`, p.toggle]),
+    ['Panel: open them all', () => Dock.openAll()],
     ['Reset layout', click('btn-layout-reset')],
     ...(lessonThread().current ? [['Restore the original lesson', click('btn-reload')]] : []),
     ['Reset all settings…', click('btn-reset-settings')],

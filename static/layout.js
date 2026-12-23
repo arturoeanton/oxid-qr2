@@ -2,9 +2,11 @@
 //
 // Takes every <section data-panel="id" data-title="…" data-zone="left|center|right|bottom">
 // and gives it a header with dragging (drag & drop between zones), a "move to"
-// menu (the accessible alternative to dragging), collapse and maximize (Esc to
-// go back). There are draggable splitters between zones and between panels. The
-// state (order, sizes, collapsed) is kept by the caller (`saved`, `onSave`).
+// menu (the accessible alternative to dragging), maximize (Esc to go back) and
+// close: a closed panel leaves its room to the others, and the caller offers a
+// way to bring it back (js/footer.js, with `list`, `open` and `close`). There are
+// draggable splitters between zones and between panels. The state (order,
+// sizes, closed) is kept by the caller (`saved`, `onSave`).
 //
 // This file knows nothing about the simulator: it only arranges boxes.
 (function () {
@@ -17,14 +19,14 @@
 
   // ── State ─────────────────────────────────────────────────────────────
   function defaults() {
-    const zones = { left: [], center: [], right: [], bottom: [] }, weight = {}, collapsedNarrow = {};
+    const zones = { left: [], center: [], right: [], bottom: [] }, weight = {}, closedNarrow = {};
     for (const [id, p] of Object.entries(dock.panels)) {
       zones[p.home].push(id);
       weight[id] = p.weight;
-      // On narrow screens everything starts collapsed except the essentials.
-      if (!dock.narrowOpen.includes(id)) collapsedNarrow[id] = true;
+      // On narrow screens everything starts closed except the essentials.
+      if (!dock.narrowOpen.includes(id)) closedNarrow[id] = true;
     }
-    return { v: 1, zones, weight, size: { left: 0.31, right: 0.27, bottom: 230 }, collapsed: {}, collapsedNarrow };
+    return { v: 1, zones, weight, size: { left: 0.31, right: 0.27, bottom: 230 }, closed: {}, closedNarrow };
   }
 
   function load() {
@@ -47,16 +49,17 @@
     return {
       v: 1, zones, weight,
       size: { left: num(size.left, 0.1, 0.7, base.size.left), right: num(size.right, 0.1, 0.7, base.size.right), bottom: num(size.bottom, 60, 2000, base.size.bottom) },
-      collapsed: { ...(saved.collapsed || {}) },
-      collapsedNarrow: { ...base.collapsedNarrow, ...(saved.collapsedNarrow || {}) },
+      // `collapsed` is what it was called when a panel left its header behind.
+      closed: { ...(saved.closed || saved.collapsed || {}) },
+      closedNarrow: { ...base.closedNarrow, ...(saved.closedNarrow || saved.collapsedNarrow || {}) },
     };
   }
 
   function save() {
     dock.onSave(dock.state);
   }
-  const collapsedMap = () => (narrow.matches ? dock.state.collapsedNarrow : dock.state.collapsed);
-  const isCollapsed = (id) => !!collapsedMap()[id];
+  const closedMap = () => (narrow.matches ? dock.state.closedNarrow : dock.state.closed);
+  const isClosed = (id) => !!closedMap()[id];
   const zoneOf = (id) => ZONES.find((z) => dock.state.zones[z].includes(id));
 
   // ── Construction ──────────────────────────────────────────────────────
@@ -86,8 +89,8 @@
       return b;
     };
     mk('btn-move', 'Move to another zone', '⇄', (b) => toggleMoveMenu(id, b));
-    const bCol = mk('btn-collapse', 'Collapse / expand', '▾', () => setCollapsed(id, !isCollapsed(id)));
     mk('btn-max', 'Maximize (Esc to go back)', '⤢', () => toggleMax(id));
+    mk('btn-close', 'Close (bring it back from Panels, below)', '✕', () => setClosed(id, true));
     head.append(btns);
     section.prepend(head);
 
@@ -104,7 +107,7 @@
     head.addEventListener('dragend', endDrag);
     head.addEventListener('dblclick', (ev) => { if (!ev.target.closest('button, select, input, label')) toggleMax(id); });
 
-    dock.panels[id] = { el: section, head, title, bCol, home: ZONES.includes(section.dataset.zone) ? section.dataset.zone : 'center', weight: +section.dataset.weight || 1 };
+    dock.panels[id] = { el: section, head, title, name: title.textContent, home: ZONES.includes(section.dataset.zone) ? section.dataset.zone : 'center', weight: +section.dataset.weight || 1 };
   }
 
   function buildSkeleton() {
@@ -129,6 +132,12 @@
     dock.limbo = el('div');
     dock.limbo.hidden = true;
     dock.root.append(dock.limbo);
+    dock.row = row;
+    dock.blank = el('div', 'dock-blank', 'Every panel is closed.');
+    const all = el('button', 'primary', 'Show the panels');
+    all.type = 'button'; all.addEventListener('click', openAll);
+    dock.blank.append(all);
+    dock.root.prepend(dock.blank);
   }
 
   // ── Render ────────────────────────────────────────────────────────────
@@ -140,31 +149,33 @@
     else if (!narrow.matches && first) row.insertBefore(dock.zones.center, dock.splits.right);
   }
 
+  // Weights are relative, and flexbox leaves room unused when they add up to less than 1.
+  const grow = (id) => 20 * dock.state.weight[id];
+
   function render() {
-    const st = dock.state;
+    const st = dock.state, busy = {};
     orderZones();
     for (const z of ZONES) {
       // Hidden panels (no content, or outside the view mode) take no space.
       const zone = dock.zones[z], ids = st.zones[z].filter((id) => !dock.hidden[id]);
       const column = z !== 'bottom';
-      // Desired list: panels with a splitter between every two expanded neighbours.
+      // Desired list: panels with a splitter between every two open neighbours.
+      // The closed ones stay in their place, out of sight.
       const wanted = [];
-      ids.forEach((id, i) => {
-        const p = dock.panels[id];
-        const collapsed = isCollapsed(id);
-        p.el.classList.toggle('collapsed', collapsed);
-        p.el.style.flexGrow = st.weight[id];
-        p.bCol.textContent = collapsed ? '▸' : '▾';
-        p.bCol.setAttribute('aria-expanded', String(!collapsed));
-        if (i > 0) {
+      let before = null;
+      for (const id of ids) {
+        const p = dock.panels[id], closed = isClosed(id), left = before;
+        p.el.classList.toggle('closed', closed);
+        p.el.style.flexGrow = grow(id);
+        if (!closed && left) {
           const s = el('div', `split psplit ${column ? 'h' : 'v'}`);
           s.setAttribute('role', 'separator');
-          if (collapsed || isCollapsed(ids[i - 1])) s.classList.add('off');
-          s.addEventListener('pointerdown', (ev) => startPanelResize(ev, s, ids[i - 1], id, column));
+          s.addEventListener('pointerdown', (ev) => startPanelResize(ev, s, left, id, column));
           wanted.push(s);
         }
+        if (!closed) before = id;
         wanted.push(p.el);
-      });
+      }
       // Synchronize without re-inserting panels that are already in place: moving
       // an <iframe> in the DOM reloads it, which would restart the program's panel.
       // Hidden ones stay in the document (in an invisible store), so the rest of
@@ -173,23 +184,34 @@
       for (const child of [...zone.children]) if (!ids.some((id) => dock.panels[id].el === child)) child.remove();
       wanted.forEach((node, i) => { if (zone.children[i] !== node) zone.insertBefore(node, zone.children[i] || null); });
 
-      const allCollapsed = ids.length > 0 && ids.every(isCollapsed);
-      zone.classList.toggle('empty', ids.length === 0);
-      zone.classList.toggle('rail', allCollapsed && (z === 'left' || z === 'right'));
-      if (z === 'left' || z === 'right') zone.style.flex = `0 0 ${(st.size[z] * 100).toFixed(2)}%`;
-      if (z === 'bottom') zone.style.flex = allCollapsed ? '0 0 auto' : `0 0 ${Math.round(st.size.bottom)}px`;
-      if (z !== 'center') dock.splits[z].classList.toggle('off', ids.length === 0 || allCollapsed);
+      busy[z] = before !== null;
+      zone.classList.toggle('empty', !busy[z]);
     }
+    // What is open takes all the room: without a centre a side grows, and
+    // without anything above, the bottom does.
+    const grows = busy.center ? 'center' : busy.left ? 'left' : 'right', row = busy.left || busy.center || busy.right;
+    for (const z of ['left', 'right']) dock.zones[z].style.flex = z === grows ? '1 1 0' : `0 0 ${(st.size[z] * 100).toFixed(2)}%`;
+    dock.zones.bottom.style.flex = row ? `0 0 ${Math.round(st.size.bottom)}px` : '1 1 0';
+    dock.row.classList.toggle('off', !row);
+    dock.blank.hidden = row || busy.bottom;
+    dock.splits.left.classList.toggle('off', !busy.left || !busy.center);
+    dock.splits.right.classList.toggle('off', !busy.right || !(busy.left || busy.center));
+    dock.splits.bottom.classList.toggle('off', !busy.bottom || !row);
     save();
+    if (dock.onChange) dock.onChange();
   }
 
   // ── Actions ───────────────────────────────────────────────────────────
-  function setCollapsed(id, value) {
-    if (!dock.panels[id] || isCollapsed(id) === value) return;
-    collapsedMap()[id] = value;
-    if (value) dock.panels[id].el.classList.remove('maximized');
+  function setClosed(id, value) {
+    if (!dock.panels[id] || isClosed(id) === value) return;
+    closedMap()[id] = value;
+    // Whatever is opened must be seen: nothing stays maximized on top of it.
+    document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
     render();
-    if (dock.onChange) dock.onChange(id, { collapsed: value });
+  }
+  function openAll() {
+    for (const id of Object.keys(dock.panels)) closedMap()[id] = false;
+    render();
   }
 
   function toggleMax(id) {
@@ -197,7 +219,7 @@
     const on = !p.el.classList.contains('maximized');
     document.querySelectorAll('.panel.maximized').forEach((e) => e.classList.remove('maximized'));
     if (on) {
-      if (isCollapsed(id)) setCollapsed(id, false);
+      setClosed(id, false);
       p.el.classList.add('maximized');
     }
   }
@@ -313,8 +335,8 @@
       const size = Math.min(total - 40, Math.max(40, a0 + (column ? e.clientY : e.clientX) - start));
       st.weight[idA] = Math.max(0.05, weights * size / total);
       st.weight[idB] = Math.max(0.05, weights - st.weight[idA]);
-      a.style.flexGrow = st.weight[idA];
-      b.style.flexGrow = st.weight[idB];
+      a.style.flexGrow = grow(idA);
+      b.style.flexGrow = grow(idB);
     });
   }
 
@@ -341,8 +363,12 @@
       dock.state = defaults();
       render();
     },
-    collapse: setCollapsed,
-    isCollapsed,
+    open: (id) => setClosed(id, false),
+    close: (id) => setClosed(id, true),
+    openAll,
+    isOpen: (id) => !!dock.panels[id] && !isClosed(id) && !dock.hidden[id],
+    /** Every panel, in order: `hidden` ones do not exist for now. */
+    list: () => ZONES.flatMap((z) => dock.state.zones[z]).map((id) => ({ id, title: dock.panels[id].name, open: window.Dock.isOpen(id), hidden: !!dock.hidden[id] })),
     /** Takes a panel out of view (or brings it back) without touching the saved arrangement. */
     setHidden(id, value) {
       if (!dock.panels[id] || !!dock.hidden[id] === !!value) return;
@@ -350,7 +376,6 @@
       if (value) dock.panels[id].el.classList.remove('maximized');
       render();
     },
-    isHidden: (id) => !!dock.hidden[id],
     setTitle(id, text) { if (dock.panels[id]) dock.panels[id].title.textContent = text; },
   };
 })();

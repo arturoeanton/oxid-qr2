@@ -17,6 +17,7 @@ import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, initProjects, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
+import { initFooter, paintPanels } from './js/footer.js';
 import { initTyping } from './js/typing.js';
 import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
@@ -79,10 +80,11 @@ function init() {
   }
   app.docs = [{ kind: 'qr2', name: 'program.qr2', text: '' }];
   initStore();
-  Dock.init({ root: $('dock'), store: $('panel-store'), saved: setting('layout', null), onSave: (state) => saveSetting('layout', state), narrowOpen: ['editor', 'qubits'] });
+  Dock.init({ root: $('dock'), store: $('panel-store'), saved: setting('layout', null), onSave: (state) => saveSetting('layout', state), narrowOpen: ['editor', 'qubits'], onChange: paintPanels });
   Dock.setHidden('ui', true);
   initChrome();
   initRuns();
+  initFooter();
   $('btn-svg').onclick = saveCircuit;
   initProjects();
   $('btn-layout-reset').onclick = () => Dock.reset();

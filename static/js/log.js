@@ -45,7 +45,7 @@ export function showOutput(tab, reveal = false) {
   $('out-spectrum').hidden = tab !== 'spectrum';
   $('spec-tools').hidden = tab !== 'spectrum';
   $('btn-log-clear').hidden = tab !== 'log';
-  if (reveal) { if (app.mode !== 'lab') setMode('lab'); Dock.collapse('output', false); }
+  if (reveal) { if (app.mode !== 'lab') setMode('lab'); Dock.open('output'); }
 }
 export function setMode(mode) {
   app.mode = mode === 'lab' ? 'lab' : 'learn';

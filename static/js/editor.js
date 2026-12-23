@@ -165,7 +165,7 @@ export function markLines(follow) {
   if (active) active.classList.add('active');
   if (error) error.classList.add('error');
   const target = error || (follow && document.activeElement !== $('src') ? active : null);
-  if (target && !Dock.isCollapsed('editor')) {
+  if (target && Dock.isOpen('editor')) {
     const box = $('editor').getBoundingClientRect(), r = target.getBoundingClientRect();
     if (r.top < box.top + 4 || r.bottom > box.bottom - 24) $('editor').scrollTop += r.top - box.top - box.height / 2;
   }

@@ -11,7 +11,8 @@ OUT=$(mktemp -d) || exit 1
 trap 'rm -rf "$OUT"' EXIT
 
 cargo test --workspace > "$OUT/rust" 2>&1 & rust=$!
-python3 tools/ui/test_ui.py > "$OUT/ui" 2>&1 & ui=$!
+uis=
+for part in 1 2 3; do python3 tools/ui/test_ui.py --part $part/3 > "$OUT/ui$part" 2>&1 & uis="$uis $!"; done
 if [ -x "$PY" ]; then
   "$PY" tools/compare_with_qiskit.py > "$OUT/qiskit" 2>&1 & qiskit=$!
   "$PY" -m unittest discover -s python/tests > "$OUT/package" 2>&1 & package=$!
@@ -20,8 +21,12 @@ fi
 failed=0
 if wait $rust; then echo "Rust tests: $(grep -c '\.\.\. ok' "$OUT/rust") passed"
 else grep -E "^error|FAILED|panicked" -A4 "$OUT/rust"; echo "Rust tests failed"; failed=1; fi
-if wait $ui; then echo "UI tests: $(tail -1 "$OUT/ui")"
-else grep "FAIL" "$OUT/ui" || tail -20 "$OUT/ui"; echo "UI tests failed"; failed=1; fi
+part=0
+for ui in $uis; do
+  part=$((part + 1))
+  if wait $ui; then echo "UI tests, part $part: $(tail -1 "$OUT/ui$part")"
+  else grep "FAIL" "$OUT/ui$part" || tail -20 "$OUT/ui$part"; echo "UI tests failed"; failed=1; fi
+done
 if [ -n "$qiskit" ]; then
   if wait $qiskit; then echo "Qiskit: $(tail -1 "$OUT/qiskit")"
   else cat "$OUT/qiskit"; echo "Qiskit comparison failed"; failed=1; fi

@@ -38,42 +38,23 @@
     </div>
   </div>
   <div class="bar-group transport" role="toolbar" aria-label="Execution">
-    <button id="btn-prev" title="Back to the previous breakpoint (Shift F8)" aria-label="Previous breakpoint">⏪</button>
-    <button id="btn-back" title="Step back: undo the last statement; measurements keep their outcome (Shift F10)" aria-label="Step back">⏮</button>
-    <button id="btn-run" class="primary" title="Run to the end (Shift Enter in the editor)" aria-label="Run">▶</button>
-    <button id="btn-stop" title="Stop whatever is running (the program, many runs or a form) and go back to the start" aria-label="Stop">■ <span>Stop</span></button>
+    <button id="btn-run" class="primary" title="Run to the end (Shift Enter in the editor)" aria-label="Run"><svg class="ico" aria-hidden="true"><use href="#i-run"/></svg></button>
+    <button id="btn-pause" class="primary" title="Pause" aria-label="Pause"><svg class="ico" aria-hidden="true"><use href="#i-pause"/></svg></button>
+    <button id="btn-stop" title="Stop whatever is running (the program, many runs or a form) and go back to |00…0⟩" aria-label="Stop"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg></button>
+    <span class="gap"></span>
+    <button id="btn-prev" title="Back to the previous breakpoint (Shift F8)" aria-label="Previous breakpoint"><svg class="ico" aria-hidden="true"><use href="#i-prev"/></svg></button>
+    <button id="btn-back" title="Step back: undo the last statement; measurements keep their outcome (Shift F10)" aria-label="Step back"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <button id="btn-step" title="Step: execute one statement (F10)" aria-label="Step"><svg class="ico" aria-hidden="true"><use href="#i-step"/></svg></button>
+    <button id="btn-next" title="Run to the next breakpoint (F8)" aria-label="Next breakpoint"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+    <span class="gap"></span>
     <button id="btn-many" title="Run it many times and count the measurements. Press it again, or Stop, to end them.">×1000</button>
-    <button id="btn-step" title="Step: execute one statement (F10)" aria-label="Step">⏭</button>
-    <button id="btn-next" title="Run to the next breakpoint (F8)" aria-label="Next breakpoint">⏩</button>
-    <button id="btn-pause" title="Pause" aria-label="Pause">⏸</button>
-    <button id="btn-reset" title="Reset: back to |00…0⟩" aria-label="Reset">↺</button>
-  </div>
-  <div class="metrics" id="hud">
-    <span class="pill" id="st-state" data-state="off">disconnected</span>
-    <span class="metric"><b id="m-qubits">–</b> <span id="m-qubits-word">qubits</span></span>
-    <span class="metric">op <b id="m-pc">–</b></span>
-    <span class="chip-btn" id="st-devices" hidden></span>
-    <button class="chip-btn" id="st-noise" title="A noise model is active: click to change it" aria-label="Noise model active: change it" hidden></button>
+    <button id="btn-reset" title="Reset: back to |00…0⟩" hidden>Reset</button>
   </div>
   <div class="bar-group right">
-    <select id="sel-backend" title="Simulation backend" aria-label="Backend">
-      <option value="auto" title="Looks at the program and chooses the simulator. With Jev connected in the AI settings, Jev decides between the ones that fit">Auto</option>
-      <option value="exact">CPU SoA (f32)</option>
-      <option value="metal" title="State vector on the GPU. Worth trying from about 26 qubits: below that, the CPU backend was faster in our measurements">Metal GPU</option>
-      <option value="fp16">Block-FP16 Compressed</option>
-      <option value="hybrid">Hybrid Oracle</option>
-      <option value="mps">MPS / CAMPS</option>
-      <option value="clifford">Clifford Tableau</option>
-    </select>
-    <span class="seg" id="mode-switch" title="Learn shows only what you need to follow a program. Lab adds the log, the spectrum and every tool.">
-      <button data-mode="learn" class="active">Learn</button>
-      <button data-mode="lab">Lab</button>
-    </span>
     <button id="btn-ibm" title="Remote devices: run this program on IBM Quantum or IonQ" aria-label="Remote devices"><i></i>Devices</button>
     <button id="btn-ai" title="AI assistant: ask, fix and change the program (Ctrl I)" aria-expanded="false" aria-controls="ai"><i></i>AI</button>
-    <button id="btn-theme" title="Theme" aria-label="Theme">◐</button>
-    <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
     <button id="btn-engine" title="Engine settings: fusion, memory, noise and telemetry" aria-label="Engine settings" aria-expanded="false">⚙</button>
+    <button id="btn-help" title="Help, language reference and about" aria-label="Help">?</button>
   </div>
 </header>
 
@@ -110,6 +91,45 @@
     </form>
   </aside>
 </div>
+<footer class="statusbar" aria-label="Status">
+  <div class="menu up" id="menu-panels">
+    <button id="btn-panels" aria-haspopup="true" aria-expanded="false" title="Choose which panels are open">▥ Panels</button>
+    <div class="menu-list" id="panels-list" role="menu" aria-label="Panels" hidden></div>
+  </div>
+  <div id="panels-closed" aria-label="Closed panels" role="group"></div>
+  <div class="metrics" id="hud">
+    <span class="pill" id="st-state" data-state="off">disconnected</span>
+    <span class="metric"><b id="m-qubits">–</b> <span id="m-qubits-word">qubits</span></span>
+    <span class="metric">op <b id="m-pc">–</b></span>
+    <span class="chip-btn" id="st-devices" hidden></span>
+    <button class="chip-btn" id="st-noise" title="A noise model is active: click to change it" aria-label="Noise model active: change it" hidden></button>
+  </div>
+  <div class="status-right">
+    <select id="sel-backend" title="Simulation backend" aria-label="Backend">
+      <option value="auto" title="Looks at the program and chooses the simulator. With Jev connected in the AI settings, Jev decides between the ones that fit">Auto</option>
+      <option value="exact">CPU SoA (f32)</option>
+      <option value="metal" title="State vector on the GPU. Worth trying from about 26 qubits: below that, the CPU backend was faster in our measurements">Metal GPU</option>
+      <option value="fp16">Block-FP16 Compressed</option>
+      <option value="hybrid">Hybrid Oracle</option>
+      <option value="mps">MPS / CAMPS</option>
+      <option value="clifford">Clifford Tableau</option>
+    </select>
+    <span class="seg" id="mode-switch" title="Learn shows only what you need to follow a program. Lab adds the log, the spectrum and every tool.">
+      <button data-mode="learn" class="active">Learn</button>
+      <button data-mode="lab">Lab</button>
+    </span>
+    <button id="btn-theme" title="Theme" aria-label="Theme">◐</button>
+  </div>
+</footer>
+<svg hidden>
+  <symbol id="i-run" viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M4 3h3v10H4zM9 3h3v10H9z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><path d="M3.5 3.5h9v9h-9z"/></symbol>
+  <symbol id="i-step" viewBox="0 0 16 16"><path d="M3.5 3v10l7-5zM11 3h1.8v10H11z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M12.5 3v10l-7-5zM3.2 3H5v10H3.2z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path d="M2 3v10l6-5zM8 3v10l6-5z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 16 16"><path d="M14 3v10L8 8zM8 3v10L2 8z"/></symbol>
+</svg>
 <div id="ai-ring" hidden><span></span></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 
@@ -424,12 +444,12 @@ measure q -> c;         // measure both qubits</pre>
         <h3>Controls</h3>
         <table>
           <tr><td><kbd>▶</kbd></td><td>Run to the end. In the editor: <kbd>Shift Enter</kbd></td></tr>
-          <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; <kbd>■ Stop</kbd> ends them. The number of runs is chosen next to the histogram</td></tr>
+          <tr><td><kbd>×1000</kbd></td><td>Run it many times and count the measurements; <kbd>■</kbd> ends them. The number of runs is chosen next to the histogram</td></tr>
           <tr><td><kbd>⏩</kbd></td><td>Run to the next breakpoint, <kbd>F8</kbd></td></tr>
           <tr><td><kbd>⏭</kbd></td><td>Step: execute one statement, <kbd>F10</kbd></td></tr>
           <tr><td><kbd>⏮</kbd></td><td>Step back: undo the last statement, <kbd>Shift F10</kbd></td></tr>
           <tr><td><kbd>⏪</kbd></td><td>Go back to the previous breakpoint, <kbd>Shift F8</kbd></td></tr>
-          <tr><td><kbd>■ Stop</kbd></td><td>Stop whatever is running (the program, many runs or a form) and go back to the start</td></tr>
+          <tr><td><kbd>■</kbd></td><td>Stop whatever is running (the program, many runs or a form) and go back to the start</td></tr>
           <tr><td><kbd>⏸</kbd></td><td>Pause a run; <kbd>▶</kbd> continues it</td></tr>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>

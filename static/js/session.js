@@ -352,5 +352,6 @@ function onPerf(ev) {
 function setState(s, text) {
   const el = $('st-state');
   el.dataset.state = s; el.textContent = text || STATE_LABEL[s] || s;
+  document.body.dataset.running = String(s === 'running');
   $('btn-stop').classList.toggle('on', s === 'running');
 }

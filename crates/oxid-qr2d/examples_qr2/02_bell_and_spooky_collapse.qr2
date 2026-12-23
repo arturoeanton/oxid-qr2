@@ -38,4 +38,4 @@ breakpoint "A Bell pair! |Φ+> = (|00> + |11>)/√2.\nThe purity of EACH qubit d
 // without comparing notes over a classical channel, Bob only sees random bits.
 measure alice[0] -> c[0];
 measure bob[0] -> c[1];
-breakpoint "Both measured: the two classical bits agree (00 or 11).\nPress ↺ Reset and repeat a few times: each single result is pure chance, the agreement is perfect. That is the non-locality that bothered Einstein (\"spooky action at a distance\").";
+breakpoint "Both measured: the two classical bits agree (00 or 11).\nRun it again (▶) a few times: each single result is pure chance, the agreement is perfect. That is the non-locality that bothered Einstein (\"spooky action at a distance\").";
