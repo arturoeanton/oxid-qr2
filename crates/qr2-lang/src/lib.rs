@@ -197,7 +197,7 @@ pub fn readable_or_reason(src: &str, env: CompileEnv) -> Result<Result<Readable,
     el.program(&ast)?;
     let mut fixed = Vec::new();
     loop {
-        let written = match readable::write(clean, &ast, &el, env.params, &fixed) {
+        let written = match readable::write(clean, &ast, &el, &original.ops, env.params, &fixed) {
             Ok(written) => written,
             Err(why) => return Ok(Err(why)),
         };
@@ -772,6 +772,31 @@ if (c[0] == 1) { z q[1]; } else { x q[1]; }
             let e = compile(src, &CompileOptions::exact()).unwrap_err();
             assert_eq!((e.line, e.col), (line, col), "{src:?} → {e}");
             assert!(e.msg.contains(needle), "{src:?} → {e}");
+        }
+    }
+
+    /// OpenQASM does not say which sign the remainder of a negative number has: what is
+    /// exported must not depend on it, and it is left alone when it cannot be negative.
+    #[test]
+    fn exported_remainders_do_not_depend_on_their_sign() {
+        let src = "qreg q[2]; creg c[2]; int i = 0; int down = 5; int a[4];
+            while (i < 6) { if (i % 2 == 0) { x q[0]; } a[(i - 3) % 4] = down; down = down - 1; if (down % 3 == 2) { x q[1]; } i = i + 1; }
+            if (c % 2 == 1) { x q[1]; } measure q -> c;";
+        let readable = readable_or_reason(src, CompileEnv::default()).unwrap().unwrap().text;
+        let exact = export_qasm(src, CompileEnv::default()).unwrap();
+        for text in ["i % 2 ==", "a[((i - 3) % 4 + 4) % 4] =", "(down % 3 + 3) % 3 =="] {
+            assert!(readable.contains(text), "{text} in:\n{readable}");
+        }
+        for text in ["((i % 2) ==", "a[(((i - 3) % 4) + 4) % 4] =", "(((down % 3) + 3) % 3) =="] {
+            assert!(exact.contains(text), "{text} in:\n{exact}");
+        }
+        assert_eq!((readable.matches('%').count(), exact.matches('%').count()), (6, 6), "{readable}{exact}");
+        // A countdown stops at 0, unless something else changes the variable on the way.
+        for (body, sign) in [("n = n - 1; if (n % 2 == 1) { x q[0]; }", false), ("if (n % 2 == 1) { x q[0]; } n = n - 1;", false), ("if (c == 1) { m = 2; } n = n - 1; m = n % 2;", false),
+            ("n = n - 2; m = n % 2;", true), ("n = n - 1; n = n - 1; m = n % 2;", true), ("if (c == 1) { n = n - 1; } n = n - 1; m = n % 2;", true), ("while (m < 1) { n = n - 1; m = m + 1; } m = n % 2;", true)] {
+            let src = format!("qreg q[2]; creg c[2]; int n = 3; int m = 0; while (n > 0) {{ {body} }} measure q -> c;");
+            let text = export_qasm(&src, CompileEnv::default()).unwrap();
+            assert_eq!(text.contains("+ 2) % 2"), sign, "{text}");
         }
     }
 

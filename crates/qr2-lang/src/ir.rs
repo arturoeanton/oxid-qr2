@@ -12,6 +12,7 @@
 //! `mod_mul` as a reversible oracle (hybrid backend).
 
 use crate::math::{Mat2, Mat4, C64};
+use std::collections::{HashMap, HashSet};
 
 /// Classical condition `if (creg == value)`: evaluated at run time against the measured bits.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +97,78 @@ impl CExpr {
         })
     }
 
+    /// Can it be negative? `signed` are the variables that can (see [`signed_vars`]).
+    pub fn may_be_negative(&self, signed: &HashSet<u32>) -> bool {
+        match self {
+            CExpr::Const(v) => *v < 0,
+            CExpr::Var(slot) => signed.contains(slot),
+            CExpr::Elem { base, .. } => signed.contains(base),
+            CExpr::Bits { .. } | CExpr::Not(_) => false,
+            CExpr::Neg(_) => true,
+            CExpr::Bin("-" | "<<", ..) => true,
+            CExpr::Bin("&", a, b) => a.may_be_negative(signed) && b.may_be_negative(signed),
+            CExpr::Bin(">>", a, _) => a.may_be_negative(signed),
+            CExpr::Bin("+" | "*" | "/" | "|" | "^", a, b) => a.may_be_negative(signed) || b.may_be_negative(signed),
+            // Comparisons, and `%`, which here is never negative.
+            CExpr::Bin(..) => false,
+        }
+    }
+
+    /// Where this condition holds, the least that each variable in it can be.
+    fn at_least(&self, signed: &HashSet<u32>, least: &mut HashMap<u32, i64>) {
+        let (slot, n) = match self {
+            CExpr::Bin("&&", a, b) => {
+                a.at_least(signed, least);
+                return b.at_least(signed, least);
+            }
+            CExpr::Var(slot) if !signed.contains(slot) => (*slot, 1),
+            CExpr::Bin(op, a, b) => match (*op, &**a, &**b) {
+                (">", CExpr::Var(slot), CExpr::Const(n)) | ("<", CExpr::Const(n), CExpr::Var(slot)) => (*slot, n.saturating_add(1)),
+                (">=", CExpr::Var(slot), CExpr::Const(n)) | ("<=", CExpr::Const(n), CExpr::Var(slot)) => (*slot, *n),
+                ("!=", CExpr::Var(slot), CExpr::Const(0)) if !signed.contains(slot) => (*slot, 1),
+                _ => return,
+            },
+            _ => return,
+        };
+        let known = least.entry(slot).or_insert(n);
+        *known = n.max(*known);
+    }
+
+    /// The same value without the remainder of a number that may be negative: OpenQASM
+    /// does not say which sign it has. `((a % n) + n) % n` is right with either.
+    pub fn without_signed_remainders(self, signed: &HashSet<u32>) -> CExpr {
+        self.rewritten(&|e| match e {
+            CExpr::Bin("%", a, n) if a.may_be_negative(signed) => {
+                let rest = CExpr::Bin("%", a, n.clone());
+                CExpr::Bin("%", Box::new(CExpr::Bin("+", Box::new(rest), n.clone())), n)
+            }
+            other => other,
+        })
+    }
+
+    /// The other way round: `((a % n) + n) % n` is `a % n` again.
+    pub fn with_plain_remainders(self) -> CExpr {
+        self.rewritten(&|e| match e {
+            CExpr::Bin("%", sum, n) => match *sum {
+                CExpr::Bin("+", rest, k) if k == n && matches!(&*rest, CExpr::Bin("%", _, m) if *m == n) => *rest,
+                sum => CExpr::Bin("%", Box::new(sum), n),
+            },
+            other => other,
+        })
+    }
+
+    /// Changes each part of the expression, the inner ones first.
+    fn rewritten(self, change: &dyn Fn(CExpr) -> CExpr) -> CExpr {
+        let inside = |e: Box<CExpr>| Box::new(e.rewritten(change));
+        change(match self {
+            CExpr::Bin(op, a, b) => CExpr::Bin(op, inside(a), inside(b)),
+            CExpr::Neg(a) => CExpr::Neg(inside(a)),
+            CExpr::Not(a) => CExpr::Not(inside(a)),
+            CExpr::Elem { base, len, index } => CExpr::Elem { base, len, index: inside(index) },
+            other => other,
+        })
+    }
+
     /// Text of the expression, valid both in `.qr2` and in OpenQASM 3.
     pub fn text(&self, vars: &[Var], cregs: &[Reg]) -> String {
         let var_at = |slot: u32| vars.iter().find(|v| slot >= v.slot && slot < v.slot + v.len).map_or("?", |v| v.name.as_str()).to_string();
@@ -117,6 +190,52 @@ impl CExpr {
         match self {
             CExpr::Bin(..) => format!("({})", self.text(vars, cregs)),
             _ => self.text(vars, cregs),
+        }
+    }
+}
+
+/// The variables (by their first position) that may hold a negative number at some
+/// moment. In a countdown, `while (n > 0) { n = n - 1; }`, the condition prevents it.
+pub fn signed_vars(ops: &[Op]) -> HashSet<u32> {
+    // Until nothing more is learned: a variable can get its sign from another one.
+    let mut signed = HashSet::new();
+    loop {
+        let before = signed.len();
+        // The least that each variable can be here, by the conditions around, and what
+        // was known before each block that is still open.
+        let mut least: HashMap<u32, i64> = HashMap::new();
+        let mut open: Vec<HashMap<u32, i64>> = Vec::new();
+        for op in ops {
+            match &op.kind {
+                OpKind::Flow { kind, cond, .. } => {
+                    match kind {
+                        Flow::While | Flow::If => open.push(least.clone()),
+                        Flow::Else => least = open.last().cloned().unwrap_or_default(),
+                        Flow::EndWhile | Flow::EndIf => least = open.pop().unwrap_or_default(),
+                    }
+                    if *kind == Flow::While {
+                        // The body may have changed the rest in the round before.
+                        least.clear();
+                    }
+                    if let Some(cond) = cond {
+                        cond.at_least(&signed, &mut least);
+                    }
+                }
+                OpKind::Assign { dest: Dest::Var(slot) | Dest::Elem { base: slot, .. }, value } => {
+                    let enough = matches!(value, CExpr::Bin("-", a, b) if matches!((&**a, &**b), (CExpr::Var(v), CExpr::Const(k)) if least.get(v).is_some_and(|n| n >= k)));
+                    if !enough && value.may_be_negative(&signed) {
+                        signed.insert(*slot);
+                    }
+                    least.remove(slot);
+                    open.iter_mut().for_each(|known| {
+                        known.remove(slot);
+                    });
+                }
+                _ => {}
+            }
+        }
+        if signed.len() == before {
+            return signed;
         }
     }
 }

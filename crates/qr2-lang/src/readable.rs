@@ -296,6 +296,8 @@ struct Writer<'a> {
     learned: &'a mut Learned,
     /// Where `int / int` was not an integer, or a remainder started below zero.
     inexact: &'a HashSet<(u32, u32)>,
+    /// Run-time remainders of a number that can be negative.
+    remainders: HashSet<(u32, u32)>,
     /// Constants that are used in shifts and masks.
     masks: HashSet<String>,
     wholes: HashSet<String>,
@@ -366,12 +368,15 @@ pub(crate) struct Written {
 ///
 /// `fixed` are the parameters whose value shapes what is written: another value would
 /// need another text. What depends on them goes with its `.qr2` source.
-pub(crate) fn write(src: &str, ast: &[Stmt], el: &Elab, env: &[(String, f64)], fixed: &[(String, f64)]) -> Result<Written, String> {
+pub(crate) fn write(src: &str, ast: &[Stmt], el: &Elab, ops: &[Op], env: &[(String, f64)], fixed: &[(String, f64)]) -> Result<Written, String> {
     let mut learned = Learned::default();
     let inexact = el.inexact.borrow().clone();
+    let signed = crate::ir::signed_vars(ops);
+    let remainders: HashSet<(u32, u32)> = el.remainders.borrow().iter().filter(|(_, a)| a.may_be_negative(&signed)).map(|(pos, _)| *pos).collect();
     // Each attempt learns one thing more; no real program needs many.
     for _ in 0..500 {
         let mut w = Writer::new(src, ast, env, &mut learned, &inexact);
+        w.remainders = remainders.clone();
         w.fixed = fixed.iter().map(|(name, _)| name.clone()).collect();
         w.source = src;
         match w.program(ast) {
@@ -653,7 +658,7 @@ impl<'a> Writer<'a> {
         let (comments, blank, braces, taken) = layout(src);
         let (masks, wholes) = mask_names(ast);
         Writer {
-            env, learned, inexact, masks, wholes, tied: HashSet::new(), fixed: HashSet::new(), source: "", frozen: Cell::new(false), comments, next_comment: 0, blank, braces,
+            env, learned, inexact, remainders: HashSet::new(), masks, wholes, tied: HashSet::new(), fixed: HashSet::new(), source: "", frozen: Cell::new(false), comments, next_comment: 0, blank, braces,
             names: vec![], places: vec![], defs: HashMap::new(), written: vec![], calls: vec![], declared: vec![HashSet::new()], taken,
             out: vec![], indent: 0, hoisted: vec![], library: HashMap::new(), anc: None, frames: vec![], ctrls: vec![], inv: false, silent: false,
             explained: HashSet::new(), renamed: vec![],
@@ -888,6 +893,8 @@ impl<'a> Writer<'a> {
                 fold = true;
                 String::new()
             }
+            // Not even its sign is the same everywhere: this way it does not matter.
+            "%" if runtime && self.remainders.contains(&(pos.line, pos.col)) => format!("({} % {} + {}) % {}", x.at(prec), y.at(prec + 1), y.at(prec), y.at(prec + 1)),
             "%" if !whole => format!("mod({}, {})", x.text, y.text),
             "**" => format!("{}**{}", x.at(ATOM), y.at(UNARY)),
             "div" => format!("{} / {}", x.at(prec), y.at(prec + 1)),
@@ -2369,6 +2376,24 @@ pub(crate) fn difference(a: &crate::Program, b: &crate::Program, registers: &[(S
     if a.cregs.len() != b.cregs.len() || a.cregs.iter().zip(&b.cregs).any(|(p, q)| p.size != q.size) {
         return Some("its classical registers".into());
     }
+    // The remainder of a number that can be negative is written with a detour.
+    let plain = |mut ops: Vec<Op>| -> Vec<Op> {
+        let change = |e: &mut CExpr| *e = std::mem::replace(e, CExpr::Const(0)).with_plain_remainders();
+        for op in &mut ops {
+            match &mut op.kind {
+                OpKind::Flow { cond: Some(e), .. } => change(e),
+                OpKind::Assign { dest, value } => {
+                    change(value);
+                    if let Dest::Elem { index, .. } = dest {
+                        change(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ops
+    };
+    let (x, y) = (plain(x), plain(y));
     // A variable that is never assigned is a constant in the text, which moves the others.
     let (names_a, names_b) = (std::cell::RefCell::new(Vec::new()), std::cell::RefCell::new(Vec::new()));
     let in_a = |text: String| by_first_use(&text, &a.vars, &mut names_a.borrow_mut());

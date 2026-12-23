@@ -122,6 +122,8 @@ pub struct Elab<'a> {
     /// Where an operation between integers did not give one, or took the
     /// remainder of a negative number: other languages need to know.
     pub inexact: std::cell::RefCell<std::collections::HashSet<(u32, u32)>>,
+    /// The run-time `%`, by their place in the source, with the number they divide.
+    pub remainders: std::cell::RefCell<Vec<((u32, u32), CExpr)>>,
 }
 
 #[derive(Clone)]
@@ -138,7 +140,7 @@ type EResult<T> = Result<T, Diag>;
 
 impl<'a> Elab<'a> {
     pub fn new(env: CompileEnv<'a>) -> Self {
-        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env, vars: vec![], n_slots: 0, arrays: vec![], defs: vec![], aliases: vec![], calls: vec![], global_consts: 0, flow_ids: 0, inexact: Default::default() }
+        Elab { consts: vec![], qregs: vec![], cregs: vec![], nq: 0, nc: 0, group: 0, nesting: 0, emitted: 0, params: vec![], ui: vec![], env, vars: vec![], n_slots: 0, arrays: vec![], defs: vec![], aliases: vec![], calls: vec![], global_consts: 0, flow_ids: 0, inexact: Default::default(), remainders: Default::default() }
     }
 
     pub fn program(&mut self, stmts: &[Stmt]) -> EResult<Vec<Op>> {
@@ -234,7 +236,11 @@ impl<'a> Elab<'a> {
                     return Err(Diag::new(*bpos, "`**` is not available on run time values"));
                 }
                 let op = if *op == "div" { "/" } else { *op };
-                CExpr::Bin(op, Box::new(self.cexpr(a, *bpos)?), Box::new(self.cexpr(b, *bpos)?))
+                let (a, b) = (self.cexpr(a, *bpos)?, self.cexpr(b, *bpos)?);
+                if op == "%" {
+                    self.remainders.borrow_mut().push(((bpos.line, bpos.col), a.clone()));
+                }
+                CExpr::Bin(op, Box::new(a), Box::new(b))
             }
             Expr::Call(name, _, cpos) => return Err(Diag::new(*cpos, format!("`{name}(…)` cannot be applied to run time values"))),
             Expr::Num(_) => unreachable!("a constant is not a run time value"),

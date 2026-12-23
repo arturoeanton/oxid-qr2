@@ -2895,6 +2895,8 @@ pub fn export(program: &Program) -> Result<String, String> {
     // Run-time expressions are written with the already sanitized names.
     let vars: Vec<crate::ir::Var> = program.vars.iter().map(|v| crate::ir::Var { name: rename(&v.name), ..v.clone() }).collect();
     let cregs: Vec<crate::ir::Reg> = program.cregs.iter().map(|r| crate::ir::Reg { name: rename(&r.name), ..r.clone() }).collect();
+    let signed = crate::ir::signed_vars(&program.ops);
+    let text_of = |e: &crate::ir::CExpr| e.clone().without_signed_remainders(&signed).text(&vars, &cregs);
     // Indentation of the open `while` / `if` blocks.
     let mut nest = 0usize;
 
@@ -2942,7 +2944,7 @@ pub fn export(program: &Program) -> Result<String, String> {
                 out += &format!("{pad}// @qr2 breakpoint \"{escaped}\"\n");
             }
             OpKind::Flow { kind, cond, .. } => {
-                let test = cond.as_ref().map(|c| c.text(&vars, &cregs)).unwrap_or_default();
+                let test = cond.as_ref().map(text_of).unwrap_or_default();
                 let outer = "  ".repeat(nest.saturating_sub(1));
                 match kind {
                     crate::ir::Flow::While => out += &format!("{pad}while ({test}) {{\n"),
@@ -2957,7 +2959,11 @@ pub fn export(program: &Program) -> Result<String, String> {
                 }
             }
             OpKind::Assign { dest, value } => {
-                out += &format!("{pad}{} = {};\n", crate::ir::dest_text(dest, &vars, &cregs), value.text(&vars, &cregs));
+                let dest = match dest {
+                    crate::ir::Dest::Elem { base, len, index } => crate::ir::Dest::Elem { base: *base, len: *len, index: index.clone().without_signed_remainders(&signed) },
+                    other => other.clone(),
+                };
+                out += &format!("{pad}{} = {};\n", crate::ir::dest_text(&dest, &vars, &cregs), text_of(value));
             }
             OpKind::Gate2 { .. } | OpKind::GateK { .. } | OpKind::Qft { .. } | OpKind::ModMul { .. } => {
                 return Err("the program to export must be unfused and lowered to elementary gates".into());
