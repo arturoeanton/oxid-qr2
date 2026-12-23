@@ -79,7 +79,7 @@ function draw() {
       head.append(add);
     }
     box.append(head);
-    if (!here.length) box.append(el('p', 'pick-none', 'None yet. A project is a program of your own, saved as you type. To start from a lesson, open it and choose Project ▾ → Save a copy…'));
+    if (!here.length) box.append(el('p', 'pick-none', 'None yet. A project is a program of your own, saved as you type. To start from a lesson, open it and choose Menu ▾ → Save a copy…'));
     // Exercises come by topic, unless a search has put them in another order.
     const topics = words.length ? [''] : [...new Set(here.map((x) => x.entry.topic))];
     for (const topic of topics) {
@@ -168,7 +168,7 @@ export function initPicker() {
     b.onclick = () => { only = section; draw(); $('pick-list').scrollTop = 0; };
     tabs.append(b);
   }
-  $('btn-choose').onclick = () => openPicker();
+  for (const [id, section] of [['btn-choose', ''], ['btn-exercises', 'exercise'], ['btn-projects', 'project']]) $(id).onclick = () => openPicker(section);
   $('btn-pick-close').onclick = closePicker;
   $('pick-input').oninput = () => { draw(); $('pick-list').scrollTop = 0; };
   $('picker').addEventListener('keydown', onKey);

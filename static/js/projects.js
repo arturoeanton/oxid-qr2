@@ -39,7 +39,7 @@ function changedElsewhere(name, project) {
   if (!project) {
     app.project = app.lesson = null;
     refreshSelector('');
-    return say(`“${name}” was deleted in another tab.`, 'What you see here is no longer stored. Project ▾ → Save a copy… keeps it.');
+    return say(`“${name}” was deleted in another tab.`, 'What you see here is no longer stored. Menu ▾ → Save a copy… keeps it.');
   }
   if (saveTimer) return;   // being written here right now: this is the latest version
   const mine = app.docs.filter((d) => d.kind === 'qr2' || (d.kind === 'html' && d.local));
@@ -105,19 +105,20 @@ export function entries() {
   const names = Object.keys(all).sort((x, y) => all[x].archived - all[y].archived || x.localeCompare(y));
   const projects = names.map((n) => {
     const p = all[n], forms = Object.keys(p.files).length - 1;
-    const marks = [...(forms > 0 ? [[forms === 1 ? 'Form' : `${forms} forms`, '']] : []), ...(p.archived ? [['Archived', 'Project ▾ → Restore brings it back']] : [])];
+    const marks = [...(forms > 0 ? [[forms === 1 ? 'Form' : `${forms} forms`, '']] : []), ...(p.archived ? [['Archived', 'Menu ▾ → Restore brings it back']] : [])];
     return { value: `p:${n}`, section: 'project', number: '', title: n, name: n, summary: firstComment(p.files[p.main] || '') || 'Your own program.', topic: '', done: false, marks };
   });
   return [...lessons, ...exercises, ...projects];
 }
 
-/** What is open changed, or something about it: the button, the marks and the menu follow. */
+/** What is open changed, or something about it: the name, the marks and the menu follow. */
 export function refreshSelector(selected) {
   const all = loadProjects();
   app.entry = selected || '';
   // A file from the disk is in no list: it goes by its own name.
   app.entryName = entries().find((e) => e.value === app.entry)?.name || app.docs[0].name;
   $('open-name').textContent = plain(app.entryName);
+  document.title = `${plain(app.entryName)} · oxid-qr2`;
   redrawPicker();
   const lesson = app.examples.find((e) => e.id === selected), mark = deviceMark(lesson);
   const chip = $('st-devices');
@@ -374,7 +375,7 @@ function loadExample(id) {
   card.append(h, document.createTextNode(text));
   say(ex.title, text);
   $('log').innerHTML = '';
-  if (edited) log('info', 'lesson', 'This is the lesson with your changes. Project ▾ → Restore the original lesson brings back the first version.');
+  if (edited) log('info', 'lesson', 'This is the lesson with your changes. Menu ▾ → Restore the original lesson brings back the first version.');
   setSpecMode('state');
   recompile();
 }

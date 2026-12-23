@@ -1,4 +1,4 @@
-// Project menu, engine drawer, view modes, palette and help.
+// The menu, engine drawer, view modes, palette and help.
 import { $, app } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
@@ -14,7 +14,7 @@ import { initTheme, setTheme } from './theme.js';
 import { panelEntries } from './footer.js';
 
 // ─────────────────────────────────────────────────────────────────────────
-// Project menu, engine drawer, view modes and command palette
+// The menu, engine drawer, view modes and command palette
 // ─────────────────────────────────────────────────────────────────────────
 function commands() {
   const click = (id) => () => $(id).click();

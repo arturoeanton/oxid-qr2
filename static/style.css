@@ -116,10 +116,10 @@ span.chip-btn { border: 1px solid; white-space: nowrap; }
 /* ── Drop-down menu ── */
 .menu { position: relative; }
 .menu-list {
-  position: absolute; top: calc(100% + 4px); left: 0; z-index: 70; min-width: 230px; display: flex; flex-direction: column;
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 70; min-width: 230px; max-height: calc(100vh - 60px); overflow-y: auto; display: flex; flex-direction: column;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px; box-shadow: 0 12px 32px var(--shadow);
 }
-.menu-list button { border: 0; background: transparent; text-align: left; padding: 6px 10px; display: flex; justify-content: space-between; }
+.menu-list button { flex: none; border: 0; background: transparent; text-align: left; padding: 6px 10px; display: flex; justify-content: space-between; }
 .menu-list button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .menu.up .menu-list { top: auto; bottom: calc(100% + 6px); min-width: 210px; }
 [role=menuitemcheckbox] { justify-content: flex-start !important; gap: 8px; }
@@ -161,8 +161,7 @@ span.chip-btn { border: 1px solid; white-space: nowrap; }
 .palette-box { width: min(560px, 92vw); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 20px 60px var(--shadow); overflow: hidden; }
 .palette-box input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px 14px; font-size: 15px; background: transparent; outline: none !important; }
 /* The picker: lessons, exercises and projects as cards. */
-#btn-choose { display: inline-flex; align-items: center; gap: 6px; max-width: 340px; min-width: 0; }
-#btn-choose #open-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; text-align: left; }
+#open-name { color: var(--soft); max-width: 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #picker { padding-top: 6vh; }
 .pick-box { width: min(1080px, 94vw); height: 84vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px var(--shadow); overflow: hidden; }
 .pick-top { display: flex; align-items: center; border-bottom: 1px solid var(--line); padding-right: 10px; }
@@ -746,7 +745,7 @@ body[data-mode="lab"] .say { display: none; }
   #ai-split { display: none; }
 }
 
-@media (max-width: 1150px) { .brand { font-size: 0; margin-right: 0; } .brand .logo { font-size: 13px; } #btn-choose { flex: 1 1 auto; } }
+@media (max-width: 1150px) { .brand { font-size: 0; margin-right: 0; } .brand .logo { font-size: 13px; } }
 
 @media (max-width: 600px) {
   .ai-providers { grid-template-columns: 1fr; }
@@ -755,7 +754,6 @@ body[data-mode="lab"] .say { display: none; }
   .brand { font-size: 0; margin-right: 0; }
   .brand .logo { font-size: 13px; }
   header > .bar-group:first-child { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
-  #btn-choose { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
   .transport { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
   .transport button, .transport button.primary { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 4px; }
   .transport .gap { width: 2px; }

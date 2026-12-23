@@ -32,7 +32,8 @@ function watchDialog(overlay) {
         ([...box.querySelectorAll(FOCUSABLE)].find(visible) || box).focus();
       });
     } else if (opener && document.contains(opener) && (document.activeElement === document.body || overlay.contains(document.activeElement))) {
-      opener.focus();
+      // An entry of a menu is hidden again: the focus goes to the menu's button.
+      (visible(opener) ? opener : opener.closest('.menu')?.querySelector('button') || opener).focus();
     }
   };
   new MutationObserver(sync).observe(overlay, { attributes: true, attributeFilter: ['hidden'] });

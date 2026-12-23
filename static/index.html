@@ -12,10 +12,13 @@
 <header class="topbar">
   <div class="bar-group">
     <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
-    <button id="btn-choose" aria-haspopup="dialog" title="Open a lesson, an exercise or one of your projects (Ctrl O)"><span class="sr-only">Open a lesson, exercise or project. Now open: </span><span id="open-name">Loading lessons…</span> <span aria-hidden="true">▾</span></button>
     <div class="menu" id="menu-project">
-      <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
+      <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Lessons, exercises, projects, files and tools">Menu ▾</button>
       <div class="menu-list" role="menu" hidden>
+        <button id="btn-choose" role="menuitem" title="Open a lesson, an exercise or one of your projects">Open… <kbd>Ctrl O</kbd></button>
+        <button id="btn-exercises" role="menuitem" title="Tasks with hints, a solution and a grader">Exercises…</button>
+        <button id="btn-projects" role="menuitem" title="The programs you saved">My projects…</button>
+        <hr>
         <button id="btn-new" role="menuitem" title="Create a new project of your own">New project…</button>
         <button id="btn-copy" role="menuitem" title="Save what is open as a project of your own, so you can modify it">Save a copy…</button>
         <button id="btn-archive" role="menuitem" title="Archive the project: it leaves the main list but can be restored" hidden>Archive</button>
@@ -97,6 +100,7 @@
     <div class="menu-list" id="panels-list" role="menu" aria-label="Panels" hidden></div>
   </div>
   <div id="panels-closed" aria-label="Closed panels" role="group"></div>
+  <span id="open-name" title="What is open" aria-label="What is open">Loading lessons…</span>
   <div class="metrics" id="hud">
     <span class="pill" id="st-state" data-state="off">disconnected</span>
     <span class="metric"><b id="m-qubits">–</b> <span id="m-qubits-word">qubits</span></span>
@@ -346,7 +350,7 @@
         <h3>Getting started</h3>
         <p>oxid-qr2 simulates a quantum computer and shows you what happens inside it. You write a circuit, run it one step at a time, and watch the qubits change.</p>
         <ol>
-          <li><b>Pick a lesson</b> with the button at the top left, which shows what is open now, or press <kbd>Ctrl O</kbd>. Type to search. Start with lesson 1. When a lesson finishes it tells you what comes next and why, and its card is ticked off.</li>
+          <li><b>Pick a lesson</b> with <b>Open…</b> in the menu at the top left, or press <kbd>Ctrl O</kbd>. Type to search. Start with lesson 1. When a lesson finishes it tells you what comes next and why, and its card is ticked off.</li>
           <li><b>Press <kbd>⏩</kbd></b> to run to the next <code>breakpoint</code>. The banner above the qubits shows the message of that breakpoint.</li>
           <li><b>Press <kbd>⏭</kbd></b> to execute one statement, and <b><kbd>⏮</kbd></b> to undo it. Going back is exact: a measurement keeps the outcome it had.</li>
           <li><b>Click a qubit</b> to measure it by hand and see what it does to the qubits entangled with it.</li>
@@ -438,7 +442,7 @@ measure q -> c;         // measure both qubits</pre>
         </table>
 
         <h4>OpenQASM</h4>
-        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Project ▾ → Export to OpenQASM</b> translates any program to standard OpenQASM 3 for Qiskit, Cirq or Braket.</p>
+        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Menu ▾ → Export to OpenQASM</b> translates any program to standard OpenQASM 3 for Qiskit, Cirq or Braket.</p>
       </section>
 
       <section data-help-page="shortcuts" hidden>
@@ -467,8 +471,9 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Double-click a panel title</td><td>Maximize the panel</td></tr>
         </table>
         <p>Everything can be done from the keyboard. For screen readers, the drawings carry a text description that follows the program (which qubits are 0, 1, in superposition or entangled), and compile errors and the end of a run are announced.</p>
-        <h4>Project menu</h4>
+        <h4>Menu</h4>
         <table>
+          <tr><td>Open… / Exercises… / My projects…</td><td>Open the picker, with everything or with one section. <kbd>Ctrl O</kbd> does the same as <b>Open…</b>. The bar at the bottom says what is open.</td></tr>
           <tr><td>New project… / Save a copy…</td><td>Create your own program, or copy the open lesson so you can change it. Projects are stored on this computer, in a database of the oxid-qr2 server, and are the same from any browser. <b>Restore the original lesson</b>, <b>Reset all settings…</b> and <b>Delete all projects…</b>, in the same menu, take you back to a clean start.</td></tr>
           <tr><td>Archive / Delete</td><td>Hide a project, or remove it for good.</td></tr>
           <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file. Dropping it on the page does the same.</td></tr>

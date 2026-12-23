@@ -51,7 +51,7 @@ Keep that terminal open: the page talks to the server all the time. If you stop 
 
 The IDE opens in the **Learn** view, which shows only what you need to follow a program. The top bar has three groups:
 
-- **Left: what is open.** The first button shows the name of what is open. Press it (or `Ctrl O`) to open another lesson, an exercise or one of your projects. The **Project ▾** menu next to it holds everything else you can do with a program: create, copy, open, export.
+- **Left: the menu.** The **Menu ▾** button holds everything you can open and do with a program. **Open…** (`Ctrl O`) shows the lessons, the exercises and your projects; **Exercises…** and **My projects…** show only those. Below are create, copy, open, export and more. The bar at the bottom of the window says what is open.
 - **Centre: the transport.** Eight buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ■ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
 - **Right: how it runs.** The backend selector chooses the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch changes the view, and the gear `⚙` opens the engine settings.
 
@@ -71,7 +71,7 @@ A fourth panel, **Program panel**, appears on the right only when the program br
 
 ## 3. Run a program and stop at breakpoints
 
-1. Press the button with the name of the lesson, at the top left. Every lesson, exercise and project is a card that says in a line what it is about. Type `bell` and press `Enter`, or click the card **2 · Bell pairs and spooky collapse**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
+1. Open **Menu ▾**, at the top left, and choose **Open…** (or press `Ctrl O`). Every lesson, exercise and project is a card that says in a line what it is about. Type `bell` and press `Enter`, or click the card **2 · Bell pairs and spooky collapse**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
    ![The picker: lessons, exercises and projects as cards, with a search box](docs/img/44-picker.png)
 
    From the keyboard, `↓` goes from the search box to the cards, the arrows move between them, `Enter` opens one and `Esc` closes. The search looks at the number, the title and the summary: try `rsa`, `12` or `noise`. Small marks say which lessons you have finished, which bring a form, and on whose devices each one runs.
@@ -158,11 +158,11 @@ The same form also opens in the dialog of remote devices, to send the program to
 
 ## 7. Create your own project
 
-Everything about projects and files is in the **Project ▾** menu:
+Everything about projects and files is in the **Menu ▾** menu:
 
-![The Project menu](docs/img/12-project-menu.png)
+![The menu](docs/img/12-project-menu.png)
 
-1. Open **Project ▾** and choose **New project…**. Type a name, for example `my_first_project`. The editor opens a small starting program.
+1. Open **Menu ▾** and choose **New project…**. Type a name, for example `my_first_project`. The editor opens a small starting program.
 2. Click **+ form** in the tab bar of the editor and type a name, for example `controls`. A new tab opens with the HTML of the form, the program gets a `ui` line that declares it, and the Program panel appears.
 
 ![A new project with a form called "controls"](docs/img/10-project.png)
@@ -172,8 +172,8 @@ Things to know about projects:
 - A project is one program plus its forms. Each one is a tab in the editor.
 - The program is compiled as you type. An error shows its line and the reason under the editor; when the problem is a mistyped name (`cnto`, `mesure`, a register that does not exist), the message proposes the closest valid one. **Go to it**, next to the message, puts the cursor on the mistake.
 - The editor helps while you type: Enter keeps the indentation, Tab and Shift+Tab move the selected lines, and Ctrl+/ (⌘/ on a Mac) turns them into comments and back. Long lines are wrapped; **wrap lines** switches that off.
-- A lesson is not saved, but what you change in it is still there when you come back from another one, until you reload the page. **Project ▾ → Restore the original lesson** undoes it.
-- Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Project ▾ → Download this file** if you want a file.
+- A lesson is not saved, but what you change in it is still there when you come back from another one, until you reload the page. **Menu ▾ → Restore the original lesson** undoes it.
+- Everything is saved automatically as you type, **on your computer**: the oxid-qr2 server keeps it in `~/.config/oxid-qr2/oxid-qr2.db`, so you find the same projects from any browser. Use **Menu ▾ → Download this file** if you want a file.
 - You can have the same project open in two tabs of the browser: what you write in one appears in the other.
 - Projects that an older version left in the browser are moved to that file the first time you open the IDE.
 - To go back to a clean start, the menu has **Restore the original lesson** (undoes your changes to the open lesson), **Reset all settings…** (layout, view mode, theme and finished lessons; your projects stay) and **Delete all projects…**.
@@ -230,7 +230,7 @@ Two things to keep in mind. First, the errors are sampled, a different set on ev
 ## 10. Estimate the machine a program would need
 
 1. Choose **7 · Shor N=15 (pure gates)**.
-2. Open **Project ▾** and choose **Estimate resources**. The IDE switches to the Lab view and writes the report in the log.
+2. Open **Menu ▾** and choose **Estimate resources**. The IDE switches to the Lab view and writes the report in the log.
 3. Double-click the title bar of the Output panel to maximize it (press `Esc` to go back).
 
 ![The resource estimate for Shor's algorithm on N = 15](docs/img/05-resources.png)
@@ -251,7 +251,7 @@ The same report is available from the command line:
 ## 11. Take a program to another tool with OpenQASM
 
 1. Open any lesson, for example **2 · Bell pairs and spooky collapse**.
-2. Open **Project ▾** and choose **Export to OpenQASM**.
+2. Open **Menu ▾** and choose **Export to OpenQASM**.
 
 ![The Bell lesson translated to OpenQASM 3 in a new tab](docs/img/09-export-qasm.png)
 
@@ -335,7 +335,7 @@ Move the mouse over the title bar of a panel and three small buttons appear at i
 - `▾` collapses it to its title bar, and expands it again.
 - `⤢` maximizes it. Double-clicking the title bar does the same, and `Esc` goes back.
 
-You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the Project menu, restores the original arrangement.
+You can also drag a panel by its title bar, and drag the borders between panels to resize them. **Reset layout**, in the menu, restores the original arrangement.
 
 In a narrow window (a tablet, a phone, or half of your screen) the panels stack in a single column: the qubits first, then the circuit, then the editor. The run controls stay at the top while you scroll, and the dialogs use the whole screen.
 
@@ -347,7 +347,7 @@ The `?` button at the right of the top bar (or `F1`) opens the built-in help. It
 
 - **Getting started**: the first steps, and how to read a qubit and the circuit.
 - **The language**: every construct of `.qr2` with a one-line explanation and an example.
-- **Controls**: the transport buttons, the keyboard shortcuts and the Project menu.
+- **Controls**: the transport buttons, the keyboard shortcuts and the menu.
 - **About**: the version you are running and the details of your machine.
 
 ![The language reference inside the IDE](docs/img/16-help.png)
@@ -398,7 +398,7 @@ Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work 
 
 ## 18. Practise with the exercises
 
-The lessons explain; the exercises ask. The button at the top left opens them too: 31, after the lessons, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
+The lessons explain; the exercises ask. **Exercises…**, in the menu, opens them: 31, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
 
 ![The exercise “An even superposition” after a wrong answer: the state expected and the state obtained](docs/img/31-exercise.png)
 
@@ -409,7 +409,7 @@ The lessons explain; the exercises ask. The button at the top left opens them to
 
 There is usually more than one right answer, and the grader accepts them all. It does not compare your code with the solution. It runs both, and compares what they do on every basis state and on entangled inputs, or what they measure in every case. A global phase makes no difference, because nothing can observe it.
 
-Your answers are saved as you type. **Start over** goes back to the starting code of one exercise, and **Project ▾ → Reset all exercises…** forgets them all.
+Your answers are saved as you type. **Start over** goes back to the starting code of one exercise, and **Menu ▾ → Reset all exercises…** forgets them all.
 
 ### In a course
 
@@ -457,7 +457,7 @@ Ask for a change in your own words. It edits the program, compiles it, corrects 
 Things to try:
 
 - Break a line on purpose (`cnto`) and press **Fix with AI**, next to the error.
-- “Make a form with a slider for the angle and a bar chart of 1000 runs.” It writes the HTML, declares the form in the program and checks that it works. In a lesson, use **Project ▾ → Save a copy…** to keep it.
+- “Make a form with a slider for the angle and a bar chart of 1000 runs.” It writes the HTML, declares the form in the program and checks that it works. In a lesson, use **Menu ▾ → Save a copy…** to keep it.
 - “Where do I turn on noise?” It highlights the control.
 - In an exercise, **Ask the assistant** gives a hint based on what you have written so far. It keeps the answer to itself unless you ask for it.
 - “Walk me through it, step by step.” It moves the debugger while it explains.
@@ -649,12 +649,12 @@ When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), th
 | **Learn / Lab** | Essentials only / everything |
 | `◐` | Theme: follow the system, light or dark |
 | `⚙` | Engine settings: fusion, memory, noise, telemetry |
-| **Project ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
-| **Project ▾ → Archive / Delete** | Hide a project / remove it permanently |
-| **Project ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |
-| **Project ▾ → Download this file** | Save the visible tab on your disk |
-| **Project ▾ → Export to OpenQASM** | Translate to OpenQASM 3 |
-| **Project ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
+| **Menu ▾ → New project… / Save a copy…** | Create a project / copy what is open into one |
+| **Menu ▾ → Archive / Delete** | Hide a project / remove it permanently |
+| **Menu ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |
+| **Menu ▾ → Download this file** | Save the visible tab on your disk |
+| **Menu ▾ → Export to OpenQASM** | Translate to OpenQASM 3 |
+| **Menu ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |
 
 A link of the form `http://localhost:9000/#03_quantum_teleportation` opens the IDE directly on a lesson. The identifier is the file name of the lesson without its extension. For an exercise it is `#e:201_bell`.

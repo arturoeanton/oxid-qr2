@@ -73,7 +73,7 @@ def teleportation(ide):
     save(ide, "03-step-back")
     save(ide, "04-circuit", ide.rect("[data-panel=circuit]"))
     ide.click("#menu-project .menu-btn")
-    save(ide, "12-project-menu", [0, 0, 900, 340])
+    save(ide, "12-project-menu", [0, 0, 900, 520])
     ide.js("document.body.click()")
     ide.key("k", "KeyK", modifiers=2, vk=75)
     ide.wait("!document.getElementById('palette').hidden")
@@ -133,7 +133,7 @@ def noise_and_help(ide):
 @shot("44-picker", "09-export-qasm", "10-project")
 def export_and_project(ide):
     ide.open("02_bell_and_spooky_collapse")
-    ide.click("#btn-choose")
+    ide.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'o', ctrlKey: true, bubbles: true}))")
     save(ide, "44-picker")
     ide.click("#btn-pick-close")
     ide.click("#btn-export")

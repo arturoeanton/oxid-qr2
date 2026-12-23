@@ -25,13 +25,17 @@ def check(condition, message):
 def set_source(ide, text):
     ide.js(f"(() => {{ const s = document.getElementById('src'); s.value = {json.dumps(text)}; s.dispatchEvent(new Event('input')); }})()")
 
+def open_picker(ide):
+    """Lessons, exercises and projects together: Ctrl O."""
+    ide.js("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'o', ctrlKey: true, bubbles: true}))")
+
 def open_entry(ide, entry):
-    """As a person does it: the button, and the card."""
-    ide.click("#btn-choose")
+    """As a person does it: the picker, and the card."""
+    open_picker(ide)
     ide.js(f"document.querySelector('.pick-card[data-entry=' + JSON.stringify({json.dumps(entry)}) + ']').click()")
 
 def entries(ide, section):
-    ide.click("#btn-choose")
+    open_picker(ide)
     found = ide.js(f"window.pickedSection = [...document.querySelectorAll('#pick-sections button')].find(b => b.dataset.section === '{section}').click(), [...document.querySelectorAll('.pick-card')].map(c => c.dataset.entry)")
     ide.click("#btn-pick-close")
     return found
@@ -1058,7 +1062,7 @@ ui t = html \"\"\"
 
 @test
 def lessons_that_fit_no_device_are_marked(ide):
-    marks = lambda entry: ide.js(f"(document.getElementById('btn-choose').click(), [...document.querySelectorAll('.pick-card[data-entry=\"{entry}\"] .pick-mark:not(.now, .done)')].map(m => m.textContent).join())")
+    marks = lambda entry: ide.js(f"(document.dispatchEvent(new KeyboardEvent('keydown', {{key: 'o', ctrlKey: true}})), [...document.querySelectorAll('.pick-card[data-entry=\"{entry}\"] .pick-mark:not(.now, .done)')].map(m => m.textContent).join())")
     ide.open("06b_clifford_200_qubits")
     check(marks("06b_clifford_200_qubits") == "Simulator only" and ide.text("#st-devices") == "simulator only", marks("06b_clifford_200_qubits"))
     ide.click("#btn-pick-close")
@@ -1265,7 +1269,7 @@ def loading_empty_and_offline_states(ide):
 @test
 def lessons_lead_to_the_next_one(ide):
     def ticked():
-        ide.click("#btn-choose")
+        open_picker(ide)
         done = ide.js("!!document.querySelector('.pick-card[aria-current] .pick-mark.done')")
         ide.click("#btn-pick-close")
         return done
@@ -1829,7 +1833,7 @@ def picker_searches_and_opens_with_the_keyboard(ide):
     only_projects(ide, "my_bells")
     ide.open("02_bell_and_spooky_collapse")
     check(ide.text("#open-name") == "2 · Bell pairs and spooky collapse", ide.text("#open-name"))
-    ide.js("document.getElementById('btn-choose').focus()")
+    ide.js("document.querySelector('#menu-project .menu-btn').focus()")
     ide.key("o", modifiers=2, vk=79)
     ide.wait("!document.getElementById('picker').hidden", what="the picker")
     check(focus() == "pick-input", focus())
@@ -1850,7 +1854,7 @@ def picker_searches_and_opens_with_the_keyboard(ide):
     ide.key("Enter", vk=13)
     ide.wait("window.qr2ide.app.entry === '04_grover_search' && document.getElementById('picker').hidden", what="the Grover lesson")
     # Arrows: to the open card, along the row, down a row and back up to the box.
-    ide.click("#btn-choose")
+    open_picker(ide)
     ide.key("ArrowDown", vk=40)
     check(focus() == "04_grover_search", focus())
     ide.key("ArrowRight", vk=39)
@@ -1865,9 +1869,19 @@ def picker_searches_and_opens_with_the_keyboard(ide):
     check(focus() == "pick-input", focus())
     ide.key("Escape", vk=27)
     check(ide.js("document.getElementById('picker').hidden"), "Esc closes it")
-    ide.wait("document.activeElement.id === 'btn-choose'", what="the focus back on the button")
+    ide.wait("document.activeElement.matches('#menu-project .menu-btn')", what="the focus back on the button")
+    # From the menu, everything or one section, and the focus comes back to the menu.
+    for button, first in [("#btn-choose", "01_superposition_and_phase"), ("#btn-exercises", "e:"), ("#btn-projects", "p:my_bells")]:
+        ide.click("#menu-project .menu-btn")
+        ide.js(f"document.querySelector('{button}').focus()")
+        ide.click(button)
+        kind = lambda c: c[:2] if c[1] == ":" else "lesson"
+        check(cards()[0].startswith(first) and len({kind(c) for c in cards()}) == (3 if button == "#btn-choose" else 1), f"{button}: {cards()[:3]}")
+        time.sleep(0.1)
+        ide.key("Escape", vk=27)
+        ide.wait("document.activeElement.matches('#menu-project .menu-btn')", what="the focus back on the menu")
     # One section, and a project with a click.
-    ide.click("#btn-choose")
+    open_picker(ide)
     ide.js("document.querySelector('#pick-sections [data-section=project]').click()")
     check(cards() == ["p:my_bells"] and ide.js("!!document.getElementById('pick-new')"), cards())
     ide.js("document.querySelector('.pick-card').click()")

@@ -205,7 +205,7 @@ The number of threads follows the size of the state: one up to 14 qubits, four u
 
 ## Resource estimates
 
-`estimate` (or `Project ▾ → Estimate resources` in the IDE) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once. A gate is charged for its Euler angles: multiples of π/2 are Clifford, multiples of π/4 are one T, and any other angle is a rotation to synthesize.
+`estimate` (or `Menu ▾ → Estimate resources` in the IDE) counts exactly what the program contains once lowered to elementary gates: logical qubits, Clifford gates, T gates, Toffolis, arbitrary rotations and measurements. From that count it derives a rough surface-code estimate: code distance, physical qubits and run time. The second part is a textbook model with fixed assumptions, useful for orders of magnitude and not for engineering. In a program with run-time loops each loop body is counted once. A gate is charged for its Euler angles: multiples of π/2 are Clifford, multiples of π/4 are one T, and any other angle is a rotation to synthesize.
 
 ## OpenQASM compatibility
 
@@ -264,7 +264,7 @@ Why not `QiskitRuntimeService(url=…)` pointed at this computer: Qiskit Runtime
 
 ## Lessons
 
-The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick. The button at the top left opens the picker, with a card for each lesson, exercise and project and a search box.
+The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick. **Open…** in the menu at the top left (`Ctrl O`) opens the picker, with a card for each lesson, exercise and project and a search box.
 
 1. Superposition and phase
 2. Bell pairs and collapse

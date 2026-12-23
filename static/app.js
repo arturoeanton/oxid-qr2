@@ -58,7 +58,7 @@ async function openFile(file) {
   app.params = {};
   $('lesson-card').innerHTML = '';
   $('log').innerHTML = '';
-  say(file.name, 'Opened from your disk. Changes are not written back to the file: use Project ▾ → Download this file, or save a copy as a project.');
+  say(file.name, 'Opened from your disk. Changes are not written back to the file: use Menu ▾ → Download this file, or save a copy as a project.');
   log('info', 'file opened', `${file.name} · compiled with the exact simulator: change it under Engine`);
   recompile();
 }
@@ -200,7 +200,7 @@ function init() {
     start();
   }).catch(() => {
     $('open-name').textContent = 'Lessons unavailable';
-    $('btn-choose').disabled = true;
+    for (const id of ['btn-choose', 'btn-exercises']) $(id).disabled = true;
     say('Could not load the lessons.', 'The simulator (oxid-qr2d) did not answer. Check that it is still running, then reload this page.');
   });
 }
