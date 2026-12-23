@@ -414,6 +414,23 @@ def a_lesson_opens_at_its_first_words(ide):
 
 
 @test
+def the_run_button_of_the_devices_is_always_in_view(ide):
+    try:
+        for size in ((1280, 720), (390, 800)):
+            ide.resize(*size)
+            ide.open("03_quantum_teleportation")
+            for provider in ("ionq", "ibm"):
+                ide.js(f"window.__ionq.connected = true; window.openRemote('{provider}', 'run')")
+                ide.wait(f"!document.getElementById('{provider}-send').disabled", what="the Run button")
+                for button in ("send", "local"):
+                    seen = ide.js(f"(() => {{ const r = document.getElementById('{provider}-{button}').getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.id }})()")
+                    check(seen == f"{provider}-{button}", f"{provider}-{button} is not in view at {size}: {seen}")
+            ide.click("#ibm-close")
+    finally:
+        ide.resize(1600, 1000)
+
+
+@test
 def results_are_read_as_bits(ide):
     ide.open("08_hello_form")
     check(ide.js("!!document.querySelector('#say code') && !document.getElementById('say').textContent.includes('`')"), "code in a message should look like code")
