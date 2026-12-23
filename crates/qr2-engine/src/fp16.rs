@@ -32,7 +32,7 @@
 //! telemetry).
 
 use crate::kernels::*;
-use crate::soa::reject_non_gate;
+use crate::soa::{reject_non_gate, Projection};
 use crate::telemetry::{BasisEntry, QubitTelemetry, Snapshot};
 use crate::{BackendKind, EngineError, StateBackend};
 use half::f16;
@@ -53,22 +53,100 @@ pub struct BlockFp16Backend {
     re: Vec<f16>,
     im: Vec<f16>,
     scale: Vec<f32>,
+    /// Probabilities of the qubit just looked at: a measurement asks for them and
+    /// collapses right after. Forgotten as soon as the state changes.
+    known: Option<(usize, [f64; 2])>,
+    /// Collapses not yet written to memory.
+    pending: Projection,
+}
+
+/// `to = from · scale`. The conversion and the product go together, straight from
+/// memory to memory: this and [`narrow`] are most of the time of this simulator.
+#[inline]
+fn widen(from: &[f16], scale: f32, to: &mut [f32]) {
+    let mut done = 0;
+    #[cfg(target_arch = "aarch64")]
+    {
+        let len = from.len().min(to.len()) & !7;
+        // SAFETY: 8 numbers at a time, below the length of both slices. The
+        // instructions are in every 64-bit ARM.
+        unsafe {
+            while done < len {
+                std::arch::asm!(
+                    "ldr {h:q}, [{from}]",
+                    "fcvtl {a:v}.4s, {h:v}.4h",
+                    "fcvtl2 {b:v}.4s, {h:v}.8h",
+                    "fmul {a:v}.4s, {a:v}.4s, {k:v}.s[0]",
+                    "fmul {b:v}.4s, {b:v}.4s, {k:v}.s[0]",
+                    "stp {a:q}, {b:q}, [{to}]",
+                    from = in(reg) from.as_ptr().add(done),
+                    to = in(reg) to.as_mut_ptr().add(done),
+                    k = in(vreg) scale,
+                    h = out(vreg) _, a = out(vreg) _, b = out(vreg) _,
+                    options(nostack, preserves_flags)
+                );
+                done += 8;
+            }
+        }
+    }
+    let (from, to) = (&from[done..], &mut to[done..]);
+    from.convert_to_f32_slice(to);
+    to.iter_mut().for_each(|v| *v *= scale);
+}
+
+/// `to = from · inv`, rounded to `f16`.
+#[inline]
+fn narrow(from: &[f32], inv: f32, to: &mut [f16]) {
+    let mut done = 0;
+    #[cfg(target_arch = "aarch64")]
+    {
+        let len = from.len().min(to.len()) & !7;
+        // SAFETY: as in `widen`.
+        unsafe {
+            while done < len {
+                std::arch::asm!(
+                    "ldp {a:q}, {b:q}, [{from}]",
+                    "fmul {a:v}.4s, {a:v}.4s, {k:v}.s[0]",
+                    "fmul {b:v}.4s, {b:v}.4s, {k:v}.s[0]",
+                    "fcvtn {a:v}.4h, {a:v}.4s",
+                    "fcvtn2 {a:v}.8h, {b:v}.4s",
+                    "str {a:q}, [{to}]",
+                    from = in(reg) from.as_ptr().add(done),
+                    to = in(reg) to.as_mut_ptr().add(done),
+                    k = in(vreg) inv,
+                    a = out(vreg) _, b = out(vreg) _,
+                    options(nostack, preserves_flags)
+                );
+                done += 8;
+            }
+        }
+    }
+    let mut part = [0f32; 64];
+    for (t, f) in to[done..].chunks_mut(64).zip(from[done..].chunks(64)) {
+        part.iter_mut().zip(f).for_each(|(p, v)| *p = v * inv);
+        t.convert_from_f32_slice(&part[..f.len()]);
+    }
 }
 
 /// Decompresses a block: `value = f16 · scale`.
 #[inline]
 fn decode(src_re: &[f16], src_im: &[f16], scale: f32, re: &mut [f32], im: &mut [f32]) {
-    src_re.convert_to_f32_slice(re);
-    src_im.convert_to_f32_slice(im);
-    for v in re.iter_mut().chain(im.iter_mut()) {
-        *v *= scale;
+    if scale == 0.0 {
+        re.fill(0.0);
+        im.fill(0.0);
+        return;
     }
+    widen(src_re, scale, re);
+    widen(src_im, scale, im);
 }
 
 /// Compresses a block and returns its new `scale` (the largest |component|).
 #[inline]
-fn encode(re: &mut [f32], im: &mut [f32], dst_re: &mut [f16], dst_im: &mut [f16]) -> f32 {
-    let scale = re.iter().chain(im.iter()).fold(0f32, |m, v| m.max(v.abs()));
+fn encode(re: &[f32], im: &[f32], dst_re: &mut [f16], dst_im: &mut [f16]) -> f32 {
+    // Without its sign, a float compares like the integer with the same bits; and
+    // the largest integer, unlike the largest float, is found many at a time.
+    let largest = |v: &[f32]| v.iter().fold(0u32, |m, x| m.max(x.to_bits() & 0x7fff_ffff));
+    let scale = f32::from_bits(largest(re).max(largest(im)));
     // Below that, `1 / scale` is infinite: such a block weighs nothing.
     if scale < f32::MIN_POSITIVE {
         dst_re.fill(f16::ZERO);
@@ -76,11 +154,8 @@ fn encode(re: &mut [f32], im: &mut [f32], dst_re: &mut [f16], dst_im: &mut [f16]
         return 0.0;
     }
     let inv = 1.0 / scale;
-    for v in re.iter_mut().chain(im.iter_mut()) {
-        *v *= inv;
-    }
-    dst_re.convert_from_f32_slice(re);
-    dst_im.convert_from_f32_slice(im);
+    narrow(re, inv, dst_re);
+    narrow(im, inv, dst_im);
     scale
 }
 
@@ -120,7 +195,7 @@ impl BlockFp16Backend {
         }
         let len = 1usize << n;
         let block = len.min(1 << BLOCK_BITS);
-        let mut s = BlockFp16Backend { n, block, re: vec![f16::ZERO; len], im: vec![f16::ZERO; len], scale: vec![0.0; len / block] };
+        let mut s = BlockFp16Backend { n, block, re: vec![f16::ZERO; len], im: vec![f16::ZERO; len], scale: vec![0.0; len / block], known: None, pending: Projection::default() };
         s.reset();
         Ok(s)
     }
@@ -185,7 +260,7 @@ impl BlockFp16Backend {
                         let b = block_of(j);
                         let dr = std::slice::from_raw_parts_mut(pre.at(b * block), block);
                         let di = std::slice::from_raw_parts_mut(pim.at(b * block), block);
-                        *psc.at(b) = encode(&mut lr[j * block..(j + 1) * block], &mut li[j * block..(j + 1) * block], dr, di);
+                        *psc.at(b) = encode(&lr[j * block..(j + 1) * block], &li[j * block..(j + 1) * block], dr, di);
                     }
                 }
             },
@@ -221,10 +296,69 @@ impl BlockFp16Backend {
             .reduce(zero, reduce)
     }
 
-    fn rho(&self, k: usize) -> Sum4 {
-        let bb = self.block.trailing_zeros() as usize;
-        let (high, local_k): (Vec<usize>, usize) = if k >= bb { (vec![k], bb) } else { (vec![], k) };
-        self.fold_groups(&high, |_, r, i| reduced_density(r, i, local_k, false), add4, || [0.0; 4])
+    /// Probability of 0 and of 1 of qubit `q`, over what the pending collapses leave.
+    fn populations(&self, q: usize) -> [f64; 2] {
+        let block = self.block;
+        let [(mask, value), (high, wanted)] = self.pending.split(block);
+        let add = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
+        (0..self.scale.len())
+            .into_par_iter()
+            .with_min_len(16)
+            .map_init(
+                || (vec![0f32; block], vec![0f32; block]),
+                |(r, i), b| {
+                    let mut p = [0f64; 2];
+                    if b & high != wanted || self.scale[b] == 0.0 {
+                        return p;
+                    }
+                    decode(&self.re[b * block..][..block], &self.im[b * block..][..block], self.scale[b], r, i);
+                    let inside = 1usize << q < block;
+                    if mask == 0 {
+                        let [p0, p1] = populations(r, i, if inside { q } else { 0 }, false);
+                        if inside {
+                            return [p0, p1];
+                        }
+                        p[(b * block) >> q & 1] = p0 + p1;
+                        return p;
+                    }
+                    let mut j = value;
+                    while j < block {
+                        p[(b * block + j) >> q & 1] += (r[j] as f64).powi(2) + (i[j] as f64).powi(2);
+                        // Next index with the measured bits in place: they let the carry through.
+                        j = (((j | mask) + 1) & !mask) | value;
+                    }
+                    p
+                },
+            )
+            .reduce(|| [0.0; 2], add)
+    }
+
+    /// Writes the pending collapses to memory. Everything that reads or changes the
+    /// amplitudes calls it first.
+    fn settle(&mut self) {
+        self.known = None;
+        let pending = std::mem::take(&mut self.pending);
+        if pending.mask == 0 {
+            return;
+        }
+        let (block, scale) = (self.block, pending.scale());
+        let [(mask, value), (high, wanted)] = pending.split(block);
+        self.re.par_chunks_mut(block).zip(self.im.par_chunks_mut(block)).zip(self.scale.par_iter_mut()).enumerate().with_min_len(16).for_each_init(
+            || (vec![0f32; block], vec![0f32; block]),
+            |(lr, li), (b, ((r, i), sc))| {
+                // The high qubits choose blocks: their scale is all there is to change.
+                *sc = if b & high == wanted { *sc * scale } else { 0.0 };
+                if mask == 0 || *sc == 0.0 {
+                    return;
+                }
+                decode(r, i, *sc, lr, li);
+                for (j, (x, y)) in lr.iter_mut().zip(li.iter_mut()).enumerate() {
+                    let k = if j & mask == value { 1.0 } else { 0.0 };
+                    (*x, *y) = (*x * k, *y * k);
+                }
+                *sc = encode(lr, li, r, i);
+            },
+        );
     }
 }
 
@@ -236,6 +370,7 @@ impl StateBackend for BlockFp16Backend {
         self.n
     }
     fn reset(&mut self) {
+        (self.known, self.pending) = (None, Projection::default());
         self.re.par_iter_mut().for_each(|v| *v = f16::ZERO);
         self.im.par_iter_mut().for_each(|v| *v = f16::ZERO);
         self.scale.par_iter_mut().for_each(|v| *v = 0.0);
@@ -249,59 +384,34 @@ impl StateBackend for BlockFp16Backend {
         if let Some(bad) = ops.iter().find(|op| !fits(op, self.n)) {
             return Err(reject_non_gate(bad));
         }
-        // Greedy runs: ops are added as long as their high qubits fit in MAX_HIGH.
-        let mut start = 0;
-        let mut high: Vec<usize> = Vec::new();
-        for (i, op) in ops.iter().enumerate() {
-            let mut next = high.clone();
-            high_qubits(op, &mut next);
-            if next.len() > MAX_HIGH && i > start {
-                high.sort_unstable();
-                self.apply_run(&ops[start..i], &high, 0);
-                start = i;
-                next.clear();
-                high_qubits(op, &mut next);
-            }
-            if next.len() > MAX_HIGH {
-                self.apply_wide(op);
-                start = i + 1;
-                next.clear();
-            }
-            high = next;
-        }
-        if start < ops.len() {
-            high.sort_unstable();
-            self.apply_run(&ops[start..], &high, 0);
+        self.settle();
+        // As many gates as possible each time the state is decompressed.
+        for sweep in crate::sweep::plan(ops, BLOCK_BITS, MAX_HIGH) {
+            // (one with more high qubits than that comes alone)
+            let mut high = Vec::new();
+            high_qubits(sweep.ops[0], &mut high);
+            if high.len() > MAX_HIGH { self.apply_wide(sweep.ops[0]) } else { self.apply_run(&sweep.ops, &sweep.high, 0) }
         }
         Ok(())
     }
     fn prob_one(&mut self, q: usize) -> f64 {
-        let [p0, p1, ..] = self.rho(q);
+        let [p0, p1] = self.populations(q);
+        self.known = Some((q, [p0, p1]));
         p1 / (p0 + p1).max(1e-300)
     }
     fn collapse(&mut self, q: usize, outcome: u8) {
-        let [p0, p1, ..] = self.rho(q);
-        let p = if outcome == 0 { p0 } else { p1 };
-        let block = self.block;
-        let bb = block.trailing_zeros() as usize;
-        if q >= bb {
-            // The qubit is a bit of the block index: touching the `scale`s is enough.
-            let s = if p > 0.0 { (1.0 / p.sqrt()) as f32 } else { 0.0 };
-            self.scale.par_iter_mut().enumerate().for_each(|(b, sc)| {
-                *sc = if (b >> (q - bb)) & 1 == outcome as usize { *sc * s } else { 0.0 };
-            });
-        } else {
-            self.re.par_chunks_mut(block).zip(self.im.par_chunks_mut(block)).zip(self.scale.par_iter_mut()).for_each_init(
-                || (vec![0f32; block], vec![0f32; block]),
-                |(lr, li), ((r, i), sc)| {
-                    decode(r, i, *sc, lr, li);
-                    collapse(lr, li, q, outcome, p, false);
-                    *sc = encode(lr, li, r, i);
-                },
-            );
+        let p = match self.known.take() {
+            Some((of, p)) if of == q => p,
+            _ => self.populations(q),
+        };
+        self.pending.add(q, outcome, p[outcome as usize & 1]);
+        // An impossible outcome: erase the state now, before another one selects it again.
+        if self.pending.weight <= 0.0 {
+            self.settle();
         }
     }
     fn snapshot(&mut self, top_k: usize) -> Snapshot {
+        self.settle();
         let mut norm = 1.0;
         // The qubits inside a block come all from the same decompression, and the
         // others a few at a time.
@@ -349,15 +459,18 @@ impl StateBackend for BlockFp16Backend {
         Snapshot { qubits, top, fidelity: (norm as f32).min(1.0), norm_sqr: norm as f32, ..Default::default() }
     }
     fn norm_sqr(&mut self) -> f64 {
-        let [p0, p1, ..] = self.rho(0);
+        self.settle();
+        let [p0, p1] = self.populations(0);
         p0 + p1
     }
     fn amplitude(&mut self, basis: u64) -> C64 {
+        self.settle();
         let i = basis as usize;
         let s = self.scale[i / self.block] as f64;
         C64::new(self.re[i].to_f64() * s, self.im[i].to_f64() * s)
     }
     fn sample_basis(&mut self, draws: &[f64]) -> Option<Vec<u64>> {
+        self.settle();
         // As `sample_sorted`: first the weight of each block, then the draws, which
         // come in order, only look inside the blocks they fall in.
         let block = self.block;
@@ -388,10 +501,13 @@ impl StateBackend for BlockFp16Backend {
         Some(out)
     }
     fn fork(&mut self) -> Option<Box<dyn StateBackend>> {
-        Some(Box::new(BlockFp16Backend { n: self.n, block: self.block, re: self.re.clone(), im: self.im.clone(), scale: self.scale.clone() }))
+        self.settle();
+        Some(Box::new(BlockFp16Backend { n: self.n, block: self.block, re: self.re.clone(), im: self.im.clone(), scale: self.scale.clone(), known: None, pending: Projection::default() }))
     }
     fn copy_from(&mut self, other: &mut dyn StateBackend) -> bool {
         let Some(other) = (other as &mut dyn std::any::Any).downcast_mut::<Self>().filter(|o| o.n == self.n) else { return false };
+        other.settle();
+        (self.known, self.pending) = (None, Projection::default());
         self.re.copy_from_slice(&other.re);
         self.im.copy_from_slice(&other.im);
         self.scale.copy_from_slice(&other.scale);

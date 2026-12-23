@@ -2166,6 +2166,50 @@ fn a_refused_batch_leaves_the_state_as_it_was() {
     }
 }
 
+/// Half precision writes the collapses to memory all together, later: whatever
+/// is looked at in between has to take them into account.
+#[test]
+fn fp16_measures_like_the_exact_state() {
+    for n in [3usize, 8, 9, 13] {
+        let src = random_program(n as u64, 60, n as u64, true);
+        let mut a = run(&src, BackendKind::ExactSoa);
+        let mut b = run(&src, BackendKind::BlockFp16);
+        let same = |a: &mut Machine, b: &mut Machine, when: &str| {
+            for i in 0..1u64 << n {
+                let (x, y) = (a.backend.amplitude(i), b.backend.amplitude(i));
+                assert!((x - y).abs() < 3e-3, "{n} qubits, {when}, amplitude {i}: {x:?} and {y:?}");
+            }
+        };
+        same(&mut a, &mut b, "before measuring");
+        for round in 0..4usize {
+            // High and low qubits in turns, and some twice in a row.
+            for k in 0..n.min(5) {
+                let q = (k * 7 + round * 3) % n;
+                let (p, r) = (a.backend.prob_one(q), b.backend.prob_one(q));
+                assert!((p - r).abs() < 3e-3, "{n} qubits, round {round}, qubit {q}: {p} and {r}");
+                let outcome = (p > 0.5) as u8;
+                // Half of the times without having asked for the probability right before.
+                if k % 2 == 1 {
+                    b.backend.prob_one((q + 1) % n);
+                }
+                a.backend.collapse(q, outcome);
+                b.backend.collapse(q, outcome);
+                assert!((b.backend.prob_one(q) - outcome as f64).abs() < 1e-6);
+            }
+            if round % 2 == 0 {
+                same(&mut a, &mut b, "after measuring");
+            }
+            assert!((b.backend.fork().unwrap().norm_sqr() - 1.0).abs() < 1e-3);
+            for q in 0..n as u32 {
+                let op = OpKind::Gate { name: "ry", m: gate_ry(0.7 + q as f64), target: q, controls: if q > 0 { vec![q - 1] } else { vec![] } };
+                a.backend.apply(&op).unwrap();
+                b.backend.apply(&op).unwrap();
+            }
+            same(&mut a, &mut b, "after more gates");
+        }
+    }
+}
+
 /// Gates on qubits that do not exist are an error, not a write out of bounds.
 #[test]
 fn impossible_gates_are_refused() {

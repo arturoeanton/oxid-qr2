@@ -202,24 +202,29 @@ impl CpuSoaBackend {
 /// it is enough to remember which ones survive: the next measurement only
 /// reads those, and a single pass at the end erases the others.
 #[derive(Default)]
-struct Projection {
+pub(crate) struct Projection {
     /// Measured qubits, and their values.
-    mask: usize,
+    pub mask: usize,
     value: usize,
     /// Probability of what is left (sum of `|amplitude|²`).
-    weight: f64,
+    pub weight: f64,
 }
 
 impl Projection {
-    fn add(&mut self, q: usize, outcome: u8, weight: f64) {
+    pub fn add(&mut self, q: usize, outcome: u8, weight: f64) {
         self.mask |= 1 << q;
         self.value = self.value & !(1 << q) | (outcome as usize & 1) << q;
         self.weight = weight;
     }
 
-    /// The mask and the value: within a chunk, and of the number of the chunk.
-    fn split(&self) -> [(usize, usize); 2] {
-        [(self.mask % CHUNK, self.value % CHUNK), (self.mask / CHUNK, self.value / CHUNK)]
+    /// The mask and the value: within a piece of `size` amplitudes, and of the number of the piece.
+    pub fn split(&self, size: usize) -> [(usize, usize); 2] {
+        [(self.mask % size, self.value % size), (self.mask / size, self.value / size)]
+    }
+
+    /// By how much what is left is multiplied, for its norm to be 1.
+    pub fn scale(&self) -> f32 {
+        if self.weight > 0.0 { (1.0 / self.weight.sqrt()) as f32 } else { 0.0 }
     }
 
     /// Like [`populations`], over what is left.
@@ -227,7 +232,7 @@ impl Projection {
         if self.mask == 0 {
             return populations(re, im, q, true);
         }
-        let [(mask, value), (high, wanted)] = self.split();
+        let [(mask, value), (high, wanted)] = self.split(CHUNK);
         let chunk = |(c, (r, i)): (usize, (&[f32], &[f32]))| {
             let mut p = [0f64; 2];
             let mut j = if c & high == wanted { value } else { r.len() };
@@ -249,8 +254,8 @@ impl Projection {
         if self.mask == 0 {
             return;
         }
-        let scale = if self.weight > 0.0 { (1.0 / self.weight.sqrt()) as f32 } else { 0.0 };
-        let [(mask, value), (high, wanted)] = self.split();
+        let scale = self.scale();
+        let [(mask, value), (high, wanted)] = self.split(CHUNK);
         let chunk = |(c, (r, i)): (usize, (&mut [f32], &mut [f32]))| {
             if c & high != wanted {
                 r.fill(0.0);
