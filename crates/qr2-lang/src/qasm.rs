@@ -196,7 +196,7 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
                     }
                     let unit: String = c[unit_at..i].iter().collect();
                     if !matches!(unit.as_str(), "ns" | "us" | "µs" | "μs" | "ms" | "s" | "dt") {
-                        return Err(Diag::new(pos, format!("unsupported literal: `{unit}` is not a time unit (imaginary numbers such as `2im` are outside the subset)")));
+                        return Err(Diag::new(pos, format!("unsupported literal: `{unit}` is not a time unit (they are ns, us, ms, s and dt, as in `delay[100ns] q[0];`). Imaginary numbers such as `2im` are outside the subset: keep the real and the imaginary part apart, `const float im = 2;`")));
                     }
                     c[start..unit_at].iter().filter(|d| **d != '_').collect::<String>().parse::<f64>().ok()
                 } else {
@@ -462,7 +462,7 @@ fn statement_end(toks: &[(T, Pos)], from: usize) -> Result<usize, Diag> {
             _ => {}
         }
     }
-    Err(Diag::new(toks[from].1, "missing `;` at the end of this statement"))
+    Err(Diag::new(toks[from].1, "missing `;` at the end of this statement: every one ends with it, as in `h q[0];`"))
 }
 
 /// The bracket that the one at `close` closes.
@@ -627,16 +627,16 @@ fn rewrite(mut toks: Toks) -> Result<Toks, Diag> {
                         }
                     }
                     if v.iter().any(|&(_, d)| d != 0) {
-                        return Err(Diag::new(pos, format!("`{name}` returns from inside a block: only a `return` at the end of a `def` is supported")));
+                        return Err(Diag::new(pos, format!("`{name}` returns from inside a block: only a `return` at the end of a `def` is supported. Keep the value in a variable and return it last: `int r = 0; if (n == 1) {{ r = 5; }} return r;`")));
                     }
                     v.into_iter().map(|(k, _)| k).collect()
                 };
                 let [at] = returns[..] else {
-                    return Err(Diag::new(pos, format!("`{name}` returns a value, so it must end with a single `return …;`")));
+                    return Err(Diag::new(pos, format!("`{name}` returns a value, so it must end with a single `return …;`, as in `def {name}(qubit q) -> bit {{ return measure q; }}`")));
                 };
                 let semi = statement_end(&body, at)?;
                 if semi + 1 != body.len() {
-                    return Err(Diag::new(body[at].1, format!("`return` must be the last statement of `{name}`")));
+                    return Err(Diag::new(body[at].1, format!("`return` must be the last statement of `{name}`: move what comes after it before, or outside the subroutine")));
                 }
                 let value = body[at + 1..semi].to_vec();
                 body.truncate(at);
@@ -663,12 +663,12 @@ fn rewrite(mut toks: Toks) -> Result<Toks, Diag> {
                     return Err(Diag::new(pos, "expected `let name = …;`"));
                 };
                 if aliases.iter().any(|(n, _, _)| *n == name) {
-                    return Err(Diag::new(pos, format!("`{name}` is an alias already; giving it a new meaning is outside the supported OpenQASM subset")));
+                    return Err(Diag::new(pos, format!("`{name}` is an alias already; giving it a new meaning is outside the supported OpenQASM subset. Use another name, `let {name}_2 = …;`, or name the qubits directly, `q[2 * i]`, if it changes in each turn of a loop")));
                 }
                 let end = statement_end(&toks, i + 3)?;
                 let rhs = unalias(&toks[i + 3..end], &aliases)?;
                 if rhs.iter().any(|(t, _)| sym(t, "++")) {
-                    return Err(Diag::new(pos, "joining registers with `++` is outside the supported OpenQASM subset"));
+                    return Err(Diag::new(pos, "joining registers with `++` is outside the supported OpenQASM subset. Declare them as one and name its parts: `qubit[5] all; let a = all[0:2]; let b = all[3:4];`"));
                 }
                 let alias = if rhs.first().is_some_and(|t| sym(&t.0, "{")) && closing(&rhs, 0)? + 1 == rhs.len() {
                     let items = split_commas(&rhs[1..rhs.len() - 1]);
@@ -714,6 +714,9 @@ fn rewrite(mut toks: Toks) -> Result<Toks, Diag> {
                 toks.drain(i..=end);
                 continue;
             }
+            T::Id(name) if returning.contains_key(&name) && matches!(toks.get(i + 1), Some((T::Id(_), _))) && i > 0 && matches!(toks[i - 1].0, T::Sym(";" | "{" | "}" | "=")) => {
+                return Err(Diag::new(pos, format!("`{name}` is a subroutine (`def`), not a gate: its arguments go between brackets, separated by commas, and what it returns goes to a bit, as in `c[0] = {name}(q[0]);`")));
+            }
             T::Id(name) if returning.contains_key(&name) && toks.get(i + 1).is_some_and(|t| sym(&t.0, "(")) => {
                 inlined += 1;
                 if inlined > 10_000 || toks.len() > 4_000_000 {
@@ -746,7 +749,7 @@ fn rewrite(mut toks: Toks) -> Result<Toks, Diag> {
                     let indexed_arg = arg.iter().any(|(t, _)| sym(t, "["));
                     let indexed_in_body = def.body.windows(2).chain(def.value.windows(2)).any(|w| id_is(&w[0].0, param) && sym(&w[1].0, "["));
                     if *quantum && indexed_arg && indexed_in_body {
-                        return Err(Diag::new(arg[0].1, format!("`{name}` indexes `{param}`: pass it a whole register")));
+                        return Err(Diag::new(arg[0].1, format!("`{name}` indexes `{param}`: pass it a whole register, `{name}(q)`, or a name for the part of one, `let part = q[0:2];`")));
                     }
                     map.insert(param.clone(), if *quantum { arg.clone() } else { paren(arg, pos) });
                 }
@@ -866,7 +869,7 @@ fn substitute_at(v: &[(T, Pos)], i: usize, aliases: &[(String, Alias, usize)]) -
             // works it out and checks it.
             let parts = split_on_colons(&ix);
             if parts.len() > 2 {
-                return Err(Diag::new(pos, format!("a range with a step on the alias `{name}` is outside the supported OpenQASM subset")));
+                return Err(Diag::new(pos, format!("a range with a step on the alias `{name}` is outside the supported OpenQASM subset. Go through it with a loop: `for int i in [0:2:3] {{ x {name}[i]; }}`")));
             }
             let mut w = reg.clone();
             w.push((T::Sym("["), pos));
@@ -1185,8 +1188,9 @@ impl Importer {
         self.uniq += 1;
         format!("__{prefix}{}", self.uniq)
     }
-    fn unsupported<R>(&self, pos: Pos, what: &str) -> PResult<R> {
-        Err(Diag::new(pos, format!("{what} is outside the supported OpenQASM subset")))
+    /// `how`: a way to write it that is supported, with an example.
+    fn unsupported<R>(&self, pos: Pos, what: &str, how: &str) -> PResult<R> {
+        Err(Diag::new(pos, format!("{what} is outside the supported OpenQASM subset. {how}")))
     }
 
     // ------------------------------------------------------------ expressions
@@ -1249,7 +1253,7 @@ impl Importer {
             if let Expr::Ident(n, _) = &e {
                 if let Some(Some(size)) = self.cregs.get(n) {
                     if literal(size).is_some_and(|n| n > 52.0) {
-                        return self.unsupported(pos, "`~` on a register of more than 52 bits");
+                        return self.unsupported(pos, "`~` on a register of more than 52 bits", "Flip its bits one at a time: `for int i in [0:59] { c[i] = !c[i]; }`");
                     }
                     let ones = match literal(size) {
                         Some(n) => num(n.exp2() - 1.0),
@@ -1350,7 +1354,18 @@ impl Importer {
                 let whole = self.is_int(&name);
                 Ok((Expr::Ident(name, pos), whole))
             }
-            T::Sym("$") => self.unsupported(pos, "a physical qubit (`$n`)"),
+            // `"0110"`: the last digit is bit 0.
+            T::Str(text) => {
+                let digits: String = text.chars().filter(|c| *c != '_').collect();
+                if digits.is_empty() || digits.chars().any(|c| !matches!(c, '0' | '1')) {
+                    return Err(Diag::new(pos, format!("a value in quotes is made of 0 and 1, one for each bit, as in `\"0110\"`; `{text}` is not")));
+                }
+                if digits.trim_start_matches('0').len() > 53 {
+                    return self.unsupported(pos, "a text of more than 53 bits as one value", "Write it in pieces, one register for each: `bit[32] low = \"…\"; bit[32] high = \"…\";`");
+                }
+                Ok((num(digits.chars().fold(0.0, |v, c| 2.0 * v + f64::from(u8::from(c == '1')))), true))
+            }
+            T::Sym("$") => self.unsupported(pos, "a physical qubit (`$n`) used as a number", "It can only be the qubit of a gate or of a measurement: `x $0;`, `c[0] = measure $0;`"),
             _ => Err(Diag::new(pos, "expected an expression")),
         }
     }
@@ -1386,18 +1401,24 @@ impl Importer {
                 _ => return Err(Diag::new(pos, "a physical qubit is written `$` and a whole number, as in `$0`")),
             };
             if self.formals.is_some() {
-                return Err(Diag::new(pos, "inside a `gate` only its own qubits can be used, not a physical qubit"));
+                return Err(Diag::new(pos, "inside a `gate` only its own qubits can be used, not a physical qubit: `gate mine a { x a; }`, called with `mine $0;`"));
             }
             let name = self.physical.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
             return Ok(QArg { name, sel: Sel::Index(num(index)), pos });
         }
         let name = self.ident("a qubit or register")?;
         let sel = if self.eat("[") {
+            if self.is("{") {
+                return self.unsupported(pos, "a set of qubits as an operand", &format!("Go through them with a loop: `for int i in {{0, 2}} {{ x {name}[i]; }}`"));
+            }
             let lo = self.expr()?;
             let lo = self.from_the_end(&name, lo, pos);
             let sel = if self.eat(":") {
                 let hi = self.expr()?;
                 let hi = self.from_the_end(&name, hi, pos);
+                if self.is(":") {
+                    return self.unsupported(pos, "a range with a step as an operand", &format!("Go through it with a loop: `for int i in [0:2:3] {{ x {name}[i]; }}`"));
+                }
                 Sel::Range(lo, bin(hi, "+", num(1.0), pos))
             } else {
                 Sel::Index(lo)
@@ -1409,7 +1430,7 @@ impl Importer {
         };
         if let Some(formals) = &self.formals {
             if !formals.contains(&name) {
-                return Err(Diag::new(pos, format!("inside a `gate` only its own qubits can be used; `{name}` is not one of them")));
+                return Err(Diag::new(pos, format!("inside a `gate` only its own qubits can be used; `{name}` is not one of them. Add it to the first line, `gate mine a, {name} {{ … }}`, and give it a qubit in each call")));
             }
         }
         Ok(QArg { name, sel, pos })
@@ -1517,7 +1538,7 @@ impl Importer {
                 let quantum = if word == "output" {
                     let kind = self.ident("`bit`")?;
                     if kind != "bit" {
-                        return self.unsupported(pos, "an output that is not of type `bit`");
+                        return self.unsupported(pos, "an output that is not of type `bit`", "Keep the result in bits: `output bit[4] result;` and, at the end, `result = measure q;`");
                     }
                     false
                 } else {
@@ -1538,18 +1559,18 @@ impl Importer {
                         let q = self.qarg()?;
                         push(out, StmtKind::Measure { q, c: QArg { name, sel: Sel::All, pos }, reset: false });
                     } else {
-                        // Initial value: only zero makes sense (bits start at 0).
-                        let zero = match self.bump() {
-                            T::Str(s) => s.chars().all(|c| c == '0'),
-                            T::Num(v, _) => v == 0.0,
-                            T::Id(w) => w == "false",
-                            _ => false,
-                        };
-                        if !zero {
-                            return self.unsupported(pos, "initializing classical bits to a non-zero value");
+                        let at = self.pos();
+                        if let (T::Str(s), Some(size)) = (self.peek(), self.cregs.get(&name)) {
+                            let (given, wanted) = (s.chars().filter(|c| *c != '_').count(), size.as_ref().map_or(Some(1.0), literal));
+                            if wanted.is_some_and(|w| w != given as f64) {
+                                let w = wanted.unwrap_or(1.0);
+                                return Err(Diag::new(at, format!("`{name}` has {w} bit(s) and the text has {given}. One digit for each bit, the last one for `{name}[0]`: `bit[3] {name} = \"011\";`")));
+                            }
                         }
-                        if self.blocks > 0 {
-                            push(out, StmtKind::Assign { name, index: None, value: num(0.0) });
+                        let value = self.expr()?;
+                        // They start at 0 already.
+                        if self.blocks > 0 || !matches!(value, Expr::Num(v) if v == 0.0) {
+                            push(out, StmtKind::Assign { name, index: None, value });
                         }
                     }
                 }
@@ -1586,7 +1607,8 @@ impl Importer {
                     (false, Some(value)) => push(out, StmtKind::Let { name, value }),
                     (_, init) if matches!(word.as_str(), "float" | "angle") => {
                         let _ = init;
-                        return self.unsupported(pos, &format!("a `{word}` variable that changes at run time (there are only integers at run time)"));
+                        return self.unsupported(pos, &format!("a `{word}` variable that changes at run time (there are only integers at run time)"),
+                            &format!("To turn by an angle that depends on a measurement, use `if`: `if (c[0] == 1) {{ rz(pi / 4) q[0]; }}`. To change it in each turn of a loop, work it out: `for int k in [0:3] {{ rz(pi * k / 8) q[0]; }}`. If `{name}` never changes, write `const {word} {name} = …;`"));
                     }
                     (_, init) => push(out, StmtKind::Int { name, size: None, init }),
                 }
@@ -1603,7 +1625,7 @@ impl Importer {
                 self.expect(",")?;
                 let size = self.expr()?;
                 if self.is(",") {
-                    return self.unsupported(pos, "an array with more than one dimension");
+                    return self.unsupported(pos, "an array with more than one dimension", "Put its rows one after another in a single one: `array[int[32], 6] a = {1, 2, 3, 4, 5, 6};` and read `a[3 * row + column]`");
                 }
                 self.expect("]")?;
                 let name = self.ident("the array name")?;
@@ -1787,13 +1809,28 @@ impl Importer {
                 let body = self.body()?;
                 out.extend(body);
             }
-            "extern" => return self.unsupported(pos, "`extern` (a function that runs outside the program)"),
-            "return" => return self.unsupported(pos, "`return` outside the end of a `def … -> type`"),
-            "break" | "continue" | "end" | "let" | "opaque" | "complex" => return self.unsupported(pos, &format!("`{word}`")),
+            "extern" => return self.unsupported(pos, "`extern` (a function that runs outside the program)", "Write it here as a subroutine, `def f(int[32] n) -> int[32] { return n + 1; }`, or do that part after the run, with its results"),
+            "return" => return self.unsupported(pos, "`return` outside the end of a `def … -> type`", "Leave a single one, as the last statement: `def flip(qubit q) -> bit { x q; return measure q; }`"),
+            "break" | "continue" | "end" | "let" | "opaque" | "complex" => {
+                let how = match word.as_str() {
+                    "break" => "Put the reason to stop in the condition: `bool more = true; while (more) { … if (c == 1) { more = false; } }`",
+                    "continue" => "Put the rest of the turn inside an `if`: `for int i in [0:3] { if (i != 2) { … } }`",
+                    "end" => "Put what comes after it inside an `if`: `if (c == 0) { … }`",
+                    "let" => "Declare the alias outside the gate or the block, `let pair = q[0:1];`",
+                    "opaque" => "Say what the gate does, in terms of others: `gate mine(t) a, b { cx a, b; rz(t) b; }`",
+                    _ => "Keep the real and the imaginary part apart: `const float re = 0.6; const float im = 0.8;`",
+                };
+                return self.unsupported(pos, &format!("`{word}`"), how);
+            }
             _ if self.defs.contains_key(&word) => {
                 // Subroutine call: `name(arg, arg, …);`, classical arguments and qubits mixed.
                 self.bump();
                 let signature = self.defs[&word].clone();
+                if !self.is("(") {
+                    let mut qubits = 0..;
+                    let args: Vec<String> = signature.iter().map(|quantum| if *quantum { format!("q[{}]", qubits.next().unwrap_or(0)) } else { "1".into() }).collect();
+                    return Err(Diag::new(pos, format!("`{word}` is a subroutine (`def`), not a gate: its arguments go between brackets, separated by commas, as in `{word}({});`", args.join(", "))));
+                }
                 self.expect("(")?;
                 let (mut params, mut args) = (Vec::new(), Vec::new());
                 for (k, is_qubit) in signature.iter().enumerate() {
@@ -1819,7 +1856,7 @@ impl Importer {
                     let index = match &c.sel {
                         Sel::All => None,
                         Sel::Index(i) => Some(i.clone()),
-                        Sel::Range(..) => return self.unsupported(pos, "assigning to a range of bits"),
+                        Sel::Range(..) => return self.unsupported(pos, "assigning to a range of bits", "Assign them one at a time, `c[0] = 1; c[1] = 0;`, or the whole register, `c = \"01\";`"),
                     };
                     let value = self.expr()?;
                     self.expect(";")?;
@@ -2019,7 +2056,11 @@ impl Importer {
                     params.push(arg);
                     signature.push(false);
                 }
-                other => return self.unsupported(pos, &format!("an argument of type `{other}` in a `def`")),
+                other => return self.unsupported(pos, &format!("an argument of type `{other}` in a `def`"), match other {
+                    "bit" | "creg" => "Look at the bit outside, and call the subroutine if it is needed: `if (c[0] == 1) { f(q[0]); }`",
+                    "qreg" => "Write `qubit[4] r` for a register of qubits",
+                    _ => "The arguments can be `qubit`, `int`, `uint`, `float`, `angle` and `bool`: `def f(float t, qubit[2] r) { rx(t) r; }`",
+                }),
             }
             if !self.eat(",") {
                 break;
@@ -2027,7 +2068,7 @@ impl Importer {
         }
         self.expect(")")?;
         if self.is("->") {
-            return self.unsupported(pos, "a `def` that returns a value");
+            return self.unsupported(pos, "a `def` that returns a value here", "Define it outside any block, and end it with its `return`: `def look(qubit q) -> bit { return measure q; }`");
         }
         // Registered before reading the body: that way the recursion error comes from
         // the compiler, with a clear message.
@@ -2187,7 +2228,7 @@ impl Importer {
             }
         }
         if qubits.is_empty() {
-            return Err(Diag::new(pos, format!("gate `{name}` declares no qubits")));
+            return Err(Diag::new(pos, format!("gate `{name}` declares no qubits: name them after it, as in `gate {name} a, b {{ cx a, b; }}`")));
         }
         // The parameters of a gate are angles, whatever a variable of that name is.
         // Each gets a name of its own: another gate that this one calls may use
@@ -2231,7 +2272,9 @@ impl Importer {
             } else {
                 None
             };
-            self.expect("@")?;
+            if !self.eat("@") {
+                return Err(misused(&word, pos));
+            }
             mods.push(match (word.as_str(), arg) {
                 ("inv", None) => Modifier::Inv,
                 ("pow", Some(k)) => Modifier::Pow(k),
@@ -2239,11 +2282,11 @@ impl Importer {
                     let n = match arg {
                         None => 1,
                         Some(Expr::Num(v)) if v >= 1.0 && v.fract() == 0.0 => v as usize,
-                        Some(_) => return Err(Diag::new(pos, format!("`{word}(n)` expects a literal integer >= 1"))),
+                        Some(_) => return Err(Diag::new(pos, format!("`{word}(n)` expects a literal integer >= 1, as in `{word}(2) @ x q[0], q[1], q[2];`"))),
                     };
                     Modifier::Ctrl { n, negated: word == "negctrl" }
                 }
-                _ => return Err(Diag::new(pos, format!("incorrect use of modifier `{word}`"))),
+                _ => return Err(misused(&word, pos)),
             });
         }
     }
@@ -2301,11 +2344,11 @@ impl Importer {
         // Each `ctrl(n) @` takes the first n remaining operands.
         let wanted: usize = mods.iter().map(|m| if let Modifier::Ctrl { n, .. } = m { *n } else { 0 }).fold(0, usize::saturating_add);
         if wanted > args.len() {
-            return Err(Diag::new(pos, format!("the modifiers require {wanted} control qubit(s) and there are only {} operand(s)", args.len())));
+            return Err(Diag::new(pos, format!("the modifiers require {wanted} control qubit(s) and there are only {} operand(s): the controls go first and the qubits of the gate after them, as in `ctrl(2) @ x q[0], q[1], q[2];`", args.len())));
         }
         let rest = args.split_off(wanted);
         if rest.is_empty() && name != "gphase" {
-            return Err(Diag::new(pos, format!("`{name}` was left without qubits: check the operands and the control qubits the modifiers require")));
+            return Err(Diag::new(pos, format!("`{name}` was left without qubits: check the operands and the control qubits the modifiers require. The controls go first and the qubits of the gate after them, as in `ctrl(2) @ x q[0], q[1], q[2];`")));
         }
         // Modifiers are applied from the inside out (the rightmost one first);
         // controls are handed out from left to right.
@@ -2346,9 +2389,9 @@ impl Importer {
     /// into a phase on that control, which is a gate like any other for the
     /// modifiers left in `mods`.
     fn global_phase(&mut self, params: Vec<Expr>, rest: &[QArg], mods: &mut Vec<Modifier>, groups: &mut Vec<Vec<QArg>>, pos: Pos) -> PResult<Vec<Stmt>> {
-        let Ok([mut angle]) = <[Expr; 1]>::try_from(params) else { return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits")) };
+        let Ok([mut angle]) = <[Expr; 1]>::try_from(params) else { return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits, as in `gphase(pi / 4);`")) };
         if !rest.is_empty() {
-            return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits"));
+            return Err(Diag::new(pos, "`gphase(γ)` expects one parameter and no qubits, as in `gphase(pi / 4);`"));
         }
         while let Some(m) = mods.pop() {
             let mut group = groups.pop().unwrap_or_default();
@@ -2378,7 +2421,7 @@ impl Importer {
             if params.len() == np && args.len() == nq {
                 Ok(())
             } else {
-                Err(Diag::new(pos, format!("`{name}` expects {np} parameter(s) and {nq} qubit(s); got {} and {}", params.len(), args.len())))
+                Err(Diag::new(pos, format!("`{name}` expects {np} parameter(s) and {nq} qubit(s); got {} and {}{}", params.len(), args.len(), example(name, np, nq))))
             }
         };
         // User definitions take priority over the built-in ones
@@ -2392,7 +2435,7 @@ impl Importer {
             if def.params.len() != params.len() || def.qubits.len() != args.len() {
                 return Err(Diag::new(
                     pos,
-                    format!("`{name}` expects {} parameter(s) and {} qubit(s); got {} and {}", def.params.len(), def.qubits.len(), params.len(), args.len()),
+                    format!("`{name}` expects {} parameter(s) and {} qubit(s); got {} and {}{}", def.params.len(), def.qubits.len(), params.len(), args.len(), example(name, def.params.len(), def.qubits.len())),
                 ));
             }
             if self.keep.as_ref().is_some_and(|k| k.gates.contains(name)) {
@@ -2407,6 +2450,18 @@ impl Importer {
             let body: Vec<Stmt> = def.body.iter().map(|s| substitute(s, &pmap, &qmap, Some(pos))).collect();
             Size::of(&body).check(pos)?;
             return Ok(body);
+        }
+        let form = match name {
+            "x" | "y" | "z" | "h" | "s" | "sdg" | "t" | "tdg" | "sx" | "sxdg" => Some((0, 1)),
+            "rx" | "ry" | "rz" | "p" | "phase" | "u1" => Some((1, 1)),
+            "cx" | "cy" | "cz" | "swap" | "CX" | "cnot" => Some((0, 2)),
+            "cp" | "cphase" | "cu1" => Some((1, 2)),
+            "ccx" | "toffoli" => Some((0, 3)),
+            "U" | "u" | "u3" => Some((3, 1)),
+            _ => None,
+        };
+        if let Some((np, nq)) = form {
+            shape(np, nq)?;
         }
         let q = |i: usize| args[i].clone();
         Ok(match name {
@@ -2450,20 +2505,73 @@ impl Importer {
                 shape(0, n + 1)?;
                 vec![ctrl(args[..n].to_vec(), vec![gate(if name == "c3sqrtx" { "sx" } else { "x" }, vec![], vec![q(n)])])]
             }
-            "rzz" | "rxx" => {
+            "rzz" | "rxx" | "ryy" => {
                 shape(1, 2)?;
                 let core = vec![gate("cx", vec![], vec![q(0), q(1)]), gate("rz", params, vec![q(1)]), gate("cx", vec![], vec![q(0), q(1)])];
                 if name == "rxx" {
                     // XX = (H⊗H) · ZZ · (H⊗H)
                     let hh = [gate("h", vec![], vec![q(0)]), gate("h", vec![], vec![q(1)])];
                     hh.iter().cloned().chain(core).chain(hh.iter().cloned()).collect()
+                } else if name == "ryy" {
+                    // YY = (Rx(-π/2)⊗Rx(-π/2)) · ZZ · (Rx(π/2)⊗Rx(π/2))
+                    let turn = |by: f64| [0, 1].map(|i| gate("rx", vec![num(by * PI / 2.0)], vec![q(i)]));
+                    turn(1.0).into_iter().chain(core).chain(turn(-1.0)).collect()
                 } else {
                     core
                 }
             }
-            _ => return Err(Diag::new(pos, format!("undefined gate `{name}`: it is not standard and there is no `gate {name} …` before its use"))),
+            _ => return Err(Diag::new(pos, format!("undefined gate `{name}`: it is not standard and there is no `gate {name} …` before its use.{}", instead(name, &self.gates, self.library)))),
         })
     }
+}
+
+fn misused(modifier: &str, pos: Pos) -> Diag {
+    Diag::new(pos, format!("incorrect use of modifier `{modifier}`: the modifiers go before the gate, each with its `@`, as in `ctrl @ inv @ s q[0], q[1];` or `pow(2) @ x q[0];`"))
+}
+
+/// How a gate is used, to end the error of one that is used in another way.
+fn example(name: &str, np: usize, nq: usize) -> String {
+    let angles = if np == 0 { String::new() } else { format!("({})", vec!["pi / 2"; np].join(", ")) };
+    let qubits: Vec<String> = (0..nq).map(|k| format!("q[{k}]")).collect();
+    if nq > 8 { String::new() } else { format!(". Write `{name}{angles} {};`", qubits.join(", ")) }
+}
+
+/// What to write in place of a gate that does not exist.
+fn instead(name: &str, gates: &HashMap<String, GateDef>, library: bool) -> String {
+    const STANDARD: &[&str] = &[
+        "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg", "rx", "ry", "rz", "p", "phase", "cx", "cy", "cz", "cp", "swap", "ccx", "cu", "ch", "crx", "cry", "crz", "cswap", "id", "u1", "u2", "u3", "rxx", "ryy", "rzz",
+    ];
+    if !library && library_names().contains(name) {
+        return " It is one of the gates of oxid-qr2: add `include \"qr2.inc\";` after `include \"stdgates.inc\";`".into();
+    }
+    let other = match name {
+        "iqft" | "qft" | "aqft" => return format!(" It belongs to `.qr2`. In OpenQASM, add `include \"qr2.inc\";` and write `{}qft_3 q[0], q[1], q[2];`", if name == "iqft" { "inv @ " } else { "" }),
+        "measure_reset" => return " It belongs to `.qr2`. In OpenQASM they are two: `c[0] = measure q[0]; reset q[0];`".into(),
+        "breakpoint" => return " It belongs to `.qr2`. In OpenQASM it is a comment: `// @qr2 breakpoint \"What to look at\"`".into(),
+        "param" => return " It belongs to `.qr2`. In OpenQASM: `input float theta;`, with its value in a comment before it, `// @qr2 default theta 0.5`".into(),
+        "print" | "println" => return " A program shows what it leaves in its bits: `c = measure q;`".into(),
+        "iswap" => return " Define it first: `gate iswap a, b { s a; s b; h a; cx a, b; cx b, a; h b; }`".into(),
+        "mct" | "mcx" => return " Any number of controls is a modifier: `ctrl(3) @ x q[0], q[1], q[2], q[3];`".into(),
+        "cs" | "ct" | "csdg" | "ctdg" | "cccx" | "ccz" => {
+            let (controls, base) = (name.len() - name.trim_start_matches('c').len(), name.trim_start_matches('c'));
+            let qubits: Vec<String> = (0..=controls).map(|k| format!("q[{k}]")).collect();
+            return format!(" Write it with a modifier: `ctrl{} @ {base} {};`", if controls > 1 { format!("({controls})") } else { String::new() }, qubits.join(", "));
+        }
+        _ => STANDARD.iter().map(|s| s.to_string()).chain(gates.keys().filter(|g| !library || !library_names().contains(g.as_str())).cloned()).filter(|s| name.len() > 1 && near(name, s)).min(),
+    };
+    match other {
+        Some(other) => format!(" Did you mean `{other}`?"),
+        None => format!(" Define it first, in terms of others: `gate {name} a, b {{ h a; cx a, b; }}`"),
+    }
+}
+/// The same but for one letter: another case, one more, one less, another one, or two swapped.
+fn near(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[start..], &b[start..]);
+    let end = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[..a.len() - end], &b[..b.len() - end]);
+    a.len() <= 1 && b.len() <= 1 || matches!((a, b), ([x, y], [z, w]) if x == w && y == z)
 }
 
 /// `body` under `controls`; a negated control acts on |0>.

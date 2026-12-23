@@ -12,6 +12,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Decisions at run time: `while`, `if / else`, `switch`, `int` variables and arrays, and `def` subroutines.
 - OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
 - A readable OpenQASM 3 export that keeps loops, conditions, names, subroutines and comments, with `compute … uncompute` as a `gate` and `inv @` that gate. The gate by gate version is still there (**Export for hardware**, `export --hardware`), and it is the one devices receive.
+- Errors about OpenQASM that is not supported say how to write it instead, with an example that works.
 - What each OpenQASM instruction does, in one line, when the mouse rests on it (or with `Ctrl .`).
 - The program in both languages, **side by side**, with the line of the caret marked in each.
 - `qr2.inc`: Fourier transforms, adders, modular multiplications and powers, and Grover oracles as OpenQASM gates. Exported programs include it, and so can yours.

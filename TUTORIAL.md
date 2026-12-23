@@ -273,6 +273,10 @@ To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ �
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
+If the file uses something that oxid-qr2 does not read, the error under the editor says how to write it in a way that it does, with an example that you can copy. A `break;` inside a loop, for instance, gives:
+
+> `break` is outside the supported OpenQASM subset. Put the reason to stop in the condition: `bool more = true; while (more) { … if (c == 1) { more = false; } }`
+
 With an OpenQASM program open, **Menu ▾ → Convert to .qr2** writes it in the language of the lessons. The result opens in its own tab; choose **open as program** there to run and change it. A program that you exported comes back as it was, with its breakpoints, forms and parameters.
 
 ## 12. Learn view, Lab view, themes and the command palette
