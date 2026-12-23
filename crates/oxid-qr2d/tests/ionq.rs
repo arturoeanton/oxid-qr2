@@ -120,6 +120,10 @@ fn the_whole_cycle_without_a_network() {
     // Sent, finished and compared.
     let sent = ionq::submit(bell, &[], "forte-1", 1000, "My secret title", false, "c").unwrap();
     assert_eq!((sent["status"].as_str(), sent["final"].as_bool(), sent["has_model"].as_bool()), (Some("Queued"), Some(false), Some(true)));
+    // Asked to cancel, but it had finished already: its results still arrive,
+    // and asking again does not take them away.
+    let asked = ionq::cancel(NATIVE).unwrap();
+    assert_eq!((asked["status"].as_str(), asked["final"].as_bool()), (Some("Cancelling"), Some(false)));
     let done = ionq::refresh(NATIVE).unwrap();
     assert_eq!((done["status"].as_str(), done["seed"].as_i64()), (Some("Completed"), Some(481516)));
     let row = |bits: &str| done["rows"].as_array().unwrap().iter().find(|r| r["bits"] == bits).unwrap()["device"].clone();
@@ -143,7 +147,7 @@ fn the_whole_cycle_without_a_network() {
     // A failure is explained, and a job can be cancelled and forgotten.
     ionq::submit(bell, &[], "ideal", 13, "t", false, "e").unwrap();
     assert!(ionq::refresh(WRONG).unwrap()["error"].as_str().unwrap().contains("fewer qubits"));
-    assert_eq!(ionq::cancel(NATIVE).unwrap()["status"], "Cancelled");
+    assert_eq!(ionq::cancel(NATIVE).unwrap()["status"], "Completed");
     assert!(ionq::cancel("unknown").is_err());
     assert_eq!(ionq::forget(NATIVE).as_array().unwrap().len(), 3);
     assert_eq!(ionq::jobs().as_array().unwrap().len(), 3);

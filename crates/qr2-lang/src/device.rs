@@ -77,9 +77,11 @@ pub struct ForDevice {
 }
 
 /// Measures every qubit at the end, into a new register, when the program
-/// measures nothing. Returns what it did, in words.
+/// measures nothing. Returns what it did, in words. What a `reset` measures is
+/// thrown away, so it does not count.
 pub fn measure_everything(program: &mut Program) -> Option<String> {
-    if program.ops.iter().any(|o| matches!(o.kind, OpKind::Measure { .. })) {
+    let thrown = |c: u32| program.cregs.iter().any(|r| r.name == crate::qasm::RESET_BIT && (r.start..r.start + r.size).contains(&c));
+    if program.ops.iter().any(|o| matches!(o.kind, OpKind::Measure { c, .. } if !thrown(c))) {
         return None;
     }
     let qubits: Vec<u32> = program.qregs.iter().filter(|r| !r.ancilla).flat_map(|r| r.start..r.start + r.size).collect();

@@ -133,7 +133,8 @@
     if (action === 'outcomes') return ok({ id: found.id, backend: found.backend, local: !!found.local, shots: found.shots, has_counts: !found.local && !!found.has_counts,
       outcomes: (found.rows || []).map((r) => ({ bits: r.bits, cregs: Object.fromEntries(r.cregs.map((c) => [c.name, c.value])), device: r.device, model: r.model, ideal: r.ideal })) });
     if (action === 'forget') { state.jobs = state.jobs.filter((j) => j !== found); return ok(state.jobs); }
-    if (action === 'cancel') return ok(Object.assign(found, { status: 'Cancelled', final: true }));
+    if (action === 'cancel') return ok(Object.assign(found, { status: 'Cancelling', final: false }));
+    if (found.status === 'Cancelling') return ok(Object.assign(found, { status: 'Cancelled', final: true }));
     return ok(found.final ? found : finish(found)); // the first status check completes the job
   }
 

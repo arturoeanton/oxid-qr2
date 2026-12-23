@@ -361,7 +361,7 @@ function drawJobs() {
 function jobDetail(j) {
   let body;
   if (j.status === 'Failed') body = `<p class="ibm-warn">${esc(j.error || 'The device reported a failure.')}</p>`;
-  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'The device is running your circuit.' : 'Waiting in the queue of the device.'}${j.estimated_seconds != null ? ` IBM estimates ${clock(j.estimated_seconds)} of device time.` : ''} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${{ Running: 'The device is running your circuit.', Cancelling: 'IBM was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting in the queue of the device.'}${j.estimated_seconds != null ? ` IBM estimates ${clock(j.estimated_seconds)} of device time.` : ''} This window checks every few seconds; you can close it and come back later.</p>`;
   else if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
   else if (j.sweep) body = sweepDetail(j);
   else if (j.estimator) body = valuesDetail(j);
@@ -394,7 +394,7 @@ function jobDetail(j) {
   }
   return `<div class="ibm-job-body">${body}
     <p class="ibm-muted ibm-job-foot">${j.qubits} qubits on physical ${j.physical.join(', ')} · ${j.two_qubit_gates} two-qubit gate${j.two_qubit_gates === 1 ? '' : 's'}${j.fractional_gates ? ` (${j.fractional_gates} rzz)` : ''}${j.imported ? '' : ` in ${j.two_qubit_depth} layer${j.two_qubit_depth === 1 ? '' : 's'}`} ${j.local ? '' : `· job ${esc(j.id)}`}${j.local || !j.max_seconds ? '' : ` · limit ${clock(j.max_seconds)}`}${j.used_seconds == null ? '' : ` · ${clock(j.used_seconds)} of device time`}
-      ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
+      ${j.final ? `<button class="ibm-link" data-forget="${esc(j.id)}">Remove from this list</button>` : j.status === 'Cancelling' ? '' : `<button class="ibm-link" data-cancel="${esc(j.id)}">Cancel job</button>`}</p></div>`;
 }
 
 /** An Estimator job: each observable's exact value, the local model, and the device's. */

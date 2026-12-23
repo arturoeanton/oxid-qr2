@@ -190,7 +190,7 @@ function drawJobs() {
 function detail(j) {
   let body;
   if (j.error) body = `<p class="ibm-warn">${esc(j.error)}</p>`;
-  else if (!j.final) body = `<p class="ibm-muted">${j.status === 'Running' ? 'IonQ is simulating your circuit.' : 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
+  else if (!j.final) body = `<p class="ibm-muted">${{ Running: 'IonQ is simulating your circuit.', Cancelling: 'IonQ was asked to cancel it. If it had finished already, its results will appear here.' }[j.status] || 'Waiting at IonQ.'} This window checks every few seconds; you can close it and come back later.</p>`;
   else if (!j.has_counts && !j.local) body = '<p class="ibm-muted">This job returned no results.</p>';
   else {
     const noisy = j.backend !== 'ideal';
@@ -208,7 +208,7 @@ function detail(j) {
   }
   const foot = [plural(j.qubits, 'qubit'), `${plural(j.two_qubit_gates, 'two-qubit gate')} in ${plural(j.two_qubit_depth, 'layer')}`, j.native ? 'native gates' : 'OpenQASM 3', j.local ? '' : `job ${esc(j.id)}`, j.seed == null ? '' : `noise seed ${j.seed}`].filter(Boolean).join(' · ');
   return `<div class="ibm-job-body">${body}<p class="ibm-muted ibm-job-foot">${foot}
-    <button class="ibm-link" data-id="${esc(j.id)}" data-act="${j.final ? 'forget' : 'cancel'}">${j.final ? 'Remove from this list' : 'Cancel job'}</button></p></div>`;
+    ${j.status === 'Cancelling' ? '' : `<button class="ibm-link" data-id="${esc(j.id)}" data-act="${j.final ? 'forget' : 'cancel'}">${j.final ? 'Remove from this list' : 'Cancel job'}</button>`}</p></div>`;
 }
 
 async function act(id, action) {

@@ -1119,7 +1119,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
     // A qubit that has not done anything yet is in |0>: waiting does not harm it.
     let mut started = vec![false; n];
     // The qubits of an operation start together: those that arrive early wait.
-    let mut meet = |qubits: &[u32], not_before: f64, seconds: f64, site: &mut SiteNoise, free: &mut Vec<f64>, reading: bool| {
+    let meet = |qubits: &[u32], not_before: f64, seconds: f64, site: &mut SiteNoise, free: &mut Vec<f64>, paid: &mut Vec<f64>, started: &mut Vec<bool>, reading: bool| {
         let start = qubits.iter().map(|q| free[*q as usize]).fold(not_before, f64::max);
         for &q in qubits {
             let k = q as usize;
@@ -1134,23 +1134,58 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
         }
     };
     let last_gate = native.ops.iter().rposition(|op| op.is_unitary() || op.is_classical()).unwrap_or(0);
+    // Until `until`, each of these qubits waits: what it decays goes in `site`.
+    let wait = |until: &[f64], free: &mut Vec<f64>, paid: &mut Vec<f64>, started: &[bool], site: &mut SiteNoise| {
+        for q in 0..n {
+            if started[q] && until[q] > paid[q] {
+                let (t1, t2) = times(q as u32);
+                site.decay.push((q as u32, Decay::during(until[q] - paid[q], t1, t2)));
+                paid[q] = until[q];
+            }
+            free[q] = free[q].max(until[q]);
+        }
+    };
+    // The open blocks: how things were at their start, and at the end of the
+    // first branch with the operation that ends it.
+    type Clock = (Vec<f64>, Vec<f64>);
+    let mut blocks: Vec<(Clock, Option<(usize, Clock)>)> = Vec::new();
     // End of the latest readout: whoever depends on it waits for it.
-    let (mut known, mut inside) = (0.0f64, 0);
+    let mut known = 0.0f64;
     let mut closing = None;
     // `rzz` arriving as `cx · rz · cx`: pairs whose first `cx` was seen.
     let mut open_rzz = std::collections::HashSet::new();
-    native.ops.iter().enumerate().map(|(at, op)| {
+    let mut sites: Vec<SiteNoise> = Vec::with_capacity(native.ops.len());
+    for (at, op) in native.ops.iter().enumerate() {
         let mut site = SiteNoise::default();
-        let not_before = if inside > 0 || op.cond.is_some() { known } else { 0.0 };
+        let not_before = if !blocks.is_empty() || op.cond.is_some() { known } else { 0.0 };
         match &op.kind {
-            OpKind::Flow { kind: Flow::If | Flow::While, .. } => inside += 1,
-            OpKind::Flow { kind: Flow::EndIf | Flow::EndWhile, .. } => inside -= 1,
+            // Only one branch runs, so each accounts for its own time: what came before
+            // goes on the `if`, and each branch ends with its qubits up to date.
+            OpKind::Flow { kind: Flow::If | Flow::While, .. } => {
+                let until: Vec<f64> = free.iter().map(|t| t.max(known)).collect();
+                wait(&until, &mut free, &mut paid, &started, &mut site);
+                blocks.push(((free.clone(), paid.clone()), None));
+            }
+            OpKind::Flow { kind: Flow::Else, .. } => {
+                if let Some((start, first)) = blocks.last_mut() {
+                    *first = Some((at, (std::mem::replace(&mut free, start.0.clone()), std::mem::replace(&mut paid, start.1.clone()))));
+                }
+            }
+            OpKind::Flow { kind: Flow::EndIf | Flow::EndWhile, .. } => {
+                let first = blocks.pop().and_then(|b| b.1);
+                // Both branches take as long as the longer one.
+                let until: Vec<f64> = (0..n).map(|q| first.as_ref().map_or(free[q], |(_, c)| free[q].max(c.0[q]))).collect();
+                if let Some((end, (mut free, mut paid))) = first {
+                    wait(&until, &mut free, &mut paid, &started, &mut sites[end]);
+                }
+                wait(&until, &mut free, &mut paid, &started, &mut site);
+            }
             OpKind::Gate { m, target, controls, .. } => match controls.as_slice() {
                 [] if m[0][1].norm_sqr() < 1e-18 && m[1][0].norm_sqr() < 1e-18 => {} // `rz`: virtual
                 [] => {
                     let error = cal.sx_error.get(phys(*target) as usize).copied().unwrap_or(3e-4);
                     site.depolarize = rest(&[*target], cal.sx_seconds, error);
-                    meet(&[*target], not_before, cal.sx_seconds, &mut site, &mut free, false);
+                    meet(&[*target], not_before, cal.sx_seconds, &mut site, &mut free, &mut paid, &mut started, false);
                 }
                 [c] => {
                     let (a, b) = (phys(*c), phys(*target));
@@ -1164,7 +1199,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
                         let error = if from_rzz { cal.rzz_error.get(&key).copied().or(cal.quality.cz(a, b)) } else { cal.quality.cz(a, b) };
                         let seconds = cal.cz_seconds.get(&key).copied().unwrap_or(84e-9);
                         site.depolarize = rest(&[*c, *target], seconds, error.unwrap_or(0.003));
-                        meet(&[*c, *target], not_before, seconds, &mut site, &mut free, false);
+                        meet(&[*c, *target], not_before, seconds, &mut site, &mut free, &mut paid, &mut started, false);
                     }
                 }
                 _ => {}
@@ -1172,15 +1207,16 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
             OpKind::Measure { q, .. } => {
                 // The readouts at the end happen together, when the last gate is done.
                 let end = if at > last_gate { *closing.get_or_insert_with(|| free.iter().copied().fold(0.0, f64::max)) } else { not_before };
-                meet(&[*q], end, cal.read_seconds, &mut site, &mut free, true);
+                meet(&[*q], end, cal.read_seconds, &mut site, &mut free, &mut paid, &mut started, true);
                 known = known.max(free[*q as usize]);
                 let p = phys(*q) as usize;
                 site.flip = [cal.read1_given0.get(p).copied().unwrap_or(0.01), cal.read0_given1.get(p).copied().unwrap_or(0.01)];
             }
             _ => {}
         }
-        site
-    }).collect()
+        sites.push(site);
+    }
+    sites
 }
 
 /// Simulates the native circuit here with the calibrated noise of its qubits.
@@ -1246,6 +1282,15 @@ pub struct SweepPoint {
     #[serde(default)]
     pub fractional_gates: usize,
     pub swaps: usize,
+    /// What this circuit measures, when it is not what the job's first one does
+    /// (a job made elsewhere may carry different circuits).
+    #[serde(default)]
+    pub cregs: Vec<(String, u32, u32)>,
+    #[serde(default)]
+    pub observables: Vec<String>,
+    /// Error rates of the qubits chosen for this one: (two-qubit, readout).
+    #[serde(default)]
+    pub model_rates: Option<(f64, f64)>,
     /// Counts: ideal, the local model, and the device once it has finished.
     #[serde(default)]
     pub ideal: BTreeMap<String, u64>,
@@ -1297,8 +1342,21 @@ fn sweep_params(source: &str, params: &[(String, f64)], sweep: Option<&(String, 
     }).collect())
 }
 
-fn local_id() -> String {
-    format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
+/// The name of a job that only ran here: the time, and a number of its own for
+/// two that start together.
+pub(crate) fn local_id() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("local-{now}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Leaves the list with [`MAX_JOBS`] at most: the oldest go first, but never one
+/// that is still waiting or running, which could not be followed any more.
+pub(crate) fn trim_jobs<T>(jobs: &mut Vec<T>, job: impl Fn(&T) -> &JobRecord) {
+    while jobs.len() > MAX_JOBS {
+        let Some(at) = jobs.iter().skip(1).rposition(|j| job(j).local || is_final(&job(j).status)) else { return };
+        jobs.remove(at + 1);
+    }
 }
 
 /// Submits the program to `backend` (uses up the instance's compute time)
@@ -1372,7 +1430,7 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         work.check()?;
         let ideal = ideal_counts(source, at, shots, &work.watch.stop);
         work.check()?;
-        points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, ideal, model, ..Default::default() });
+        points.push(SweepPoint { value: *value, physical: isa.physical.clone(), two_qubit_gates: isa.two_qubit_gates, two_qubit_depth: isa.two_qubit_depth, fractional_gates: isa.fractional_gates, swaps: isa.swaps, ideal, model, model_rates: rates, ..Default::default() });
         circuits.push(isa.clone());
         if first.is_none() {
             first = Some((Program { n_qubits: sent.n_qubits, ..program }, isa, readout));
@@ -1440,7 +1498,7 @@ fn store_new(record: &JobRecord, local: bool) -> Result<(), String> {
     let _guard = locked(&STORE);
     let mut jobs = load_jobs();
     jobs.insert(0, record.clone());
-    jobs.truncate(MAX_JOBS);
+    trim_jobs(&mut jobs, |j| j);
     if let (Err(e), false) = (save_jobs(&jobs), local) {
         return Err(format!("The job is running at IBM as {}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IBM Quantum Platform.", record.id));
     }
@@ -1725,13 +1783,61 @@ fn decode_values(results: &Value, pub_index: usize) -> Option<(Vec<f64>, Option<
 
 // ───────────────────────────── Jobs ─────────────────────────────
 
+/// Cancelled here, and the provider has not said yet how it ended.
+pub(crate) const CANCELLING: &str = "Cancelling";
+
+/// The status to show: a job being cancelled stays so until it ends.
+pub(crate) fn still_cancelling(before: &str, now: &str) -> String {
+    if before == CANCELLING && !is_final(now) { before.into() } else { now.into() }
+}
+
+/// Asked to cancel: one that ended in the meantime keeps how it ended.
+pub(crate) fn mark_cancelling(status: &mut String) {
+    if !is_final(status) {
+        *status = CANCELLING.into();
+    }
+}
+
 pub(crate) fn is_final(status: &str) -> bool {
     matches!(status, "Completed" | "Failed" | "Simulated") || status.starts_with("Cancelled")
+}
+
+/// The job without the register where `reset` throws its outcomes away: it is
+/// not the program's, and it would split each result in two.
+fn without_reset(job: &JobRecord) -> std::borrow::Cow<'_, JobRecord> {
+    let Some((_, start, size)) = job.cregs.iter().find(|r| r.0 == qr2_lang::qasm::RESET_BIT).cloned() else { return std::borrow::Cow::Borrowed(job) };
+    let mut job = job.clone();
+    let shorter = |cregs: &mut Vec<(String, u32, u32)>| {
+        cregs.retain(|r| r.0 != qr2_lang::qasm::RESET_BIT);
+        cregs.iter_mut().filter(|r| r.1 > start).for_each(|r| r.1 -= size);
+    };
+    // The text of an outcome has bit 0 on the right.
+    let without = |counts: &mut BTreeMap<String, u64>| {
+        let old = std::mem::take(counts);
+        *counts = merge(old.into_iter().map(|(bits, n)| {
+            let end = bits.len().saturating_sub(start as usize);
+            let from = end.saturating_sub(size as usize);
+            (format!("{}{}", &bits[..from], &bits[end..]), n)
+        }));
+    };
+    shorter(&mut job.cregs);
+    job.n_clbits = job.n_clbits.saturating_sub(size as usize);
+    without(&mut job.ideal);
+    without(&mut job.model);
+    job.counts.as_mut().map(without);
+    for p in job.sweep.iter_mut().flat_map(|s| &mut s.points) {
+        without(&mut p.ideal);
+        without(&mut p.model);
+        p.counts.as_mut().map(without);
+    }
+    std::borrow::Cow::Owned(job)
 }
 
 /// A job as the IDE sees it: with the histogram rows already built, and for
 /// a sweep, each value as a job of its own (`sweep.points`).
 pub(crate) fn job_json(job: &JobRecord) -> Value {
+    let clean = without_reset(job);
+    let job: &JobRecord = &clean;
     let mut out = job_json_one(job);
     if let Some(sweep) = &job.sweep {
         let points: Vec<Value> = sweep.points.iter().map(|p| {
@@ -1739,7 +1845,14 @@ pub(crate) fn job_json(job: &JobRecord) -> Value {
             one.sweep = None;
             (one.physical, one.two_qubit_gates, one.two_qubit_depth, one.fractional_gates, one.swaps) = (p.physical.clone(), p.two_qubit_gates, p.two_qubit_depth, p.fractional_gates, p.swaps);
             (one.ideal, one.model, one.counts) = (p.ideal.clone(), p.model.clone(), p.counts.clone());
+            one.model_rates = p.model_rates.or(job.model_rates);
+            if !p.cregs.is_empty() {
+                one.cregs = p.cregs.clone();
+            }
             if let Some(e) = one.estimator.as_mut() {
+                if !p.observables.is_empty() {
+                    e.observables = p.observables.clone();
+                }
                 (e.exact, e.model, e.model_corrected, e.device, e.device_std) = (p.exact.clone(), p.model_values.clone(), p.model_corrected.clone(), p.device.clone(), p.device_std.clone());
             }
             let mut v = job_json_one(&one);
@@ -1813,6 +1926,8 @@ fn job_json_one(job: &JobRecord) -> Value {
 /// device, the local model and the ideal simulation gave it. Unlike the rows
 /// of [`job_json`], none is left out.
 pub(crate) fn outcomes_json(job: &JobRecord) -> Value {
+    let clean = without_reset(job);
+    let job: &JobRecord = &clean;
     let mut all: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
     for (k, series) in [job.counts.as_ref(), Some(&job.model), Some(&job.ideal)].into_iter().enumerate() {
         for (bits, n) in series.into_iter().flatten() {
@@ -1879,18 +1994,17 @@ pub fn refresh(id: &str) -> Result<Value, String> {
             if known.estimator.is_some() {
                 values.push(decode_values(&results, k).ok_or_else(unknown)?);
             } else if known.imported {
-                let registers = result_registers(&results, k, &known.cregs);
+                let own = known.sweep.as_ref().map(|s| &s.points[k].cregs).filter(|c| !c.is_empty()).unwrap_or(&known.cregs);
+                let registers = result_registers(&results, k, own);
                 counts.push(decode_registers(&results, k, &registers).ok_or_else(unknown)?);
-                if k == 0 {
-                    found_registers = registers;
-                }
+                found_registers.push(registers);
             } else {
                 counts.push(decode_samples(&results, known.n_clbits, known.readout.as_ref(), k).ok_or_else(unknown)?);
             }
         }
     }
     let updated = update_job(id, |job| {
-        job.status = status.clone();
+        job.status = still_cancelling(&job.status, &status);
         job.error = if status == "Failed" {
             reason.clone().or(Some("The device reported a failure.".into()))
         } else if status.contains("Ran too long") {
@@ -1901,9 +2015,12 @@ pub fn refresh(id: &str) -> Result<Value, String> {
         if used.is_some() {
             job.used_seconds = used;
         }
-        if !found_registers.is_empty() {
-            job.n_clbits = found_registers.iter().map(|r| r.2 as usize).sum();
-            job.cregs = found_registers.clone();
+        if let Some(first) = found_registers.first() {
+            job.n_clbits = first.iter().map(|r| r.2 as usize).sum();
+            job.cregs = first.clone();
+            for (point, registers) in job.sweep.iter_mut().flat_map(|s| &mut s.points).zip(&found_registers) {
+                point.cregs = registers.clone();
+            }
             if job.estimator.is_none() {
                 job.shots = counts.first().map_or(job.shots, |c| c.values().sum());
             }
@@ -1948,7 +2065,8 @@ pub fn cancel(id: &str) -> Result<Value, String> {
     }
     let creds = credentials()?;
     api(&creds, "POST", &format!("/v1/jobs/{id}/cancel"), None)?;
-    update_job(id, |job| job.status = "Cancelled".into()).map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
+    // IBM may still finish it: the next queries say how it ended.
+    update_job(id, |job| mark_cancelling(&mut job.status)).map(|j| job_json(&j)).ok_or_else(|| "That job is not in the local history.".into())
 }
 
 // ─────────────────────── Jobs made elsewhere ───────────────────────
@@ -2040,6 +2158,11 @@ fn pauli_text(terms: &[(f64, String)], rename: impl Fn(u32) -> Option<u32>) -> O
     Some(out.trim().to_string())
 }
 
+/// The qubits an observable looks at.
+fn observed(terms: &Vec<(f64, String)>) -> Vec<u32> {
+    terms.iter().flat_map(|(_, label)| label.chars().rev().enumerate().filter(|(_, l)| *l != 'I').map(|(q, _)| q as u32)).collect()
+}
+
 /// Classical registers of a Sampler result, as (name, first bit, size): in the
 /// order the circuit declares them when known, else as IBM lists them.
 fn result_registers(results: &Value, pub_index: usize, declared: &[(String, u32, u32)]) -> Vec<(String, u32, u32)> {
@@ -2110,12 +2233,17 @@ fn imported_record(detail: &Value, results: Option<&Value>, used: Option<f64>, s
         }
         if estimator {
             let obs = pub_observables(&pub_[1]).ok_or("The observables of this job are in a form this version does not read.")?;
-            let rename = |q: u32| if physical.is_empty() { Some(q) } else { physical.iter().position(|&p| p == q).map(|i| i as u32) };
+            // A qubit without gates stays in |0>: it goes after the ones the circuit uses.
+            let mut idle: Vec<u32> = if physical.is_empty() { Vec::new() } else { obs.iter().flat_map(observed).filter(|q| !physical.contains(q)).collect() };
+            idle.sort_unstable();
+            idle.dedup();
+            let rename = |q: u32| if physical.is_empty() { Some(q) } else { physical.iter().chain(&idle).position(|&p| p == q).map(|i| i as u32) };
+            point.observables = obs.iter().map(|o| pauli_text(o, Some).unwrap_or_default()).collect();
             if texts.is_empty() {
-                texts = obs.iter().map(|o| pauli_text(o, Some).unwrap_or_default()).collect();
+                texts = point.observables.clone();
             }
             if let (Some(program), Some(local)) = (parsed.as_ref(), obs.iter().map(|o| pauli_text(o, rename)).collect::<Option<Vec<_>>>()) {
-                let bare = crate::estimator::without_measurements(program).ok();
+                let bare = crate::estimator::without_measurements(program).ok().map(|b| Program { n_qubits: b.n_qubits + idle.len(), ..b });
                 let parsed_obs = bare.as_ref().and_then(|b| local.iter().map(|t| crate::estimator::parse(t, b.n_qubits).ok().and_then(|mut v| v.pop())).collect::<Option<Vec<_>>>());
                 if let (Some(b), Some(o)) = (bare, parsed_obs) {
                     if b.n_qubits <= 20 {
@@ -2141,8 +2269,9 @@ fn imported_record(detail: &Value, results: Option<&Value>, used: Option<f64>, s
                 point.ideal = ideal_counts(text, &[], s, stop);
             }
             if k == 0 {
-                cregs = registers;
+                cregs = registers.clone();
             }
+            point.cregs = registers;
         }
         qubits = qubits.max(parsed.as_ref().map_or(physical.len(), |p| p.n_qubits));
         points.push(point);
@@ -2158,7 +2287,8 @@ fn imported_record(detail: &Value, results: Option<&Value>, used: Option<f64>, s
         id: detail["id"].as_str().ok_or("IBM gave no identifier for this job.")?.to_string(),
         backend: detail["backend"].as_str().unwrap_or_default().to_string(),
         title: format!("{} job made elsewhere", if estimator { "Estimator" } else { "Sampler" }),
-        created: detail["created"].as_str().unwrap_or_default().chars().take(19).collect(),
+        // Without fractions of a second, and still in UTC.
+        created: detail["created"].as_str().filter(|c| c.len() >= 19 && c.is_ascii()).map(|c| format!("{}Z", &c[..19])).unwrap_or_default(),
         shots: if estimator { options["default_shots"].as_u64().unwrap_or(0) } else { shots },
         n_clbits,
         cregs,
@@ -2485,6 +2615,88 @@ mod tests {
         let results = json!({"results": [{"data": {"c": {"samples": ["0x0", "0x0"]}}}, {"data": {"c": {"samples": ["0x3"]}}}]});
         assert_eq!(decode_samples(&results, 2, None, 1).unwrap().get("11"), Some(&1));
         assert_eq!(decode_values(&json!({"results": [{"data": {"evs": [1.0]}}, {"data": {"evs": [0.2, 0.3]}}]}), 1), Some((vec![0.2, 0.3], None)));
+    }
+
+    /// What `reset` measures is not a result: such a program is measured whole at
+    /// the end, and the hidden register is not shown.
+    #[test]
+    fn a_reset_leaves_no_trace_in_the_results() {
+        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; h q[0]; reset q[0]; x q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None).unwrap();
+        let rows = job["rows"].as_array().unwrap();
+        let ideal: Vec<_> = rows.iter().filter(|r| r["ideal"].as_u64() > Some(0)).collect();
+        assert_eq!((ideal.len(), ideal[0]["bits"].as_str(), ideal[0]["ideal"].as_u64()), (1, Some("10"), Some(500)), "{job}");
+        assert_eq!(ideal[0]["cregs"], json!([{"name": "meas", "value": 2}]));
+        // With a measurement of its own, only that one is there.
+        let job = submit_with_ticket("OPENQASM 3.0; qubit[2] q; bit[1] c; h q[0]; reset q[0]; x q[1]; c[0] = measure q[1];", &[], "fake_kingston", 500, 30, Mitigation::default(), "reset", true, "reset-test", "", None).unwrap();
+        assert_eq!(job["rows"].as_array().unwrap().iter().filter(|r| r["ideal"].as_u64() > Some(0)).count(), 1, "{job}");
+        assert_eq!(job["rows"][0]["cregs"], json!([{"name": "c", "value": 1}]));
+    }
+
+    /// Only one branch of a decision runs: a qubit that waits loses its state for
+    /// as long in either of them, and not twice.
+    #[test]
+    fn waiting_goes_on_across_the_branches() {
+        let (_, cal) = device_for("fake_kingston").unwrap();
+        let cal = cal.unwrap();
+        // How much of `q[1]`'s superposition is lost along the path of each branch.
+        let lost = |source: &str| -> [f64; 2] {
+            let options = CompileOptions { fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+            let program = compile_with(source, &options, CompileEnv::default()).unwrap();
+            let sites = model_sites(&program, &[0, 1, 2], &cal);
+            let find = |want: qr2_lang::Flow| program.ops.iter().position(|o| matches!(&o.kind, qr2_lang::OpKind::Flow { kind, .. } if *kind == want)).unwrap();
+            let (a, b, c) = (find(qr2_lang::Flow::If), find(qr2_lang::Flow::Else), find(qr2_lang::Flow::EndIf));
+            let sum = |r: std::ops::Range<usize>| r.flat_map(|k| &sites[k].decay).filter(|(q, _)| *q == 1).map(|(_, d)| -(1.0 - 2.0 * d.flip).ln()).sum::<f64>();
+            let rest = sum(0..a + 1) + sum(c + 1..sites.len());
+            [rest + sum(a + 1..b + 1), rest + sum(b + 1..c + 1)]
+        };
+        let program = |then: &str, other: &str| format!("qreg q[3]; creg c[2]; sx q[1]; measure q[0] -> c[0]; if (c[0] != 0) {{ {then} }} else {{ {other} }} sx q[1]; measure q[1] -> c[1];");
+        let (x, many) = ("sx q[2];", "sx q[2]; ".repeat(400));
+        let short = lost(&program(x, x));
+        assert!((short[0] - short[1]).abs() < 1e-9 && short[0] > 0.0, "{short:?}");
+        // The qubit itself in one branch, and in the other.
+        let (one, two) = (lost(&program(&"sx q[1]; ".repeat(400), x)), lost(&program(x, &"sx q[1]; ".repeat(400))));
+        assert!((one[0] - one[1]).abs() < 1e-6 && (two[0] - two[1]).abs() < 1e-6, "{one:?} {two:?}");
+        assert!((one[0] - two[0]).abs() < 1e-6 && one[0] > short[0] * 1.5, "{one:?} {two:?} {short:?}");
+        assert!(lost(&program(&many, x))[0] >= short[0]);
+    }
+
+    /// The list drops what has ended, never what is still at IBM; two jobs that
+    /// start in the same millisecond do not share a name; and a cancelled job is
+    /// asked for until it ends.
+    #[test]
+    fn the_list_keeps_what_is_still_running() {
+        let job = |id: usize, status: &str| JobRecord { id: id.to_string(), status: status.into(), ..Default::default() };
+        let mut jobs: Vec<JobRecord> = (0..MAX_JOBS + 3).map(|k| job(k, if k == MAX_JOBS + 2 || k == 0 { "Queued" } else { "Completed" })).collect();
+        trim_jobs(&mut jobs, |j| j);
+        assert_eq!(jobs.len(), MAX_JOBS);
+        assert!(jobs[0].id == "0" && jobs.last().unwrap().id == (MAX_JOBS + 2).to_string());
+        let mut waiting: Vec<JobRecord> = (0..MAX_JOBS + 3).map(|k| job(k, "Running")).collect();
+        trim_jobs(&mut waiting, |j| j);
+        assert_eq!(waiting.len(), MAX_JOBS + 3);
+        let ids: std::collections::HashSet<String> = (0..1000).map(|_| local_id()).collect();
+        assert_eq!(ids.len(), 1000);
+        assert!(!is_final(CANCELLING));
+        assert_eq!((still_cancelling(CANCELLING, "Queued"), still_cancelling(CANCELLING, "Completed"), still_cancelling("Queued", "Running")), (CANCELLING.into(), "Completed".into(), "Running".into()));
+    }
+
+    /// Jobs made elsewhere with different circuits: each keeps its own registers and observables.
+    #[test]
+    fn each_circuit_brought_in_is_read_on_its_own() {
+        let stop = AtomicBool::new(false);
+        let detail = json!({"id": "d9", "backend": "ibm_fez", "created": "2026-12-22T10:00:00.5Z", "program": {"id": "sampler"}, "state": {"status": "Completed"},
+            "params": {"pubs": [["OPENQASM 3.0; bit[1] a; a[0] = measure $3;", null, 2], ["OPENQASM 3.0; include \"stdgates.inc\"; bit[2] two; x $5; two[1] = measure $5;", null, 2]]}});
+        let results = json!({"results": [{"data": {"a": {"samples": ["0x0", "0x0"], "num_bits": 1}}}, {"data": {"two": {"samples": ["0x2", "0x2"], "num_bits": 2}}}]});
+        let view = job_json(&imported_record(&detail, Some(&results), None, &stop).unwrap());
+        assert_eq!(view["created"], "2026-12-22T10:00:00Z");
+        assert_eq!(view["sweep"]["points"][0]["rows"][0]["cregs"], json!([{"name": "a", "value": 0}]));
+        assert_eq!(view["sweep"]["points"][1]["rows"][0]["cregs"], json!([{"name": "two", "value": 2}]));
+        // Observables: one circuit looks at a qubit without gates, which stays in |0>.
+        let detail = json!({"id": "d8", "program": {"id": "estimator"}, "state": {"status": "Completed"},
+            "params": {"pubs": [["OPENQASM 3.0; include \"stdgates.inc\"; x $1;", "IZI"], ["OPENQASM 3.0; include \"stdgates.inc\"; x $1;", "ZZI"]]}});
+        let view = job_json(&imported_record(&detail, None, None, &stop).unwrap());
+        let row = |k: usize| view["sweep"]["points"][k]["estimator"]["rows"][0].clone();
+        assert_eq!((row(0)["observable"].as_str(), row(1)["observable"].as_str()), (Some("Z1"), Some("Z1 Z2")), "{view}");
+        assert_eq!((row(0)["exact"].as_f64().map(f64::round), row(1)["exact"].as_f64().map(f64::round)), (Some(-1.0), Some(-1.0)), "{view}");
     }
 
     /// Jobs made elsewhere: their circuits, registers and observables are read

@@ -293,7 +293,7 @@ struct Importer {
 }
 
 /// Throwaway classical bit that absorbs the measurements of `reset`.
-pub(crate) const RESET_BIT: &str = "_reset";
+pub const RESET_BIT: &str = "_reset";
 
 /// Gates from `qelib1.inc` that are not a standard one with controls: the
 /// "relative-phase" Toffolis. They are defined in OpenQASM, just as in the original.

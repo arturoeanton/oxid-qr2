@@ -916,6 +916,24 @@ def ibm_jobs_made_elsewhere(ide):
     ide.click("#ibm-close")
 
 
+@test
+def a_cancelled_job_is_followed_until_it_ends(ide):
+    ide.open("02_bell_and_spooky_collapse")
+    ide.js("window.__ibm.jobs.unshift({ id: 'slow', title: 'A slow one', backend: 'ibm_example', created: new Date().toISOString(), shots: 100, status: 'Queued', final: false, qubits: 2, physical: [0, 1], two_qubit_gates: 1, two_qubit_depth: 1, rows: [], mitigation: [] })")
+    ide.click("#btn-ibm")
+    ide.wait("!document.getElementById('ibm-main').hidden", what="the IBM dialog")
+    ide.click("[data-ibm-tab=jobs]")
+    ide.wait("!!document.querySelector('[data-job=slow]')", what="the job in the list")
+    ide.click("[data-job=slow]")
+    ide.click(".ibm-job.open [data-cancel=slow]")
+    chip = "document.querySelector('.ibm-job.open .ibm-chip')?.textContent"
+    ide.wait(f"{chip} === 'Cancelling'", what="the request to cancel")
+    check("IBM was asked to cancel it" in ide.text(".ibm-job.open") and not ide.js("!!document.querySelector('.ibm-job.open [data-cancel]')"), ide.text(".ibm-job.open")[:300])
+    ide.wait(f"{chip} === 'Cancelled'", timeout=15, what="IBM saying how it ended")
+    ide.js("window.__ibm.jobs = window.__ibm.jobs.filter((j) => j.id !== 'slow')")
+    ide.click("#ibm-close")
+
+
 FORM_PROGRAM = """param theta = 1.0;
 qreg q[1];
 creg c[1];

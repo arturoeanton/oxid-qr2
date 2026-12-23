@@ -36,7 +36,7 @@
 //! The one IonQ documents: a depolarizing channel after each gate, with one
 //! rate for one-qubit gates and one for two-qubit gates (see [`Rates`]).
 
-use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, TOO_MANY_BITS, JobRecord, MAX_JOBS};
+use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
 use qr2_lang::watch::Stage;
 use crate::work::{self, fits, with_ticket, Errors, Work};
 use qr2_lang::device::{decides, defer, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
@@ -510,7 +510,7 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     work.commit()?;
     let id = match &creds {
         None if model.is_empty() => return Err("This program is too large to simulate here with noise (more than 24 qubits, or too many shots for its size). Try fewer shots.".into()),
-        None => format!("local-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)),
+        None => local_id(),
         Some(creds) => {
             let answer = api(creds, "POST", "/jobs", Some(&job_body(machine.name, ions, shots)))?;
             answer["id"].as_str().filter(|id| plain_id(id)).ok_or("IonQ accepted the job but returned no identifier.")?.to_string()
@@ -545,7 +545,7 @@ fn submit_work(source: &str, params: &[(String, f64)], backend: &str, shots: u64
     let _guard = locked(&STORE);
     let mut jobs = load_jobs();
     jobs.insert(0, job.clone());
-    jobs.truncate(MAX_JOBS);
+    trim_jobs(&mut jobs, |j| &j.common);
     if let (Err(e), false) = (save_jobs(&jobs), local) {
         return Err(format!("The job is running at IonQ as {id}, but it could not be added to the list here: {e}. Write that identifier down to look for it in IonQ Quantum Cloud."));
     }
@@ -596,7 +596,20 @@ fn read_probabilities(results: &Value, measured: &[(u32, u32)], readout: Option<
         let bits = readout.map_or(bits, |r| r.program_bits(bits));
         *by_bits.entry(bits).or_insert(0.0) += p.as_f64()?;
     }
-    Some(by_bits.into_iter().map(|(bits, p)| (bit_string(bits, n_clbits), (p * shots as f64).round() as u64)).filter(|(_, n)| *n > 0).collect())
+    // Whole runs that add up to `shots`: the ones left over by rounding down go
+    // to the outcomes that lost the most.
+    let total: f64 = by_bits.values().map(|p| p.max(0.0)).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut runs: Vec<(u64, u64, f64)> = by_bits.into_iter().map(|(bits, p)| {
+        let exact = p.max(0.0) / total * shots as f64;
+        (bits, exact as u64, exact.fract())
+    }).collect();
+    runs.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let left = shots.saturating_sub(runs.iter().map(|r| r.1).sum());
+    runs.iter_mut().take(left as usize).for_each(|r| r.1 += 1);
+    Some(runs.into_iter().filter(|r| r.1 > 0).map(|(bits, n, _)| (bit_string(bits, n_clbits), n)).collect())
 }
 
 fn fetch_results(creds: &Credentials, job: &Job, remote: &Value) -> Result<BTreeMap<String, u64>, String> {
@@ -627,7 +640,7 @@ pub fn refresh(id: &str) -> Result<Value, String> {
     };
     let counts = if status == "Completed" { Some(fetch_results(&creds, &known, &remote)?) } else { None };
     update_job(id, |job| {
-        job.common.status = status.into();
+        job.common.status = still_cancelling(&job.common.status, status);
         job.common.error = (status == "Failed").then(|| explain_failure(&remote["failure"]));
         job.common.counts = counts;
         job.seed = remote["noise"]["seed"].as_i64();
@@ -642,7 +655,7 @@ pub fn cancel(id: &str) -> Result<Value, String> {
         return Err("That job is not in the local history.".into());
     }
     api(&credentials()?, "PUT", &format!("/jobs/{id}/status/cancel"), None)?;
-    update_job(id, |job| job.common.status = "Cancelled".into())
+    update_job(id, |job| crate::ibm::mark_cancelling(&mut job.common.status))
 }
 
 /// Removes a job from the local history (does not delete it from IonQ).
@@ -699,6 +712,9 @@ mod tests {
         let counts = read_probabilities(&json!({"0": 0.4619140625, "1": 0.017578125, "7": 0.5205078125}), &straight, None, 3, 1024).unwrap();
         assert_eq!(counts, [("000".into(), 473), ("001".into(), 18), ("111".into(), 533)].into());
         // Only qubit 2 is measured, into bit 0: the rest is added up.
+        // The runs add up to what was asked for.
+        let thirds = read_probabilities(&json!({"0": 0.3333, "1": 0.3333, "7": 0.3334}), &straight, None, 3, 100).unwrap();
+        assert_eq!(thirds.values().sum::<u64>(), 100, "{thirds:?}");
         assert_eq!(read_probabilities(&json!({"4": 0.25, "5": 0.25, "1": 0.5}), &[(2, 0)], None, 1, 100).unwrap(), [("0".into(), 50), ("1".into(), 50)].into());
         // Registers: bit 0 on the left. `c` has one bit per measurement.
         let registers = json!({"probabilities": {"registers": {"c": {"110": 0.52, "111": 0.48}, "output_all": {"10": 0.52, "00": 0.48}}}});
