@@ -219,6 +219,187 @@ fn multi_controlled(e: &mut Emit, name: &'static str, m: &Mat2, target: u32, con
     multi_controlled(e, "u", &v, target, rest);
 }
 
+/// The same with as few `cx` as is reasonable, for a device or a backend where
+/// each one costs. `wires` are all the qubits of the program: the ones a gate
+/// does not touch can be borrowed in any state, and come back as they were.
+fn multi_controlled_cheap(e: &mut Emit, name: &'static str, m: &Mat2, target: u32, controls: &[u32], wires: u32) {
+    if controls.len() <= 1 {
+        e.gate(name, *m, target, controls);
+        return;
+    }
+    if e.full() {
+        return;
+    }
+    let close = |a: &Mat2, b: &Mat2| (0..2).all(|r| (0..2).all(|c| (a[r][c] - b[r][c]).abs() < 1e-12));
+    // With qubits to borrow a flip grows in proportion to its controls, and what
+    // follows with their square.
+    let flips = close(m, &gate_x()) && (controls.len() == 2 || !borrowed(wires, target, controls, None).is_empty());
+    if flips && (controls.len() == 2 || controls.len() > 6) {
+        flip(e, target, controls, wires, None);
+        return;
+    }
+    if close(m, &gate_z()) {
+        e.gate("h", gate_h(), target, &[]);
+        multi_controlled_cheap(e, "x", &gate_x(), target, controls, wires);
+        e.gate("h", gate_h(), target, &[]);
+        return;
+    }
+    let src = e.src;
+    let written = |f: &dyn Fn(&mut Emit)| {
+        let mut out = Vec::new();
+        f(&mut Emit { out: &mut out, src });
+        out
+    };
+    let mut ways = vec![written(&|e| by_turns(e, m, target, controls, wires))];
+    if flips {
+        ways.push(written(&|e| flip(e, target, controls, wires, None)));
+    }
+    // The recursion grows fast, and past a few controls it never wins.
+    if controls.len() <= 5 {
+        ways.push(written(&|e| by_halves(e, m, target, controls, wires)));
+    }
+    let pairs = |ops: &Vec<Op>| ops.iter().filter(|o| matches!(&o.kind, OpKind::Gate { controls, .. } if !controls.is_empty())).count();
+    e.out.extend(ways.into_iter().min_by_key(pairs).expect("there is one"));
+}
+
+/// `U = V·diag·V†`: the diagonal is a turn of the target, done with four flips by
+/// half of the controls each (the other half lends its qubits), and a phase on
+/// the controls alone, which is the same problem with one control less.
+fn by_turns(e: &mut Emit, m: &Mat2, target: u32, controls: &[u32], wires: u32) {
+    let (v, first, second) = crate::ion::diagonalize(m);
+    let turn = second - first;
+    e.gate("u", mat2_dagger(&v), target, &[]);
+    if turn.abs() > 1e-12 {
+        let (low, high) = controls.split_at(controls.len().div_ceil(2));
+        for _ in 0..2 {
+            flip(e, target, low, wires, None);
+            e.gate("rz", gate_rz(-turn / 4.0), target, &[]);
+            flip(e, target, high, wires, None);
+            e.gate("rz", gate_rz(turn / 4.0), target, &[]);
+        }
+    }
+    e.gate("u", v, target, &[]);
+    let phase = (first + second) / 2.0;
+    if phase.abs() > 1e-12 {
+        let (last, rest) = controls.split_last().expect("there are at least two controls");
+        multi_controlled_cheap(e, "phase", &gate_phase(phase), *last, rest, wires);
+    }
+}
+
+/// Barenco's recursion, with `V² = U`.
+fn by_halves(e: &mut Emit, m: &Mat2, target: u32, controls: &[u32], wires: u32) {
+    // Its two flips of the last control undo each other's
+    // phases, so they can be the cheap ones when they do not borrow the target.
+    let (rest, last) = controls.split_at(controls.len() - 1);
+    let v = mat2_sqrt(m);
+    let mut there = Vec::new();
+    let phases = rest.len() >= 2 && flip_up_to_phases(&mut Emit { out: &mut there, src: e.src }, last[0], rest, wires, target);
+    if !phases {
+        there.clear();
+        multi_controlled_cheap(&mut Emit { out: &mut there, src: e.src }, "x", &gate_x(), last[0], rest, wires);
+    }
+    e.gate("u", v, target, last);
+    e.out.extend(there.iter().cloned());
+    e.gate("u", mat2_dagger(&v), target, last);
+    e.out.extend(invert_low(there));
+    multi_controlled_cheap(e, "u", &v, target, rest, wires);
+}
+
+/// Qubits that a flip of `target` by `controls` does not touch.
+fn borrowed(wires: u32, target: u32, controls: &[u32], except: Option<u32>) -> Vec<u32> {
+    (0..wires).filter(|q| *q != target && Some(*q) != except && !controls.contains(q)).collect()
+}
+
+/// Toffoli with six `cx`.
+fn toffoli(e: &mut Emit, a: u32, b: u32, t: u32) {
+    let turn = |k: f64| gate_phase(k * PI / 4.0);
+    e.gate("h", gate_h(), t, &[]);
+    for (c, k) in [(b, -1.0), (a, 1.0), (b, -1.0)] {
+        e.gate("x", gate_x(), t, &[c]);
+        e.gate(if k > 0.0 { "t" } else { "tdg" }, turn(k), t, &[]);
+    }
+    e.gate("x", gate_x(), t, &[a]);
+    e.gate("t", turn(1.0), t, &[]);
+    e.gate("h", gate_h(), t, &[]);
+    e.gate("t", turn(1.0), b, &[]);
+    e.gate("x", gate_x(), b, &[a]);
+    e.gate("t", turn(1.0), a, &[]);
+    e.gate("tdg", turn(-1.0), b, &[]);
+    e.gate("x", gate_x(), b, &[a]);
+}
+
+/// Toffoli up to a sign of one state, with three `cx` (Margolus). It is its own inverse.
+fn margolus(e: &mut Emit, a: u32, b: u32, t: u32) {
+    for (c, sign) in [(Some(b), 1.0), (Some(a), 1.0), (Some(b), -1.0), (None, -1.0)] {
+        e.gate("ry", gate_ry(sign * PI / 4.0), t, &[]);
+        if let Some(c) = c {
+            e.gate("x", gate_x(), t, &[c]);
+        }
+    }
+}
+
+/// `X` on `target` when every control is 1, borrowing qubits (Barenco, lemmas
+/// 7.2 and 7.3). There must be one to borrow for three or more controls. The
+/// Toffolis on what is borrowed come in pairs, and there Margolus's will do.
+fn flip(e: &mut Emit, target: u32, controls: &[u32], wires: u32, except: Option<u32>) {
+    match controls {
+        [] => return e.gate("x", gate_x(), target, &[]),
+        [c] => return e.gate("x", gate_x(), target, &[*c]),
+        [a, b] => return toffoli(e, *a, *b, target),
+        _ => {}
+    }
+    if e.full() {
+        return;
+    }
+    let k = controls.len();
+    let free = borrowed(wires, target, controls, except);
+    if free.len() >= k - 2 {
+        chain(e, target, controls, &free[..k - 2], false);
+        return;
+    }
+    // Few to borrow: half of the controls go to a borrowed qubit, twice, and
+    // each half borrows from the other.
+    let lent = free[0];
+    let (low, high) = controls.split_at(k.div_ceil(2));
+    let mut high = high.to_vec();
+    high.push(lent);
+    for _ in 0..2 {
+        flip(e, lent, low, wires, except);
+        flip(e, target, &high, wires, except);
+    }
+}
+
+/// The ladder of lemma 7.2 over `lent` (two fewer than controls). With `loose`
+/// the result is right up to the signs of some states.
+fn chain(e: &mut Emit, target: u32, controls: &[u32], lent: &[u32], loose: bool) {
+    let top = controls.len() - 1;
+    for _ in 0..2 {
+        if loose { margolus(e, controls[top], lent[top - 2], target) } else { toffoli(e, controls[top], lent[top - 2], target) }
+        for i in (1..top - 1).rev() {
+            margolus(e, controls[i + 1], lent[i - 1], lent[i]);
+        }
+        margolus(e, controls[0], controls[1], lent[0]);
+        for i in 1..top - 1 {
+            margolus(e, controls[i + 1], lent[i - 1], lent[i]);
+        }
+    }
+}
+
+/// A flip that may change signs, to be undone later by its inverse. It leaves
+/// `except` alone. `false` (and nothing written) if there is not enough to borrow.
+fn flip_up_to_phases(e: &mut Emit, target: u32, controls: &[u32], wires: u32, except: u32) -> bool {
+    if let [a, b] = controls {
+        margolus(e, *a, *b, target);
+        return true;
+    }
+    let free = borrowed(wires, target, controls, Some(except));
+    if free.len() < controls.len() - 2 {
+        return false;
+    }
+    chain(e, target, controls, &free[..controls.len() - 2], true);
+    true
+}
+
 pub struct LowerOutput {
     pub ops: Vec<Op>,
     /// Ancilla register created by the compiler (if one was needed).
@@ -233,7 +414,9 @@ fn within_limit(out: &[Op], op: &Op) -> Result<(), Diag> {
     Err(Diag { line: op.line, col: 1, msg: format!("the program exceeds {MAX_OPS} operations once translated to the gates of this backend") })
 }
 
-pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Result<LowerOutput, Diag> {
+/// `cheap`: with `arity2`, as few two-qubit gates as is reasonable. Without it, the
+/// textbook decomposition, which an MPS fuses into fewer steps.
+pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, cheap: bool, n_qubits: u32) -> Result<LowerOutput, Diag> {
     // Ancillas for Beauregard: accumulator register `b` of n+1 qubits + 1 flag.
     // They are shared among all the `mod_mul`s (each one returns them to |0>).
     let anc_size = if mode == ModMulMode::Gates {
@@ -267,6 +450,10 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, n_qubits: u32) -> Res
     }
 
     // Pass 2 (MPS): everything to ≤ 2 qubits.
+    let wires = n_qubits + anc.len() as u32;
+    let multi_controlled = |e: &mut Emit, name: &'static str, m: &Mat2, target: u32, controls: &[u32]| {
+        if cheap { multi_controlled_cheap(e, name, m, target, controls, wires) } else { multi_controlled(e, name, m, target, controls) }
+    };
     let mut pass2 = Vec::with_capacity(pass1.len());
     for op in &pass1 {
         let start = pass2.len();

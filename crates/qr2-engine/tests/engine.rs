@@ -1677,7 +1677,8 @@ fn native_matches_on(src: &str, fractional: bool) {
         if gate == "cz" || gate == "rzz" {
             let qubits = line.split_once(')').map_or(line, |(_, rest)| rest);
             let idx: Vec<i64> = qubits.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap()).collect();
-            assert_eq!((idx[0] - idx[1]).abs(), 1, "`{line}` is not between neighbors");
+            let place = |k: usize| isa.physical[idx[k] as usize] as i64;
+            assert_eq!((place(0) - place(1)).abs(), 1, "`{line}` is not between neighbors");
         }
         if gate == "rzz" {
             let theta: f64 = line[4..line.find(')').unwrap()].parse().unwrap();
@@ -1743,6 +1744,35 @@ fn native_circuit_withstands_random_circuits() {
         }
         let caught = std::panic::catch_unwind(|| native_matches(&src));
         assert!(caught.is_ok(), "case {case} fails:\n{src}");
+    }
+}
+
+/// Gates with many controls, decomposed for a device: the borrowed qubits are
+/// in any state and come back as they were, whatever the number to spare.
+#[test]
+fn many_controls_cost_little_and_mean_the_same() {
+    let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    for (controls, most) in [(2usize, 6usize), (3, 20), (4, 46), (5, 92), (6, 166)] {
+        for spare in 0..=4 {
+            for (gate, pairs) in [("x", most), ("z", most), ("ry(0.7)", 2 * most), ("cphase", 2 * most)] {
+                let n = controls + 1 + spare;
+                let list = (0..controls).map(|i| format!("q[{i}]")).collect::<Vec<_>>();
+                let last = format!("q[{controls}]");
+                let apply = if gate == "cphase" { format!("ctrl({}) cphase(0.9) {}, {last};", list[1..].join(", "), list[0]) } else { format!("ctrl({}) {gate} {last};", list.join(", ")) };
+                let src = format!("qreg q[{n}]; for i in 0..{n} {{ ry(1.7 + 0.1 * i) q[i]; rz(0.3 * i) q[i]; }} for i in 0..{} {{ cnot q[i], q[i+1]; }} {apply}", n - 1);
+                let program = compile(&src, &opts).unwrap();
+                let count = program.ops.iter().filter(|o| matches!(&o.kind, qr2_lang::OpKind::Gate { controls, .. } if controls.len() == 1)).count() - (n - 1);
+                assert!(count <= pairs, "{controls} controls on `{gate}` with {spare} to spare: {count} two-qubit gates");
+                let mut a = run(&src, BackendKind::ExactSoa);
+                let backend = create_backend(BackendKind::ExactSoa, program.n_qubits, &EngineConfig::default()).unwrap();
+                let mut b = Machine::new(Arc::new(program), backend, Some(1));
+                b.run_to_end().unwrap();
+                for x in 0..1u64 << n {
+                    let d = (a.backend.amplitude(x) - b.backend.amplitude(x)).abs();
+                    assert!(d < 1e-5, "{controls} controls on `{gate}` with {spare} to spare: amplitude {x} differs by {d}");
+                }
+            }
+        }
     }
 }
 
@@ -1830,7 +1860,7 @@ fn decisions_at_run_time_survive_the_translation() {
     assert!(refused("qreg q[1]; creg c[1]; measure q[0] -> c[0]; while (c == 1) { x q[0]; measure q[0] -> c[0]; }").contains("loop"));
     assert!(refused("qreg q[2]; creg c[2]; measure q -> c; if (c[0] == 1) { x q[0]; } else { if (c[1] == 1) { x q[1]; } } measure q -> c;").contains("inside another"));
     assert!(refused("qreg q[1]; creg c[1]; int n = 0; measure q[0] -> c[0]; n = n + 1; measure q[0] -> c[0];").contains("int"));
-    assert!(refused("qreg q[4]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { h q[1]; cnot q[0], q[3]; } else { x q[1]; } measure q[3] -> c[1];").contains("neighbours"));
+    assert!(refused("qreg q[4]; creg c[2]; h q[0]; measure q[0] -> c[0]; if (c[0] == 1) { cnot q[0], q[1]; cnot q[1], q[3]; cnot q[3], q[0]; } else { x q[1]; } measure q[3] -> c[1];").contains("neighbours"));
 }
 
 /// With noise, running in batches gives exactly the same run as executing

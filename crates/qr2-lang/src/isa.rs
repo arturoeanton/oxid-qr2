@@ -43,6 +43,7 @@
 use crate::ir::{CExpr, Cond, Flow, OpKind, Program};
 use crate::math::*;
 use std::f64::consts::{FRAC_PI_2, PI};
+use crate::route::{self, wires, Step};
 use std::fmt::Write;
 
 /// What we need to know about the device: how many qubits and which ones touch.
@@ -75,7 +76,7 @@ pub struct Calibration {
 }
 
 /// Above this a coupling or a qubit is considered broken and is not used.
-const UNUSABLE: f64 = 0.1;
+pub(crate) const UNUSABLE: f64 = 0.1;
 
 impl Calibration {
     pub fn cz(&self, a: u32, b: u32) -> Option<f64> {
@@ -176,8 +177,13 @@ fn find_best_line(target: &Target, n: usize, cal: &Calibration) -> Option<Vec<u3
 pub struct IsaCircuit {
     /// OpenQASM 3 in native gates.
     pub qasm: String,
-    /// Physical qubits used, in row order.
+    /// Physical qubits used: `physical[i]` is `q[i]` of the circuit without physical names.
+    /// They can be more than the program's: some only lend their place to a swap.
     pub physical: Vec<u32>,
+    /// Physical qubits that are read.
+    pub read: Vec<u32>,
+    /// The couplings used, with how many two-qubit gates each runs.
+    pub couplings: Vec<(u32, u32, usize)>,
     /// Two-qubit gates (`cz`, or `rzz`): the largest source of noise.
     pub two_qubit_gates: usize,
     /// How many of those are the fractional `rzz(θ)`.
@@ -304,6 +310,8 @@ pub const RZZ_DEFINITION: &str = "gate rzz(p0) _gate_q_0, _gate_q_1 {\n  cx _gat
 enum Route {
     /// Always the first one of the pair.
     FirstWalks,
+    /// The swaps are already decided ([`crate::route`]): whoever meets is already joined.
+    Planned,
     /// Whatever leaves the next `window` pairs closest; each later pair counts `decay` times less.
     /// `swap` is what a future swap is expected to cost, in `cz`: 3 alone, 1 when it shares.
     LookAhead { window: usize, decay: f64, swap: f64 },
@@ -617,12 +625,17 @@ impl Builder {
         (0..=gap).rev().map(|k| (cost(k), k)).fold((f64::INFINITY, gap), |best, c| if c.0 < best.0 - 1e-9 { c } else { best }).1
     }
 
+    /// Must something move before wires `a` and `b` can meet?
+    fn apart(&self, a: usize, b: usize) -> bool {
+        !matches!(self.route, Route::Planned) && self.pos[a].abs_diff(self.pos[b]) > 1
+    }
+
     /// Brings wires `a` and `b` together until they are neighbours and
     /// returns their positions. It does not put them back: the rest of the
     /// circuit carries on with the new placement.
     fn bring_together(&mut self, a: usize, b: usize) -> (usize, usize) {
         self.met += 1;
-        if self.pos[a].abs_diff(self.pos[b]) > 1 {
+        if self.apart(a, b) {
             let first = self.steps_for_first(a, b);
             let gap = self.pos[a].abs_diff(self.pos[b]) - 1;
             for (wire, other, steps) in [(a, b, first), (b, a, gap - first)] {
@@ -732,6 +745,18 @@ pub fn to_isa(program: &Program, target: &Target, physical_names: bool, require_
     to_isa_with(program, target, None, physical_names, require_measure)
 }
 
+/// Operations from which a program is long to translate.
+const LONG: usize = 50_000;
+
+/// One way to write the program: which qubits, who sits where, and how they move.
+struct Way {
+    line: Vec<u32>,
+    seats: Vec<usize>,
+    route: Route,
+    steps: Option<Vec<Step>>,
+    fractional: bool,
+}
+
 /// Like [`to_isa`], but if there is a calibration it picks the row with the lowest error
 /// (avoiding broken couplings and qubits) instead of the first one that turns up.
 pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Calibration>, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
@@ -739,39 +764,84 @@ pub fn to_isa_with(program: &Program, target: &Target, calibration: Option<&Cali
     if n > target.n_qubits {
         return Err(format!("The program needs {n} qubits and this device has {}.", target.n_qubits));
     }
-    let line = match calibration {
-        Some(cal) => find_best_line(target, n, cal)
-            .or_else(|| find_line(&healthy(target, cal), n))
-            .ok_or_else(|| format!("The translator seats a program on one row of neighbouring qubits, and found none of {n} on this device without its broken parts. Use fewer qubits, or try another device."))?,
-        None => find_line(target, n).ok_or_else(|| format!("The translator seats a program on one row of neighbouring qubits, and found none of {n} on this device. Use fewer qubits, or try another device."))?,
-    };
-    // Where to seat each logical qubit in the row: we try the order in which
-    // they were declared and one that brings together those that interact most, each
-    // with several ways of routing, and keep the one with fewer two-qubit gates.
-    let declared: Vec<usize> = (0..n).collect();
-    let mut seatings = vec![declared];
-    let seated = seat_by_interaction(program);
-    if seated != seatings[0] {
-        seatings.push(seated);
-    }
+    let chip = route::Chip::new(target, calibration);
     // With fractional gates, the plain translation is tried too: on a row a
     // `cz` can be shared with the swap next to it, and an `rzz` cannot.
     let kinds: &[bool] = if target.fractional { &[true, false] } else { &[false] };
-    let mut best: Option<IsaCircuit> = None;
-    for &fractional in kinds {
-        for seats in &seatings {
-            for route in ROUTES {
-                let isa = translate(program, &line, seats.clone(), route, fractional, physical_names, require_measure)?;
-                // Fractional gates only where they save two-qubit gates or layers:
-                // a circuit with any of them cannot be twirled on the device.
-                let cost = |c: &IsaCircuit| (c.two_qubit_gates, c.two_qubit_depth, c.fractional_gates + c.fractional_pulses > 0, c.one_qubit_pulses);
-                if best.as_ref().is_none_or(|b| cost(&isa) < cost(b)) {
-                    best = Some(isa);
+    // What is kept is what fails least: the errors of its gates and readouts and
+    // the time its qubits wait. Without calibration every gate is the same.
+    // Fractional gates only where they save two-qubit gates or layers: a circuit
+    // with any of them cannot be twirled on the device.
+    let mut best: Option<((f64, bool, usize), IsaCircuit)> = None;
+    let mut failed = None;
+    let mut consider = |isa: Result<IsaCircuit, String>| match isa {
+        Ok(isa) => {
+            let fails = route::failure(&chip, isa.couplings.iter().copied(), isa.read.iter().copied(), n, isa.two_qubit_depth);
+            let cost = ((fails * 1e6).round(), isa.fractional_gates + isa.fractional_pulses > 0, isa.one_qubit_pulses);
+            if best.as_ref().is_none_or(|(b, _)| cost < *b) {
+                best = Some((cost, isa));
+            }
+        }
+        Err(e) => failed = Some(e),
+    };
+    // Ways to write it, from which the best is kept. A long program takes long to
+    // write (and a lot of memory): fewer are tried.
+    let long = program.ops.len() > LONG;
+    let mut ways: Vec<Way> = Vec::new();
+    // First, anywhere on the chip.
+    let circuit = route::Circuit::new(program);
+    for plan in route::plans(program, &circuit, &chip, if long { 1 } else { 4 }) {
+        let mut used = plan.layout.clone();
+        used.extend(plan.steps.iter().flat_map(|s| match *s {
+            Step::Swap(p, q) => vec![p, q],
+            Step::Op(_) => Vec::new(),
+        }));
+        let mut seen = std::collections::HashSet::new();
+        used.retain(|q| seen.insert(*q));
+        let at = |q: u32| used.iter().position(|x| *x == q).expect("it is in the list");
+        let steps: Vec<Step> = plan.steps.iter().map(|s| match *s {
+            Step::Swap(p, q) => Step::Swap(at(p) as u32, at(q) as u32),
+            op => op,
+        }).collect();
+        for &fractional in kinds {
+            ways.push(Way { line: used.clone(), seats: (0..n).collect(), route: Route::Planned, steps: Some(steps.clone()), fractional });
+        }
+    }
+    // Then along a row of neighbours, where swaps and gates share more `cz`.
+    let line = match calibration {
+        Some(cal) => find_best_line(target, n, cal).or_else(|| find_line(&healthy(target, cal), n)),
+        None => find_line(target, n),
+    };
+    if let Some(line) = line {
+        // Where to seat each logical qubit in the row: the order in which they
+        // were declared and one that brings together those that interact most,
+        // each with several ways of routing.
+        let mut seatings = vec![(0..n).collect::<Vec<usize>>()];
+        let seated = seat_by_interaction(program);
+        if seated != seatings[0] {
+            seatings.push(seated);
+        }
+        for &fractional in kinds {
+            for seats in &seatings {
+                for route in ROUTES.into_iter().skip(if long { ROUTES.len() - 1 } else { 0 }) {
+                    ways.push(Way { line: line.clone(), seats: seats.clone(), route, steps: None, fractional });
                 }
             }
         }
     }
-    Ok(best.expect("at least one placement was tried"))
+    // A few at a time: all of them written at once would not fit in memory.
+    for some in ways.chunks(8) {
+        for isa in route::side_by_side(some.len(), |k| {
+            let w = &some[k];
+            translate(program, &w.line, w.seats.clone(), w.route, w.steps.as_deref(), w.fractional, physical_names, require_measure)
+        }) {
+            consider(isa);
+        }
+    }
+    match best {
+        Some((_, isa)) => Ok(isa),
+        None => Err(failed.unwrap_or_else(|| format!("The program needs {n} qubits joined to each other, and the part of this device that works has {}. Use fewer qubits, or try another device.", chip.size()))),
+    }
 }
 
 /// Orders the logical qubits on the row so that those that share
@@ -823,36 +893,42 @@ fn seat_by_interaction(program: &Program) -> Vec<usize> {
     pos
 }
 
-fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, fractional: bool, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
+/// Writes the program in native gates over the qubits `line`, with wire `w`
+/// starting at `line[seats[w]]`: as a row, moving things together as `route`
+/// says, or doing exactly the steps of `plan` (swaps by position in `line`).
+#[allow(clippy::too_many_arguments)]
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, plan: Option<&[Step]>, fractional: bool, physical_names: bool, require_measure: bool) -> Result<IsaCircuit, String> {
     let n = program.n_qubits;
-    // `wire[l]` = wire that holds logical qubit `l`; an explicit `swap` renames.
-    let mut wire: Vec<usize> = (0..n).collect();
-    let mut meetings = Vec::new();
-    for op in &program.ops {
-        match &op.kind {
-            OpKind::Gate { target, controls, .. } if controls.len() == 1 => meetings.push((wire[controls[0] as usize], wire[*target as usize])),
-            OpKind::Swap { a, b, controls } if controls.is_empty() => wire.swap(*a as usize, *b as usize),
-            _ => {}
+    // `of[k]` = wires of operation `k`; `wire[l]` = the one that holds logical qubit `l` at the end.
+    let (of, wire) = wires(program);
+    let paired = |k: usize| of[k].1 != u32::MAX;
+    let meetings = (0..of.len()).filter(|k| paired(*k)).map(|k| (of[k].1 as usize, of[k].0 as usize)).collect();
+    let in_order: Vec<Step>;
+    let steps = match plan {
+        Some(steps) => steps,
+        None => {
+            in_order = (0..program.ops.len() as u32).map(Step::Op).collect();
+            &in_order
         }
-    }
-    let mut wire: Vec<usize> = (0..n).collect();
+    };
     // Wires already measured: touching one again makes that a mid-circuit measurement.
     let mut measured = vec![false; n];
     let mut mid_measurements = false;
+    let mut read = Vec::new();
     let mut b = Builder {
         line: line.to_vec(),
         pos: seats,
         meetings,
         met: 0,
         route,
-        pending: vec![mat2_identity(); n],
+        pending: vec![mat2_identity(); line.len()],
         physical_names,
         fractional,
         fractional_gates: 0,
         fractional_pulses: 0,
         body: Vec::new(),
         czs: Vec::new(),
-        last_cz: vec![None; n],
+        last_cz: vec![None; line.len()],
         two_qubit_gates: 0,
         one_qubit_pulses: 0,
         swaps: 0,
@@ -867,14 +943,18 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
     // Inside an `if { } else { }` written with jumps.
     let mut in_flow = false;
     // With fractional gates, `cx · rz · cx` on one pair (how `rzz` arrives) is a single `rzz`.
-    let is_cx = |k: usize| match program.ops.get(k) {
+    let op_at = |s: usize| match steps.get(s) {
+        Some(Step::Op(k)) => program.ops.get(*k as usize),
+        _ => None,
+    };
+    let is_cx = |s: usize| match op_at(s) {
         Some(o) if o.cond.is_none() => match &o.kind {
             OpKind::Gate { m, target, controls, .. } if controls.len() == 1 && same_up_to_phase(m, &gate_x()) && (m[0][1] - C64::ONE).abs() < 1e-9 => Some((controls[0], *target)),
             _ => None,
         },
         _ => None,
     };
-    let diagonal_on = |k: usize, q: u32| match program.ops.get(k) {
+    let diagonal_on = |s: usize, q: u32| match op_at(s) {
         Some(o) if o.cond.is_none() => match &o.kind {
             OpKind::Gate { m, target, controls, .. } if controls.is_empty() && *target == q && m[0][1].abs() < 1e-12 && m[1][0].abs() < 1e-12 => Some(m[1][1].arg() - m[0][0].arg()),
             _ => None,
@@ -882,16 +962,31 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
         _ => None,
     };
     let mut skip = 0;
-    for (k, op) in program.ops.iter().enumerate() {
+    for (s, step) in steps.iter().enumerate() {
         if skip > 0 {
             skip -= 1;
             continue;
         }
+        let k = match *step {
+            Step::Op(k) => k as usize,
+            Step::Swap(p, q) => {
+                if in_flow {
+                    return Err("Two qubits that are not neighbours meet inside an `if` block, and nothing can be moved inside a decision.".into());
+                }
+                if open.take().is_some() {
+                    b.close_if();
+                }
+                b.swap_adjacent(p as usize, q as usize);
+                b.swaps += 1;
+                continue;
+            }
+        };
+        let op = &program.ops[k];
+        let (tw, cw) = (of[k].0 as usize, of[k].1 as usize);
         if fractional && open.is_none() && !in_flow {
-            if let Some((c, t)) = is_cx(k) {
-                if let (Some(phi), Some(again)) = (diagonal_on(k + 1, t), is_cx(k + 2)) {
+            if let Some((c, t)) = is_cx(s) {
+                if let (Some(phi), Some(again)) = (diagonal_on(s + 1, t), is_cx(s + 2)) {
                     if again == (c, t) {
-                        let (cw, tw) = (wire[c as usize], wire[t as usize]);
                         mid_measurements |= measured[cw] || measured[tw];
                         let (pc, pt) = b.bring_together(cw, tw);
                         b.met += 1; // the second `cx` was a meeting too
@@ -911,25 +1006,20 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
                 return Err(format!("Line {}: an `if` inside another `if`. IBM's hardware does not run nested decisions: join the two conditions in one.", op.line));
             }
             // Two qubits that are apart are brought together before the `if`: inside, nothing may move.
-            if let OpKind::Gate { target, controls, .. } = &op.kind {
-                if let [c] = controls.as_slice() {
-                    let (cw, tw) = (wire[*c as usize], wire[*target as usize]);
-                    if b.pos[cw].abs_diff(b.pos[tw]) > 1 {
-                        if open.take().is_some() {
-                            b.close_if();
-                        }
-                        b.bring_together(cw, tw);
-                        b.met -= 1; // the gate itself counts this meeting, below
-                    }
+            if paired(k) && b.apart(cw, tw) {
+                if open.take().is_some() {
+                    b.close_if();
                 }
+                b.bring_together(cw, tw);
+                b.met -= 1; // the gate itself counts this meeting, below
             }
             if open.is_none() {
                 b.open_if(&cond_qasm(cond, n_clbits));
                 open = Some(cond);
             }
         }
-        if let OpKind::Gate { target, controls, .. } = &op.kind {
-            mid_measurements |= std::iter::once(target).chain(controls).any(|q| measured[wire[*q as usize]]);
+        if let OpKind::Gate { .. } = &op.kind {
+            mid_measurements |= measured[tw] || paired(k) && measured[cw];
         }
         match &op.kind {
             OpKind::Breakpoint { .. } => {}
@@ -953,14 +1043,13 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
             OpKind::Assign { .. } => {
                 return Err(format!("Line {}: an `int` variable changed at run time. IBM's hardware can only decide on measured bits.", op.line));
             }
-            OpKind::Gate { m, target: t, controls, .. } => match controls.as_slice() {
+            OpKind::Gate { m, controls, .. } => match controls.as_slice() {
                 [] => {
-                    let p = b.pos[wire[*t as usize]];
+                    let p = b.pos[tw];
                     b.push_1q(p, m);
                 }
-                [c] => {
-                    let (cw, tw) = (wire[*c as usize], wire[*t as usize]);
-                    if b.block.is_some() && b.pos[cw].abs_diff(b.pos[tw]) > 1 {
+                [_] => {
+                    if b.block.is_some() && b.apart(cw, tw) {
                         return Err(format!("Line {}: inside an `if` block, a two-qubit gate between qubits that are not neighbours on the chip. Nothing can be moved inside a decision: write that gate before the `if`, or as a one-line `if (creg == value) gate;`.", op.line));
                     }
                     b.controlled(cw, tw, m)
@@ -970,16 +1059,15 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
             OpKind::Swap { .. } if b.block.is_some() => {
                 return Err(format!("Line {}: a `swap` inside an `if`. It only renames qubits, and that cannot depend on a measurement: write it before or after the `if`.", op.line));
             }
-            OpKind::Swap { a, b: other, controls } if controls.is_empty() => {
-                // A `swap` needs no gates: it is enough to note that the
-                // two logical qubits changed places. Everything that follows (and
-                // the measurements) already uses the new placement.
-                wire.swap(*a as usize, *other as usize);
+            OpKind::Swap { controls, .. } if controls.is_empty() => {
+                // A `swap` needs no gates: from here on its two qubits are on
+                // each other's wires, and `of` already says so.
             }
-            OpKind::Measure { q, c, reset } => {
-                mid_measurements |= *reset || measured[wire[*q as usize]];
-                measured[wire[*q as usize]] = true;
-                let p = b.pos[wire[*q as usize]];
+            OpKind::Measure { c, reset, .. } => {
+                mid_measurements |= *reset || measured[tw];
+                measured[tw] = true;
+                let p = b.pos[tw];
+                read.push(b.line[p]);
                 b.flush(p);
                 let name = b.name(p);
                 b.last_cz[p] = None;
@@ -1000,7 +1088,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
             return Err("The program measures nothing. Add a `measure` so the device has something to return.".into());
         }
         // Without measurements (tests): emit what is pending so that the final state is the same.
-        for i in 0..n {
+        for i in 0..line.len() {
             b.flush(i);
         }
     }
@@ -1011,7 +1099,7 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
         qasm.push_str(RZZ_DEFINITION);
     }
     if !physical_names {
-        let _ = writeln!(qasm, "qubit[{n}] q;");
+        let _ = writeln!(qasm, "qubit[{}] q;", line.len());
     }
     if program.n_clbits > 0 {
         let _ = writeln!(qasm, "bit[{}] c;", program.n_clbits);
@@ -1021,17 +1109,21 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, f
         qasm.push('\n');
     }
     // Depth in layers of `cz`, over the ones that remain.
-    let mut layer = vec![0usize; n];
+    let mut layer = vec![0usize; line.len()];
+    let mut couplings = std::collections::BTreeMap::new();
     for &(alive, i, j) in &b.czs {
         if alive != usize::MAX {
             let depth = layer[i].max(layer[j]) + 1;
             layer[i] = depth;
             layer[j] = depth;
+            *couplings.entry((line[i].min(line[j]), line[i].max(line[j]))).or_insert(0) += 1;
         }
     }
     Ok(IsaCircuit {
         qasm,
         physical: b.line.clone(),
+        read,
+        couplings: couplings.into_iter().map(|((x, y), k)| (x, y, k)).collect(),
         two_qubit_gates: b.two_qubit_gates,
         fractional_gates: b.fractional_gates,
         fractional_pulses: b.fractional_pulses,
@@ -1100,7 +1192,7 @@ mod tests {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
             let line: Vec<u32> = (0..n as u32).collect();
-            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, false, true, true).unwrap();
+            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, None, false, true, true).unwrap();
             let best = to_isa(&program, &Target::line(n), true, true).unwrap();
             println!("{name}: {} cz in declared order, {} cz chosen ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
             assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: choosing never makes it worse");
@@ -1167,7 +1259,7 @@ mod tests {
         let two = to_isa_with(&program(2), &target, Some(&cal), true, true).unwrap();
         assert!(!two.qasm.contains("$0"), "{}", two.qasm);
         let e = to_isa_with(&program(3), &target, Some(&cal), true, true).err().expect("there is no healthy row of three");
-        assert!(e.contains("without its broken parts"), "{e}");
+        assert!(e.contains("the part of this device that works has 2"), "{e}");
     }
 
     #[test]
@@ -1257,7 +1349,7 @@ mod tests {
         let cases: Vec<(&str, Target, usize, bool)> = vec![
             ("ring", Target { n_qubits: 8, edges: (0..8).map(|i| (i, (i + 1) % 8)).collect(), fractional: false }, 8, true),
             ("star", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect(), fractional: false }, 3, true),
-            ("star without a long row", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect(), fractional: false }, 4, false),
+            ("star without a long row", Target { n_qubits: 6, edges: (1..6).map(|i| (0, i)).collect(), fractional: false }, 4, true),
             ("T", Target { n_qubits: 7, edges: vec![(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6)], fractional: false }, 5, true),
             ("full 4x4 grid", grid(4, 4), 16, true),
             ("3x5 grid", grid(3, 5), 11, true),
@@ -1270,7 +1362,7 @@ mod tests {
         for (name, target, n, fits) in cases {
             let out = to_isa(&program(n), &target, true, true);
             if !fits {
-                assert!(out.unwrap_err().contains("row of"), "{name}: should have been rejected with a clear message");
+                assert!(out.unwrap_err().contains("the part of this device that works has"), "{name}: should have been rejected with a clear message");
                 continue;
             }
             let isa = out.unwrap_or_else(|e| panic!("{name}: {e}"));

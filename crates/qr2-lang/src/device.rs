@@ -712,7 +712,7 @@ pub fn defer(unrolled: ForDevice) -> Result<ForDevice, String> {
         out.push(Op { kind: OpKind::Measure { q, c, reset: false }, line, group, cond: None, conj: false, noise_on: None });
     }
     let before = two_qubit_gates(ops);
-    let lowered = lower(out, ModMulMode::Gates, true, next).map_err(|d| format!("Line {}: {}", d.line, d.msg))?;
+    let lowered = lower(out, ModMulMode::Gates, true, true, next).map_err(|d| format!("Line {}: {}", d.line, d.msg))?;
     let extra_qubits = (next - n) as usize;
     let mut program = p.clone();
     program.ops = lowered.ops;

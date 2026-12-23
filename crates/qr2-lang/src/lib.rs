@@ -17,6 +17,7 @@ pub mod elab;
 pub mod ion;
 pub mod ir;
 pub mod isa;
+mod route;
 pub mod lexer;
 pub mod lower;
 pub mod math;
@@ -135,7 +136,7 @@ pub fn compile_with(src: &str, opts: &CompileOptions, env: CompileEnv) -> Result
     let hir_ops = hir.len();
     let circuit = ir::circuit_of(&hir, &el.cregs, &el.vars);
 
-    let lowered = lower::lower(hir, opts.modmul, opts.arity2, el.nq)?;
+    let lowered = lower::lower(hir, opts.modmul, opts.arity2, opts.fusion == Fusion::Off, el.nq)?;
     let mut qregs = el.qregs;
     let mut n_qubits = el.nq as usize;
     if let Some(mut anc) = lowered.ancilla {

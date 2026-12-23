@@ -89,7 +89,7 @@ fn is_diagonal(m: &Mat2) -> bool {
 }
 
 /// `u = V · diag(e^{iλ0}, e^{iλ1}) · V†`, for a unitary `u`.
-fn diagonalize(u: &Mat2) -> (Mat2, f64, f64) {
+pub(crate) fn diagonalize(u: &Mat2) -> (Mat2, f64, f64) {
     if is_diagonal(u) {
         return (mat2_identity(), u[0][0].arg(), u[1][1].arg());
     }

@@ -876,6 +876,13 @@ pub(crate) fn compile_for_hardware(source: &str, params: &[(String, f64)]) -> Re
     compile_with(source, &options, env).map_err(|d| format!("Line {}: {}", d.line, d.msg))
 }
 
+/// Error of the couplings the circuit uses, each as many times as it is used.
+fn mean_cz(isa: &IsaCircuit, quality: &Calibration) -> Option<f64> {
+    let known: Vec<(f64, f64)> = isa.couplings.iter().filter_map(|&(a, b, k)| Some((quality.cz(a, b)?, k as f64))).collect();
+    let gates: f64 = known.iter().map(|x| x.1).sum();
+    (gates > 0.0).then(|| known.iter().map(|x| x.0 * x.1).sum::<f64>() / gates)
+}
+
 fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&DeviceCal>) -> Value {
     // How good the chosen qubits are, against what is typical of the chip.
     let quality = cal.map(|cal| {
@@ -885,8 +892,8 @@ fn summary(program: &Program, isa: &IsaCircuit, backend: &str, cal: Option<&Devi
         };
         let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
         json!({
-            "cz_error": mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect()),
-            "readout_error": mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect()),
+            "cz_error": mean_cz(isa, &cal.quality),
+            "readout_error": mean(isa.read.iter().filter_map(|q| cal.quality.readout(*q)).collect()),
             "device_cz_error": median(cal.quality.cz_error.values().copied().collect()),
             "device_readout_error": median(cal.quality.readout_error.clone()),
             "calibrated": cal.updated,
@@ -1011,7 +1018,7 @@ fn device_rates(creds: &Credentials, backend: &str) -> Option<(f64, f64)> {
 fn model_counts(program: &Program, isa_virtual: &str, readout: Option<&Readout>, rates: (f64, f64), shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let (two_qubit, misread) = rates;
     let noise = qr2_engine::NoiseModel { p1: two_qubit / 10.0 / 3.0, p2: two_qubit, readout: misread, damping: 0.0 };
-    let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let options = CompileOptions { max_qubits: 26, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(isa_virtual, &options, CompileEnv::default()) else { return BTreeMap::new() };
     if too_much_work(&native, shots) {
         return BTreeMap::new();
@@ -1104,7 +1111,7 @@ fn model_sites(native: &Program, physical: &[u32], cal: &DeviceCal) -> Vec<qr2_e
 
 /// Simulates the native circuit here with the calibrated noise of its qubits.
 fn calibrated_counts(program: &Program, isa_virtual: &IsaCircuit, readout: Option<&Readout>, cal: &DeviceCal, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
-    let options = CompileOptions { max_qubits: 24, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
+    let options = CompileOptions { max_qubits: 26, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let Ok(native) = compile_with(&isa_virtual.qasm, &options, CompileEnv::default()) else { return BTreeMap::new() };
     // Each shot is a full simulation: if it is too much work, there is no model.
     if too_much_work(&native, shots) {
@@ -1308,8 +1315,8 @@ fn submit(source: &str, params: &[(String, f64)], backend: &str, shots: u64, max
         let mean = |v: Vec<f64>| if v.is_empty() { None } else { Some(v.iter().sum::<f64>() / v.len() as f64) };
         let model = match (&virtual_isa, cal.as_deref()) {
             (Some(v), Some(cal)) => {
-                let two = mean(isa.physical.windows(2).filter_map(|w| cal.quality.cz(w[0], w[1])).collect());
-                let read = mean(isa.physical.iter().filter_map(|q| cal.quality.readout(*q)).collect());
+                let two = mean_cz(&isa, &cal.quality);
+                let read = mean(isa.read.iter().filter_map(|q| cal.quality.readout(*q)).collect());
                 rates = read.map(|r| (two.unwrap_or(0.0), r));
                 calibrated = true;
                 calibrated_counts(&program, v, readout.as_ref(), cal, shots, &work.stop)
@@ -2152,7 +2159,8 @@ mod tests {
         let ghz = |n: usize| format!("qreg q[{n}]; creg c[2]; h q[0]; for i in 0..{0} {{ cnot q[i], q[i+1]; }} measure q[0] -> c[0]; measure q[{0}] -> c[1];", n - 1);
         let on = |source: &str| super::prepare(source, &[], "fake_kingston", false, true);
         assert_eq!(on(&ghz(100)).unwrap()["two_qubit_gates"], 99);
-        assert!(on(&ghz(150)).unwrap_err().contains("one row of neighbouring qubits"));
+        assert!(on(&ghz(140)).unwrap()["swaps"].as_u64().unwrap() > 0, "longer than any row of the chip");
+        assert!(on(&ghz(156)).unwrap_err().contains("the part of this device that works has 151"));
         assert!(on(&ghz(157)).unwrap_err().contains("needs 157 qubits and this device has 156"));
         // Measuring them all by default does not fit the 64 bits of a result: said here, not after pressing Run.
         assert!(on("qreg q[65]; h q;").unwrap_err().contains("64 classical bits"));
