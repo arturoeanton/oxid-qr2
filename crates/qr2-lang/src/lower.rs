@@ -407,11 +407,11 @@ pub struct LowerOutput {
 }
 
 /// A short program may need more gates than fit in memory.
-fn within_limit(out: &[Op], op: &Op) -> Result<(), Diag> {
+fn within_limit(out: &[Op], line: u32) -> Result<(), Diag> {
     if out.len() <= MAX_OPS {
         return Ok(());
     }
-    Err(Diag { line: op.line, col: 1, msg: format!("the program exceeds {MAX_OPS} operations once translated to the gates of this backend") })
+    Err(Diag { line, col: 1, msg: format!("the program exceeds {MAX_OPS} operations once translated to the gates of this backend") })
 }
 
 /// `cheap`: with `arity2`, as few two-qubit gates as is reasonable. Without it, the
@@ -434,16 +434,17 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, cheap: bool, n_qubits
 
     // Pass 1: high-level primitives → gates (possibly multi-controlled).
     let mut pass1 = Vec::with_capacity(hir.len());
-    for op in &hir {
-        let mut e = Emit { out: &mut pass1, src: op };
+    for op in hir {
+        let line = op.line;
+        let mut e = Emit { out: &mut pass1, src: &op };
         match &op.kind {
             OpKind::Qft { qubits, inverse, cutoff, controls } => qft(&mut e, qubits, controls, *cutoff, true, *inverse),
             OpKind::ModMul { a, n, targets, controls } if mode == ModMulMode::Gates => {
                 mod_mul_gates(&mut e, targets, &anc, *a, *n, controls)
             }
-            _ => pass1.push(op.clone()),
+            _ => pass1.push(op),
         }
-        within_limit(&pass1, op)?;
+        within_limit(&pass1, line)?;
     }
     if !arity2 {
         return Ok(LowerOutput { ops: pass1, ancilla });
@@ -455,9 +456,9 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, cheap: bool, n_qubits
         if cheap { multi_controlled_cheap(e, name, m, target, controls, wires) } else { multi_controlled(e, name, m, target, controls) }
     };
     let mut pass2 = Vec::with_capacity(pass1.len());
-    for op in &pass1 {
-        let start = pass2.len();
-        let mut e = Emit { out: &mut pass2, src: op };
+    for op in pass1 {
+        let (start, line) = (pass2.len(), op.line);
+        let mut e = Emit { out: &mut pass2, src: &op };
         match &op.kind {
             OpKind::Gate { name, m, target, controls } if controls.len() > 1 => {
                 multi_controlled(&mut e, name, m, *target, controls)
@@ -473,9 +474,13 @@ pub fn lower(hir: Vec<Op>, mode: ModMulMode, arity2: bool, cheap: bool, n_qubits
             OpKind::ModMul { .. } => {
                 return Err(Diag { line: op.line, col: 1, msg: "this backend does not support `mod_mul` as an oracle".into() });
             }
-            _ => pass2.push(op.clone()),
+            _ => {
+                pass2.push(op);
+                within_limit(&pass2, line)?;
+                continue;
+            }
         }
-        within_limit(&pass2, op)?;
+        within_limit(&pass2, line)?;
         if let [pieces @ .., last] = &mut pass2[start..] {
             if !pieces.is_empty() {
                 pieces.iter_mut().for_each(|p| p.noise_on = Some(Vec::new()));

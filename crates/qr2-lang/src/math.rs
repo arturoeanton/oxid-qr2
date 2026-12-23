@@ -290,7 +290,15 @@ pub fn dense_mul(a: &[C64], b: &[C64], dim: usize) -> Vec<C64> {
 /// the qubits in the order of `to`.
 pub fn dense_embed(m: &[C64], from: &[u32], to: &[u32]) -> Vec<C64> {
     let (df, dt) = (1usize << from.len(), 1usize << to.len());
-    let pos: Vec<usize> = from.iter().map(|q| to.iter().position(|t| t == q).expect("from ⊆ to")).collect();
+    if from == to {
+        return m.to_vec();
+    }
+    // (a matrix of 8 qubits is already 1 MB: there are never that many)
+    let mut places = [0usize; 8];
+    for (place, q) in places.iter_mut().zip(from) {
+        *place = to.iter().position(|t| t == q).expect("from ⊆ to");
+    }
+    let pos = &places[..from.len()];
     let fmask = pos.iter().fold(0usize, |a, &p| a | 1 << p);
     let sub = |i: usize| pos.iter().enumerate().fold(0usize, |a, (j, &p)| a | ((i >> p) & 1) << j);
     let mut r = vec![C64::ZERO; dt * dt];

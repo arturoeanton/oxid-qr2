@@ -1,12 +1,12 @@
 //! Circuit as a DAG + **Gate Fusion** optimizer.
 //!
-//! The DAG is stored in an *arena*: a `Vec<Node>` whose edges are
-//! indices (`u32`). This is the idiomatic Rust pattern for graphs: no
-//! `Rc<RefCell<…>>`, no ownership cycles, contiguous in memory.
+//! The DAG is stored in an *arena*: a `Vec<Node>`, contiguous in memory, with
+//! no `Rc<RefCell<…>>` and no ownership cycles.
 //!
 //! Each node is an operation; there is an edge `p → n` if `n` uses a qubit
-//! (or classical bit) whose last user was `p`. Insertion order is already a
-//! valid topological order, so linearizing is just walking the `Vec`.
+//! (or classical bit) whose last user was `p`. The edges are not stored: the
+//! last user of each wire is all that fusion and depth need. Insertion order
+//! is already a valid topological order, so linearizing is just walking the `Vec`.
 //!
 //! ## Gate fusion
 //! Applying a gate to a statevector of `n` qubits costs one pass over
@@ -49,7 +49,7 @@ pub enum Fusion {
 
 pub struct Node {
     pub op: Op,
-    pub preds: Vec<u32>,
+    /// Operations one after another up to this one, itself included.
     pub depth: u32,
     alive: bool,
     /// How many original gates it contains (1 = not fused).
@@ -67,21 +67,37 @@ pub struct Dag {
     pub fused_blocks: usize,
 }
 
-/// Dense matrix of an unconditioned unitary op: `(qubits, 2^k × 2^k)`.
-/// `None` if it cannot be fused or touches more than `max` qubits.
-fn op_dense(op: &Op, max: usize) -> Option<(Vec<u32>, Vec<C64>)> {
-    if op.cond.is_some() {
+/// The qubits of an op that can be fused, if there are at most `max` (up to 4).
+#[derive(Clone, Copy)]
+struct Wires {
+    q: [u32; 4],
+    n: usize,
+}
+impl std::ops::Deref for Wires {
+    type Target = [u32];
+    fn deref(&self) -> &[u32] {
+        &self.q[..self.n]
+    }
+}
+fn fusable(op: &Op, max: usize) -> Option<Wires> {
+    if op.cond.is_some() || !matches!(op.kind, OpKind::Gate { .. } | OpKind::Swap { .. } | OpKind::Gate2 { .. } | OpKind::GateK { .. }) {
         return None;
     }
-    let qubits = match &op.kind {
-        OpKind::Gate { .. } | OpKind::Swap { .. } | OpKind::Gate2 { .. } | OpKind::GateK { .. } => op.qubits(),
-        _ => return None,
-    };
-    if qubits.len() > max {
-        return None;
+    let mut w = Wires { q: [0; 4], n: 0 };
+    for q in op.wires() {
+        if w.n == max.min(4) {
+            return None;
+        }
+        w.q[w.n] = q;
+        w.n += 1;
     }
-    let dim = 1usize << qubits.len();
-    let m = match &op.kind {
+    Some(w)
+}
+
+/// Dense matrix (`2^k × 2^k`, on its qubits in the order of `wires`) of an op that `fusable` accepted.
+fn dense(op: &Op) -> Vec<C64> {
+    let dim = 1usize << op.wires().count();
+    match &op.kind {
         OpKind::Gate { m, controls, .. } => {
             // Identity except in the subspace where all the controls (low bits) are 1.
             let (c, cm) = (controls.len(), (1usize << controls.len()) - 1);
@@ -105,9 +121,8 @@ fn op_dense(op: &Op, max: usize) -> Option<(Vec<u32>, Vec<C64>)> {
         }
         OpKind::Gate2 { m, .. } => m.iter().flatten().copied().collect(),
         OpKind::GateK { m, .. } => m.clone(),
-        _ => unreachable!(),
-    };
-    Some((qubits, m))
+        _ => unreachable!("only what `fusable` accepts"),
+    }
 }
 
 /// Picks the most compact representation for a fused block.
@@ -153,62 +168,74 @@ impl Dag {
                 dag.push(op);
                 continue;
             }
-            if let Some((qs, m)) = op_dense(&op, max) {
-                // Open, fusable blocks on the wires of this gate.
-                let mut union = qs.clone();
-                let mut chosen: Vec<(usize, Vec<u32>, Vec<C64>)> = Vec::new();
-                for &q in &qs {
+            if let Some(qs) = fusable(&op, max) {
+                // Open, fusable blocks on the wires of this gate. The matrices
+                // are written only when there is something to multiply.
+                let mut union = qs;
+                let mut chosen: [Option<(usize, Wires)>; 4] = [None; 4];
+                let mut found = 0;
+                for &q in qs.iter() {
                     let Some(p) = last[q as usize] else { continue };
-                    if chosen.iter().any(|c| c.0 == p) {
+                    if chosen.iter().flatten().any(|c| c.0 == p) {
                         continue;
                     }
                     let node = &dag.nodes[p];
                     let allowed = fusion == Fusion::Global || node.op.group == op.group;
-                    let Some((pq, pm)) = (if allowed { op_dense(&node.op, max) } else { None }) else { continue };
+                    let Some(pq) = (if allowed { fusable(&node.op, max) } else { None }) else { continue };
                     let open = pq.iter().all(|&x| last[x as usize] == Some(p));
                     let extra = pq.iter().filter(|x| !union.contains(x)).count();
-                    if open && union.len() + extra <= max {
-                        union.extend(pq.iter().filter(|x| !union.contains(x)).copied().collect::<Vec<_>>());
-                        chosen.push((p, pq, pm));
+                    if open && union.n + extra <= max {
+                        for &x in pq.iter() {
+                            if !union.contains(&x) {
+                                union.q[union.n] = x;
+                                union.n += 1;
+                            }
+                        }
+                        chosen[found] = Some((p, pq));
+                        found += 1;
                     }
                 }
-                if !chosen.is_empty() {
-                    let dim = 1usize << union.len();
-                    let mut acc = dense_identity(dim);
+                if found > 0 {
+                    let dim = 1usize << union.n;
+                    let mut acc: Option<Vec<C64>> = None;
                     let mut merged = 1;
-                    for (p, pq, pm) in &chosen {
-                        acc = dense_mul(&dense_embed(pm, pq, &union), &acc, dim);
+                    for (p, pq) in chosen.iter().flatten() {
+                        let block = dense_embed(&dense(&dag.nodes[*p].op), pq, &union);
+                        acc = Some(match acc {
+                            Some(acc) => dense_mul(&block, &acc, dim),
+                            None => block,
+                        });
                         merged += dag.nodes[*p].merged;
                         dag.nodes[*p].alive = false;
-                        if union.len() == 1 {
+                        if union.n == 1 {
                             dag.fused_1q += 1;
                         } else {
                             dag.fused_2q += 1;
                         }
                     }
-                    acc = dense_mul(&dense_embed(&m, &qs, &union), &acc, dim);
+                    let acc = dense_mul(&dense_embed(&dense(&op), &qs, &union), &acc.expect("at least one block"), dim);
                     let mut fused = op;
-                    fused.kind = dense_to_kind(union.clone(), acc);
+                    fused.kind = dense_to_kind(union.to_vec(), acc);
                     let id = dag.push(fused);
                     dag.nodes[id].merged = merged;
-                    for q in union {
+                    for &q in union.iter() {
                         last[q as usize] = Some(id);
                     }
                     continue;
                 }
             }
-            let qs = op.qubits();
-            let id = dag.push(op);
-            for q in qs {
+            let id = dag.nodes.len();
+            for q in op.wires() {
                 last[q as usize] = Some(id);
             }
+            dag.push(op);
         }
 
         // Cancellations: a block that came out as the exact identity (H·H, U·U†) is removed.
         for node in &mut dag.nodes {
             if node.alive && node.merged > 1 {
-                if let Some((qs, m)) = op_dense(&node.op, 4) {
-                    if dense_is_identity(&m, 1 << qs.len(), 1e-12) {
+                if let Some(qs) = fusable(&node.op, 4) {
+                    if dense_is_identity(&dense(&node.op), 1 << qs.len(), 1e-12) {
                         node.alive = false;
                         dag.cancelled += 1;
                         continue;
@@ -224,46 +251,27 @@ impl Dag {
     }
 
     fn push(&mut self, op: Op) -> usize {
-        self.nodes.push(Node { op, preds: Vec::new(), depth: 0, alive: true, merged: 1 });
+        self.nodes.push(Node { op, depth: 0, alive: true, merged: 1 });
         self.nodes.len() - 1
     }
 
-    /// Computes the edges (predecessors) and depth of each node.
+    /// Computes the depth of each node: one more than the deepest of the
+    /// operations it depends on, which are the last ones on its wires.
     fn wire(&mut self) {
-        let mut last_q: Vec<Option<u32>> = vec![None; self.n_qubits];
-        let mut last_c: Vec<Option<u32>> = vec![None; self.n_clbits];
-        for i in 0..self.nodes.len() {
-            let mut preds: Vec<u32> = Vec::new();
-            let (qs, mut cs): (Vec<u32>, Vec<u32>) = {
-                let op = &self.nodes[i].op;
-                (op.qubits(), op.cond.as_ref().map(|c| c.bits.clone()).unwrap_or_default())
-            };
-            let is_bp = matches!(self.nodes[i].op.kind, OpKind::Breakpoint { .. }) || self.nodes[i].op.is_classical();
-            if let OpKind::Measure { c, .. } = self.nodes[i].op.kind {
-                cs.push(c);
+        let mut on_q = vec![0u32; self.n_qubits];
+        let mut on_c = vec![0u32; self.n_clbits];
+        for node in &mut self.nodes {
+            let op = &node.op;
+            let result = if let OpKind::Measure { c, .. } = op.kind { Some(c) } else { None };
+            let read = op.cond.iter().flat_map(|c| &c.bits).copied().chain(result).map(|c| on_c[c as usize]);
+            let base = op.wires().map(|q| on_q[q as usize]).chain(read).max().unwrap_or(0);
+            let is_bp = matches!(op.kind, OpKind::Breakpoint { .. }) || op.is_classical();
+            node.depth = if is_bp { base } else { base + 1 };
+            for q in op.wires() {
+                on_q[q as usize] = node.depth;
             }
-            for &q in &qs {
-                if let Some(p) = last_q[q as usize] {
-                    if !preds.contains(&p) {
-                        preds.push(p);
-                    }
-                }
-            }
-            for &c in &cs {
-                if let Some(p) = last_c[c as usize] {
-                    if !preds.contains(&p) {
-                        preds.push(p);
-                    }
-                }
-            }
-            let base = preds.iter().map(|&p| self.nodes[p as usize].depth).max().unwrap_or(0);
-            self.nodes[i].depth = if is_bp { base } else { base + 1 };
-            self.nodes[i].preds = preds;
-            for &q in &qs {
-                last_q[q as usize] = Some(i as u32);
-            }
-            if let OpKind::Measure { c, .. } = self.nodes[i].op.kind {
-                last_c[c as usize] = Some(i as u32);
+            if let Some(c) = result {
+                on_c[c as usize] = node.depth;
             }
         }
     }

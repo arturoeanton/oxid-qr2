@@ -466,15 +466,14 @@ impl<'a> Elab<'a> {
 
     /// Typechecker: no qubit may be repeated within an instruction.
     fn check_alias(&self, op: &Op, pos: Pos) -> EResult<()> {
-        let qs = op.qubits();
-        for (i, q) in qs.iter().enumerate() {
-            if qs[..i].contains(q) {
+        for (i, q) in op.wires().enumerate() {
+            if op.wires().take(i).any(|p| p == q) {
                 return Err(Diag::new(
                     pos,
                     format!(
                         "illegal aliasing: qubit `{}` appears more than once in the same instruction \
                          (a qubit cannot be both control and target, nor a repeated operand: it would violate unitarity / no-cloning)",
-                        self.label(*q)
+                        self.label(q)
                     ),
                 ));
             }
@@ -505,6 +504,12 @@ impl<'a> Elab<'a> {
     // ------------------------------------------------------------ statements
 
     fn block(&mut self, stmts: &[Stmt]) -> EResult<Vec<Op>> {
+        let mut out = Vec::new();
+        self.block_into(stmts, &mut out)?;
+        Ok(out)
+    }
+    /// The same, written at the end of `out`: the turns of a loop are not copied twice.
+    fn block_into(&mut self, stmts: &[Stmt], out: &mut Vec<Op>) -> EResult<()> {
         // Subroutines and gates nest as well, each one inside the previous one.
         if self.nesting >= MAX_NESTING {
             let pos = stmts.first().map_or(Pos { line: 1, col: 1 }, |s| s.pos);
@@ -512,17 +517,16 @@ impl<'a> Elab<'a> {
         }
         let scope = self.consts.len();
         self.nesting += 1;
-        let mut out = Vec::new();
         let mut res = Ok(());
         for s in stmts {
-            res = self.stmt(s, &mut out);
+            res = self.stmt(s, out);
             if res.is_err() {
                 break;
             }
         }
         self.nesting -= 1;
         self.consts.truncate(scope);
-        res.map(|_| out)
+        res
     }
 
     fn stmt(&mut self, s: &Stmt, out: &mut Vec<Op>) -> EResult<()> {
@@ -611,9 +615,9 @@ impl<'a> Elab<'a> {
                 for i in lo..hi {
                     self.count_step(pos)?; // an empty loop also takes time
                     self.consts.push((var.clone(), i as f64));
-                    let r = self.block(body);
+                    let r = self.block_into(body, out);
                     self.consts.pop();
-                    out.extend(r?);
+                    r?;
                 }
             }
             StmtKind::LetArray { name, items } => {
@@ -684,9 +688,9 @@ impl<'a> Elab<'a> {
                 if !self.is_runtime(cond) {
                     // Condition known at compile time: only the chosen branch exists.
                     if self.eval(cond)? != 0.0 {
-                        out.extend(self.block(body)?);
+                        self.block_into(body, out)?;
                     } else if let Some(otherwise) = otherwise {
-                        out.extend(self.block(otherwise)?);
+                        self.block_into(otherwise, out)?;
                     }
                     return Ok(());
                 }
@@ -747,8 +751,7 @@ impl<'a> Elab<'a> {
                 let id = self.flow_ids;
                 self.flow(out, Flow::While, id, Some(test), pos)?;
                 // The body is elaborated ONCE: the loop happens at run time.
-                let ops = self.block(body)?;
-                out.extend(ops);
+                self.block_into(body, out)?;
                 self.flow(out, Flow::EndWhile, id, None, pos)?;
             }
             StmtKind::Switch { value, cases, default } => {
@@ -767,7 +770,7 @@ impl<'a> Elab<'a> {
                     chain = Some(vec![Stmt { kind: StmtKind::If { cond, body: body.clone(), otherwise: chain }, pos }]);
                 }
                 if let Some(stmts) = chain {
-                    out.extend(self.block(&stmts)?);
+                    self.block_into(&stmts, out)?;
                 }
             }
             StmtKind::Def { name, params, qargs, body } => {
@@ -799,7 +802,7 @@ impl<'a> Elab<'a> {
                         // compute/uncompute need no control: C(U·A·U†) = U·C(A)·U†.
                         // But that identity only holds if U does NOT touch the controls:
                         // if it modified them, the action would be controlled by a different value.
-                        if let Some(q) = op.qubits().into_iter().find(|q| ctrls.contains(q)) {
+                        if let Some(q) = op.wires().find(|q| ctrls.contains(q)) {
                             return Err(Diag::new(
                                 Pos { line: op.line, col: pos.col },
                                 format!(
@@ -1047,13 +1050,12 @@ impl<'a> Elab<'a> {
         let outer = std::mem::replace(&mut self.aliases, aliases);
         self.consts.extend(def.params.iter().cloned().zip(values));
         self.calls.push(name.to_string());
-        let result = self.block(&def.body);
+        let result = self.block_into(&def.body, out);
         self.calls.pop();
         self.aliases = outer;
         self.consts.truncate(self.global_consts.min(self.consts.len()));
         self.consts.extend(hidden);
-        out.extend(result?);
-        Ok(())
+        result
     }
 
     fn gate(&mut self, name: &str, params: &[Expr], args: &[QArg], pos: Pos, out: &mut Vec<Op>) -> EResult<()> {

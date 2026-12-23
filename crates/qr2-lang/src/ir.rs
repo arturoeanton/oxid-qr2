@@ -202,35 +202,26 @@ pub struct Op {
 }
 
 impl Op {
-    /// All the qubits the operation touches (controls first).
+    /// The qubits the operation touches (controls first), without asking for memory:
+    /// the compiler goes through them several times for each gate.
+    pub fn wires(&self) -> impl Iterator<Item = u32> + Clone + '_ {
+        const NONE: &[u32] = &[];
+        let (controls, targets, own) = match &self.kind {
+            OpKind::Gate { target, controls, .. } => (controls.as_slice(), NONE, [Some(*target), None]),
+            OpKind::Gate2 { a, b, .. } => (NONE, NONE, [Some(*a), Some(*b)]),
+            OpKind::GateK { qubits, .. } => (NONE, qubits.as_slice(), [None, None]),
+            OpKind::Swap { a, b, controls } => (controls.as_slice(), NONE, [Some(*a), Some(*b)]),
+            OpKind::Qft { qubits, controls, .. } => (controls.as_slice(), qubits.as_slice(), [None, None]),
+            OpKind::ModMul { targets, controls, .. } => (controls.as_slice(), targets.as_slice(), [None, None]),
+            OpKind::Measure { q, .. } => (NONE, NONE, [Some(*q), None]),
+            OpKind::Breakpoint { .. } | OpKind::Flow { .. } | OpKind::Assign { .. } => (NONE, NONE, [None, None]),
+        };
+        controls.iter().chain(targets).copied().chain(own.into_iter().flatten())
+    }
+
+    /// The same, as a list.
     pub fn qubits(&self) -> Vec<u32> {
-        match &self.kind {
-            OpKind::Gate { target, controls, .. } => {
-                let mut v = controls.clone();
-                v.push(*target);
-                v
-            }
-            OpKind::Gate2 { a, b, .. } => vec![*a, *b],
-            OpKind::GateK { qubits, .. } => qubits.clone(),
-            OpKind::Swap { a, b, controls } => {
-                let mut v = controls.clone();
-                v.push(*a);
-                v.push(*b);
-                v
-            }
-            OpKind::Qft { qubits, controls, .. } => {
-                let mut v = controls.clone();
-                v.extend(qubits);
-                v
-            }
-            OpKind::ModMul { targets, controls, .. } => {
-                let mut v = controls.clone();
-                v.extend(targets);
-                v
-            }
-            OpKind::Measure { q, .. } => vec![*q],
-            OpKind::Breakpoint { .. } | OpKind::Flow { .. } | OpKind::Assign { .. } => vec![],
-        }
+        self.wires().collect()
     }
 
     pub fn is_unitary(&self) -> bool {
