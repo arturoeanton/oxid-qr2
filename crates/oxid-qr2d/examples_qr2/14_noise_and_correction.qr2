@@ -1,4 +1,5 @@
 //! title: 14 · Noise and error correction
+//! summary: Switch on noise and protect a qubit by spreading it over three.
 //! backend: exact
 //! noise: 0.04 0 0
 //! card: A real qubit makes mistakes. This lesson switches on a noise model (see "Noise model" in the engine settings, ⚙ button: 4 % per 1-qubit gate) and compares an unprotected qubit with one encoded in three, watched and corrected on every round. Press "Compare" in the panel.

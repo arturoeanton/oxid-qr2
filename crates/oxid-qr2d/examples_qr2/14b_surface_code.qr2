@@ -1,4 +1,5 @@
 //! title: 14b · Surface code: the threshold
+//! summary: Bigger codes make fewer mistakes, but only below a certain level of noise. Find that threshold.
 //! backend: clifford
 //! noise: 0.002 0.002 0.002
 //! card: The code Google and IBM build on: data qubits on a grid, watched by X and Z stabilizers. With little noise a bigger code makes fewer mistakes; with a lot of noise it makes more. The crossing point is the threshold. The panel runs distance 3 and 5 tens of thousands of times in milliseconds (Pauli frames) and decodes every run. Change the noise in ⚙ → "Noise model" and compare again.

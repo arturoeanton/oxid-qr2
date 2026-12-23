@@ -1,4 +1,5 @@
 //! title: 15 · Phase estimation
+//! summary: Read the phase of a gate as if it were a number: the core of Shor and of quantum chemistry.
 //! backend: exact
 //! card: The piece shared by Shor, quantum chemistry and almost every algorithm with an exponential advantage: reading a phase as if it were a number. Advance with ⏩ and watch the counting register go from "all phases at once" to a single value. Then change the phase in the panel.
 //! next: A change of subject: using quantum physics to protect information instead of breaking it. BB84 distributes a key that cannot be eavesdropped.

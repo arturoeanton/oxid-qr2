@@ -1,4 +1,5 @@
 //! title: 23 · Post-quantum: Grover against AES and when to migrate
+//! summary: Grover only halves the bits of an AES key. And how long can RSA be trusted: a calculator.
 //! backend: exact
 //! card: Do quantum computers break symmetric encryption (AES)? No: they weaken it to half the bits, and the fix is to use 256-bit keys. Here Grover searches for a key of a few bits; the panel measures how many iterations it takes, extrapolates that to AES and ends with the practical question: when do you have to migrate?
 //! next: You have finished the path. Now write something of your own: "New project…" in the Project menu creates your own program, and the IBM button runs it on a real quantum computer.

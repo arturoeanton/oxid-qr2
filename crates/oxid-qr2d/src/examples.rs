@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! //! title: 2 · Bell pairs and spooky collapse
+//! //! summary: One line for the picker: what it is about.
 //! //! backend: exact
 //! //! noise: 0.04 0 0          (optional: 1 qubit, 2 qubits, readout and, if wanted, damping)
 //! //! card: Text shown in the log when the lesson opens.
@@ -23,6 +24,8 @@ pub struct Example {
     /// File name as it is (`.qr2` or `.qasm`).
     pub file: String,
     pub title: String,
+    /// One line about it, for the card of the picker.
+    pub summary: String,
     /// Recommended backend (one of the names `parse_backend` accepts).
     pub backend: String,
     /// Noise the lesson suggests (`//! noise: p1 p2 readout [damping]`), if it asks for any.
@@ -67,6 +70,7 @@ pub fn all() -> Vec<Example> {
                 id: id.to_string(),
                 file: name.to_string(),
                 title: header(source, "title").unwrap_or_else(|| id.to_string()),
+                summary: header(source, "summary").unwrap_or_default(),
                 backend: header(source, "backend").unwrap_or_else(|| "exact".into()),
                 noise: header(source, "noise").and_then(|text| noise_numbers(text.split_whitespace())),
                 card: header(source, "card").unwrap_or_default(),
@@ -127,6 +131,7 @@ mod tests {
         assert!(all.len() >= 24);
         for e in &all {
             assert!(e.title != e.id, "{}: missing `//! title:`", e.file);
+            assert!((30..=130).contains(&e.summary.chars().count()) && e.summary.ends_with('.'), "{}: `//! summary:` is one short sentence", e.file);
             assert!(e.card.len() > 40, "{}: missing `//! card:`", e.file);
             assert!(e.next.len() > 40 && e.next.ends_with('.'), "{}: missing `//! next:`", e.file);
             assert!(e.devices.iter().all(|d| super::PROVIDERS.contains(&d.as_str())), "{}: unknown provider in `//! devices:`", e.file);

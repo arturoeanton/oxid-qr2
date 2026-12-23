@@ -1,4 +1,5 @@
 //! title: 3 · Quantum teleportation
+//! summary: Move an unknown state from one qubit to another with a Bell pair and two classical bits.
 //! backend: exact
 //! card: A state with an arbitrary angle and phase is destroyed in msg[0] and reappears intact in bob[0], using a Bell pair and two classical bits (classical control with `if`). It illustrates the no-cloning theorem.
 //! next: So far, separate pieces. Now the first algorithm: finding a needle in a haystack with far fewer questions than a classical computer.

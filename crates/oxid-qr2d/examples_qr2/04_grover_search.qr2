@@ -1,4 +1,5 @@
 //! title: 4 · Grover: search with an oracle
+//! summary: Find one marked value among 64 in six steps by amplifying its amplitude.
 //! backend: exact
 //! card: Amplitude amplification on 6 qubits (64 candidates). Oracle and diffuser written with compute / action / uncompute blocks. At each breakpoint the bar of the secret grows in the histogram: 1.6% → 99.7% in 6 iterations.
 //! next: Grover gives a quadratic advantage. Shor's exponential advantage comes from another tool, the quantum Fourier transform: that is the next one.

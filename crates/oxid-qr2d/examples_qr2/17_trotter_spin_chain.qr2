@@ -1,4 +1,5 @@
 //! title: 17 · Simulating a material: a chain of magnets
+//! summary: Follow six magnets in time, step by step, with the Trotter method.
 //! backend: exact
 //! card: This is what quantum computers were conceived for: simulating quantum matter. Six atomic magnets in a row, each one pushed by its neighbours and by an external field. Move forward with ⏩: each stop is an instant of time, and the needles are the magnets.
 //! next: Simulation is one application; optimisation is another. QAOA combines a short circuit with a classical computer that tunes its knobs.

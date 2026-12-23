@@ -29,7 +29,7 @@ export function keepPlace(draw) {
   if (at && !at.isConnected) [...box.querySelectorAll('button, input, select, summary, textarea')].find((e) => name(e) === key)?.focus({ preventScroll: true });
 }
 /** The open program, without the marks of the list. */
-export const programTitle = () => $('sel-example').selectedOptions[0]?.dataset.name || 'Untitled program';
+export const programTitle = () => window.qr2ide.app.entryName || 'Untitled program';
 
 export function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);

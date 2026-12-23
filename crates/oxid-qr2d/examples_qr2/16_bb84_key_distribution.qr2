@@ -1,4 +1,5 @@
 //! title: 16 · BB84: distributing a key that cannot be eavesdropped
+//! summary: Send a secret key with single photons: anyone who listens leaves a trace.
 //! backend: exact
 //! card: Quantum cryptography instead of cryptography against quantum: Alice sends photons to Bob and, if anyone looks on the way, it shows. Each run is ONE photon. Advance with ⏭ to follow it, and use the panel to send thousands with and without an eavesdropper.
 //! next: From cryptography to physics: the use these machines were conceived for is simulating quantum matter. We start with a chain of magnets.

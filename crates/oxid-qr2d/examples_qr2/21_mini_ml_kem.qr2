@@ -1,4 +1,5 @@
 //! title: 21 · Post-quantum: ML-KEM (Kyber) in miniature
+//! summary: Follow a key exchange with ML-KEM, the standard that replaces RSA, in miniature.
 //! backend: exact
 //! card: The standard that is already replacing RSA and elliptic curves for key agreement (FIPS 203), cut down to 8 coefficients so that it fits on screen. The circuit only tosses 8 quantum coins: that is the secret to be shared. Follow the three buttons in the panel, in order.
 //! next: Agreeing on a key is not enough: you also need to sign. The signatures that follow rest on nothing but a hash function.

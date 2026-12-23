@@ -1,4 +1,5 @@
 //! title: 6b · Clifford: 200 qubits in a tableau
+//! summary: 200 qubits at once: circuits of H, S and CNOT are easy for a classical computer.
 //! backend: clifford
 //! card: The Gottesman–Knill theorem: a circuit of H, S and CNOT is simulated by tracking 2n Pauli operators instead of 2^n amplitudes. A 200-qubit GHZ takes ~25 KB. Try adding a `t` gate: the tableau rejects it; switch to "MPS / CAMPS" with "Absorb Cliffords (CAMPS)" and it runs again.
 //! next: With interference, entanglement and the QFT in hand, you can now build the complete Shor algorithm and factor 15.

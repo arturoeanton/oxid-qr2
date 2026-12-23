@@ -176,7 +176,7 @@ class Ide(Socket):
         self.collect_errors()
         self.call("Page.navigate", url=f"{self.base}/?t={time.time()}#{lesson}")
         self.wait("document.readyState === 'complete' && !!window.qr2ide", what="the page")
-        self.wait(f"document.getElementById('sel-example').value === '{lesson}' && !!window.qr2ide.app.compiled", what=f"lesson {lesson}")
+        self.wait(f"window.qr2ide?.app.entry === '{lesson}' && !!window.qr2ide.app.compiled", what=f"lesson {lesson}")
         if self.js("document.body.dataset.mode") != mode:
             self.js(f"document.querySelector('[data-mode={mode}]').click()")
 

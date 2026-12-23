@@ -12,7 +12,7 @@
 <header class="topbar">
   <div class="bar-group">
     <div class="brand"><span class="logo">⟨q|r²⟩</span> oxid-qr2</div>
-    <select id="sel-example" title="Project, lesson or exercise" aria-label="Project, lesson or exercise"><option>Loading lessons…</option></select>
+    <button id="btn-choose" aria-haspopup="dialog" title="Open a lesson, an exercise or one of your projects (Ctrl O)"><span class="sr-only">Open a lesson, exercise or project. Now open: </span><span id="open-name">Loading lessons…</span> <span aria-hidden="true">▾</span></button>
     <div class="menu" id="menu-project">
       <button class="menu-btn" aria-haspopup="true" aria-expanded="false" title="Projects, files and tools">Project ▾</button>
       <div class="menu-list" role="menu" hidden>
@@ -346,14 +346,14 @@
         <h3>Getting started</h3>
         <p>oxid-qr2 simulates a quantum computer and shows you what happens inside it. You write a circuit, run it one step at a time, and watch the qubits change.</p>
         <ol>
-          <li><b>Pick a lesson</b> in the selector at the top left. Start with lesson 1. When a lesson finishes it tells you what comes next and why, and the selector ticks it off.</li>
+          <li><b>Pick a lesson</b> with the button at the top left, which shows what is open now, or press <kbd>Ctrl O</kbd>. Type to search. Start with lesson 1. When a lesson finishes it tells you what comes next and why, and its card is ticked off.</li>
           <li><b>Press <kbd>⏩</kbd></b> to run to the next <code>breakpoint</code>. The banner above the qubits shows the message of that breakpoint.</li>
           <li><b>Press <kbd>⏭</kbd></b> to execute one statement, and <b><kbd>⏮</kbd></b> to undo it. Going back is exact: a measurement keeps the outcome it had.</li>
           <li><b>Click a qubit</b> to measure it by hand and see what it does to the qubits entangled with it.</li>
           <li><b>Change the program</b> in the editor. It compiles as you type; an error shows the line and the reason, and a mistyped name comes with a suggestion (<code>cnto</code> → <code>cnot</code>).</li>
         </ol>
         <h4>Exercises</h4>
-        <p>After the lessons, the selector has exercises with a grader. Write your answer in the editor and press <b>Check</b>: it tells you which input fails and what state you got. Any program that does the job is accepted. <b>Hint</b> helps a little at a time.</p>
+        <p>The same button opens the exercises, which have a grader. Write your answer in the editor and press <b>Check</b>: it tells you which input fails and what state you got. Any program that does the job is accepted. <b>Hint</b> helps a little at a time.</p>
         <h4>Reading a qubit</h4>
         <p>Each sphere is one qubit. The needle points up for <code>|0⟩</code> and down for <code>|1⟩</code>; on the equator it is an equal mix. The colour of the needle is the phase: red <code>+1</code>, green <code>+i</code>, cyan <code>−1</code>, violet <code>−i</code>. <code>P₁</code> is the probability of measuring 1, and the orange ring around the sphere fills up with it. A violet glow means the qubit is entangled: its needle shrinks because the information is shared with other qubits.</p>
         <h4>Reading the circuit</h4>
@@ -455,6 +455,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>↺</kbd></td><td>Reset every qubit to <code>|0⟩</code></td></tr>
           <tr><td>Click on a qubit</td><td>Measure it by hand. From the keyboard: <kbd>Ctrl K</kbd>, then type <i>measure by hand</i></td></tr>
           <tr><td><kbd>Tab</kbd> / <kbd>Shift Tab</kbd></td><td>Move between controls; inside a dialog the focus stays in the dialog</td></tr>
+          <tr><td><kbd>Ctrl O</kbd> / <kbd>⌘ O</kbd></td><td>Open a lesson, an exercise or a project: type to search, arrows to move, <kbd>Enter</kbd> to open</td></tr>
           <tr><td><kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd></td><td>Command palette: every action and every lesson</td></tr>
           <tr><td><kbd>Ctrl I</kbd> / <kbd>⌘ I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
@@ -681,6 +682,21 @@ measure q -> c;         // measure both qubits</pre>
 </div>
 
 <!-- Command palette (Ctrl+K). -->
+<div class="palette" id="picker" hidden>
+  <div class="pick-box" role="dialog" aria-label="Open a lesson, exercise or project">
+    <div class="pick-top">
+      <input id="pick-input" type="search" placeholder="Search by topic, name or number: grover, rsa, 12…" autocomplete="off" spellcheck="false" aria-label="Search lessons, exercises and projects" aria-describedby="pick-help">
+      <button id="btn-pick-close" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div class="pick-bar">
+      <span class="seg" id="pick-sections" role="group" aria-label="Show"></span>
+      <span class="pick-count" id="pick-count" role="status"></span>
+      <span class="pick-keys" id="pick-help"><kbd>↓</kbd> to the cards <kbd>Enter</kbd> open <kbd>Esc</kbd> close</span>
+    </div>
+    <div class="pick-list" id="pick-list"></div>
+  </div>
+</div>
+
 <div class="palette" id="palette" hidden>
   <div class="palette-box" role="dialog" aria-label="Command palette">
     <input id="palette-input" type="text" placeholder="Type a command or a lesson…" autocomplete="off" spellcheck="false" aria-label="Command">

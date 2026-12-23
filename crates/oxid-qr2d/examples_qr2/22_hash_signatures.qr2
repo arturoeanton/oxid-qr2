@@ -1,4 +1,5 @@
 //! title: 22 · Post-quantum: signatures that need only a hash
+//! summary: Sign with nothing but a hash function, and see how little a quantum computer can do about it.
 //! backend: exact
 //! card: Shor also breaks today's digital signatures (RSA, ECDSA). The most conservative replacement, SLH-DSA (SPHINCS+, FIPS 205), rests on nothing but a hash function. The circuit shows the most a quantum computer can do to a hash (Grover: square root). The panel builds a Lamport signature and a Merkle tree.
 //! next: Symmetric encryption is still missing. Does Grover break AES? The last lesson measures it and closes with when it is time to migrate.

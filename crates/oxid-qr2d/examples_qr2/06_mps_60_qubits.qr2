@@ -1,4 +1,5 @@
 //! title: 6 · MPS: 60 qubits
+//! summary: Simulate 60 qubits in a few KB with matrix product states, as long as there is little entanglement.
 //! backend: mps
 //! card: 2^60 amplitudes would be ~9 exabytes. With Matrix Product States a 60-qubit GHZ takes a few KB. Watch the entropy bridges between neighbouring qubits, the spectrum of singular values λ_i, and how χ grows under an Ising-like evolution.
 //! next: Another way to go far: if the circuit only uses H, S and CNOT, hundreds of qubits can be simulated without storing amplitudes.

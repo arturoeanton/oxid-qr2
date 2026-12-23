@@ -33,11 +33,13 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("engine.js", include_str!("../../../static/js/engine.js")),
     ("footer.js", include_str!("../../../static/js/footer.js")),
     ("log.js", include_str!("../../../static/js/log.js")),
+    ("picker.js", include_str!("../../../static/js/picker.js")),
     ("panel.js", include_str!("../../../static/js/panel.js")),
     ("projects.js", include_str!("../../../static/js/projects.js")),
     ("protocol.js", include_str!("../../../static/js/protocol.js")),
     ("qubits.js", include_str!("../../../static/js/qubits.js")),
     ("runs.js", include_str!("../../../static/js/runs.js")),
+    ("search.js", include_str!("../../../static/js/search.js")),
     ("session.js", include_str!("../../../static/js/session.js")),
     ("remote.js", include_str!("../../../static/js/remote.js")),
     ("remote_form.js", include_str!("../../../static/js/remote_form.js")),
@@ -193,7 +195,7 @@ fn asset(mime: &'static str, body: &'static str) -> Response {
 async fn examples() -> Json<Value> {
     let list: Vec<Value> = crate::examples::all()
         .into_iter()
-        .map(|e| json!({"id": e.id, "file": e.file, "title": e.title, "backend": e.backend, "noise": e.noise, "card": e.card, "next": e.next, "devices": e.devices, "devices_why": e.devices_why, "source": e.source}))
+        .map(|e| json!({"id": e.id, "file": e.file, "title": e.title, "backend": e.backend, "noise": e.noise, "card": e.card, "summary": e.summary, "next": e.next, "devices": e.devices, "devices_why": e.devices_why, "source": e.source}))
         .collect();
     Json(json!(list))
 }

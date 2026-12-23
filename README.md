@@ -262,7 +262,7 @@ Why not `QiskitRuntimeService(url=…)` pointed at this computer: Qiskit Runtime
 
 ## Lessons
 
-The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick in the selector.
+The lessons are in English. They are one path, not a list. When a lesson finishes, a line says what you just learned and why the next one follows, with a button to go there; finished lessons get a tick. The button at the top left opens the picker, with a card for each lesson, exercise and project and a search box.
 
 1. Superposition and phase
 2. Bell pairs and collapse
@@ -296,7 +296,7 @@ The IDE, the lessons, the compiler messages and the comments in the source code 
 
 ## Exercises
 
-The selector also has 31 exercises, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction. Each one has a task, hints, a solution and a grader that accepts any program that does the job. Section 18 of the [tutorial](TUTORIAL.md#18-practise-with-the-exercises) shows them.
+There are also 31 exercises, in the same picker, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction. Each one has a task, hints, a solution and a grader that accepts any program that does the job. Section 18 of the [tutorial](TUTORIAL.md#18-practise-with-the-exercises) shows them.
 
 ```bash
 oxid-qr2d exercises                          # the list

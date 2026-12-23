@@ -38,6 +38,7 @@ Everything below is what the first release, 0.1.0, will contain.
 
 - Live Bloch spheres, circuit, spectrum, histogram of many runs, breakpoints, projects, and programs with their own form.
 - A light and a dark theme: the IDE follows the system until you pick one with `◐`, and the drawings and lesson forms change with it.
+- A picker with a card for every lesson, exercise and project, and a search box (`Ctrl O`).
 - 25 lessons and 31 exercises with a grader, which also works from the command line.
 - The RSA vault makes real keys of any size up to RSA-2048. Breaking one climbs with real keys until the memory of the computer runs out, and two live clocks show what finishing would take: a fault-tolerant quantum computer against this simulator. How far it can go is now read from the RAM guard and from the exact arithmetic, instead of a fixed number.
 - An assistant that works with Ollama, any OpenAI-compatible service or the Anthropic API.

@@ -51,7 +51,7 @@ Keep that terminal open: the page talks to the server all the time. If you stop 
 
 The IDE opens in the **Learn** view, which shows only what you need to follow a program. The top bar has three groups:
 
-- **Left: what is open.** The program selector lists the guided lessons and your own projects. The **Project ▾** menu next to it holds everything else you can do with a program: create, copy, open, export.
+- **Left: what is open.** The first button shows the name of what is open. Press it (or `Ctrl O`) to open another lesson, an exercise or one of your projects. The **Project ▾** menu next to it holds everything else you can do with a program: create, copy, open, export.
 - **Centre: the transport.** Eight buttons that move through the program, like the controls of a music player: `⏪ ⏮ ▶ ■ ⏭ ⏩ ⏸ ↺`. Hover over any of them to see its name. Next to them, the status shows the state (`READY`, `PAUSED`, `FINISHED`), the number of qubits and how many operations have run.
 - **Right: how it runs.** The backend selector chooses the simulator (leave it on `CPU SoA (f32)` for now), the **Learn / Lab** switch changes the view, and the gear `⚙` opens the engine settings.
 
@@ -71,7 +71,11 @@ A fourth panel, **Program panel**, appears on the right only when the program br
 
 ## 3. Run a program and stop at breakpoints
 
-1. In the program selector choose **2 · Bell pairs and spooky collapse**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
+1. Press the button with the name of the lesson, at the top left. Every lesson, exercise and project is a card that says in a line what it is about. Type `bell` and press `Enter`, or click the card **2 · Bell pairs and spooky collapse**. This lesson builds a Bell pair: two qubits that are perfectly correlated.
+   ![The picker: lessons, exercises and projects as cards, with a search box](docs/img/44-picker.png)
+
+   From the keyboard, `↓` goes from the search box to the cards, the arrows move between them, `Enter` opens one and `Esc` closes. The search looks at the number, the title and the summary: try `rsa`, `12` or `noise`. Small marks say which lessons you have finished, which bring a form, and on whose devices each one runs.
+
 2. Click `⏩` (**next breakpoint**). The program runs until its first `breakpoint` statement and pauses.
 3. Click `⏩` again.
 
@@ -92,7 +96,7 @@ The other transport buttons:
 - `↺` (**reset**) returns every qubit to `|0⟩` so you can start again.
 - `×1000` runs the whole program a thousand times and counts what it measured (see [step 12](#12-learn-view-lab-view-and-the-command-palette)).
 
-When the program reaches the end, a line under the banner says what the lesson was about and why the next one follows, with a **Next: …** button that opens it. A lesson you have finished gets a tick (✓) in the selector, so you can see how far you are.
+When the program reaches the end, a line under the banner says what the lesson was about and why the next one follows, with a **Next: …** button that opens it. A lesson you have finished gets a tick (✓) on its card, so you can see how far you are.
 
 ![After running lesson 1: the line that leads to lesson 2 and its button](docs/img/30-next-lesson.png)
 
@@ -394,14 +398,14 @@ Lessons 20 to 23 are about the cryptography that replaces RSA. Most of the work 
 
 ## 18. Practise with the exercises
 
-The lessons explain; the exercises ask. The selector at the top left has 31 of them after the lessons, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
+The lessons explain; the exercises ask. The button at the top left opens them too: 31, after the lessons, in six groups: one qubit, several qubits, measurement, protocols, algorithms and error correction.
 
 ![The exercise “An even superposition” after a wrong answer: the state expected and the state obtained](docs/img/31-exercise.png)
 
 1. Read the task above the qubits and write your answer in the editor. You can run it and step through it like any other program.
 2. Press **Check**. If it is not right yet, the verdict says what is wrong: which input fails, and the state you should have next to the one you have. A forbidden gate or a compile error marks its line.
 3. Stuck? **Hint** gives one hint at a time, from vague to concrete. **Show a solution** shows one below the task and leaves your code alone.
-4. When it is correct, you get a short explanation of what you just did and a button to go to the next one. The selector ticks it off.
+4. When it is correct, you get a short explanation of what you just did and a button to go to the next one. Its card is ticked off.
 
 There is usually more than one right answer, and the grader accepts them all. It does not compare your code with the solution. It runs both, and compares what they do on every basis state and on entangled inputs, or what they measure in every case. A global phase makes no difference, because nothing can observe it.
 

@@ -19,7 +19,7 @@ const tool = (name, description, properties = {}, required = Object.keys(propert
 const panel = (id) => () => { if (id === 'output') setMode('lab'); Dock.open(id); return document.querySelector(`[data-panel="${id}"]`); };
 const button = (id) => () => $(id);
 const TARGETS = {
-  selector: button('sel-example'), project_menu: () => document.querySelector('#menu-project .menu-btn'),
+  selector: button('btn-choose'), project_menu: () => document.querySelector('#menu-project .menu-btn'),
   run: button('btn-run'), stop: button('btn-stop'), many_runs: button('btn-many'), step: button('btn-step'), step_back: button('btn-back'), next_breakpoint: button('btn-next'), previous_breakpoint: button('btn-prev'), reset: button('btn-stop'), pause: button('btn-pause'), panels: button('btn-panels'),
   backend: button('sel-backend'), view_mode: button('mode-switch'), ibm: button('btn-ibm'), help: button('btn-help'), engine_settings: button('btn-engine'),
   noise: () => { toggleDrawer(true); return $('eng-n1').closest('fieldset'); },

@@ -1,4 +1,5 @@
 //! title: 13 · Deciding on the fly
+//! summary: A loop that repeats until a measurement comes out right, counting the attempts.
 //! backend: exact
 //! card: Run-time control flow. A `for` is unrolled at compile time; a `while` is not: it loops as many times as the measurements say. Here a state that is hard to prepare is "repeated until it comes out", counting the attempts in an `int` variable. Use ⏭ "Step" and ⏮ "Step back" and watch the Circuit panel.
 //! next: Deciding according to a measurement is exactly what the next topic needs: detecting errors and correcting them while the program runs.

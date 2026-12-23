@@ -1,4 +1,5 @@
 //! title: 8 · Hello form (`param` + `ui`)
+//! summary: Give a program its own form: a slider in plain HTML changes an angle of the circuit.
 //! backend: exact
 //! card: A .qr2 program can bring its own interface. `param` declares a constant that a form can change without touching the code, and `ui` declares a panel of plain HTML that the IDE shows isolated in an iframe. Move the angle in the "Program panel" and measure 50 times.
 //! next: With forms and panels, Shor stops being a fixed circuit: in the next lesson you encrypt a message with RSA and break the key.

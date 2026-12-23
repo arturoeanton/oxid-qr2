@@ -1,4 +1,5 @@
 //! title: 10 · Post-quantum: how far is RSA-2048?
+//! summary: How large a circuit would RSA-2048 need, and why ML-KEM resists it.
 //! backend: exact
 //! card: Shor works because a^x mod N is periodic and the QFT turns that period into peaks. Here you measure how the circuit grows with the key size, extrapolate it to RSA-2048 and compare it with ML-KEM (lattices), which has no periodicity at all for the QFT to "hear".
 //! next: Before leaving RSA: how far this machine can go. The vault takes the same attack to 26-bit keys.

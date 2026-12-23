@@ -1,4 +1,5 @@
 //! title: 1 · Superposition and phase
+//! summary: Two states with the same 50/50 odds that behave differently: the phase decides the result.
 //! backend: exact
 //! card: The Bloch sphere and interference. Two experiments (H→Z→H and H→S→H) show that a quantum 50/50 hides a phase that decides the final result. Move on with "Next breakpoint" and watch the colour of the needle.
 //! next: You have seen that a qubit stores a phase as well as a probability. With two qubits something new appears: a state that neither of them has on its own.

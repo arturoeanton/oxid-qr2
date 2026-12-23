@@ -15,6 +15,7 @@ import { circuitItemAt, revealLine, saveCircuit, tick } from './js/circuit.js';
 import { log, say } from './js/log.js';
 import { initChrome, setSpecMode } from './js/chrome.js';
 import { deleteAllProjects, deleteProject, initProjects, keepLesson, loadProjects, newProject, openEntry, refreshSelector, resetExercises, resetSettings, saveCopy, saveProject, scheduleSave, showNextLesson, toggleArchive } from './js/projects.js';
+import { initPicker } from './js/picker.js';
 import { initAssistant } from './js/assistant.js';
 import { initRuns } from './js/runs.js';
 import { initFooter, paintPanels } from './js/footer.js';
@@ -124,7 +125,7 @@ function init() {
   $('btn-pause').onclick = () => send({ cmd: 'pause' });
   $('btn-reset').onclick = () => exec({ cmd: 'reset' });
   $('btn-log-clear').onclick = () => { $('log').innerHTML = ''; };
-  $('sel-example').onchange = (ev) => openEntry(ev.target.value);
+  initPicker();
   $('btn-new').onclick = newProject;
   $('btn-copy').onclick = saveCopy;
   $('btn-archive').onclick = toggleArchive;
@@ -198,11 +199,12 @@ function init() {
     };
     start();
   }).catch(() => {
-    $('sel-example').innerHTML = '<option>Lessons unavailable</option>';
+    $('open-name').textContent = 'Lessons unavailable';
+    $('btn-choose').disabled = true;
     say('Could not load the lessons.', 'The simulator (oxid-qr2d) did not answer. Check that it is still running, then reload this page.');
   });
 }
 init();
 
 // What the neighbouring modules use (ibm.js).
-window.qr2ide = { app, esc };
+window.qr2ide = { app, esc, openEntry };

@@ -5,6 +5,7 @@ import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
 import { setSpecMode } from './chrome.js';
 import { closeExercise, exerciseDone, openExercise, saveDraft } from './exercises.js';
+import { redrawPicker } from './picker.js';
 import { allProjects, clearTable, isLeaving, onOtherTab, removeProjectData, saveProjectData, saveSetting, setting } from './store.js';
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -34,7 +35,7 @@ export function scheduleSave() {
 }
 /** The project was saved or deleted from another tab of the browser. */
 function changedElsewhere(name, project) {
-  if (app.project !== name) return refreshSelector($('sel-example').value);
+  if (app.project !== name) return refreshSelector(app.entry);
   if (!project) {
     app.project = app.lesson = null;
     refreshSelector('');
@@ -68,8 +69,8 @@ function askName(message, suggestion, taken, valid = NAME_RE, rule = 'letters, d
   }
 }
 
-/** What is open, as the selector names it. */
-export const whatIsOpen = () => $('sel-example').selectedOptions[0]?.dataset.name || app.docs[0].name;
+/** What is open, by its name. */
+export const whatIsOpen = () => app.entryName || app.docs[0].name;
 
 /** What a lesson that some device cannot take says next to its title, or nothing. */
 const PROVIDERS = { ibm: 'IBM', ionq: 'IonQ' };
@@ -79,36 +80,45 @@ function deviceMark(lesson) {
   return missing.length === Object.keys(PROVIDERS).length ? 'simulator only' : `not on ${missing.map((p) => PROVIDERS[p]).join(', ')}`;
 }
 
+const hasForm = (source) => /^[ \t]*(?:(?:\/\/\s*@|pragma\s+)qr2\s+)?ui\s+\w+/m.test(source);
+const plain = (text) => text.replace(/`/g, '');
+/** The first comment of a program that says something, as its summary. */
+function firstComment(source) {
+  const line = source.split('\n').slice(0, 20).map((l) => /^\s*\/\/+!?\s*(.*\w.*)$/.exec(l)?.[1]).find(Boolean);
+  return line || '';
+}
+
+/**
+ * Everything that can be opened, in order: `{ value, section, number, title, name,
+ * summary, topic, done, marks }`. `value` is what `openEntry` takes; `name`, the
+ * whole name; `marks`, pairs of a short text and why.
+ */
+export function entries() {
+  const done = lessonsDone(), all = loadProjects();
+  const lessons = app.examples.map((e) => {
+    const [, number = '', title = e.title] = /^(\w+) · (.*)$/.exec(e.title) || [];
+    const devices = e.devices.map((p) => [PROVIDERS[p], `Runs on ${PROVIDERS[p]}'s devices${e.devices_why ? `. ${e.devices_why}` : ''}`]);
+    const marks = [...(hasForm(e.source) ? [['Form', 'It brings its own form']] : []), ...(devices.length ? devices : [['Simulator only', e.devices_why]])];
+    return { value: e.id, section: 'lesson', number, title: plain(title), name: e.title, summary: e.summary, topic: '', done: done.has(e.id), marks };
+  });
+  const exercises = app.exercises.map((e) => ({ value: `e:${e.id}`, section: 'exercise', number: '', title: e.title, name: e.title, summary: plain(e.task), topic: e.topic, done: exerciseDone(e.id), marks: [] }));
+  const names = Object.keys(all).sort((x, y) => all[x].archived - all[y].archived || x.localeCompare(y));
+  const projects = names.map((n) => {
+    const p = all[n], forms = Object.keys(p.files).length - 1;
+    const marks = [...(forms > 0 ? [[forms === 1 ? 'Form' : `${forms} forms`, '']] : []), ...(p.archived ? [['Archived', 'Project ▾ → Restore brings it back']] : [])];
+    return { value: `p:${n}`, section: 'project', number: '', title: n, name: n, summary: firstComment(p.files[p.main] || '') || 'Your own program.', topic: '', done: false, marks };
+  });
+  return [...lessons, ...exercises, ...projects];
+}
+
+/** What is open changed, or something about it: the button, the marks and the menu follow. */
 export function refreshSelector(selected) {
-  const sel = $('sel-example');
   const all = loadProjects();
-  sel.innerHTML = '';
-  const group = (label, entries) => {
-    if (!entries.length) return;
-    const g = document.createElement('optgroup');
-    g.label = label;
-    for (const [value, name, mark = ''] of entries) {
-      const o = new Option(name + mark, value);
-      o.dataset.name = name; // without the marks: it names jobs and keys
-      g.append(o);
-    }
-    sel.append(g);
-  };
-  const names = Object.keys(all).sort((x, y) => x.localeCompare(y));
-  group('My projects', names.filter((n) => !all[n].archived).map((n) => [`p:${n}`, n]));
-  const done = lessonsDone();
-  group('Lessons', app.examples.map((e) => [e.id, e.title, (deviceMark(e) && `  · ${deviceMark(e)}`) + (done.has(e.id) ? '  ✓' : '')]));
-  for (const topic of new Set(app.exercises.map((e) => e.topic))) {
-    group(`Exercises · ${topic}`, app.exercises.filter((e) => e.topic === topic).map((e) => [`e:${e.id}`, e.title, exerciseDone(e.id) ? '  ✓' : '']));
-  }
-  group('Archived', names.filter((n) => all[n].archived).map((n) => [`p:${n}`, `${n} (archived)`]));
-  // A file from the disk is in no list: it goes first, with its own name.
-  if (!selected) {
-    const o = new Option(app.docs[0].name, '');
-    o.dataset.name = app.docs[0].name;
-    sel.prepend(o);
-  }
-  sel.value = selected || '';
+  app.entry = selected || '';
+  // A file from the disk is in no list: it goes by its own name.
+  app.entryName = entries().find((e) => e.value === app.entry)?.name || app.docs[0].name;
+  $('open-name').textContent = plain(app.entryName);
+  redrawPicker();
   const lesson = app.examples.find((e) => e.id === selected), mark = deviceMark(lesson);
   const chip = $('st-devices');
   chip.hidden = !mark;
@@ -132,7 +142,7 @@ export function keepLesson() {
   else edits.delete(ex.id);
 }
 
-/** Opens what was chosen in the selector: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
+/** Opens an entry of the picker: `p:<name>` is a project, `e:<id>` an exercise, the rest are lessons. */
 export function openEntry(value, again = false) {
   keepLesson();
   if (again) edits.delete(value);
@@ -287,7 +297,7 @@ export function toggleArchive() {
   project.archived = !project.archived;
   saveProjectData(app.project, project);
   refreshSelector(`p:${app.project}`);
-  log('info', 'project', project.archived ? `“${app.project}” archived: it is now in the “Archived” group of the selector.` : `“${app.project}” restored.`);
+  log('info', 'project', project.archived ? `“${app.project}” archived: it now goes after your other projects.` : `“${app.project}” restored.`);
 }
 export function deleteProject() {
   const name = app.project;

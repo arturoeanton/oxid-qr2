@@ -26,7 +26,15 @@ def set_source(ide, text):
     ide.js(f"(() => {{ const s = document.getElementById('src'); s.value = {json.dumps(text)}; s.dispatchEvent(new Event('input')); }})()")
 
 def open_entry(ide, entry):
-    ide.js(f"(() => {{ const s = document.getElementById('sel-example'); s.value = {json.dumps(entry)}; if (!s.value) throw new Error('there is no such entry'); s.dispatchEvent(new Event('change')); }})()")
+    """As a person does it: the button, and the card."""
+    ide.click("#btn-choose")
+    ide.js(f"document.querySelector('.pick-card[data-entry=' + JSON.stringify({json.dumps(entry)}) + ']').click()")
+
+def entries(ide, section):
+    ide.click("#btn-choose")
+    found = ide.js(f"window.pickedSection = [...document.querySelectorAll('#pick-sections button')].find(b => b.dataset.section === '{section}').click(), [...document.querySelectorAll('.pick-card')].map(c => c.dataset.entry)")
+    ide.click("#btn-pick-close")
+    return found
 
 def compile_now(ide):
     ide.js("document.getElementById('src').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true}))")
@@ -36,16 +44,16 @@ def compile_now(ide):
 def loads_and_lists_every_lesson(ide):
     ide.open("01_superposition_and_phase")
     ide.wait("document.getElementById('st-state').dataset.state === 'idle'", what="a connected session")
-    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d[a-z]?_/.test(v))")
+    lessons = entries(ide, "lesson")
     on_disk = sum(len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "examples_qr2", ext))) for ext in ("*.qr2", "*.qasm"))
-    check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the selector")
+    check(len(lessons) == on_disk, f"{on_disk} lessons on disk, {len(lessons)} in the picker")
     check(ide.text("#compile-info").startswith("✓"), "the first lesson should compile: " + ide.text("#compile-info"))
 
 
 @test
 def every_lesson_compiles_and_shows_its_panel(ide):
     ide.open("01_superposition_and_phase")
-    lessons = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => /^\\d\\d[a-z]?_/.test(v))")
+    lessons = entries(ide, "lesson")
     for lesson in lessons:
         ide.open(lesson)
         info = ide.text("#compile-info")
@@ -443,7 +451,7 @@ def nothing_of_a_program_acts_on_the_next_one(ide):
     ide.js("""(() => { const t = new DataTransfer(); t.items.add(new File(['qreg q[1]; nonsense q;'], 'bad.qr2')); window.dispatchEvent(new DragEvent('drop', {dataTransfer: t, cancelable: true})); })()""")
     ide.wait("document.getElementById('compile-info').classList.contains('err')", what="the error")
     check(ide.js("window.qr2ide.app.panels.length === 0 && !window.qr2ide.app.frame && document.getElementById('param-strip').hidden"), "the form and qubits of the previous program should be gone")
-    check(ide.js("document.getElementById('sel-example').selectedOptions[0].textContent") == "bad.qr2", "the selector should name the file")
+    check(ide.text("#open-name") == "bad.qr2", "the button should name the file")
     # What was changed in a lesson is still there on the way back.
     open_entry(ide, "01_superposition_and_phase")
     set_source(ide, "qreg q[7]; h q; // mine")
@@ -984,17 +992,20 @@ def remote_dialog_without_a_form_shows_the_parameters(ide):
 
 @test
 def lessons_that_fit_no_device_are_marked(ide):
-    option = lambda: ide.js("document.getElementById('sel-example').selectedOptions[0].textContent")
+    marks = lambda entry: ide.js(f"(document.getElementById('btn-choose').click(), [...document.querySelectorAll('.pick-card[data-entry=\"{entry}\"] .pick-mark:not(.now, .done)')].map(m => m.textContent).join())")
     ide.open("06b_clifford_200_qubits")
-    check("simulator only" in option() and ide.text("#st-devices") == "simulator only", option())
+    check(marks("06b_clifford_200_qubits") == "Simulator only" and ide.text("#st-devices") == "simulator only", marks("06b_clifford_200_qubits"))
+    ide.click("#btn-pick-close")
     check("200 qubits" in ide.js("document.getElementById('st-devices').title"), "the mark says why")
     ide.click("#btn-ibm")
     check(ide.text("#ibm-program") == "6b · Clifford: 200 qubits in a tableau", "the mark is not part of the name of a job")
     ide.click("#ibm-close")
     ide.open("11_rsa_vault")
-    check("not on IonQ" in option() and ide.text("#st-devices") == "not on IonQ", option())
+    check(marks("11_rsa_vault") == "Form,IBM" and ide.text("#st-devices") == "not on IonQ", marks("11_rsa_vault"))
+    ide.click("#btn-pick-close")
     ide.open("02_bell_and_spooky_collapse")
-    check(ide.js("document.getElementById('st-devices').hidden") and "·" not in option().split("·", 1)[1], "nothing to say of a lesson that fits everywhere")
+    check(ide.js("document.getElementById('st-devices').hidden") and marks("02_bell_and_spooky_collapse") == "IBM,IonQ", "nothing to say of a lesson that fits everywhere")
+    ide.click("#btn-pick-close")
 
 
 @test
@@ -1187,20 +1198,25 @@ def loading_empty_and_offline_states(ide):
 
 @test
 def lessons_lead_to_the_next_one(ide):
+    def ticked():
+        ide.click("#btn-choose")
+        done = ide.js("!!document.querySelector('.pick-card[aria-current] .pick-mark.done')")
+        ide.click("#btn-pick-close")
+        return done
     ide.open("01_superposition_and_phase")
     check(ide.js("document.getElementById('next-lesson').hidden"), "the next-lesson strip should wait until the lesson has been run")
     ide.click("#btn-run")
     ide.wait("!document.getElementById('next-lesson').hidden", what="the next-lesson strip after the run")
     check("two qubits" in ide.text("#next-why"), f"the strip should say why the next lesson follows: {ide.text('#next-why')}")
     check(ide.text("#btn-next-lesson").startswith("Next: 2 · Bell"), f"the button should name lesson 2: {ide.text('#btn-next-lesson')}")
-    check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "a finished lesson should be ticked in the selector")
+    check(ticked(), "a finished lesson should be ticked on its card")
     ide.click("#btn-next-lesson")
-    ide.wait("document.getElementById('sel-example').value === '02_bell_and_spooky_collapse' && !!window.qr2ide.app.compiled", what="lesson 2 to open")
+    ide.wait("window.qr2ide.app.entry === '02_bell_and_spooky_collapse' && !!window.qr2ide.app.compiled", what="lesson 2 to open")
     check(ide.js("document.getElementById('next-lesson').hidden"), "the strip should go away when a lesson opens")
     check(ide.js("location.hash") == "#02_bell_and_spooky_collapse", "the address should follow the lesson")
     # The tick survives a reload; the IBM dialog shows the title without it.
     ide.open("01_superposition_and_phase")
-    check("✓" in ide.js("document.getElementById('sel-example').selectedOptions[0].textContent"), "the tick should be remembered")
+    check(ticked(), "the tick should be remembered")
     ide.click("#btn-ibm")
     ide.wait("document.getElementById('ibm-program').textContent.includes('Superposition')", what="the program title in the IBM dialog")
     check("✓" not in ide.text("#ibm-program"), "the tick is not part of the program's title")
@@ -1329,8 +1345,8 @@ def a_mistyped_address_still_opens_the_ide(ide):
 def exercises_are_graded_and_remembered(ide):
     verdict = lambda: ide.text("#ex-verdict")
     ide.open("e:102_plus")
-    ids = ide.js("[...document.querySelectorAll('#sel-example option')].map(o => o.value).filter(v => v.startsWith('e:'))")
-    check(len(ids) == len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "exercises", "*.qr2"))), f"{len(ids)} exercises in the selector")
+    ids = entries(ide, "exercise")
+    check(len(ids) == len(glob.glob(os.path.join(ROOT, "crates", "oxid-qr2d", "exercises", "*.qr2"))), f"{len(ids)} exercises in the picker")
     check("same probability" in ide.text("#ex-task"), "the task should be on screen")
     ide.click("#btn-ex-hint")
     check(ide.js("document.querySelectorAll('#ex-hints li').length") == 1, "one hint at a time")
@@ -1657,10 +1673,6 @@ def answers_are_rendered_as_text_never_as_html(ide):
     ide.js("import('/js/markdown.js').then(m => { for (const t of ['*'.repeat(5000), '['.repeat(5000), '`'.repeat(4999), '|'.repeat(3000) + '\\n' + '|-'.repeat(1500), '> '.repeat(300), '- '.repeat(500), '\\\\frac{'.repeat(800)]) m.markdown(t); })")
 
 
-def choose(ide, entry):
-    ide.js(f"{{ const s = document.getElementById('sel-example'); s.value = {json.dumps(entry)}; s.dispatchEvent(new Event('change')) }}")
-
-
 def write(ide, text):
     ide.js(f"{{ const e = document.getElementById('src'); e.value = {json.dumps(text)}; e.dispatchEvent(new Event('input', {{ bubbles: true }})) }}")
 
@@ -1674,26 +1686,26 @@ def what_is_edited_stays_where_it_was_edited(ide):
     # The text of a project is never taken for a change to the last lesson.
     for name in ("proj_a", "proj_b"):
         ide.js(f"window.prompt = () => '{name}'; document.getElementById('btn-new').click()")
-        ide.wait(f"document.getElementById('sel-example').value === 'p:{name}'", what="the new project")
+        ide.wait(f"window.qr2ide.app.entry === 'p:{name}'", what="the new project")
         write(ide, f"qreg q[1];\n// text of {name}\nx q[0];\n")
     ide.click("#btn-delete")
-    choose(ide, bell)
+    open_entry(ide, bell)
     check("LESSON 2" in ide.js(value) and "text of" not in ide.js(value), ide.js(value)[:120])
     # What was changed in a lesson survives opening a file.
     write(ide, "qreg q[1];\n// my edit\nx q[0];\n")
     ide.js("{ const d = new DataTransfer(); d.items.add(new File(['qreg q[1];'], 'f.qr2')); window.dispatchEvent(new DragEvent('drop', { dataTransfer: d, cancelable: true })) }")
     ide.wait("window.qr2ide.app.docs[0].name === 'f.qr2'", what="the file")
-    choose(ide, bell)
+    open_entry(ide, bell)
     check("my edit" in ide.js(value), ide.js(value)[:80])
     # So does a form, and its changes can still be discarded.
     tab = "[...document.querySelectorAll('#doc-tabs .tab')][1]"
-    choose(ide, "09_rsa_cracker")
+    open_entry(ide, "09_rsa_cracker")
     ide.wait('!!' + tab, what="the tab of the form")
     ide.js(f"{tab}.click()")
     html = ide.js(value)
     write(ide, html + "\n<!-- mine -->")
-    choose(ide, bell)
-    choose(ide, "09_rsa_cracker")
+    open_entry(ide, bell)
+    open_entry(ide, "09_rsa_cracker")
     ide.wait('!!' + tab, what="the tab of the form")
     ide.js(f"{tab}.click()")
     check(ide.js(value).endswith("<!-- mine -->"), "the change to the form was lost")
@@ -1732,13 +1744,69 @@ def remote_dialog_follows_the_open_program(ide):
     ide.click("#ibm-close")
     # Another program with the same parameter does not inherit the sweep.
     ide.js("window.prompt = () => 'same_param'; document.getElementById('btn-new').click()")
-    ide.wait("document.getElementById('sel-example').value === 'p:same_param'", what="the new project")
+    ide.wait("window.qr2ide.app.entry === 'p:same_param'", what="the new project")
     write(ide, "param theta = 1.0;\nqreg q[2];\ncreg c[2];\nry(theta) q[0];\nmeasure q -> c;\n")
     ide.click("#btn-ibm")
     ide.wait("!document.getElementById('ibm-sweep').hidden", what="the sweep row")
     check(not ide.js("document.getElementById('ibm-sweep-on').checked"), "the sweep of another program is still on")
     ide.click("#ibm-close")
     ide.js("window.prompt = () => null; localStorage.removeItem('qr2.ibm.sweep.' + document.getElementById('ibm-program').textContent)")
+
+
+@test
+def picker_searches_and_opens_with_the_keyboard(ide):
+    cards = lambda: ide.js("[...document.querySelectorAll('.pick-card')].map(c => c.dataset.entry)")
+    focus = lambda: ide.js("document.activeElement.dataset.entry || document.activeElement.id")
+    def search(text):
+        ide.js(f"{{ const i = document.getElementById('pick-input'); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input')) }}")
+    ide.open("02_bell_and_spooky_collapse")
+    only_projects(ide, "my_bells")
+    ide.open("02_bell_and_spooky_collapse")
+    check(ide.text("#open-name") == "2 · Bell pairs and spooky collapse", ide.text("#open-name"))
+    ide.js("document.getElementById('btn-choose').focus()")
+    ide.key("o", modifiers=2, vk=79)
+    ide.wait("!document.getElementById('picker').hidden", what="the picker")
+    check(focus() == "pick-input", focus())
+    check(ide.js("document.querySelector('.pick-card[aria-current]').dataset.entry") == "02_bell_and_spooky_collapse", "the open lesson stands out")
+    check(ide.js("[...document.querySelectorAll('.pick-card')].every(c => c.querySelector('.pick-title').textContent && c.querySelector('.pick-sum').textContent)"), "every card says what it is about")
+    check("p:my_bells" in cards() and any(c.startswith("e:") for c in cards()), "the three sections")
+    # By number, by topic, with capitals and accents, and by what the summary says.
+    search("12")
+    check(cards()[0] == "12_openqasm_common_language", cards()[:3])
+    search("SHÖR")
+    check({"07_shor_n15_pure_gates", "11_rsa_vault"} <= set(cards()) and "02_bell_and_spooky_collapse" not in cards(), cards())
+    check(ide.text("#pick-count") == f"{len(cards())} matches", ide.text("#pick-count"))
+    search("zzz")
+    check(cards() == [] and "Nothing matches" in ide.text("#pick-list"), ide.text("#pick-list"))
+    # Enter opens the best match.
+    search("grover")
+    check(ide.js("document.querySelector('.pick-card.best').dataset.entry") == "04_grover_search", "the best match is highlighted")
+    ide.key("Enter", vk=13)
+    ide.wait("window.qr2ide.app.entry === '04_grover_search' && document.getElementById('picker').hidden", what="the Grover lesson")
+    # Arrows: to the open card, along the row, down a row and back up to the box.
+    ide.click("#btn-choose")
+    ide.key("ArrowDown", vk=40)
+    check(focus() == "04_grover_search", focus())
+    ide.key("ArrowRight", vk=39)
+    check(focus() == "05_qft_waves_of_colour", focus())
+    ide.key("ArrowDown", vk=40)
+    below = focus()
+    check(below not in ("05_qft_waves_of_colour", "06_mps_60_qubits"), below)
+    ide.key("ArrowUp", vk=38)
+    check(focus() == "05_qft_waves_of_colour", focus())
+    ide.key("Home", vk=36)
+    ide.key("ArrowUp", vk=38)
+    check(focus() == "pick-input", focus())
+    ide.key("Escape", vk=27)
+    check(ide.js("document.getElementById('picker').hidden"), "Esc closes it")
+    ide.wait("document.activeElement.id === 'btn-choose'", what="the focus back on the button")
+    # One section, and a project with a click.
+    ide.click("#btn-choose")
+    ide.js("document.querySelector('#pick-sections [data-section=project]').click()")
+    check(cards() == ["p:my_bells"] and ide.js("!!document.getElementById('pick-new')"), cards())
+    ide.js("document.querySelector('.pick-card').click()")
+    ide.wait("window.qr2ide.app.project === 'my_bells'", what="the project")
+    check(ide.text("#open-name") == "my_bells", ide.text("#open-name"))
 
 
 @test

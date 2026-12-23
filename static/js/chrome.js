@@ -2,7 +2,9 @@
 import { $, app } from './state.js';
 import { compileCmd, send } from './session.js';
 import { setMode, showOutput, toggleDrawer } from './log.js';
-import { lessonThread, openEntry } from './projects.js';
+import { entries, lessonThread, openEntry } from './projects.js';
+import { openPicker } from './picker.js';
+import { matches, wordsOf } from './search.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
 import { goToError } from './typing.js';
@@ -33,6 +35,7 @@ function commands() {
     // The same as clicking a qubit in the viewer.
     ...(app.compiled?.qubits || []).slice(0, 24).map((name, k) => [`Measure by hand: ${name}`, () => send({ cmd: 'collapse', qubit: k })]),
     ...(app.exercise ? [['Exercise: check my answer', checkExercise], ['Exercise: next hint', click('btn-ex-hint')], ['Exercise: start over', click('btn-ex-restart')]] : []),
+    ['Open a lesson, exercise or project…', () => openPicker()],
     ['New project…', click('btn-new')],
     ['Save a copy as my project…', click('btn-copy')],
     ['Open file from disk…', click('btn-open')],
@@ -75,7 +78,7 @@ function commands() {
   ];
   if (!$('btn-archive').hidden) list.push([`${$('btn-archive').textContent} this project`, click('btn-archive')], ['Delete this project', click('btn-delete')]);
   for (const o of $('sel-backend').options) if (!o.disabled) list.push([`Backend: ${o.textContent}`, () => { $('sel-backend').value = o.value; $('sel-backend').dispatchEvent(new Event('change')); }]);
-  for (const o of $('sel-example').options) list.push([`Open: ${o.textContent}`, () => openEntry(o.value)]);
+  for (const e of entries()) list.push([`Open: ${e.name}${e.done ? '  ✓' : ''}`, () => openEntry(e.value)]);
   return list;
 }
 function openPalette() {
@@ -83,8 +86,8 @@ function openPalette() {
   const all = commands();
   let shown = [], cur = 0;
   const paint = () => {
-    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = all.filter(([name]) => words.every((w) => name.toLowerCase().includes(w))).slice(0, 60);
+    const words = wordsOf(input.value);
+    shown = all.filter(([name]) => matches(words, name)).slice(0, 60);
     cur = Math.min(cur, Math.max(0, shown.length - 1));
     out.innerHTML = '';
     shown.forEach(([name], i) => {
@@ -135,12 +138,13 @@ export function initChrome() {
   document.querySelectorAll('[data-out]').forEach((b) => (b.onclick = () => showOutput(b.dataset.out)));
   document.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openPalette(); }
+    else if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === 'o') { ev.preventDefault(); if (!document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) openPicker(); }
     else if (ev.key === 'F1') { ev.preventDefault(); openHelp(); }
     else if ((ev.key === 'F8' || ev.key === 'F10') && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !document.querySelector('[aria-modal=true]:not([hidden], [hidden] *)')) {
       ev.preventDefault();
       $(ev.key === 'F8' ? (ev.shiftKey ? 'btn-prev' : 'btn-next') : (ev.shiftKey ? 'btn-back' : 'btn-step')).click();
     }
-    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
+    else if (ev.key === 'Escape') { setMenu(false); if (!$('palette').hidden) $('palette').hidden = true; else if (!$('picker').hidden) $('picker').hidden = true; else if (!$('help').hidden) $('help').hidden = true; else if (!$('ibm').hidden) window.closeIbm(); else toggleDrawer(false); }
   });
   setMode(setting('mode', 'learn'));
   initTheme();

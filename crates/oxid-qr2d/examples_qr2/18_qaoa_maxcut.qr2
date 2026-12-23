@@ -1,4 +1,5 @@
 //! title: 18 · Optimisation: QAOA on MaxCut
+//! summary: Split a network into two teams with a circuit of two knobs that a classical computer tunes.
 //! backend: exact
 //! card: Split a network into two teams, cutting as many connections as possible. A circuit with two knobs (γ and β) and a classical computer that tunes them. In the panel, “Explore” paints how well each pair of knob settings cuts.
 //! next: The same recipe (a circuit with knobs and a classical optimiser) works for chemistry: computing the energy of a molecule.

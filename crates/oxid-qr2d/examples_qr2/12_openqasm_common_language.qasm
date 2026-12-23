@@ -1,4 +1,5 @@
 //! title: 12 · OpenQASM: the common language
+//! summary: Open a circuit written in OpenQASM, the format shared by Qiskit and real hardware.
 //! backend: exact
 //! card: This program is NOT written in .qr2 but in OpenQASM 3, the format understood by Qiskit, Cirq, Braket and almost the whole ecosystem. The IDE runs it just the same: same engine, same breakpoints, same viewers. It works the other way round too: open any lesson and use "Export to OpenQASM" to take it to another tool or to real hardware.
 //! next: So far the circuits were a fixed list of gates. The ones that follow decide what to do according to what they measure.
