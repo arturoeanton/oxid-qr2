@@ -60,6 +60,8 @@ function highlightHtml(src) {
 }
 
 // ── Tabs: the .qr2 and, next to it, the HTML of every panel that comes from a file ──
+/** Is it an OpenQASM program? (the compiler decides the same way) */
+export const isQasm = (text) => /^(\ufeff|\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*(OPENQASM|(include|defcalgrammar|qubit|bit)\b)/.test(text);
 export const curDoc = () => app.docs[app.doc];
 export function renderTabs() {
   const box = $('doc-tabs');
@@ -71,7 +73,7 @@ export function renderTabs() {
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(i === app.doc));
     b.title = d.kind === 'html' ? `HTML of the “${d.panel}” panel. You can edit it: Compile (Ctrl+Enter) reloads it.`
-      : d.kind === 'export' ? 'OpenQASM 3 translation of the program (read-only: a copy to take away)' : 'Program';
+      : d.kind === 'export' ? 'Translation of the program (read-only: a copy to take away)' : 'Program';
     b.onclick = () => showDoc(i);
     box.append(b);
   });
@@ -85,7 +87,7 @@ export function renderTabs() {
     box.append(b);
   };
   if (d.kind === 'html' && d.local) mini('remove form', 'Deletes this form from the project, together with its `ui` declaration', removeForm);
-  mini('＋ form', 'Adds a new HTML form to the project, declared with `ui`', addForm);
+  if (d.kind !== 'export') mini('＋ form', 'Adds a new HTML form to the project, declared with `ui`', addForm);
   if (d.kind === 'html' && !d.local && d.text !== d.original) {
     const b = document.createElement('button');
     b.className = 'mini'; b.textContent = 'discard changes';
@@ -93,6 +95,7 @@ export function renderTabs() {
     box.append(b);
   }
   if (d.kind === 'export') {
+    mini('open as program', 'Opens this translation as a program of its own, to run and change it', () => document.dispatchEvent(new CustomEvent('qr2:open-text', { detail: { name: d.name.replace('.export.', '.').replace('.hardware.', '.'), text: d.text } })));
     const b = document.createElement('button');
     b.className = 'mini'; b.textContent = 'download';
     b.onclick = () => saveFile(d.name, d.text);

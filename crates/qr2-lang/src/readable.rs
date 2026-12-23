@@ -25,7 +25,8 @@ use crate::elab::Elab;
 use crate::ir::{Op, OpKind};
 use crate::lexer::Pos;
 use crate::parser::{Expr, QArg, Sel, Stmt, StmtKind, UiSource};
-use crate::qasm::{angle, gate_lines, RESERVED};
+use crate::qasm::{angle, gate_lines, mentions, RESERVED};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The text and, for each of its lines, the line of the source it comes from.
@@ -35,6 +36,9 @@ pub struct Readable {
     /// One entry per line of `text` (0: it comes from no line in particular).
     pub lines: Vec<u32>,
 }
+
+/// Written before a `param` that becomes a `const`.
+pub(crate) const PARAM_NOTE: &str = "// A `param` that sizes or counts something is a `const` here: OpenQASM needs its value to compile.";
 
 /// Why a piece could not be written as it was.
 #[derive(Debug)]
@@ -259,17 +263,17 @@ struct Version {
     params: Vec<(bool, Option<f64>)>,
 }
 
-struct Comment {
-    pos: Pos,
+pub(crate) struct Comment {
+    pub(crate) pos: Pos,
     /// Is there code before it on its line?
-    trailing: bool,
-    text: Vec<String>,
+    pub(crate) trailing: bool,
+    pub(crate) text: Vec<String>,
 }
 
-struct Line {
-    indent: usize,
-    text: String,
-    src: u32,
+pub(crate) struct Line {
+    pub(crate) indent: usize,
+    pub(crate) text: String,
+    pub(crate) src: u32,
 }
 
 /// What is learned in one attempt and used in the next one.
@@ -291,6 +295,12 @@ struct Writer<'a> {
     /// Constants that are used in shifts and masks.
     masks: HashSet<String>,
     wholes: HashSet<String>,
+    /// The parameters written as constants, and what is worked out from them.
+    tied: HashSet<String>,
+    fixed: HashSet<String>,
+    source: &'a str,
+    /// Something was written with the value that a parameter has now.
+    frozen: Cell<bool>,
     comments: Vec<Comment>,
     next_comment: usize,
     blank: HashSet<u32>,
@@ -349,14 +359,26 @@ pub(crate) struct Written {
     pub registers: Vec<(String, String)>,
 }
 
-pub(crate) fn write(src: &str, ast: &[Stmt], el: &Elab, env: &[(String, f64)]) -> Result<Written, String> {
+///
+/// `fixed` are the parameters whose value shapes what is written: another value would
+/// need another text. What depends on them goes with its `.qr2` source.
+pub(crate) fn write(src: &str, ast: &[Stmt], el: &Elab, env: &[(String, f64)], fixed: &[(String, f64)]) -> Result<Written, String> {
     let mut learned = Learned::default();
     let inexact = el.inexact.borrow().clone();
     // Each attempt learns one thing more; no real program needs many.
     for _ in 0..500 {
         let mut w = Writer::new(src, ast, env, &mut learned, &inexact);
+        w.fixed = fixed.iter().map(|(name, _)| name.clone()).collect();
+        w.source = src;
         match w.program(ast) {
-            Ok(()) => return Ok(w.finish()),
+            Ok(()) => {
+                let mut done = w.finish();
+                for (name, value) in fixed {
+                    let name = done.registers.iter().find(|(old, _)| *old == format!("param {name}")).map_or(name.as_str(), |(_, new)| new);
+                    done.readable.text = done.readable.text.replace(&format!("// @qr2 param {name}\n"), &format!("// @qr2 param {name} fixed {value}\n"));
+                }
+                return Ok(done);
+            }
             Err(Stop::Again) => {}
             Err(Stop::Const(name)) => {
                 if !learned.consts.insert(name.clone()) {
@@ -457,7 +479,7 @@ fn mask_names(ast: &[Stmt]) -> (HashSet<String>, HashSet<String>) {
 
 /// Comments, blank lines and braces: what the syntax tree does not keep.
 #[allow(clippy::type_complexity)]
-fn layout(src: &str) -> (Vec<Comment>, HashSet<u32>, Vec<(Pos, i32, bool)>, HashSet<String>) {
+pub(crate) fn layout(src: &str) -> (Vec<Comment>, HashSet<u32>, Vec<(Pos, i32, bool)>, HashSet<String>) {
     let c: Vec<char> = src.chars().collect();
     let (mut comments, mut braces, mut words) = (Vec::new(), Vec::new(), HashSet::new());
     let (mut i, mut line, mut col, mut depth, mut code) = (0, 1u32, 1u32, 0, false);
@@ -524,6 +546,55 @@ fn layout(src: &str) -> (Vec<Comment>, HashSet<u32>, Vec<(Pos, i32, bool)>, Hash
     (comments, blank, braces, words)
 }
 
+/// The text of a statement: from where it starts to its last character, before `next`.
+fn piece(src: &str, from: Pos, next: Option<Pos>) -> String {
+    let (comments, ..) = layout(src);
+    let mut out: Vec<String> = Vec::new();
+    let mut end = 0;
+    for (k, l) in src.lines().enumerate() {
+        let line = k as u32 + 1;
+        if line < from.line || next.is_some_and(|n| line > n.line) {
+            continue;
+        }
+        let first = if line == from.line { from.col as usize - 1 } else { 0 };
+        let last = next.filter(|n| n.line == line).map_or(usize::MAX, |n| n.col as usize - 1);
+        out.push(l.chars().take(last).skip(first).collect());
+        // Comments and blank lines after it are not part of it.
+        let comment = comments.iter().find(|c| c.pos.line <= line && line < c.pos.line + c.text.len() as u32);
+        let code = comment.map_or(usize::MAX, |c| if c.pos.line == line { c.pos.col as usize - 1 } else { 0 });
+        if l.chars().take(last.min(code)).skip(first).any(|c| !c.is_whitespace()) {
+            end = out.len();
+        }
+    }
+    out.truncate(end);
+    out.join("\n").trim_end().to_string()
+}
+
+/// Between a statement and the comment at the end of its line, until they are aligned.
+pub(crate) const NOTE: char = '\u{1}';
+
+/// Comments at the end of consecutive lines start in the same column.
+pub(crate) fn align_notes(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let width = |l: &str| l.split_once(NOTE).map(|(code, _)| code.chars().count());
+    let mut out = String::with_capacity(text.len());
+    let mut k = 0;
+    while k < lines.len() {
+        // (a directive belongs to the declaration below it)
+        let run = lines[k..].iter().take_while(|l| l.contains(NOTE) || l.starts_with("// @qr2")).count();
+        let column = lines[k..k + run].iter().filter_map(|l| width(l)).filter(|w| *w <= 48).max().unwrap_or(0);
+        for l in &lines[k..k + run.max(1)] {
+            match l.split_once(NOTE) {
+                Some((code, note)) => out += &format!("{code}{}  {note}", " ".repeat(column.saturating_sub(code.chars().count()))),
+                None => out += l,
+            }
+            out.push('\n');
+        }
+        k += run.max(1);
+    }
+    out
+}
+
 /// `e - 1`, simplified when it is easy.
 fn minus_one(e: &Expr, pos: Pos) -> Expr {
     let bin = |a: &Expr, op, k: f64| Expr::Bin(Box::new(a.clone()), op, Box::new(Expr::Num(k)), pos);
@@ -578,7 +649,7 @@ impl<'a> Writer<'a> {
         let (comments, blank, braces, taken) = layout(src);
         let (masks, wholes) = mask_names(ast);
         Writer {
-            env, learned, inexact, masks, wholes, comments, next_comment: 0, blank, braces,
+            env, learned, inexact, masks, wholes, tied: HashSet::new(), fixed: HashSet::new(), source: "", frozen: Cell::new(false), comments, next_comment: 0, blank, braces,
             names: vec![], places: vec![], defs: HashMap::new(), written: vec![], calls: vec![], declared: vec![HashSet::new()], taken,
             out: vec![], indent: 0, hoisted: vec![], library: HashMap::new(), anc: None, frames: vec![], ctrls: vec![], inv: false, silent: false,
             explained: HashSet::new(), renamed: vec![],
@@ -593,7 +664,7 @@ impl<'a> Writer<'a> {
         if self.next_comment < self.comments.len() {
             let c = &self.comments[self.next_comment];
             if c.trailing && c.pos.line == src && c.text.len() == 1 {
-                text = format!("{text}  {}", c.text[0]);
+                text = format!("{text}{NOTE}{}", c.text[0]);
                 self.next_comment += 1;
             }
         }
@@ -707,6 +778,9 @@ impl<'a> Writer<'a> {
         let v = self.any_value(e)?;
         if v.known.is_some_and(|k| !k.is_finite()) {
             return Err(Stop::Fail("a value without limit cannot be written".into()));
+        }
+        if v.fold {
+            self.frozen.set(true);
         }
         Ok(v)
     }
@@ -1062,9 +1136,24 @@ impl<'a> Writer<'a> {
     // ------------------------------------------------------------ statements
 
     fn program(&mut self, ast: &[Stmt]) -> W<()> {
-        for s in ast {
+        for (k, s) in ast.iter().enumerate() {
             let start = self.out.len();
+            self.frozen.set(false);
+            let tied = self.follow(s);
+            if tied {
+                self.lead(s.pos);
+            }
+            let from = self.out.len();
             self.stmt(s)?;
+            // (a constant has its formula)
+            if tied && self.frozen.get() && !matches!(s.kind, StmtKind::Let { .. } | StmtKind::Param { .. }) {
+                let text = piece(self.source, s.pos, ast.get(k + 1).map(|s| s.pos));
+                let head = [Line { indent: 0, text: "// @qr2 source \"\"\"".into(), src: s.pos.line }];
+                let body = text.lines().enumerate().map(|(k, l)| Line { indent: 0, text: format!("// {l}").trim_end().to_string(), src: s.pos.line + k as u32 });
+                let tail = [Line { indent: 0, text: "// \"\"\"".into(), src: s.pos.line }];
+                self.out.splice(from..from, head.into_iter().chain(body).chain(tail).collect::<Vec<_>>());
+                self.plain("// @qr2 end", s.pos.line);
+            }
             // The gates it needed go before it.
             if !self.hoisted.is_empty() {
                 let mut gates = std::mem::take(&mut self.hoisted);
@@ -1083,6 +1172,17 @@ impl<'a> Writer<'a> {
         // What is left at the end of the file.
         self.lead(Pos { line: u32::MAX, col: 0 });
         Ok(())
+    }
+
+    /// Does the statement depend on a parameter that is fixed? What it declares does too.
+    fn follow(&mut self, s: &Stmt) -> bool {
+        let tied = crate::to_qr2::uses(s, &|n| self.fixed.contains(n));
+        if tied {
+            if let StmtKind::QReg { name, .. } | StmtKind::CReg { name, .. } | StmtKind::Let { name, .. } | StmtKind::LetArray { name, .. } | StmtKind::Int { name, .. } | StmtKind::Def { name, .. } = &s.kind {
+                self.fixed.insert(name.clone());
+            }
+        }
+        tied
     }
 
     fn finish(self) -> Written {
@@ -1105,6 +1205,7 @@ impl<'a> Writer<'a> {
             };
             put(&if text.is_empty() { text } else { format!("{}{text}", "  ".repeat(l.indent)) }, l.src);
         }
+        readable.text = align_notes(&readable.text);
         let mut registers = self.renamed;
         registers.extend(self.anc.map(|(name, _)| ("anc".to_string(), name)));
         Written { readable, registers }
@@ -1321,8 +1422,17 @@ impl<'a> Writer<'a> {
             self.names.push((name.to_string(), Known::Const(Val { fold: v.fold || turn, ..v })));
             return Ok(());
         }
-        let note = if v.fold { format!("  // {}", show(value)) } else { String::new() };
+        let mut note = if v.fold { format!("  // {}", show(value)) } else { String::new() };
+        let folded = v.fold;
         let v = v.settled();
+        if mentions(value, &|n| self.tied.contains(n)) {
+            self.tied.insert(name.into());
+            // So that the value follows the parameter when the program is opened here again.
+            if let Some(formula) = Some(value).filter(|_| folded).and_then(|e| self.in_text(e)) {
+                self.plain(format!("// @qr2 formula {} <- {}", v.text, show(&formula)), pos.line);
+                note.clear();
+            }
+        }
         let kind = match v.ty {
             Ty::Int if self.masks.contains(name) && v.known.is_some_and(|k| k >= 0.0) => "uint[64]",
             Ty::Int => "int[64]",
@@ -1335,6 +1445,23 @@ impl<'a> Writer<'a> {
         let free = if fixed { vec![] } else { vec![(text.clone(), self.frames.len())] };
         self.names.push((name.to_string(), Known::Const(Val { text, prec: ATOM, free, fold: false, ..v })));
         Ok(())
+    }
+    /// The expression with the names that its constants have in the text.
+    fn in_text(&self, e: &Expr) -> Option<Expr> {
+        let go = |e: &Expr| self.in_text(e).map(Box::new);
+        Some(match e {
+            Expr::Num(_) => e.clone(),
+            Expr::Ident(n, p) => match self.lookup(n) {
+                Some(Known::Const(v)) if v.text.starts_with(|c: char| c.is_alphabetic() || c == '_') && v.prec == ATOM && !v.text.contains(['(', '[']) => Expr::Ident(v.text.clone(), *p),
+                None => e.clone(),
+                _ => return None,
+            },
+            Expr::Index(..) => return None,
+            Expr::Neg(a) => Expr::Neg(go(a)?),
+            Expr::Not(a) => Expr::Not(go(a)?),
+            Expr::Bin(a, op, b, p) => Expr::Bin(go(a)?, op, go(b)?, *p),
+            Expr::Call(n, args, p) => Expr::Call(n.clone(), args.iter().map(|a| self.in_text(a)).collect::<Option<_>>()?, *p),
+        })
     }
     /// Does the expression use a function that OpenQASM lacks?
     fn folds(&self, e: &Expr) -> bool {
@@ -1364,8 +1491,10 @@ impl<'a> Writer<'a> {
                 _ => "float[64]",
             };
             if self.explained.insert("const") {
-                self.plain("// A `param` that sizes or counts something is a `const` here: OpenQASM needs its value to compile.", pos.line);
+                self.plain(PARAM_NOTE, pos.line);
             }
+            self.tied.insert(name.into());
+            self.renamed.push((format!("param {name}"), text.clone()));
             self.plain(format!("// @qr2 param {text}"), pos.line);
             self.line(format!("const {kind} {text} = {};", val.text), pos.line);
             self.names.push((name.to_string(), Known::Const(Val { text, prec: ATOM, ..val })));
@@ -1394,6 +1523,7 @@ impl<'a> Writer<'a> {
             }
         }
         let why = self.learned.unroll.get(&place).cloned().unwrap_or_default();
+        self.frozen.set(true);
         let (a, b) = (self.need(&from, "the turns of a loop")? as i64, self.need(&to, "the turns of a loop")? as i64);
         if !self.flat() {
             self.line(format!("// for {var} in {}..{}: one turn after another, because {why}", show(lo), show(hi)), pos.line);
@@ -1543,6 +1673,9 @@ impl<'a> Writer<'a> {
             return self.call_def(name, &def, params, args, pos);
         }
         let places = args.iter().map(|a| self.place(a)).collect::<W<Vec<_>>>()?;
+        if matches!(name, "mod_mul" | "qft" | "iqft" | "aqft") {
+            self.frozen.set(true);
+        }
         if name == "mod_mul" {
             return self.mod_mul(params, &places, pos);
         }
@@ -1770,6 +1903,7 @@ impl<'a> Writer<'a> {
     }
 
     fn compute(&mut self, compute: &[Stmt], action: &[Stmt], pos: Pos) -> W<()> {
+        self.frozen.set(true);
         let (ctrls, inv) = (std::mem::take(&mut self.ctrls), std::mem::take(&mut self.inv));
         let mark = self.mark();
         // First as a gate: `U`, the action, and `inv @ U`.

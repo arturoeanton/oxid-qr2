@@ -12,6 +12,7 @@ Everything below is what the first release, 0.1.0, will contain.
 - Decisions at run time: `while`, `if / else`, `switch`, `int` variables and arrays, and `def` subroutines.
 - OpenQASM 2.0 and 3.x in, OpenQASM 3 out, checked against Qiskit.
 - A readable OpenQASM 3 export that keeps loops, conditions, names, subroutines and comments, with `compute … uncompute` as a `gate` and `inv @` that gate. The gate by gate version is still there (**Export for hardware**, `export --hardware`), and it is the one devices receive.
+- From OpenQASM back to `.qr2` (**Convert to .qr2**, `export --qr2`), without losing anything of an exported program: circuit, breakpoints, forms, parameters, names and comments.
 - Files written by Windows editors work too (byte order mark, CRLF).
 - A resource estimator, and error messages that suggest the closest valid name.
 - A translator to the native gates of IonQ's trapped ions (`gpi`, `gpi2`, and `zz` or `ms`): one two-qubit gate per controlled gate, and no swaps.

@@ -1,7 +1,7 @@
 //! The readable OpenQASM of every lesson and every exercise: it exists, it is
 //! the same circuit, and it keeps the shape of the program.
 
-use qr2_lang::{readable_or_reason, CompileEnv};
+use qr2_lang::{compile_with, export_qr2, export_readable, readable_or_reason, CompileEnv, CompileOptions, OpKind};
 
 fn programs() -> Vec<(String, String)> {
     let dir = env!("CARGO_MANIFEST_DIR");
@@ -51,6 +51,54 @@ fn every_program_has_a_readable_form() {
         }
     }
     assert!(without.is_empty(), "\n{}", without.join("\n"));
+}
+
+/// What a program has besides its circuit: breakpoints, forms and parameters.
+fn extras(src: &str) -> (Vec<String>, Vec<(String, String)>, Vec<(String, f64)>) {
+    let program = compile_with(src, &CompileOptions { max_qubits: 4096, ..CompileOptions::clifford() }, CompileEnv { params: &[], assets: Some(&asset) }).unwrap();
+    (
+        program.ops.iter().filter_map(|o| if let OpKind::Breakpoint { msg } = &o.kind { Some(msg.clone()) } else { None }).collect(),
+        program.ui.iter().map(|u| (u.name.clone(), u.html.trim().to_string())).collect(),
+        program.params.iter().map(|p| (p.name.trim_end_matches('_').to_string(), p.default)).collect(),
+    )
+}
+
+/// `.qr2` → OpenQASM → `.qr2`. Both steps already check that the circuit is the same.
+#[test]
+fn every_program_survives_the_round_trip() {
+    let mut lost = Vec::new();
+    for (name, src) in programs() {
+        let env = || CompileEnv { params: &[], assets: Some(&asset) };
+        if name == "11_rsa_vault" || (name.ends_with("(start)") && compile_with(&src, &CompileOptions::clifford(), env()).is_err()) {
+            continue;
+        }
+        let qasm = export_readable(&src, env()).unwrap().text;
+        match export_qr2(&qasm, env()) {
+            Err(e) => lost.push(format!("{name}: {e}")),
+            Ok(back) => {
+                assert_eq!(back.text.lines().count(), back.lines.len(), "{name}");
+                if let Ok(dir) = std::env::var("QR2_READABLE_DIR") {
+                    std::fs::write(format!("{dir}/{name}.qr2"), &back.text).unwrap();
+                }
+                let (a, b) = (extras(&src), extras(&back.text));
+                // Another value of a parameter still means the same.
+                for (param, value) in &a.2 {
+                    let run = |src: &str| {
+                        let params = [(param.clone(), value + 1.0)];
+                        compile_with(src, &CompileOptions { max_qubits: 4096, ..CompileOptions::clifford() }, CompileEnv { params: &params, assets: Some(&asset) }).map(|p| p.ops.len()).map_err(|e| e.msg)
+                    };
+                    let (x, y) = (run(&src), run(&back.text));
+                    if x.is_ok() != y.is_ok() || x.as_ref().ok() != y.as_ref().ok() {
+                        lost.push(format!("{name} with {param} = {}: {x:?} came back as {y:?}", value + 1.0));
+                    }
+                }
+                if a != b {
+                    lost.push(format!("{name}: {} breakpoints, {} forms and {:?} came back as {}, {} and {:?}", a.0.len(), a.1.len(), a.2, b.0.len(), b.1.len(), b.2));
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "\n{}", lost.join("\n"));
 }
 
 /// Programs that ask for something particular, with what their text must say.
@@ -127,4 +175,35 @@ fn it_keeps_the_shape_of_the_program() {
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// What somebody changes in the exported text wins over what its comments keep.
+#[test]
+fn an_edited_export_is_what_it_says() {
+    let ops = |src: &str| compile_with(src, &CompileOptions::clifford(), CompileEnv::default()).map(|p| p.ops.len()).map_err(|e| e.msg);
+    let src = "param bits = 3;\nqreg q[bits];\n\nqft q;\n";
+    let text = export_readable(src, CompileEnv::default()).unwrap().text;
+    assert!(text.contains("// @qr2 param bits fixed 3") && text.contains("// @qr2 source"), "{text}");
+    assert_eq!(export_qr2(&text, CompileEnv::default()).unwrap().text, src);
+
+    // One more gate, inside the part that carries its source.
+    let edited = text.replace("// @qr2 end", "x q[0];\n// @qr2 end");
+    let back = export_qr2(&edited, CompileEnv::default()).unwrap().text;
+    assert_eq!(ops(&back), ops(&edited), "{back}");
+    assert_ne!(ops(&back), ops(src));
+
+    // Another value of that parameter needs another text.
+    let params = [("bits".to_string(), 4.0)];
+    let error = compile_with(&text, &CompileOptions::exact(), CompileEnv { params: &params, assets: None }).err().unwrap();
+    assert!(error.msg.contains("export it again"), "{}", error.msg);
+}
+
+/// OpenQASM from other tools, written the way `.qr2` is written.
+#[test]
+fn foreign_openqasm_becomes_qr2() {
+    let src = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n// a pair\nqubit[2] q;\nbit[2] c;\ndef pair(qubit a, qubit b) { h a; cx a, b; }\npair(q[0], q[1]);\nfor int i in [0:1] { rz(pi/4) q[i]; }\nc = measure q;\nif (c == 3) { x q[0]; } else { z q[1]; }\n";
+    let back = export_qr2(src, CompileEnv::default()).unwrap().text;
+    for piece in ["// a pair\nqreg q[2];\n", "creg c[2];\n", "cnot a, b;", "for i in 0..2 {", "measure q -> c;", "if (c == 3) {"] {
+        assert!(back.contains(piece), "no `{piece}` in\n{back}");
+    }
 }

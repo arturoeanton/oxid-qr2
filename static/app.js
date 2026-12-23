@@ -45,21 +45,25 @@ function bindTooltip(canvasId, tipId, pick) {
 async function openFile(file) {
   if (!/\.(qr2|qasm|inc|txt)$/i.test(file.name)) return log('err', 'open', `“${file.name}” is not a .qr2 or OpenQASM (.qasm) program`);
   if (file.size > 2 * 2 ** 20) return log('err', 'open', `“${file.name}” is larger than 2 MB`);
-  const text = await file.text();
+  openText(file.name, await file.text(), 'Opened from your disk. Changes are not written back to the file: use Menu ▾ → Download this file, or save a copy as a project.');
+}
+
+/** A program that is not in any list: a file, or a translation. */
+function openText(name, text, note) {
   saveProject();
   keepLesson();
   closeExercise();
   app.project = null;
-  app.lesson = null;                // a file from disk is not part of the lesson path
+  app.lesson = null;                // it is not part of the lesson path
   showNextLesson(false);
-  setSource(file.name, text);
+  setSource(name, text);
   refreshSelector('');
   chooseEngine();
   app.params = {};
   $('lesson-card').innerHTML = '';
   $('log').innerHTML = '';
-  say(file.name, 'Opened from your disk. Changes are not written back to the file: use Menu ▾ → Download this file, or save a copy as a project.');
-  log('info', 'file opened', `${file.name} · compiled with the exact simulator: change it under Engine`);
+  say(name, note);
+  log('info', 'program opened', `${name} · compiled with the exact simulator: change it under Engine`);
   recompile();
 }
 
@@ -133,9 +137,10 @@ function init() {
   for (const id of ['sel-backend', 'eng-camps', 'eng-n1', 'eng-n2', 'eng-nr', 'eng-nd']) $(id).addEventListener('change', scheduleSave);
   window.addEventListener('beforeunload', (ev) => { if (!isLeaving()) { saveProject(); flushOnExit(ev); } });
   $('btn-estimate').onclick = () => send({ cmd: 'estimate', source: app.docs[0].text, params: app.params, assets: editedAssets() });
-  const translate = (hardware) => () => send({ cmd: 'export', hardware, source: app.docs[0].text, params: app.params, assets: editedAssets() });
-  $('btn-export').onclick = translate(false);
-  $('btn-export-hardware').onclick = translate(true);
+  const translate = (how) => () => send({ cmd: 'export', ...how, source: app.docs[0].text, params: app.params, assets: editedAssets() });
+  $('btn-export').onclick = translate({});
+  $('btn-export-hardware').onclick = translate({ hardware: true });
+  $('btn-export-qr2').onclick = translate({ qr2: true });
   $('btn-open').onclick = () => $('file-open').click();
   $('file-open').onchange = (ev) => {
     const file = ev.target.files[0];
@@ -143,6 +148,7 @@ function init() {
     if (file) openFile(file);
   };
   $('btn-download').onclick = () => saveFile(curDoc().name, curDoc().text);
+  document.addEventListener('qr2:open-text', (ev) => openText(ev.detail.name, ev.detail.text, 'A translation, now a program of its own. To keep it, save a copy as a project (Menu ▾) or download it.'));
   // Or dropped anywhere on the page.
   const carries = (ev) => ev.dataTransfer?.types.includes('Files');
   window.addEventListener('dragover', (ev) => { if (carries(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } });

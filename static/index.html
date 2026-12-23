@@ -27,6 +27,7 @@
         <button id="btn-open" role="menuitem" title="Open a .qr2 or OpenQASM (.qasm) program from your disk. You can also drop the file on the page">Open file…</button>
         <button id="btn-download" role="menuitem" title="Save the visible tab as a file on your disk">Download this file</button>
         <button id="btn-export" role="menuitem" title="Translate the program to OpenQASM 3 as a person would write it: with its loops, names and comments">Export to OpenQASM</button>
+        <button id="btn-export-qr2" role="menuitem" title="Write this OpenQASM program in .qr2, the language of the lessons, as a person would write it" hidden>Convert to .qr2</button>
         <button id="btn-export-hardware" role="menuitem" title="Translate the program to OpenQASM 3 gate by gate, without loops or subroutines: what Qiskit's importer and the devices take">Export for hardware</button>
         <button id="btn-estimate" role="menuitem" title="Estimate the fault-tolerant machine this program would need: T gates, surface-code distance, physical qubits and run time">Estimate resources</button>
         <hr>
@@ -443,7 +444,7 @@ measure q -> c;         // measure both qubits</pre>
         </table>
 
         <h4>OpenQASM</h4>
-        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Menu ▾ → Export to OpenQASM</b> writes any program in standard OpenQASM 3 with its loops, names and comments. <b>Export for hardware</b> writes the same circuit gate by gate, which is what Qiskit's importer, Cirq, Braket and the devices read.</p>
+        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Menu ▾ → Export to OpenQASM</b> writes any program in standard OpenQASM 3 with its loops, names and comments. <b>Export for hardware</b> writes the same circuit gate by gate, which is what Qiskit's importer, Cirq, Braket and the devices read. With an OpenQASM program open, <b>Menu ▾ → Convert to .qr2</b> writes it in the language of the lessons.</p>
       </section>
 
       <section data-help-page="shortcuts" hidden>
@@ -480,6 +481,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td>Open file…</td><td>Load a <code>.qr2</code> or OpenQASM file. Dropping it on the page does the same.</td></tr>
           <tr><td>Download this file</td><td>Save the visible tab on your disk.</td></tr>
           <tr><td>Export to OpenQASM</td><td>Translate the program to OpenQASM 3, as a person would write it.</td></tr>
+          <tr><td>Convert to .qr2</td><td>With an OpenQASM program open, writes it in the language of the lessons.</td></tr>
           <tr><td>Export for hardware</td><td>The same circuit gate by gate, for Qiskit's importer and for devices.</td></tr>
           <tr><td>Estimate resources</td><td>Count T gates and estimate the fault-tolerant machine the program would need.</td></tr>
         </table>

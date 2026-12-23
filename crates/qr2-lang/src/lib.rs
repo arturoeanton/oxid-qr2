@@ -24,6 +24,7 @@ pub mod math;
 pub mod parser;
 pub mod qasm;
 mod readable;
+mod to_qr2;
 pub use readable::Readable;
 pub mod resources;
 pub mod size;
@@ -137,6 +138,42 @@ pub fn export_readable(src: &str, env: CompileEnv) -> Result<Readable, Diag> {
     }
 }
 
+/// Writes an OpenQASM program as the `.qr2` a person would write: the way back of
+/// [`export_readable`] (see [`to_qr2`]). `.qr2` is returned as it is.
+///
+/// The result is compiled and compared with the original.
+pub fn export_qr2(src: &str, env: CompileEnv) -> Result<Readable, Diag> {
+    if !qasm::is_qasm(src) {
+        front(src, env)?;
+        return Ok(Readable { text: src.into(), lines: (1..=src.lines().count() as u32).collect() });
+    }
+    let opts = CompileOptions { modmul: ModMulMode::Gates, arity2: false, fusion: Fusion::Off, fuse_max_qubits: 0, max_qubits: 4096 };
+    let original = compile_with(src, &opts, env)?;
+    let clean = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let mut why = String::new();
+    for sources in [true, false] {
+        for (below_zero, restore) in [(false, true), (true, true), (false, false), (true, false)] {
+            let how = qasm::Reading { below_zero, restore, sources };
+            let (ast, parts) = qasm::parse_keeping(clean, how)?;
+            if sources && parts.is_empty() {
+                break;
+            }
+            let done = match to_qr2::write(clean, &ast, &parts) {
+                Ok(done) => done,
+                Err(e) => return Err(Diag { line: 1, col: 1, msg: format!("this program cannot be written in `.qr2`: {e}") }),
+            };
+            match compile_with(&done.text, &opts, env) {
+                Ok(back) => match readable::difference(&original, &back, &original.qregs.iter().map(|r| (r.name.clone(), how.name(&r.name).replace(qasm::RESTORED, ""))).collect::<Vec<_>>()) {
+                    None => return Ok(done),
+                    Some(what) => why = format!("the result was not the same circuit ({what})"),
+                },
+                Err(e) => why = format!("the result was not understood (line {}: {})", e.line, e.msg),
+            }
+        }
+    }
+    Err(Diag { line: 1, col: 1, msg: format!("this program could not be written in `.qr2`: {why}") })
+}
+
 /// The readable version, or why there is none.
 #[doc(hidden)]
 pub fn readable_or_reason(src: &str, env: CompileEnv) -> Result<Result<Readable, String>, Diag> {
@@ -146,18 +183,52 @@ pub fn readable_or_reason(src: &str, env: CompileEnv) -> Result<Result<Readable,
     let ast = parser::Parser::new(lexer::lex(clean)?).program()?;
     let mut el = elab::Elab::new(env);
     el.program(&ast)?;
-    let written = match readable::write(clean, &ast, &el, env.params) {
-        Ok(written) => written,
-        Err(why) => return Ok(Err(why)),
-    };
-    let back = match compile_with(&written.readable.text, &opts, CompileEnv { params: &[], assets: env.assets }) {
-        Ok(back) => back,
-        Err(e) => return Ok(Err(format!("its readable form was not understood (line {}: {})", e.line, e.msg))),
-    };
-    Ok(match readable::difference(&original, &back, &written.registers) {
-        None => Ok(written.readable),
-        Some(what) => Err(format!("its readable form was not the same circuit ({what})")),
-    })
+    let mut fixed = Vec::new();
+    loop {
+        let written = match readable::write(clean, &ast, &el, env.params, &fixed) {
+            Ok(written) => written,
+            Err(why) => return Ok(Err(why)),
+        };
+        let back = match compile_with(&written.readable.text, &opts, CompileEnv { params: &[], assets: env.assets }) {
+            Ok(back) => back,
+            Err(e) => return Ok(Err(format!("its readable form was not understood (line {}: {})", e.line, e.msg))),
+        };
+        if let Some(what) = readable::difference(&original, &back, &written.registers) {
+            return Ok(Err(format!("its readable form was not the same circuit ({what})")));
+        }
+        // Does the text still follow the program when a parameter changes?
+        if fixed.is_empty() {
+            fixed = original.params.iter().filter(|p| !follows(src, &written, &opts, &env, p, original.ops.len())).map(|p| (p.name.clone(), p.value)).collect();
+            if !fixed.is_empty() {
+                continue;
+            }
+        }
+        return Ok(Ok(written.readable));
+    }
+}
+
+/// Is the text still the same circuit as the program with other values of `param`?
+fn follows(src: &str, written: &readable::Written, opts: &CompileOptions, env: &CompileEnv, param: &Param, size: usize) -> bool {
+    // (not worth the time in a very large one)
+    if size > 100_000 {
+        return false;
+    }
+    let name = |n: &str| if qasm::RESERVED.contains(&n) { format!("{n}_") } else { n.to_string() };
+    let mut tried = 0;
+    for value in [param.value + 1.0, param.value + 2.0, param.value * 2.0, param.value - 1.0] {
+        let with = |f: &dyn Fn(&str) -> String| -> Vec<(String, f64)> { env.params.iter().filter(|(n, _)| *n != param.name).map(|(n, v)| (f(n), *v)).chain([(f(&param.name), value)]).collect() };
+        let (a, b) = (with(&|n| n.to_string()), with(&name));
+        let Ok(original) = compile_with(src, opts, CompileEnv { params: &a, assets: env.assets }) else { continue };
+        tried += 1;
+        let same = compile_with(&written.readable.text, opts, CompileEnv { params: &b, assets: env.assets }).is_ok_and(|back| readable::difference(&original, &back, &written.registers).is_none());
+        if !same {
+            return false;
+        }
+        if tried == 2 {
+            return true;
+        }
+    }
+    tried > 0
 }
 
 /// Estimates the fault-tolerant computer the program would need
@@ -175,6 +246,14 @@ pub(crate) fn front<'a>(src: &str, env: CompileEnv<'a>) -> Result<(elab::Elab<'a
     // Some Windows editors start every file with this invisible mark.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     // Two input languages, one pipeline: OpenQASM is translated to the same AST.
+    if qasm::is_qasm(src) {
+        for (line, name, value) in qasm::fixed_params(src) {
+            if env.params.iter().any(|(n, v)| n == name && *v != value) {
+                let msg = format!("`{name}` was fixed at {value} when this text was exported: the circuit below was worked out for that value. Change it in the `.qr2` program and export it again");
+                return Err(Diag { line, col: 1, msg });
+            }
+        }
+    }
     let ast = if qasm::is_qasm(src) { qasm::parse(src)? } else { parser::Parser::new(lexer::lex(src)?).program()? };
     let mut el = elab::Elab::new(env);
     let hir = el.program(&ast)?;

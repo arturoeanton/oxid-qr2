@@ -261,6 +261,8 @@ To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ �
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.
 
+With an OpenQASM program open, **Menu ▾ → Convert to .qr2** writes it in the language of the lessons. The result opens in its own tab; choose **open as program** there to run and change it. A program that you exported comes back as it was, with its breakpoints, forms and parameters.
+
 ## 12. Learn view, Lab view, themes and the command palette
 
 The **Learn / Lab** switch at the right of the top bar changes how much is on screen. The IDE remembers your choice.
@@ -656,6 +658,7 @@ When the circuits are OpenQASM (what IBM's REST interface and oxid-qr2 send), th
 | **Menu ▾ → Open file…** | Load a `.qr2` or OpenQASM file (or drop it on the page) |
 | **Menu ▾ → Download this file** | Save the visible tab on your disk |
 | **Menu ▾ → Export to OpenQASM** | Translate to OpenQASM 3, with the loops, names and comments of the program |
+| **Menu ▾ → Convert to .qr2** | With an OpenQASM program open, write it in `.qr2` |
 | **Menu ▾ → Export for hardware** | The same circuit gate by gate, for Qiskit's importer and for devices |
 | **Menu ▾ → Estimate resources** | Estimate the fault-tolerant machine the program would need |
 | `+ form` / `remove form` (editor tabs) | Add / remove an HTML form |

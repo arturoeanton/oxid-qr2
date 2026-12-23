@@ -7,6 +7,7 @@ import { openPicker } from './picker.js';
 import { matches, wordsOf } from './search.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
+import { isQasm } from './editor.js';
 import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
@@ -41,7 +42,7 @@ function commands() {
     ['Open file from disk…', click('btn-open')],
     ['Download this file', click('btn-download')],
     ['Save the circuit as a drawing (SVG)', click('btn-svg')],
-    ['Export to OpenQASM 3', click('btn-export')],
+    ...(isQasm(app.docs[0].text) ? [['Convert to .qr2', click('btn-export-qr2')]] : [['Export to OpenQASM 3', click('btn-export')]]),
     ['Export to OpenQASM 3 for hardware, gate by gate', click('btn-export-hardware')],
     ['Estimate resources (fault-tolerant machine)', click('btn-estimate')],
     ['IBM Quantum: run on a real quantum computer', () => window.openRemote('ibm', 'run')],
@@ -127,7 +128,11 @@ export function initChrome() {
   document.querySelectorAll('[data-help]').forEach((b) => (b.onclick = () => openHelp(b.dataset.help)));
   // Drop-down menu: it closes on choosing an entry or clicking outside.
   const menu = $('menu-project'), btn = menu.querySelector('.menu-btn'), list = menu.querySelector('.menu-list');
-  const setMenu = (open) => { list.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  const setMenu = (open) => {
+    // An OpenQASM program has nothing to export to OpenQASM: it can go the other way.
+    if (open) { const qasm = isQasm(app.docs[0].text); $('btn-export').hidden = qasm; $('btn-export-qr2').hidden = !qasm; }
+    list.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+  };
   btn.onclick = (ev) => { ev.stopPropagation(); setMenu(list.hidden); };
   list.addEventListener('click', () => setMenu(false));
   document.addEventListener('click', (ev) => { if (!menu.contains(ev.target)) setMenu(false); });

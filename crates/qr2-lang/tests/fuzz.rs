@@ -7,7 +7,7 @@
 //!
 //!     FUZZ_ROUNDS=20000 cargo test --release -p qr2-lang --test fuzz -- --nocapture
 
-use qr2_lang::{compile, estimate_resources, export_qasm, readable_or_reason, resources::Assumptions, CompileEnv, CompileOptions};
+use qr2_lang::{compile, estimate_resources, export_qasm, export_qr2, readable_or_reason, resources::Assumptions, CompileEnv, CompileOptions};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -29,6 +29,13 @@ fn attempt(src: &str) {
         if let Ok(Err(why)) = readable_or_reason(src, CompileEnv::default()) {
             let too_large = why.contains("too large") || why.contains("too long");
             assert!(too_large || !why.starts_with("its readable form"), "{why}");
+        }
+        // And the way back, to `.qr2`: the same circuit, or a reason that is not a difference.
+        let readable = readable_or_reason(src, CompileEnv::default());
+        for text in [Some(&qasm), readable.as_ref().ok().and_then(|r| r.as_ref().ok()).map(|r| &r.text)].into_iter().flatten() {
+            if let Err(e) = export_qr2(text, CompileEnv::default()) {
+                assert!(["too large", "too long", "cannot be written in `.qr2`"].iter().any(|w| e.msg.contains(w)), "way back: {}", e.msg);
+            }
         }
     }
 }

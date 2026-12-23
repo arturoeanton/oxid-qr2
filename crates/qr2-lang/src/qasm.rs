@@ -119,7 +119,7 @@ fn lex(src: &str) -> Result<Vec<(T, Pos)>, Diag> {
             let text: String = c[from..i].iter().collect();
             if let Some(directive) = text.trim().strip_prefix("@qr2").filter(|r| r.starts_with(char::is_whitespace)) {
                 let mut directive = directive.trim().to_string();
-                if directive.starts_with("ui") && directive.ends_with("\"\"\"") {
+                if (directive.starts_with("ui") || directive.starts_with("source")) && directive.ends_with("\"\"\"") {
                     // A form written in the program itself: one comment per line, up to the
                     // one that closes the quotes.
                     loop {
@@ -316,7 +316,30 @@ struct Importer {
     bools: HashSet<String>,
     /// `int` variables and arrays whose value is only known while the program runs.
     runtime: HashSet<String>,
+    /// `// @qr2 formula`: the value written, and where it comes from.
+    formula: Option<(Toks, Expr)>,
     arrays: HashSet<String>,
+    /// Keep gates and registers as they are written, to translate the text ([`parse_keeping`]).
+    keep: Option<Keep>,
+}
+
+/// A part of the program that carries the `.qr2` it was written from.
+pub(crate) struct Source {
+    pub from: Pos,
+    pub to: Pos,
+    pub text: String,
+}
+
+/// What [`parse_keeping`] needs to know.
+#[derive(Default)]
+struct Keep {
+    /// Gates written as `def`.
+    gates: HashSet<String>,
+    /// Every word of the program: names that are not free.
+    words: HashSet<String>,
+    how: Reading,
+    open: Option<(Pos, String)>,
+    sources: Vec<Source>,
 }
 
 /// Throwaway classical bit that absorbs the measurements of `reset`.
@@ -334,7 +357,7 @@ gate rc3x a, b, c, d {
 
 impl Importer {
     fn new(toks: Vec<(T, Pos)>) -> Self {
-        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), params: HashSet::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), runtime: HashSet::new(), arrays: HashSet::new() }
+        Importer { nesting: Default::default(), expanded: 0, toks, i: 0, qregs: HashMap::new(), cregs: HashMap::new(), gates: HashMap::new(), defaults: HashMap::new(), params: HashSet::new(), formals: None, uniq: 0, blocks: 0, inner_bits: Vec::new(), needs_reset_bit: false, mutable: Default::default(), ints: Default::default(), whole_division: false, caret_power: false, gate_names: HashSet::new(), renamed: HashMap::new(), defs: HashMap::new(), physical: None, bools: HashSet::new(), runtime: HashSet::new(), formula: None, arrays: HashSet::new(), keep: None }
     }
 }
 
@@ -862,7 +885,7 @@ fn substitute_at(v: &[(T, Pos)], i: usize, aliases: &[(String, Alias, usize)]) -
 }
 
 /// Does the expression use any of these names?
-fn mentions(e: &Expr, found: &dyn Fn(&str) -> bool) -> bool {
+pub(crate) fn mentions(e: &Expr, found: &dyn Fn(&str) -> bool) -> bool {
     match e {
         Expr::Num(_) => false,
         Expr::Ident(n, _) => found(n),
@@ -873,14 +896,84 @@ fn mentions(e: &Expr, found: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+/// Marks a name that is a word of OpenQASM, until the text is written.
+pub(crate) const RESTORED: char = '\u{2}';
+
+/// How [`parse_keeping`] reads a program.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Reading {
+    /// A range may start or end below zero, which `.qr2` writes in a longer way.
+    pub below_zero: bool,
+    /// The readable export calls `s_` what the program called `s`: undo it.
+    pub restore: bool,
+    /// Use the `.qr2` that the text carries (somebody may have changed what follows it).
+    pub sources: bool,
+}
+
+impl Reading {
+    /// A name in `.qr2`: `param` or `compute` are words there, but not in OpenQASM.
+    pub(crate) fn name(self, name: &str) -> String {
+        let words = crate::to_qr2::WORDS;
+        match name.strip_suffix('_') {
+            _ if words.contains(&name) && !RESERVED.contains(&name) => format!("{name}_"),
+            Some(old) if self.restore && RESERVED.contains(&old) && !matches!(old, "pi" | "tau" | "euler") => format!("{old}{RESTORED}"),
+            _ => name.into(),
+        }
+    }
+}
+
+fn rename(e: &mut Expr, name: &dyn Fn(&str) -> String) {
+    match e {
+        Expr::Num(_) => {}
+        Expr::Ident(n, _) => *n = name(n),
+        Expr::Neg(a) | Expr::Not(a) => rename(a, name),
+        Expr::Index(n, a, _) => {
+            *n = name(n);
+            rename(a, name);
+        }
+        Expr::Bin(a, _, b, _) => {
+            rename(a, name);
+            rename(b, name);
+        }
+        Expr::Call(_, args, _) => args.iter_mut().for_each(|a| rename(a, name)),
+    }
+}
+
 /// Translates an OpenQASM program to the `.qr2` AST.
 pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
+    read(src, None).map(|(ast, _)| ast)
+}
+
+/// The same, for [`crate::to_qr2`]: each `gate` is a [`StmtKind::Def`] instead of being
+/// copied where it is used, and gates on whole registers stay as they are.
+pub(crate) fn parse_keeping(src: &str, how: Reading) -> Result<(Vec<Stmt>, Vec<Source>), Diag> {
+    read(src, Some(how))
+}
+
+/// The value that a parameter was fixed at when the text was exported.
+pub(crate) fn fixed_params(src: &str) -> impl Iterator<Item = (u32, &str, f64)> {
+    src.lines().enumerate().filter_map(|(k, l)| {
+        let (name, value) = l.strip_prefix("// @qr2 param ")?.split_once(" fixed ")?;
+        Some((k as u32 + 1, name, value.trim().parse().ok()?))
+    })
+}
+
+fn read(src: &str, keep: Option<Reading>) -> Result<(Vec<Stmt>, Vec<Source>), Diag> {
     let mut prelude = Importer::new(lex(PRELUDE)?);
     while *prelude.peek() != T::Eof {
         prelude.gate_definition()?;
     }
     let mut p = Importer::new(rewrite(lex(src)?)?);
     p.gates = prelude.gates;
+    if let Some(how) = keep {
+        for (t, _) in &mut p.toks {
+            if let T::Id(w) = t {
+                *w = how.name(w);
+            }
+        }
+        let words = p.toks.iter().filter_map(|(t, _)| if let T::Id(w) = t { Some(w.clone()) } else { None }).collect();
+        p.keep = Some(Keep { words, how, ..Keep::default() });
+    }
     // Preliminary pass: which names are assigned to at the start of a statement?
     for (k, w) in p.toks.windows(3).enumerate() {
         let (T::Id(name), T::Sym("=" | "+=" | "-=" | "*=" | "/=" | "++" | "[")) = (&w[1].0, &w[2].0) else { continue };
@@ -941,7 +1034,8 @@ pub fn parse(src: &str) -> Result<Vec<Stmt>, Diag> {
     if p.needs_reset_bit {
         out.insert(0, Stmt { kind: StmtKind::CReg { name: RESET_BIT.into(), size: Expr::Num(1.0) }, pos: start });
     }
-    Ok(out)
+    let sources = p.keep.filter(|k| k.how.sources).map_or(vec![], |k| k.sources);
+    Ok((out, sources))
 }
 
 /// The same expression, wherever it is written.
@@ -1031,6 +1125,12 @@ impl Importer {
         }
     }
     fn fresh(&mut self, prefix: &str) -> String {
+        if let Some(keep) = &mut self.keep {
+            let first = if prefix == "values" { "values" } else { "i" };
+            let name = [first, "j", "k", "m"].into_iter().map(String::from).chain((1..).map(|n| format!("{first}{n}"))).find(|n| !keep.words.contains(n)).unwrap_or_default();
+            keep.words.insert(name.clone());
+            return name;
+        }
         self.uniq += 1;
         format!("__{prefix}{}", self.uniq)
     }
@@ -1403,7 +1503,15 @@ impl Importer {
                     self.expect("]")?;
                 }
                 let name = self.ident("the variable name")?;
-                let init = if self.eat("=") { Some(self.expr()?) } else { None };
+                let from = self.i + 1;
+                let mut init = if self.eat("=") { Some(self.expr()?) } else { None };
+                // (if somebody changed the value, the formula is no longer about it)
+                if let Some((written, formula)) = self.formula.take() {
+                    let now = &self.toks[from.min(self.i)..self.i];
+                    if now.len() + 1 == written.len() && now.iter().zip(&written).all(|(a, b)| a.0 == b.0) {
+                        init = Some(formula);
+                    }
+                }
                 self.declare_int(&name, matches!(kind.as_str(), "int" | "uint" | "bool"));
                 if kind == "bool" { self.bools.insert(name.clone()); } else { self.bools.remove(&name); }
                 self.arrays.remove(&name);
@@ -1465,7 +1573,10 @@ impl Importer {
                     let mut k = 0.0;
                     while !self.is("}") {
                         let value = self.expr()?;
-                        push(out, StmtKind::Assign { name: name.clone(), index: Some(num(k)), value });
+                        // (memory starts at zero in `.qr2`)
+                        if self.keep.is_none() || self.blocks > 0 || !matches!(value, Expr::Num(v) if v == 0.0) {
+                            push(out, StmtKind::Assign { name: name.clone(), index: Some(num(k)), value });
+                        }
                         k += 1.0;
                         if !self.eat(",") {
                             break;
@@ -1488,7 +1599,13 @@ impl Importer {
                 let default = self.defaults.get(&name).copied().unwrap_or(0.0);
                 push(out, StmtKind::Param { name, value: num(default) });
             }
-            "gate" => self.gate_definition()?,
+            "gate" => {
+                let name = self.gate_definition()?;
+                if self.keep.as_ref().is_some_and(|k| k.gates.contains(&name)) {
+                    let GateDef { params, qubits, body } = self.gates[&name].clone();
+                    push(out, StmtKind::Def { name, params, qargs: qubits, body });
+                }
+            }
             "measure" => {
                 self.bump();
                 let q = self.qarg()?;
@@ -1520,6 +1637,8 @@ impl Importer {
                 self.needs_reset_bit = true;
                 let sink = QArg { name: RESET_BIT.into(), sel: Sel::Index(num(0.0)), pos };
                 match self.whole_register(&q) {
+                    // (the compiler leaves them all in the same bit)
+                    Some(_) if self.keep.is_some() => push(out, StmtKind::Measure { q, c: QArg { sel: Sel::All, ..sink }, reset: true }),
                     Some(size) => {
                         let var = self.fresh("r");
                         let one = QArg { sel: Sel::Index(Expr::Ident(var.clone(), pos)), ..q };
@@ -1742,9 +1861,30 @@ impl Importer {
                 self.defaults.insert(name.to_string(), value);
             }
             "param" => {
-                self.params.insert(arg.to_string());
+                self.params.insert(arg.split_whitespace().next().unwrap_or("").to_string());
             }
-            other => return Err(Diag::new(pos, format!("unknown directive `@qr2 {other}` (available: breakpoint, ui, default, param)"))),
+            // The `.qr2` of what follows, up to `end`: only for the way back.
+            "source" => {
+                if let Some(keep) = &mut self.keep {
+                    keep.open = Some((pos, arg.trim_start_matches("\"\"\"").to_string()));
+                }
+            }
+            "end" => {
+                if let Some(keep) = &mut self.keep {
+                    keep.sources.extend(keep.open.take().map(|(from, text)| Source { from, to: pos, text }));
+                }
+            }
+            // `formula <value> <- <.qr2 expression>`: how the next constant was worked out.
+            "formula" => {
+                let (written, formula) = arg.split_once(" <- ").ok_or_else(|| Diag::new(pos, "usage: `// @qr2 formula 8 <- max(steps, 1)` (before the constant that is worth 8)"))?;
+                let toks = crate::lexer::lex(formula).map_err(|e| Diag::new(pos, e.msg))?;
+                let mut e = crate::parser::Parser::new(toks).expr().map_err(|e| Diag::new(pos, e.msg))?;
+                if let Some(keep) = &self.keep {
+                    rename(&mut e, &|n| keep.how.name(n));
+                }
+                self.formula = Some((lex(written)?, e));
+            }
+            other => return Err(Diag::new(pos, format!("unknown directive `@qr2 {other}` (available: breakpoint, ui, default, param, formula, source, end)"))),
         }
         Ok(())
     }
@@ -1867,6 +2007,16 @@ impl Importer {
             }
             self.expect("}")?;
             let (var, body) = self.loop_body(var, whole)?;
+            if self.keep.is_some() && values.iter().all(|v| literal(v).is_some()) {
+                let (list, k) = (self.fresh("values"), self.fresh("k"));
+                let value = Expr::Index(list.clone(), Box::new(Expr::Ident(k.clone(), pos)), pos);
+                let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var, value }, pos }];
+                scoped.extend(body);
+                let hi = Expr::Call("len".into(), vec![Expr::Ident(list.clone(), pos)], pos);
+                out.push(Stmt { kind: StmtKind::LetArray { name: list, items: values }, pos });
+                out.push(Stmt { kind: StmtKind::For { var: k, lo: num(0.0), hi, body: scoped }, pos });
+                return Ok(());
+            }
             self.grow(Size::of(&body).nodes.saturating_mul(values.len()), pos)?;
             for value in values {
                 let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var.clone(), value }, pos }];
@@ -1883,12 +2033,24 @@ impl Importer {
         self.expect("]")?;
         let (var, body) = self.loop_body(var, whole)?;
         // A range that may start or end below zero goes the general way.
-        let plain = matches!(lo, Expr::Num(v) if v >= 0.0) && !matches!(second, Expr::Neg(_));
+        let plain = matches!(lo, Expr::Num(v) if v >= 0.0) && !matches!(second, Expr::Neg(_)) || self.keep.as_ref().is_some_and(|k| !k.how.below_zero);
         let (second, third) = if third.is_none() && !plain { (num(1.0), Some(second)) } else { (second, third) };
         let kind = match third {
             // [lo:hi] inclusive → lo..hi+1
             None => StmtKind::For { var, lo, hi: bin(second, "+", num(1.0), pos), body },
             // [lo:step:hi] → k in 0..count, with i = lo + k·step
+            // Backwards: `.qr2` counts up.
+            Some(hi) if self.keep.as_ref().is_some_and(|k| !k.how.below_zero) && literal(&second) == Some(-1.0) => {
+                let k = self.fresh("k");
+                let count = match &hi {
+                    Expr::Num(v) if *v == 0.0 => bin(lo.clone(), "+", num(1.0), pos),
+                    hi => bin(bin(lo.clone(), "-", hi.clone(), pos), "+", num(1.0), pos),
+                };
+                let value = bin(lo, "-", Expr::Ident(k.clone(), pos), pos);
+                let mut scoped = vec![Stmt { kind: StmtKind::Let { name: var, value }, pos }];
+                scoped.extend(body);
+                StmtKind::For { var: k, lo: num(0.0), hi: count, body: scoped }
+            }
             Some(hi) => {
                 let k = self.fresh("k");
                 let steps = bin(bin(hi, "-", lo.clone(), pos), "/", second.clone(), pos);
@@ -1906,7 +2068,7 @@ impl Importer {
     /// The name an inner variable gets. It changes when the body of a gate could
     /// confuse it with another variable: gates are expanded in the place of the call.
     fn own_name(&mut self, name: String, outer: &mut Vec<(String, Option<String>)>) -> String {
-        let new = if self.formals.is_some() || self.gate_names.contains(&name) { self.fresh(&name) } else { name.clone() };
+        let new = if self.keep.is_none() && (self.formals.is_some() || self.gate_names.contains(&name)) { self.fresh(&name) } else { name.clone() };
         outer.push((name.clone(), self.renamed.insert(name, new.clone())));
         new
     }
@@ -1943,7 +2105,7 @@ impl Importer {
     }
 
     // ------------------------------------------------------------ gates
-    fn gate_definition(&mut self) -> PResult<()> {
+    fn gate_definition(&mut self) -> PResult<String> {
         let pos = self.pos();
         self.bump();
         let name = self.ident("the gate name")?;
@@ -1982,8 +2144,11 @@ impl Importer {
         self.ints = outside;
         let body = body?;
         names_in(&body, &mut self.gate_names);
-        self.gates.insert(name, GateDef { params, qubits, body });
-        Ok(())
+        if let Some(keep) = self.keep.as_mut().filter(|_| !crate::elab::KNOWN_GATES.contains(&name.as_str())) {
+            keep.gates.insert(name.clone());
+        }
+        self.gates.insert(name.clone(), GateDef { params, qubits, body });
+        Ok(name)
     }
 
     fn modifiers(&mut self) -> PResult<Vec<Modifier>> {
@@ -2042,7 +2207,15 @@ impl Importer {
 
         // Broadcast: `h q;` or `cx a, b;` with whole registers = one application per index.
         let mut broadcast: Option<(String, Expr)> = None;
-        for i in 0..args.len() {
+        // `.qr2` does the same with its own gates, when all of them are whole or only the target is.
+        let several: Vec<bool> = args.iter().map(|q| self.several(q).is_some()).collect();
+        let as_is = self.keep.as_ref().is_some_and(|k| !k.gates.contains(&name))
+            && matches!(name.as_str(), "x" | "y" | "z" | "h" | "s" | "sdg" | "t" | "tdg" | "sx" | "rx" | "ry" | "rz" | "p" | "phase" | "cx" | "cy" | "cz" | "cp" | "id")
+            && match several.split_last() {
+                Some((last, rest)) if !mods.is_empty() || rest.is_empty() => *last && !rest.contains(&true),
+                _ => !several.contains(&false),
+            };
+        for i in if as_is { 0..0 } else { 0..args.len() } {
             if let Some((first, size)) = self.several(&args[i]) {
                 let var = match &broadcast {
                     Some((var, other)) => {
@@ -2156,13 +2329,16 @@ impl Importer {
                     format!("`{name}` expects {} parameter(s) and {} qubit(s); got {} and {}", def.params.len(), def.qubits.len(), params.len(), args.len()),
                 ));
             }
+            if self.keep.as_ref().is_some_and(|k| k.gates.contains(name)) {
+                return Ok(vec![gate(name, params, args)]);
+            }
             // Checked before copying: gates that call each other twice would
             // otherwise double the program at every level.
             let largest = params.iter().map(|p| Size::of_expr(p).nodes).max().unwrap_or(1);
             self.grow(Size::of(&def.body).nodes.saturating_mul(largest), pos)?;
             let pmap: HashMap<&str, &Expr> = def.params.iter().map(String::as_str).zip(&params).collect();
             let qmap: HashMap<&str, &QArg> = def.qubits.iter().map(String::as_str).zip(&args).collect();
-            let body: Vec<Stmt> = def.body.iter().map(|s| substitute(s, &pmap, &qmap, pos)).collect();
+            let body: Vec<Stmt> = def.body.iter().map(|s| substitute(s, &pmap, &qmap, Some(pos))).collect();
             Size::of(&body).check(pos)?;
             return Ok(body);
         }
@@ -2328,7 +2504,7 @@ fn names_in(stmts: &[Stmt], names: &mut HashSet<String>) {
 }
 
 /// Copies `s` replacing formal parameters and qubits with the actual ones.
-fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>, pos: Pos) -> Stmt {
+pub(crate) fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>, pos: Option<Pos>) -> Stmt {
     let e = |x: &Expr| subst_expr(x, pmap);
     let q = |a: &QArg| match (qmap.get(a.name.as_str()), &a.sel) {
         (Some(actual), Sel::All) => (*actual).clone(),
@@ -2346,7 +2522,7 @@ fn substitute(s: &Stmt, pmap: &HashMap<&str, &Expr>, qmap: &HashMap<&str, &QArg>
         other => other.clone(),
     };
     // The position is that of the *use*: errors and highlighting point to the call.
-    Stmt { kind, pos }
+    Stmt { kind, pos: pos.unwrap_or(s.pos) }
 }
 
 fn subst_expr(x: &Expr, pmap: &HashMap<&str, &Expr>) -> Expr {

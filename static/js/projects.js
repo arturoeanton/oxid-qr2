@@ -1,7 +1,7 @@
 // The user's projects, the lessons and the thread between them.
 import { $, app } from './state.js';
 import { IDEAL, chooseEngine, engineChoice, recompile } from './engine.js';
-import { curDoc, renderTabs, setSource, showDoc } from './editor.js';
+import { curDoc, isQasm, renderTabs, setSource, showDoc } from './editor.js';
 import { log, say } from './log.js';
 import { setSpecMode } from './chrome.js';
 import { closeExercise, exerciseDone, openExercise, saveDraft } from './exercises.js';
@@ -270,8 +270,7 @@ export function addForm() {
   if (!name) return;
   const main = app.docs[0];
   // The declaration is written in the program's language.
-  const isQasm = /^\s*(\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|\s)*OPENQASM/.test(main.text);
-  main.text = main.text.replace(/\s*$/, '\n') + (isQasm ? `// @qr2 ui ${name} "${name}.html"\n` : `\n// Project form: edit it in the “${name}.html” tab.\nui ${name} = html "${name}.html";\n`);
+  main.text = main.text.replace(/\s*$/, '\n') + (isQasm(main.text) ? `// @qr2 ui ${name} "${name}.html"\n` : `\n// Project form: edit it in the “${name}.html” tab.\nui ${name} = html "${name}.html";\n`);
   const text = NEW_FORM(name);
   app.docs.splice(1 + app.docs.filter((d) => d.kind === 'html').length, 0, { kind: 'html', local: true, name: `${name}.html`, panel: name, text, original: text });
   saveProject();

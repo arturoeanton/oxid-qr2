@@ -428,6 +428,23 @@ def the_export_is_readable_or_for_hardware(ide):
 
 
 @test
+def an_openqasm_program_is_converted_to_qr2(ide):
+    ide.open("12_openqasm_common_language")
+    ide.click("#menu-project .menu-btn")
+    check(ide.js("!document.getElementById('btn-export-qr2').hidden && document.getElementById('btn-export').hidden"), "an OpenQASM program offers the way back")
+    ide.click("#btn-export-qr2")
+    text = "window.qr2ide.app.docs.find(d => d.kind === 'export')?.text"
+    ide.wait(f"!!{text}", what="the converted tab")
+    converted = ide.js(text)
+    check("\nqreg " in converted and "\nqubit" not in converted, "it should be `.qr2`")
+    ide.js("[...document.querySelectorAll('#doc-tabs .mini')].find(b => b.textContent === 'open as program').click(); 1")
+    ide.wait("window.qr2ide.app.docs.length === 1 && window.qr2ide.app.docs[0].name.endsWith('.qr2') && !!window.qr2ide.app.compiled", what="the program opened on its own")
+    ide.click("#menu-project .menu-btn")
+    check(ide.js("document.getElementById('btn-export-qr2').hidden && !document.getElementById('btn-export').hidden"), "a `.qr2` program is exported to OpenQASM")
+    ide.collect_errors()
+
+
+@test
 def a_form_cannot_send_anything_out(ide):
     """The form of a program from somebody else: no network and no way to leave its frame."""
     import http.server, threading

@@ -114,6 +114,9 @@ oxid-qr2d export program.qr2 > program.qasm
 # The same gate by gate, for Qiskit's importer and for devices
 oxid-qr2d export --hardware program.qr2 > program.qasm
 
+# From OpenQASM to .qr2
+oxid-qr2d export --qr2 program.qasm > program.qr2
+
 # Estimate the fault-tolerant machine the program would need
 oxid-qr2d estimate program.qr2 --error-rate 1e-3 --budget 1e-2
 ```
@@ -227,7 +230,7 @@ IDE extensions are written as comments, so other tools skip them:
 // @qr2 param n
 ```
 
-### Two ways to export
+### Export and come back
 
 **Export to OpenQASM** (`oxid-qr2d export`) writes the program with the shape it has in `.qr2`:
 
@@ -242,6 +245,18 @@ IDE extensions are written as comments, so other tools skip them:
 | names, comments, breakpoints, forms | kept |
 
 What OpenQASM 3 cannot say is written out only where it appears, with a comment that says why: a loop whose controls grow at each turn, for example, or one that uses `pow_mod`. Before it is shown, the text is read back and compared with the program gate by gate. If they differed, you would get the gate by gate form with the reason at the top; among the lessons that happens only with 11 (the vault), which is too large.
+
+The way back is **Menu ▾ → Convert to .qr2**, with an OpenQASM program open (`oxid-qr2d export --qr2 program.qasm`). Nothing is lost in a round trip: every lesson and exercise comes back as the same circuit, with its breakpoints, forms, parameters, names and comments, and with other values of the parameters it still does what the original does. What OpenQASM has no words for travels in comments that other tools ignore:
+
+| Comment | What it keeps |
+| --- | --- |
+| `// @qr2 breakpoint "…"`, `// @qr2 ui …` | breakpoints and forms |
+| `// @qr2 default theta 1.5` | the default of an `input` |
+| `// @qr2 param n` | a `param` written as a `const` |
+| `// @qr2 formula 8 <- max(steps, 1)` | how the next constant was worked out |
+| `// @qr2 source """ … """` up to `// @qr2 end` | the `.qr2` of a part written for the current value of a parameter |
+
+A parameter with `fixed` after its name (`// @qr2 param bits fixed 4`) is one whose value shapes the circuit in the text. To try another value, change it in the `.qr2` program and export it again. If you edit the OpenQASM yourself, your version wins over what the comments say. OpenQASM from other tools is converted too, and the result is always compared with the original before you see it.
 
 **Export for hardware** (`oxid-qr2d export --hardware`) writes the circuit gate by gate, without loops, constants or subroutines. It is what IBM and IonQ receive, after translating it to their native gates. Use it for Qiskit too: `qiskit.qasm3.loads` (seen with `qiskit-qasm3-import` 0.6) does not read `const`, `int`, `def` or `switch`, although they are standard. The readable form is checked with the OpenQASM project's own parser and `tools/qasm3_to_qiskit.py`, which builds the Qiskit circuit following the specification.
 
