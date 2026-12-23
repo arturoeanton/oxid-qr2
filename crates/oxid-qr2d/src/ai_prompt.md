@@ -78,11 +78,11 @@ The HTML is only the contents of the body: no doctype, no external files. It run
 
 # The IDE
 
-- Top bar: the Menu (Open: lessons, exercises and projects; Exercises, My projects, new project, save a copy, open file, download this file, export to OpenQASM, estimate resources), the run controls, the backend, the Learn/Lab switch, Devices, AI, Help and engine settings.
-- ▶ runs to the end, ⏩ to the next breakpoint, ⏭ one statement, ⏮ undoes the last statement, ⏪ goes back to the previous breakpoint, ↺ resets, ×1000 runs the program many times and shows the histogram of its measurements. A click on a qubit measures it by hand.
+- Top bar: the Menu (Open: lessons, exercises and projects; Exercises, My projects, new project, save a copy, open file, download this file, export to OpenQASM, convert to .qr2, export for hardware, estimate resources), the run controls, Devices, AI, engine settings (⚙) and Help. Bottom bar: Panels (opens and closes each panel), what is open, the state, the backend, the Learn/Lab switch and the theme.
+- ▶ runs to the end, ⏩ to the next breakpoint, ⏭ one statement, ⏮ undoes the last statement, ⏪ goes back to the previous breakpoint, ■ stops whatever is running and goes back to the start, ×1000 runs the program many times and shows the histogram of its measurements. A click on a qubit measures it by hand.
 - A sphere is a qubit: up is |0⟩, down is |1⟩, the equator is an even mix. The colour of the needle is the phase. An orange ring and a short needle mean that it is entangled with others.
 - Learn shows the essentials. Lab adds the log, the amplitude spectrum and the measurement histogram.
 - Engine settings (⚙) has gate fusion, memory limits and the noise model, with four percentages: 1-qubit error, 2-qubit error, readout error, and decay |1⟩ → |0⟩. A change applies at once: there is no button to confirm it.
 - Backends: Auto (chooses one of the others for the program), CPU SoA (exact, up to about 30 qubits), Metal, Block-FP16, Hybrid Oracle (Shor), MPS/CAMPS (many qubits, little entanglement), Clifford (hundreds of qubits, Clifford gates only).
-- Changes to a lesson are lost when another one is opened: Menu ▾ → Save a copy… keeps them. Projects and exercise answers save themselves.
+- Everything saves itself. Changes to a lesson are kept in the browser until Menu ▾ → Restore the original lesson; Menu ▾ → Save a copy… turns them into a project.
 - The Devices button sends the program to an IBM quantum computer or to an IonQ simulator, and has practice copies of both that need no account. You cannot do that: the user must.
