@@ -248,6 +248,8 @@ What OpenQASM 3 cannot say is written out only where it appears, with a comment 
 
 **side by side**, at the top of the editor, shows both languages at once: `.qr2` on the left and readable OpenQASM 3 on the right, or the other way round if the open program is OpenQASM. The line of the caret is marked on both sides, and the translation follows what you type.
 
+Rest the mouse on an OpenQASM instruction to read what it does, with its own qubits: `ctrl @ x q[0], q[1];` says “X on q[1] when q[0] is 1 (a CNOT).” From the keyboard, `Ctrl .` explains the one at the caret.
+
 ![Grover's algorithm in both languages, side by side](docs/img/46-side-by-side.png)
 
 The way back is **Menu ▾ → Convert to .qr2**, with an OpenQASM program open (`oxid-qr2d export --qr2 program.qasm`). Nothing is lost in a round trip: every lesson and exercise comes back as the same circuit, with its breakpoints, forms, parameters, names and comments, and with other values of the parameters it still does what the original does. What OpenQASM has no words for travels in comments that other tools ignore:

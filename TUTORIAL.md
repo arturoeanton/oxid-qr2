@@ -265,6 +265,10 @@ To learn one language from the other, tick **side by side** at the top of the ed
 
 Put the caret on a line and its translation is marked on the right, even if it is far away: a `compute` block marks the `gate` it became and the places where it is used. Click a line on the right to go to where it comes from. The translation follows what you type. While the program has an error, the last good translation stays, and the heading says so.
 
+Rest the mouse on any OpenQASM instruction, on either side or in an exported tab, and a line of plain English says what it does with the qubits and bits it names. `Ctrl .` does the same for the instruction at the caret:
+
+![What an instruction does, explained when the mouse rests on it](docs/img/47-explained.png)
+
 To open the program in Qiskit, or to send it somewhere else, choose **Menu ▾ → Export for hardware** instead: the same circuit gate by gate, without loops or constants, which every tool reads.
 
 The opposite direction works as well: **Open file…** accepts OpenQASM 2.0 and 3.x files, including what Qiskit writes with `qasm3.dumps` (also a circuit transpiled for an IBM device, with its physical qubits `$0`, `$1`…), and lesson **12 · OpenQASM: the common language** is itself an OpenQASM file that runs with breakpoints and all the panels.

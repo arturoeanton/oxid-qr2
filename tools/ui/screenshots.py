@@ -130,7 +130,7 @@ def noise_and_help(ide):
     time.sleep(1)
     save(ide, "08-noise")
 
-@shot("46-side-by-side")
+@shot("46-side-by-side", "47-explained")
 def side_by_side(ide):
     ide.open("04_grover_search")
     ide.click("#chk-twin")
@@ -138,6 +138,12 @@ def side_by_side(ide):
     ide.js("(() => { const s = document.getElementById('src'); s.focus({preventScroll: true}); const at = s.value.indexOf('compute {'); s.setSelectionRange(at, at); document.getElementById('editor').scrollTop = 780; })(); 1")
     time.sleep(0.4)
     save(ide, "46-side-by-side")
+    ide.js("[...document.querySelectorAll('#twin-hl .ln')].find(l => l.textContent.includes('ctrl(5) @')).scrollIntoView({block: 'center'}); 1")
+    time.sleep(0.3)
+    x, y = ide.js("(() => { const r = [...document.querySelectorAll('#twin-hl .ln')].find(l => l.textContent.includes('ctrl(5) @')).getBoundingClientRect(); return [r.left + 110, r.top + 9]; })()")
+    ide.js(f"document.elementFromPoint({x}, {y}).dispatchEvent(new MouseEvent('mousemove', {{bubbles: true, clientX: {x}, clientY: {y}}})); 1")
+    ide.wait("!document.getElementById('explain').hidden", what="the explanation")
+    save(ide, "47-explained")
     ide.click("#chk-twin")
 
 

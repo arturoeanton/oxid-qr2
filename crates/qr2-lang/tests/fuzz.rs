@@ -17,6 +17,7 @@ use damage::{corpus, mutate, Rng};
 fn attempt(src: &str) {
     let small = CompileOptions { max_qubits: 24, fuse_max_qubits: 4, ..CompileOptions::exact() };
     let _ = compile(src, &small);
+    let _ = qr2_lang::explain::explain(src);
     let _ = compile(src, &CompileOptions::mps());
     let _ = compile(src, &CompileOptions { max_qubits: 24, ..CompileOptions::hybrid() });
     let _ = estimate_resources(src, CompileEnv::default(), Assumptions::default());

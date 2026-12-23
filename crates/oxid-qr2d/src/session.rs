@@ -906,3 +906,12 @@ pub fn translate(b: &Value) -> Result<Value, String> {
     }
     Ok(json!({"text": done.text, "lines": done.lines, "language": if back { "qr2" } else { "qasm3" }}))
 }
+
+/// What each instruction of an OpenQASM program does: `[line, column, line, column, text]`,
+/// the first two where it starts and the others where it ends (included).
+pub fn explain(b: &Value) -> Result<Value, String> {
+    /// A program written gate by gate says nothing new after this.
+    const MAX_NOTES: usize = 20_000;
+    let notes = qr2_lang::explain::explain(b["source"].as_str().unwrap_or(""));
+    Ok(notes.iter().take(MAX_NOTES).map(|n| json!([n.from.line, n.from.col, n.to.line, n.to.col, n.text])).collect())
+}

@@ -473,6 +473,37 @@ def both_languages_side_by_side(ide):
 
 
 @test
+def an_openqasm_instruction_is_explained(ide):
+    ide.open("12_openqasm_common_language")
+    tip = "(document.getElementById('explain').hidden ? '' : document.getElementById('explain').textContent)"
+    def rest(rows, text, dx=4):
+        """The mouse, still on the first letters of `text`."""
+        ide.js(f"""(() => {{ const l = [...document.querySelectorAll('{rows} .ln')].find(l => l.textContent.includes({json.dumps(text)}));
+          l.scrollIntoView({{block: 'center'}}); const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while ((n = w.nextNode()) && !n.data.trim()) {{}}
+          const g = document.createRange(); g.setStart(n, n.data.search(/\\S/)); g.setEnd(n, n.data.length); const r = g.getBoundingClientRect(), at = {{bubbles: true, clientX: r.left + {dx}, clientY: r.top + 6}};
+          setTimeout(() => document.elementFromPoint(at.clientX, at.clientY).dispatchEvent(new MouseEvent('mousemove', at)), 60); }})(); 1""")
+    set_source(ide, "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q; bit[2] c;\nctrl @ x q[0], q[1];\nif (c == 1) { x q[0]; }\nc = measure q;\n")
+    rest("#hl", "ctrl @")
+    ide.wait(f"{tip} === 'X on q[1] when q[0] is 1 (a CNOT).'", what="the explanation")
+    rest("#hl", "ctrl @", 300)
+    ide.wait(f"{tip} === ''", what="nothing to explain past the end of the line")
+    # On a line with two, the one under the mouse.
+    rest("#hl", "if (c")
+    ide.wait(f"{tip}.startsWith('What follows happens only if c, read as a number, is 1')", what="the condition")
+    # The keyboard: the instruction at the caret.
+    ide.js("(() => { const s = document.getElementById('src'); s.focus(); const at = s.value.indexOf('x q[0]; }'); s.setSelectionRange(at, at); s.dispatchEvent(new KeyboardEvent('keydown', {key: '.', ctrlKey: true, bubbles: true})); })(); 1")
+    ide.wait(f"{tip}.startsWith('X on q[0]: 0 becomes 1')", what="the one at the caret")
+    # `.qr2` has none; its translation does.
+    ide.open("02_bell_and_spooky_collapse")
+    ide.click("#chk-twin")
+    ide.wait("document.querySelectorAll('#twin-hl .ln').length > 10", what="the other side")
+    rest("#twin-hl", "cx alice")
+    ide.wait(f"{tip}.includes('(a CNOT)')", what="the explanation on the other side")
+    ide.click("#chk-twin")
+    ide.collect_errors()
+
+
+@test
 def an_openqasm_program_is_converted_to_qr2(ide):
     ide.open("12_openqasm_common_language")
     ide.click("#menu-project .menu-btn")

@@ -8,6 +8,7 @@ import { matches, wordsOf } from './search.js';
 import { checkExercise } from './exercises.js';
 import { setting } from './store.js';
 import { isQasm } from './editor.js';
+import { explainCaret } from './explain.js';
 import { goToError } from './typing.js';
 import { runMany } from './runs.js';
 import { newChat, openAiSettings, openAssistant } from './assistant.js';
@@ -69,6 +70,7 @@ function commands() {
     ['Show the measurement histogram', () => { setSpecMode('shots'); showOutput('spectrum', true); }],
     ['Clear the log', click('btn-log-clear')],
     ...(app.runs.total ? [['Download the counted runs (CSV)', click('btn-csv')]] : []),
+    ...(isQasm($('src').value) ? [['Explain the OpenQASM instruction at the caret', () => { $('src').focus(); setTimeout(explainCaret); }]] : []),
     ['Side by side with OpenQASM: toggle', () => $('chk-twin').click()],
     ['Wrap long lines: toggle', () => $('chk-wrap').click()],
     ...panelEntries().map((p) => [`Panel: ${p.open ? 'close' : 'open'} ${p.title}`, p.toggle]),

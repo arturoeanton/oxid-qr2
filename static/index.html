@@ -451,7 +451,7 @@ measure q -> c;         // measure both qubits</pre>
         </table>
 
         <h4>OpenQASM</h4>
-        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Menu ▾ → Export to OpenQASM</b> writes any program in standard OpenQASM 3 with its loops, names and comments. <b>Export for hardware</b> writes the same circuit gate by gate, which is what Qiskit's importer, Cirq, Braket and the devices read. Programs with a Fourier transform or modular arithmetic say <code>include "qr2.inc";</code>, a library of gates that goes with them: the <b>qr2.inc</b> button of the exported tab saves it, and your own OpenQASM programs can include it. Tick <b>side by side</b> at the top of the editor to see the program in both languages at once: the line of the caret is marked in each. With an OpenQASM program open, <b>Menu ▾ → Convert to .qr2</b> writes it in the language of the lessons.</p>
+        <p>The editor also accepts OpenQASM 2.0 and 3.x: a file that starts with <code>OPENQASM</code> is read as such. <b>Menu ▾ → Export to OpenQASM</b> writes any program in standard OpenQASM 3 with its loops, names and comments. <b>Export for hardware</b> writes the same circuit gate by gate, which is what Qiskit's importer, Cirq, Braket and the devices read. Programs with a Fourier transform or modular arithmetic say <code>include "qr2.inc";</code>, a library of gates that goes with them: the <b>qr2.inc</b> button of the exported tab saves it, and your own OpenQASM programs can include it. Tick <b>side by side</b> at the top of the editor to see the program in both languages at once: the line of the caret is marked in each. Rest the mouse on an OpenQASM instruction and a line of plain English says what it does. With an OpenQASM program open, <b>Menu ▾ → Convert to .qr2</b> writes it in the language of the lessons.</p>
       </section>
 
       <section data-help-page="shortcuts" hidden>
@@ -473,6 +473,7 @@ measure q -> c;         // measure both qubits</pre>
           <tr><td><kbd>Ctrl I</kbd> / <kbd>⌘ I</kbd></td><td>Open or close the assistant. <kbd>Enter</kbd> sends, <kbd>Shift Enter</kbd> starts a new line, <kbd>@</kbd> attaches something</td></tr>
           <tr><td><kbd>Ctrl Enter</kbd></td><td>Compile now (the editor also compiles by itself)</td></tr>
           <tr><td><kbd>Ctrl /</kbd></td><td>In the editor: comment or uncomment the lines</td></tr>
+          <tr><td><kbd>Ctrl .</kbd></td><td>In an OpenQASM program: explain the instruction at the caret. Resting the mouse on it does the same</td></tr>
           <tr><td><kbd>Tab</kbd> with lines selected</td><td>Indent them; <kbd>Shift Tab</kbd> takes the indentation away</td></tr>
           <tr><td><kbd>Devices</kbd></td><td>Run the open program on an IBM quantum computer or an IonQ simulator, and see past jobs</td></tr>
           <tr><td><kbd>F1</kbd></td><td>This help</td></tr>
@@ -726,5 +727,6 @@ measure q -> c;         // measure both qubits</pre>
 <script type="module" src="/ibm.js"></script>
 <script type="module" src="/ionq.js"></script>
 <script type="module" src="/a11y.js"></script>
+<div class="tooltip" id="explain" role="status" hidden></div>
 </body>
 </html>

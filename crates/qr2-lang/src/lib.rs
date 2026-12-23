@@ -14,6 +14,7 @@
 pub mod dag;
 pub mod device;
 pub mod elab;
+pub mod explain;
 pub mod ion;
 pub mod ir;
 pub mod isa;

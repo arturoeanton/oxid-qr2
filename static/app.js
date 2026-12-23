@@ -21,6 +21,7 @@ import { initRuns } from './js/runs.js';
 import { initFooter, paintPanels } from './js/footer.js';
 import { initTyping } from './js/typing.js';
 import { initTwin } from './js/twin.js';
+import { initExplain } from './js/explain.js';
 import { closeExercise, initExercises } from './js/exercises.js';
 import { flushOnExit, initStore, isLeaving, saveSetting, setting } from './js/store.js';
 
@@ -120,6 +121,7 @@ function init() {
   initTyping();
   setWrap(setting('wrap', true));
   initTwin(setting('twin', false));
+  initExplain();
   $('chk-wrap').onchange = (ev) => setWrap(ev.target.checked);
 
   $('btn-run').onclick = () => exec({ cmd: 'run', delay_ms: $('chk-anim').checked ? 90 : 0 });
