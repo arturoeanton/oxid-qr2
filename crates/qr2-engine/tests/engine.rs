@@ -1468,6 +1468,44 @@ fn counts_do_not_depend_on_the_number_of_threads() {
     }
 }
 
+/// Matrix product states number the qubits in another order when the gates act on
+/// distant ones: with every kind of noise, on each operation and each qubit its own, the
+/// counts are those of the whole state.
+#[test]
+fn the_order_of_the_qubits_does_not_change_the_counts() {
+    use qr2_engine::{Decay, SiteNoise};
+    let src = "qreg q[8]; creg c[8]; for i in 0..8 { ry(0.3 + 0.25*i) q[i]; } for r in 0..2 { for i in 0..7 { cnot q[(3*i)%8], q[(3*i+3)%8]; ry(0.4) q[(3*i)%8]; } }
+        measure q[5] -> c[0]; if (c[0] == 1) { h q[2]; } measure_reset q[5] -> c[1]; cnot q[2], q[7]; for i in 2..8 { measure q[i-2] -> c[i]; }";
+    let p = Arc::new(compile(src, &CompileOptions { fusion: Fusion::Off, arity2: true, ..CompileOptions::exact() }).unwrap());
+    let sites: Vec<SiteNoise> = p.ops.iter().enumerate().map(|(i, op)| {
+        let quantum = !op.is_classical();
+        SiteNoise {
+            decay: if quantum { op.wires().map(|q| (q, Decay::during(1e-6 * (1.0 + q as f64), 60e-6, if q % 2 == 0 { 40e-6 } else { 100e-6 }))).collect() } else { vec![] },
+            depolarize: if op.is_unitary() { 0.004 * (i % 4) as f64 } else { 0.0 },
+            flip: if matches!(op.kind, qr2_lang::OpKind::Measure { .. }) { [0.01, 0.05] } else { [0.0; 2] },
+        }
+    }).collect();
+    let go = std::sync::atomic::AtomicBool::new(false);
+    let model = NoiseModel { p1: 0.01, p2: 0.03, readout: 0.02, damping: 0.02 };
+    let shots = 60_000;
+    let run = |kind, seed, own: bool| {
+        let cfg = EngineConfig::default();
+        if own { qr2_engine::run_shots_sites(&p, kind, &cfg, &sites, seed, shots, 1 << 30, &go).unwrap() } else { run_shots(&p, kind, &cfg, Some(model), seed, shots, 0, 1 << 30).unwrap() }
+    };
+    for own in [true, false] {
+        let (exact, chain) = (run(BackendKind::ExactSoa, 1, own), run(BackendKind::Mps, 2, own));
+        let (mut chi2, mut cells) = (0.0, 0.0);
+        for bits in 0..256 {
+            let (a, b) = (*exact.counts.get(&bits).unwrap_or(&0) as f64, *chain.counts.get(&bits).unwrap_or(&0) as f64);
+            if a + b >= 20.0 {
+                chi2 += (a - b).powi(2) / (a + b);
+                cells += 1.0;
+            }
+        }
+        assert!(cells > 60.0 && chi2 < cells + 5.0 * f64::sqrt(2.0 * cells), "own noise {own}: chi-squared {chi2:.1} over {cells} outcomes");
+    }
+}
+
 /// Threads wait for the groups of runs that others leave: one that fails, or a stop,
 /// must end them all. And with decisions the runs split into thousands of groups, that
 /// change hands: the counts are still the same with any number of threads.

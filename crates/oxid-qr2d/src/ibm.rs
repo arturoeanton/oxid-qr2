@@ -1047,7 +1047,7 @@ pub(crate) fn too_much_work(program: &Program, shots: u64) -> bool {
 /// Of two simulations, how the less exact one was done.
 pub(crate) fn less_exact(a: Option<Approximate>, b: Option<Approximate>) -> Option<Approximate> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(Approximate { runs: a.runs.min(b.runs), kept: a.kept.min(b.kept) }),
+        (Some(a), Some(b)) => Some(Approximate { runs: a.runs.min(b.runs), kept: a.kept.min(b.kept), whole: a.whole && b.whole }),
         (a, b) => a.or(b),
     }
 }

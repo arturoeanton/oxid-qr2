@@ -216,13 +216,18 @@ pub struct Approximate {
     pub runs: u64,
     /// How much of the state the simulation kept, in the worst run (1: all of it).
     pub kept: f64,
+    /// The whole state was kept: only the runs are fewer.
+    #[serde(default)]
+    pub whole: bool,
 }
 
-/// Simulates `native` with the noise of each of its operations. Too large for the
-/// whole state, it uses matrix product states, for `seconds` at most. Empty when it cannot be done.
+/// Simulates `native` with the noise of each of its operations. When keeping the whole
+/// state does not fit, or would take long, for `seconds` at most and in whichever way
+/// is faster. Empty when it cannot be done.
 pub(crate) fn noisy_counts(native: Program, sites: &[qr2_engine::SiteNoise], shots: u64, seconds: f64, stop: &AtomicBool) -> (BTreeMap<u64, u64>, Option<Approximate>) {
     let native = Arc::new(native);
-    if native.n_qubits <= WHOLE_QUBITS && !crate::ibm::too_much_work(&native, shots) {
+    let fits = native.n_qubits <= WHOLE_QUBITS;
+    if fits && !crate::ibm::too_much_work(&native, shots) {
         let report = qr2_engine::run_shots_sites(&native, BackendKind::ExactSoa, &EngineConfig::default(), sites, 11, shots, crate::system::default_guard_bytes(), stop);
         return (report.map(|r| r.counts).unwrap_or_default(), None);
     }
@@ -230,21 +235,34 @@ pub(crate) fn noisy_counts(native: Program, sites: &[qr2_engine::SiteNoise], sho
     let memory = BONDS_MEMORY.min(crate::system::default_guard_bytes());
     let until = Instant::now() + Duration::from_secs_f64(seconds);
     let fewest = shots.min(100);
-    let run = |shots: u64, stop: &AtomicBool| qr2_engine::run_shots_sites_until(&native, BackendKind::Mps, &cfg, sites, 11, shots, memory, Some(until), stop);
-    // One run first: it says whether there is time for enough of them.
+    let run = |kind, shots: u64, stop: &AtomicBool| qr2_engine::run_shots_sites_until(&native, kind, &cfg, sites, 11, shots, memory, Some(until), stop);
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
-    // (all the cores at once go slower than one alone: half the time, to be on the safe side).
-    match within(seconds * cores / 2.0 / fewest.max(1) as f64, stop, |stop| run(1, stop)) {
-        Ok(one) if one.fidelity >= TRUSTED => {}
-        _ => return Default::default(),
-    }
+    // One run first: it says whether there is time for enough of them. The answer is
+    // how many seconds each one takes when there are many.
+    let trial = |kind, at_once: f64, limit: f64| {
+        let start = Instant::now();
+        let one = within(limit * at_once, stop, |stop| run(kind, 1, stop)).ok()?;
+        (one.counts.values().sum::<u64>() == 1 && one.fidelity >= TRUSTED).then(|| start.elapsed().as_secs_f64() / at_once)
+    };
+    // (all the cores at once go slower than one alone: half the time, to be on the safe
+    // side; and a large whole state already uses all of them for each run).
+    let enough = seconds / fewest.max(1) as f64;
+    let whole = if fits { trial(BackendKind::ExactSoa, if native.n_qubits <= 20 { cores / 2.0 } else { 1.0 }, enough) } else { None };
+    // The other way is only worth a try for as long as it could still win.
+    let chain = trial(BackendKind::Mps, cores / 2.0, whole.unwrap_or(enough));
+    let kind = match (whole, chain) {
+        (None, None) => return Default::default(),
+        (Some(w), c) if c.is_none_or(|c| w <= c) => BackendKind::ExactSoa,
+        _ => BackendKind::Mps,
+    };
     // The last ones may start just before the time is up.
-    let Ok(report) = within(seconds * 1.5, stop, |stop| run(shots, stop)) else { return Default::default() };
+    let Ok(report) = within(seconds * 1.5, stop, |stop| run(kind, shots, stop)) else { return Default::default() };
     let runs: u64 = report.counts.values().sum();
     if runs < fewest || report.fidelity < TRUSTED {
         return Default::default();
     }
-    (scaled(report.counts, runs, shots), Some(Approximate { runs, kept: report.fidelity }))
+    let how = Approximate { runs, kept: report.fidelity, whole: kind == BackendKind::ExactSoa };
+    (scaled(report.counts, runs, shots), (kind == BackendKind::Mps || runs < shots).then_some(how))
 }
 
 /// The ideal counts of a program too large for the whole state: with a tableau
@@ -295,6 +313,21 @@ fn within<T>(seconds: f64, stop: &AtomicBool, work: impl FnOnce(&AtomicBool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A long circuit on a few qubits, too entangled for a chain: the whole state is
+    /// the faster way, even past the work that is done without a limit on its time.
+    #[test]
+    fn a_long_circuit_is_simulated_in_the_faster_way() {
+        let src = "qreg q[10]; creg c[10]; for r in 0..700 { for i in 0..10 { ry(0.3 + 0.1*i) q[i]; cz q[i], q[(i+3)%10]; h q[i]; } } measure q -> c;";
+        let options = qr2_lang::CompileOptions { fusion: qr2_lang::Fusion::Off, ..qr2_lang::CompileOptions::exact() };
+        let program = qr2_lang::compile(src, &options).unwrap();
+        let sites: Vec<_> = program.ops.iter().map(|op| qr2_engine::SiteNoise { depolarize: if op.is_unitary() { 1e-4 } else { 0.0 }, ..Default::default() }).collect();
+        let shots = 2000;
+        assert!(crate::ibm::too_much_work(&program, shots));
+        let (counts, how) = noisy_counts(program, &sites, shots, 20.0, &AtomicBool::new(false));
+        assert_eq!(counts.values().sum::<u64>(), shots);
+        assert!(how.is_none_or(|h| h.whole && h.kept == 1.0), "{how:?}");
+    }
 
     #[test]
     fn work_is_followed_and_stopped_by_its_ticket() {

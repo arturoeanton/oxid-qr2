@@ -25,7 +25,7 @@ export function approximateNote(j) {
   const a = j.approximate;
   const lines = [];
   if (a) {
-    lines.push('The simulation with noise used matrix product states, because the whole state would not fit.' +
+    lines.push((a.whole ? 'The simulation with noise of this circuit is a long one.' : 'The simulation with noise used matrix product states: keeping the whole state would not fit, or would take longer.') +
       (a.runs < j.shots ? ` There was time for ${a.runs.toLocaleString('en-US')} of the ${j.shots.toLocaleString('en-US')} runs: its bars are scaled.` : '') +
       (a.kept < 0.9999 ? ` It is approximate: it kept ${pct(a.kept, 1)} of the state.` : ''));
   }

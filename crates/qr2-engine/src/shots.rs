@@ -78,6 +78,9 @@ pub fn run_shots_unless(program: &Arc<Program>, kind: BackendKind, cfg: &EngineC
             return if stop.load(Ordering::Relaxed) { Err(EngineError("stopped".into())) } else { Ok(report) };
         }
     }
+    // In a matrix product state the order of the qubits matters (see `order`).
+    let arranged = if kind == BackendKind::Mps { crate::order::rearranged(program, &[]) } else { None };
+    let program = &arranged.map_or_else(|| Arc::clone(program), |(p, _)| Arc::new(p));
     if noise.is_none() {
         if let Some(first) = terminal_measurements(program) {
             if let Some(report) = crate::sized_for(program.n_qubits, || sampled(program, kind, cfg, seed, shots, first, stop))? {
@@ -231,5 +234,7 @@ pub fn run_shots_sites_until(program: &Arc<Program>, kind: BackendKind, cfg: &En
     if sites.len() != program.ops.len() {
         return Err(EngineError(format!("the noise model describes {} operations and the program has {}", sites.len(), program.ops.len())));
     }
+    let arranged = if kind == BackendKind::Mps { crate::order::rearranged(program, sites) } else { None };
+    let (program, sites) = arranged.as_ref().map_or((&**program, sites), |(p, s)| (p, s));
     trajectories(program, kind, cfg, Noise::Sites(sites), seed, shots, 0, ram_budget, until, stop)
 }
