@@ -22,8 +22,10 @@ use qr2_lang::OpKind;
 use rayon::prelude::*;
 use std::cell::RefCell;
 
-/// Qubits below this one are always in the buffer (pieces of 2^LOW amplitudes).
-const LOW: usize = 9;
+/// Qubits below this one are always in the buffer (pieces of 2^LOW amplitudes). With
+/// smaller pieces a sweep has room for more high qubits, and there are fewer sweeps:
+/// measured on an M4, 6 is the best from 16 to 24 qubits, up to 30 % better than 9.
+const LOW: usize = 6;
 /// Gates looked at when a sweep is being filled: keeps the planning linear.
 const WINDOW: usize = 4096;
 
@@ -115,8 +117,9 @@ thread_local! {
     static BUFFER: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Size of the pieces for [`densities`] (log2).
+/// Size of the pieces for [`densities`] (log2), and of the ones its buffer is made of.
 const VIEW: usize = 16;
+const VIEW_LOW: usize = 9;
 
 /// [`reduced_density`] of every qubit. The low ones are computed piece by piece,
 /// each piece in cache, and the high ones several at a time with a buffer, like
@@ -133,19 +136,19 @@ pub fn densities(re: &[f32], im: &[f32]) -> Vec<Sum4> {
         return piece((re, im));
     }
     let mut out = re.par_chunks(1 << below).zip(im.par_chunks(1 << below)).map(piece).reduce(|| vec![[0.0; 4]; below], add);
-    for high in (below..n).collect::<Vec<_>>().chunks(VIEW - LOW) {
-        let (h, len) = (high.len(), 1usize << LOW);
+    for high in (below..n).collect::<Vec<_>>().chunks(VIEW - VIEW_LOW) {
+        let (h, len) = (high.len(), 1usize << VIEW_LOW);
         let offsets = offsets(high);
-        out.extend((0..re.len() >> (LOW + h)).into_par_iter().map(|g| {
+        out.extend((0..re.len() >> (VIEW_LOW + h)).into_par_iter().map(|g| {
             BUFFER.with_borrow_mut(|(br, bi)| {
                 br.resize(len << h, 0.0);
                 bi.resize(len << h, 0.0);
-                let base = insert_zero_bits(g << LOW, high);
+                let base = insert_zero_bits(g << VIEW_LOW, high);
                 for (j, off) in offsets.iter().enumerate() {
                     br[j * len..][..len].copy_from_slice(&re[base | off..][..len]);
                     bi[j * len..][..len].copy_from_slice(&im[base | off..][..len]);
                 }
-                (0..h).map(|k| reduced_density(br, bi, LOW + k, false)).collect::<Vec<_>>()
+                (0..h).map(|k| reduced_density(br, bi, VIEW_LOW + k, false)).collect::<Vec<_>>()
             })
         }).reduce(|| vec![[0.0; 4]; h], add));
     }
@@ -159,16 +162,23 @@ fn offsets(high: &[usize]) -> Vec<usize> {
 
 /// Applies the gates of one sweep (more than one) group by group.
 fn apply_sweep(re: &mut [f32], im: &mut [f32], sweep: &Sweep, low: usize) {
-    let (piece, h) = (1usize << low, sweep.high.len());
     let local: Vec<OpKind> = sweep.ops.iter().map(|op| remap(op, &|q| sweep.high.iter().position(|&x| x == q as usize).map_or(q, |r| (low + r) as u32))).collect();
-    let offsets = offsets(&sweep.high);
+    // High qubits right after the low ones are already in their place: larger pieces.
+    let joined = sweep.high.iter().zip(low..).take_while(|(q, next)| *q == next).count();
+    let (low, high) = (low + joined, &sweep.high[joined..]);
+    let (piece, h) = (1usize << low, high.len());
+    if h == 0 {
+        // Each group is one piece: no copies.
+        return re.par_chunks_mut(piece).zip(im.par_chunks_mut(piece)).for_each(|(r, i)| local.iter().for_each(|op| apply_unitary(r, i, op, false)));
+    }
+    let offsets = offsets(high);
     let groups = re.len() >> (low + h);
     let (pr, pi) = (DisjointPtr::new(re), DisjointPtr::new(im));
     (0..groups).into_par_iter().for_each(|g| {
         BUFFER.with_borrow_mut(|(br, bi)| {
             br.resize(piece << h, 0.0);
             bi.resize(piece << h, 0.0);
-            let base = insert_zero_bits(g << low, &sweep.high);
+            let base = insert_zero_bits(g << low, high);
             // SAFETY: `base` has zeros in the high qubits of the sweep and in the
             // low ones, and `offsets` only sets those high qubits: the pieces of
             // different groups are disjoint, and all are below `2^n`.
