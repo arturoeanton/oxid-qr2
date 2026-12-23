@@ -53,7 +53,12 @@ export function showOutput(tab, reveal = false) {
   $('out-spectrum').hidden = tab !== 'spectrum';
   $('spec-tools').hidden = tab !== 'spectrum';
   $('btn-log-clear').hidden = tab !== 'log';
-  if (reveal) { if (app.mode !== 'lab') setMode('lab'); Dock.open('output'); }
+  if (reveal) {
+    if (app.mode !== 'lab') setMode('lab');
+    Dock.open('output');
+    // On a phone the panels are one under the other: go to where the answer is.
+    if (matchMedia('(max-width: 900px)').matches) document.querySelector('[data-panel=output]').scrollIntoView({ block: 'end' });
+  }
 }
 export function setMode(mode) {
   app.mode = mode === 'lab' ? 'lab' : 'learn';

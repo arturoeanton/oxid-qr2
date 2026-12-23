@@ -384,6 +384,28 @@ def a_dropped_file_opens(ide):
 
 
 @test
+def nothing_is_out_of_reach_on_a_phone(ide):
+    try:
+        ide.resize(390, 800)
+        ide.open("06_mps_60_qubits")
+        out = ide.js("""[...document.querySelectorAll('.statusbar button, .statusbar select, #st-state, .topbar button')]
+            .filter(e => e.getClientRects().length && !e.closest('.menu-list'))
+            .filter(e => { const r = e.getBoundingClientRect(); return r.bottom > innerHeight || r.right > innerWidth || r.left < 0 }).map(e => e.id || e.textContent)""")
+        check(out == [], f"controls outside the screen: {out}")
+        cut = ide.js("[...document.querySelectorAll('.panel-title')].filter(e => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).map(e => e.textContent)")
+        check(cut == [], f"titles that are cut: {cut}")
+        # What is asked for is brought into view.
+        ide.open("02_bell_and_spooky_collapse")
+        ide.click("#btn-many")
+        ide.wait("window.qr2ide.app.runs.total >= 1000", what="the runs")
+        ide.wait("(() => { const r = document.getElementById('cv-spec').getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.top < innerHeight - 100 })()", what="the histogram on the screen")
+        out = ide.js("[...document.querySelectorAll('.topbar button, .statusbar button, [data-panel=output] .panel-tools :is(button, select)')].filter(e => e.getClientRects().length && !e.closest('.menu-list')).filter(e => { const r = e.getBoundingClientRect(), x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !x || !(e.contains(x) || x.contains(e)) }).map(e => e.id || e.textContent)")
+        check(out == [], f"controls that cannot be reached after scrolling: {out}")
+    finally:
+        ide.resize(1600, 1000)
+
+
+@test
 def results_are_read_as_bits(ide):
     ide.open("08_hello_form")
     check(ide.js("!!document.querySelector('#say code') && !document.getElementById('say').textContent.includes('`')"), "code in a message should look like code")

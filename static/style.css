@@ -296,6 +296,7 @@ button.mini { padding: 0 7px; font-size: 11px; min-height: 24px; }
 .panel-title { font-weight: 600; white-space: nowrap; flex: none; }
 /* In a narrow panel the tools say it with fewer words: the title is never cut. */
 .panel { container: panel / inline-size; }
+@container panel (max-width: 560px) { [data-panel=output] > .panel-head { flex-wrap: wrap; } [data-panel=output] .panel-tools, #spec-tools:not([hidden]) { flex-wrap: wrap; } }
 @container panel (max-width: 400px) { .legend .wide { display: none; } }
 @container panel (max-width: 350px) { .panel-head .wide { display: none; } .panel-tools { gap: 6px; } }
 
@@ -473,20 +474,27 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 
 /* ── Narrow screens: everything stacked; each panel has a fixed height ── */
 @media (max-width: 900px) {
-  body { overflow: auto; }
+  /* As tall as its panels, so that the bars stay in view all the way down. */
+  html, body { height: auto; min-height: 100%; }
+  body { overflow: visible; }
   #dock { flex: none; }
   .dock-row { flex-direction: column; flex: none; }
   .zone { flex: none !important; flex-direction: column !important; width: auto; gap: 6px; margin-bottom: 6px; }
   .zone.empty { display: none; }
   .split { display: none; }
   .panel { flex: none !important; height: 420px; }
+  .panel { scroll-margin-bottom: 64px; }
   .panel.maximized { position: fixed; height: auto !important; }
   .panel[data-panel="editor"] { height: min(62vh, 520px); }
   .panel[data-panel="qubits"] { height: min(58vh, 400px); }
   .panel[data-panel="circuit"] { height: 240px; }
   /* The run controls stay at hand while scrolling. */
   header.topbar { position: sticky; top: 0; z-index: 30; }
-  .statusbar { position: sticky; bottom: 0; z-index: 30; flex-wrap: wrap; }
+  /* Two rows at most: what is open and its state; how it is simulated and the panels. */
+  .statusbar { flex: none; position: sticky; bottom: 0; z-index: 30; flex-wrap: wrap; }
+  #open-name { order: -2; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #hud { order: -2; flex: none; }
+  .statusbar::before { content: ""; order: -1; flex-basis: 100%; }
   #panels-closed { flex-wrap: wrap; }
   .bar-group.right { margin-left: 0; }
 }
@@ -791,7 +799,7 @@ body[data-mode="lab"] .say { display: none; }
   header { gap: 6px 8px; padding: 6px 8px; flex-wrap: wrap; }
   .brand { font-size: 0; margin-right: 0; }
   .brand .logo { font-size: 13px; }
-  header > .bar-group:first-child { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
+  header > .bar-group:first-child { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; max-width: 100%; }
   .transport { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
   .transport button, .transport button.primary { flex: 1 1 auto; min-width: 0; min-height: 36px; padding: 4px; }
   .transport .gap { width: 2px; }
@@ -831,3 +839,11 @@ body[data-mode="lab"] .say { display: none; }
 .ionq-ask { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 6px; }
 .ionq-ask p { margin: 6px 0 10px; }
 #ionq-price { margin: 8px 0; }
+
+/* Phones: two rows above (menu and tools, then the run controls) and two below. */
+@media (max-width: 600px) {
+  .bar-group.right { order: 0; margin-left: auto; }
+  .bar-group.transport { order: 1; flex-basis: 100%; }
+  .bar-group.right button { padding: 4px 7px; }
+  #panels-closed { display: none; }
+}
