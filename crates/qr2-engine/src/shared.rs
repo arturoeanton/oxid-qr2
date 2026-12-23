@@ -117,7 +117,9 @@ impl<'a> Walker<'a> {
             // A dense state goes through memory once per batch: the longer, the better.
             // The others gain nothing from it, and this way they can be stopped.
             longest: if !dense { 64 } else if program.n_qubits < 20 { 4096 } else { 256 },
-            fuses: noisy && dense && program.n_qubits >= crate::pairs::MIN_QUBITS,
+            // In a matrix product state every two-qubit gate is a decomposition: `cnot, rz,
+            // cnot` as one gate is one instead of two, and is truncated once.
+            fuses: noisy && (dense && program.n_qubits >= crate::pairs::MIN_QUBITS || kind == BackendKind::Mps),
             stop,
             rng: Rng64::new(0),
             spare: vec![first],
