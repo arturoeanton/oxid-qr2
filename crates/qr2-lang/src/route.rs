@@ -410,6 +410,7 @@ fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: 
     let mut decay = vec![1.0f32; chip.n];
     let (mut stuck, mut rounds) = (0usize, 0usize);
     let mut ahead: Vec<u32> = Vec::new();
+    let (mut near, mut far) = (Vec::new(), Vec::new());
     let mut mark = vec![0u32; nodes.len()];
     let mut stamp = 0u32;
     let mut turns = 0usize;
@@ -478,19 +479,27 @@ fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: 
         }
         let mut best = (f32::INFINITY, 0u32, 0u32);
         let mut ties = 1;
+        // Where the pairs in sight are now, and how far apart: a swap changes few of them.
+        let place = |list: &[u32], out: &mut Vec<(u32, u32, f32)>| {
+            out.clear();
+            out.extend(list.iter().map(|k| {
+                let node = &nodes[*k as usize];
+                let (x, y) = (at[node.a as usize], at[node.b as usize]);
+                (x, y, chip.dist(x, y))
+            }));
+        };
+        place(&front, &mut near);
+        place(&ahead, &mut far);
         for &k in &front {
             let node = &nodes[k as usize];
             for p in [at[node.a as usize], at[node.b as usize]] {
                 for &q in &chip.adj[p as usize] {
-                    let moved = |w: u32| {
-                        let x = at[w as usize];
-                        if x == p { q } else if x == q { p } else { x }
-                    };
-                    let total = |list: &[u32]| list.iter().map(|k| {
-                        let node = &nodes[*k as usize];
-                        chip.dist(moved(node.a), moved(node.b))
+                    let moved = |x: u32| if x == p { q } else if x == q { p } else { x };
+                    let total = |list: &[(u32, u32, f32)]| list.iter().map(|&(x, y, d)| {
+                        let still = (x != p) & (x != q) & (y != p) & (y != q);
+                        if still { d } else { chip.dist(moved(x), moved(y)) }
                     }).sum::<f32>() / list.len().max(1) as f32;
-                    let mut score = (total(&front) + taste.ahead * total(&ahead)) * decay[p as usize].max(decay[q as usize]);
+                    let mut score = (total(&near) + taste.ahead * total(&far)) * decay[p as usize].max(decay[q as usize]);
                     score += 0.2 * chip.error(p, q).min(0.1) as f32;
                     if partner[p as usize] == q && partner[q as usize] == p {
                         score -= taste.share / front.len() as f32;
@@ -524,10 +533,10 @@ fn route(circuit: &Circuit, chip: &Chip, layout: &[u32], backwards: bool, keep: 
 
 /// A first placement: the busiest wire at `start`, and the others one by one
 /// where they are closest to the ones they meet.
-fn first_layout(circuit: &Circuit, chip: &Chip, start: u32) -> Vec<u32> {
+fn first_layout(circuit: &Circuit, pairs: &BTreeMap<(u32, u32), usize>, chip: &Chip, start: u32) -> Vec<u32> {
     let n = circuit.n;
     let mut w = vec![Vec::new(); n];
-    for ((a, b), k) in circuit.pairs() {
+    for (&(a, b), &k) in pairs {
         w[a as usize].push((b as usize, k as f32));
         w[b as usize].push((a as usize, k as f32));
     }
@@ -661,7 +670,8 @@ pub(crate) fn plans(program: &Program, circuit: &Circuit, chip: &Chip, keep: usi
         return Vec::new();
     }
     let (of, _) = wires(program);
-    if let Some(layout) = embed(chip, n, &circuit.pairs(), &circuit.measured, 300_000) {
+    let pairs = circuit.pairs();
+    if let Some(layout) = embed(chip, n, &pairs, &circuit.measured, 300_000) {
         let steps = circuit.nodes.iter().flat_map(|node| &node.ops).chain(&circuit.loose).map(|o| Step::Op(*o)).collect();
         return vec![Plan { layout, steps }];
     }
@@ -673,7 +683,7 @@ pub(crate) fn plans(program: &Program, circuit: &Circuit, chip: &Chip, keep: usi
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(2 * k as u64 + 1));
         let taste = Taste { ahead: [0.5, 0.8, 0.3][k % 3], share: [0.0, 0.5][k % 2] };
         let start = chip.alive[dice.roll(chip.alive.len())];
-        let mut layout = first_layout(circuit, chip, start);
+        let mut layout = first_layout(circuit, &pairs, chip, start);
         for _ in 0..2 {
             layout = route(circuit, chip, &layout, false, false, taste, &mut dice, watch).end;
             layout = route(circuit, chip, &layout, true, false, taste, &mut dice, watch).end;

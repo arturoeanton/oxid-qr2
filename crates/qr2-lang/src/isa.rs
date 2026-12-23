@@ -329,6 +329,82 @@ const ROUTES: [Route; 7] = [
     Route::LookAhead { window: 48, decay: 0.95, swap: 1.0 },
 ];
 
+/// One native instruction, on positions of the row. The text is written at the
+/// end, and only for the translation that is kept: writing it is most of the work.
+#[derive(Clone, Debug)]
+enum Line {
+    /// A `cz` that cancelled with another one.
+    Gone,
+    Rz(f64, u32),
+    Sx(u32),
+    X(u32),
+    Rx(f64, u32),
+    Cz(u32, u32),
+    Rzz(f64, u32, u32),
+    /// Classical bit, position.
+    Measure(u32, u32),
+    Reset(u32),
+    /// The lines of an `if`.
+    Text(Box<str>),
+}
+
+/// A translation whose text is not written yet (`isa.qasm` is empty).
+struct Draft {
+    isa: IsaCircuit,
+    lines: Vec<Line>,
+    /// Stretches of `lines` inside an `if`, in order.
+    inside: Vec<(usize, usize)>,
+    physical_names: bool,
+    n_clbits: usize,
+}
+
+impl Draft {
+    /// The circuit with its OpenQASM.
+    fn written(self) -> IsaCircuit {
+        let Draft { mut isa, lines, inside, physical_names, n_clbits } = self;
+        let mut qasm = String::with_capacity(200 + lines.len() * 20);
+        qasm.push_str("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n");
+        // `rzz` is not in `stdgates.inc`: IBM reads the circuit with Qiskit, which
+        // needs its definition (the way Qiskit itself writes it) and then runs the native gate.
+        if isa.fractional_gates > 0 {
+            qasm.push_str(RZZ_DEFINITION);
+        }
+        if !physical_names {
+            let _ = writeln!(qasm, "qubit[{}] q;", isa.physical.len());
+        }
+        if n_clbits > 0 {
+            let _ = writeln!(qasm, "bit[{n_clbits}] c;");
+        }
+        let names: Vec<String> = isa.physical.iter().enumerate().map(|(i, q)| if physical_names { format!("${q}") } else { format!("q[{i}]") }).collect();
+        let name = |i: u32| names[i as usize].as_str();
+        let mut inside = inside.into_iter().peekable();
+        for (k, line) in lines.iter().enumerate() {
+            if matches!(line, Line::Gone) {
+                continue;
+            }
+            while inside.next_if(|(_, end)| *end <= k).is_some() {}
+            if inside.peek().is_some_and(|(start, _)| *start <= k) {
+                qasm.push_str("  ");
+            }
+            let _ = match line {
+                Line::Gone => Ok(()),
+                Line::Rz(t, q) => write!(qasm, "rz({t:.12}) {};", name(*q)),
+                Line::Sx(q) => write!(qasm, "sx {};", name(*q)),
+                Line::X(q) => write!(qasm, "x {};", name(*q)),
+                Line::Rx(t, q) => write!(qasm, "rx({t:.12}) {};", name(*q)),
+                Line::Cz(a, b) => write!(qasm, "cz {}, {};", name(*a), name(*b)),
+                Line::Rzz(t, a, b) => write!(qasm, "rzz({t:.12}) {}, {};", name(*a), name(*b)),
+                Line::Measure(c, q) => write!(qasm, "c[{c}] = measure {};", name(*q)),
+                Line::Reset(q) => write!(qasm, "reset {};", name(*q)),
+                Line::Text(text) => write!(qasm, "{text}"),
+            };
+            qasm.push('\n');
+        }
+        isa.qasm = qasm;
+        isa
+    }
+}
+
 /// Translation state: the row, where each logical qubit is and the
 /// one-qubit gates that have not been emitted yet.
 struct Builder {
@@ -343,13 +419,13 @@ struct Builder {
     route: Route,
     /// Pending accumulated matrix at each position of the row.
     pending: Vec<Mat2>,
-    physical_names: bool,
     /// `rzz` and `rx` may be used.
     fractional: bool,
     fractional_gates: usize,
     fractional_pulses: usize,
-    /// One instruction per element (empty = cancelled).
-    body: Vec<String>,
+    body: Vec<Line>,
+    /// Stretches of `body` inside an `if`.
+    inside: Vec<(usize, usize)>,
     /// Each `cz` emitted: (line in `body`, positions). Used to cancel pairs and measure the depth.
     czs: Vec<(usize, usize, usize)>,
     /// Index in `czs` of the last `cz` at each position, if nothing followed it.
@@ -373,18 +449,16 @@ impl Builder {
         self.last_cz.iter_mut().for_each(|c| *c = None);
     }
 
-    /// Indents what was written inside the current block, Qiskit's way.
+    /// What was written inside the current block goes indented, Qiskit's way.
     fn indent_block(&mut self) {
         if let Some(start) = self.block {
-            for line in self.body[start..].iter_mut().filter(|l| !l.is_empty()) {
-                line.insert_str(0, "  ");
-            }
+            self.inside.push((start, self.body.len()));
         }
     }
 
     fn open_if(&mut self, condition: &str) {
         self.settle();
-        self.body.push(format!("if ({condition}) {{"));
+        self.body.push(Line::Text(format!("if ({condition}) {{").into()));
         self.block = Some(self.body.len());
         self.conditionals += 1;
     }
@@ -392,19 +466,15 @@ impl Builder {
     fn else_branch(&mut self) {
         self.settle();
         self.indent_block();
-        self.body.push("} else {".into());
+        self.body.push(Line::Text("} else {".into()));
         self.block = Some(self.body.len());
     }
 
     fn close_if(&mut self) {
         self.settle();
         self.indent_block();
-        self.body.push("}".into());
+        self.body.push(Line::Text("}".into()));
         self.block = None;
-    }
-
-    fn name(&self, i: usize) -> String {
-        if self.physical_names { format!("${}", self.line[i]) } else { format!("q[{i}]") }
     }
 
     /// Accumulates a one-qubit gate at position `i` (applied after whatever is pending).
@@ -418,13 +488,13 @@ impl Builder {
         if mat2_is_identity(&u, 1e-12) || same_up_to_phase(&u, &mat2_identity()) {
             return;
         }
-        let q = self.name(i);
+        let q = i as u32;
         self.last_cz[i] = None;
         let (_, beta, gamma, delta) = zyz(&u);
-        let emit_rz = |body: &mut Vec<String>, theta: f64| {
+        let emit_rz = |body: &mut Vec<Line>, theta: f64| {
             let t = wrap(theta);
             if t.abs() > 1e-10 {
-                body.push(format!("rz({t:.12}) {q};"));
+                body.push(Line::Rz(t, q));
             }
         };
         const EPS: f64 = 1e-9;
@@ -434,26 +504,26 @@ impl Builder {
         } else if (gamma - FRAC_PI_2).abs() < EPS {
             // A quarter turn: a single `sx` is enough.
             emit_rz(&mut self.body, delta - FRAC_PI_2);
-            self.body.push(format!("sx {q};"));
+            self.body.push(Line::Sx(q));
             emit_rz(&mut self.body, beta + FRAC_PI_2);
             self.one_qubit_pulses += 1;
         } else if (gamma - PI).abs() < EPS && wrap(delta - beta + PI).abs() < EPS {
             // It is an X (up to phase): a single pulse.
-            self.body.push(format!("x {q};"));
+            self.body.push(Line::X(q));
             self.one_qubit_pulses += 1;
         } else if self.fractional {
             // One pulse: Ry(γ) = Rz(π/2)·Rx(γ)·Rz(-π/2), with γ in (0, π).
             emit_rz(&mut self.body, delta - FRAC_PI_2);
-            self.body.push(format!("rx({gamma:.12}) {q};"));
+            self.body.push(Line::Rx(gamma, q));
             emit_rz(&mut self.body, beta + FRAC_PI_2);
             self.one_qubit_pulses += 1;
             self.fractional_pulses += 1;
         } else {
             // General case: Rz(β)·Ry(γ)·Rz(δ) = Rz(β+π)·SX·Rz(γ+π)·SX·Rz(δ), up to a global phase.
             emit_rz(&mut self.body, delta);
-            self.body.push(format!("sx {q};"));
+            self.body.push(Line::Sx(q));
             emit_rz(&mut self.body, gamma + PI);
-            self.body.push(format!("sx {q};"));
+            self.body.push(Line::Sx(q));
             emit_rz(&mut self.body, beta + PI);
             self.one_qubit_pulses += 2;
         }
@@ -468,7 +538,7 @@ impl Builder {
             if a == b && idle(&self.pending[i]) && idle(&self.pending[j]) {
                 self.pending[i] = mat2_identity();
                 self.pending[j] = mat2_identity();
-                self.body[self.czs[a].0].clear();
+                self.body[self.czs[a].0] = Line::Gone;
                 self.czs[a].0 = usize::MAX;
                 self.two_qubit_gates -= 1;
                 self.last_cz[i] = None;
@@ -478,7 +548,7 @@ impl Builder {
         }
         self.flush(i);
         self.flush(j);
-        self.body.push(format!("cz {}, {};", self.name(i), self.name(j)));
+        self.body.push(Line::Cz(i as u32, j as u32));
         self.czs.push((self.body.len() - 1, i, j));
         self.last_cz[i] = Some(self.czs.len() - 1);
         self.last_cz[j] = Some(self.czs.len() - 1);
@@ -507,7 +577,7 @@ impl Builder {
         self.flush(i);
         self.flush(j);
         // Rounding must not push π/2 past the limit.
-        self.body.push(format!("rzz({:.12}) {}, {};", t.abs().min(1.570796326794), self.name(i), self.name(j)));
+        self.body.push(Line::Rzz(t.abs().min(1.570796326794), i as u32, j as u32));
         // For the depth; it never cancels against a `cz`.
         self.czs.push((self.body.len() - 1, i, j));
         self.last_cz[i] = None;
@@ -782,14 +852,15 @@ pub fn to_isa_watched(program: &Program, target: &Target, calibration: Option<&C
     // the time its qubits wait. Without calibration every gate is the same.
     // Fractional gates only where they save two-qubit gates or layers: a circuit
     // with any of them cannot be twirled on the device.
-    let mut best: Option<((f64, bool, usize), IsaCircuit)> = None;
+    let mut best: Option<((f64, bool, usize), Draft)> = None;
     let mut failed = None;
-    let mut consider = |isa: Result<IsaCircuit, String>| match isa {
-        Ok(isa) => {
+    let mut consider = |draft: Result<Draft, String>| match draft {
+        Ok(draft) => {
+            let isa = &draft.isa;
             let fails = route::failure(&chip, isa.couplings.iter().copied(), isa.read.iter().copied(), n, isa.two_qubit_depth);
             let cost = ((fails * 1e6).round(), isa.fractional_gates + isa.fractional_pulses > 0, isa.one_qubit_pulses);
             if best.as_ref().is_none_or(|(b, _)| cost < *b) {
-                best = Some((cost, isa));
+                best = Some((cost, draft));
             }
         }
         Err(e) => failed = Some(e),
@@ -855,16 +926,16 @@ pub fn to_isa_watched(program: &Program, target: &Target, calibration: Option<&C
     let work: usize = ways.iter().map(|w| w.steps.as_ref().map_or(program.ops.len(), |s| s.len())).sum();
     watch.begin(Stage::Writing, ways.len() as u64, work as u64);
     for some in ways.chunks(together) {
-        for isa in route::side_by_side(some.len(), |k| {
+        for draft in route::side_by_side(some.len(), |k| {
             let w = &some[k];
             translate(program, &w.line, w.seats.clone(), w.route, w.steps.as_deref(), w.fractional, physical_names, require_measure, watch).inspect(|_| watch.finish_one())
         }) {
-            consider(isa);
+            consider(draft);
         }
         watch.check()?;
     }
     match best {
-        Some((_, isa)) => Ok(isa),
+        Some((_, draft)) => Ok(draft.written()),
         None => Err(failed.unwrap_or_else(|| format!("The program needs {n} qubits joined to each other, and the part of this device that works has {}. Use fewer qubits, or try another device.", chip.size()))),
     }
 }
@@ -922,7 +993,7 @@ fn seat_by_interaction(program: &Program) -> Vec<usize> {
 /// starting at `line[seats[w]]`: as a row, moving things together as `route`
 /// says, or doing exactly the steps of `plan` (swaps by position in `line`).
 #[allow(clippy::too_many_arguments)]
-fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, plan: Option<&[Step]>, fractional: bool, physical_names: bool, require_measure: bool, watch: &Watch) -> Result<IsaCircuit, String> {
+fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, plan: Option<&[Step]>, fractional: bool, physical_names: bool, require_measure: bool, watch: &Watch) -> Result<Draft, String> {
     let n = program.n_qubits;
     // `of[k]` = wires of operation `k`; `wire[l]` = the one that holds logical qubit `l` at the end.
     let (of, wire) = wires(program);
@@ -947,11 +1018,11 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         met: 0,
         route,
         pending: vec![mat2_identity(); line.len()],
-        physical_names,
         fractional,
         fractional_gates: 0,
         fractional_pulses: 0,
         body: Vec::new(),
+        inside: Vec::new(),
         czs: Vec::new(),
         last_cz: vec![None; line.len()],
         two_qubit_gates: 0,
@@ -1098,11 +1169,10 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
                 let p = b.pos[tw];
                 read.push(b.line[p]);
                 b.flush(p);
-                let name = b.name(p);
                 b.last_cz[p] = None;
-                b.body.push(format!("c[{c}] = measure {name};"));
+                b.body.push(Line::Measure(*c, p as u32));
                 if *reset {
-                    b.body.push(format!("reset {name};"));
+                    b.body.push(Line::Reset(p as u32));
                 }
                 b.measurements += 1;
             }
@@ -1121,22 +1191,6 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
             b.flush(i);
         }
     }
-    let mut qasm = String::from("OPENQASM 3.0;\ninclude \"stdgates.inc\";\n");
-    // `rzz` is not in `stdgates.inc`: IBM reads the circuit with Qiskit, which
-    // needs its definition (the way Qiskit itself writes it) and then runs the native gate.
-    if b.fractional_gates > 0 {
-        qasm.push_str(RZZ_DEFINITION);
-    }
-    if !physical_names {
-        let _ = writeln!(qasm, "qubit[{}] q;", line.len());
-    }
-    if program.n_clbits > 0 {
-        let _ = writeln!(qasm, "bit[{}] c;", program.n_clbits);
-    }
-    for line in b.body.iter().filter(|l| !l.is_empty()) {
-        qasm.push_str(line);
-        qasm.push('\n');
-    }
     // Depth in layers of `cz`, over the ones that remain.
     let mut layer = vec![0usize; line.len()];
     let mut couplings = std::collections::BTreeMap::new();
@@ -1148,8 +1202,8 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
             *couplings.entry((line[i].min(line[j]), line[i].max(line[j]))).or_insert(0) += 1;
         }
     }
-    Ok(IsaCircuit {
-        qasm,
+    let isa = IsaCircuit {
+        qasm: String::new(),
         physical: b.line.clone(),
         read,
         couplings: couplings.into_iter().map(|((x, y), k)| (x, y, k)).collect(),
@@ -1163,7 +1217,8 @@ fn translate(program: &Program, line: &[u32], seats: Vec<usize>, route: Route, p
         mid_measurements,
         conditionals: b.conditionals,
         final_positions: wire.iter().map(|w| b.pos[*w]).collect(),
-    })
+    };
+    Ok(Draft { isa, lines: b.body, inside: b.inside, physical_names, n_clbits })
 }
 
 /// Final position (in the row) of each logical qubit after routing. Only
@@ -1221,7 +1276,7 @@ mod tests {
             let program = compile(src, &opts).unwrap();
             let n = program.n_qubits;
             let line: Vec<u32> = (0..n as u32).collect();
-            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, None, false, true, true, &Watch::default()).unwrap();
+            let plain = translate(&program, &line, (0..n).collect(), Route::FirstWalks, None, false, true, true, &Watch::default()).unwrap().isa;
             let best = to_isa(&program, &Target::line(n), true, true).unwrap();
             println!("{name}: {} cz in declared order, {} cz chosen ({} swaps)", plain.two_qubit_gates, best.two_qubit_gates, best.swaps);
             assert!(best.two_qubit_gates <= plain.two_qubit_gates, "{name}: choosing never makes it worse");
