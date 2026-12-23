@@ -2288,7 +2288,7 @@ fn spread(want: &std::collections::BTreeMap<u64, u64>, got: &std::collections::B
 /// into controlled gates give the same distribution of the program's bits.
 #[test]
 fn rewrites_for_devices_keep_the_ideal_result() {
-    use qr2_lang::device::{defer, unroll};
+    use qr2_lang::device::{defer, defer_all, goes_on_after_measuring, unroll};
     let opts = CompileOptions { arity2: true, fusion: Fusion::Off, fuse_max_qubits: 0, ..CompileOptions::exact() };
     let programs = [
         // Teleportation with its corrections.
@@ -2297,6 +2297,9 @@ fn rewrites_for_devices_keep_the_ideal_result() {
         "qreg q[2]; creg c[2]; h q; measure q -> c; if (c == 3) { x q[0]; } else { x q[1]; h q[0]; } measure q -> c;",
         // Several bits of two registers, a reset, and a bit that stays 0.
         "qreg q[3]; creg a[1]; creg b[2]; h q[0]; h q[1]; measure q[0] -> a[0]; measure_reset q[1] -> b[0]; if (a[0] == 1 && b[0] == 0) { x q[2]; } else { h q[2]; } if (a == 0) { x q[1]; } measure q[2] -> b[1];",
+        // Measured in the middle and used again, deciding nothing; and in a loop, on one bit.
+        "qreg q[2]; creg c[3]; ry(1.0) q[0]; measure q[0] -> c[0]; h q[0]; cnot q[0], q[1]; measure q[0] -> c[1]; ry(0.4) q[1]; measure q[1] -> c[2];",
+        "qreg q[2]; creg c[1]; creg d[1]; for k in 0..3 { ry(0.9) q[0]; measure q[0] -> c[0]; cnot q[0], q[1]; } measure_reset q[1] -> d[0]; cnot q[0], q[1]; measure q[1] -> c[0];",
         // The same bit measured twice: the program keeps the second one.
         "qreg q[2]; creg c[2]; h q[0]; measure q[0] -> c[0]; ry(0.7) q[0]; cnot q[0], q[1]; measure q[0] -> c[0]; measure q[1] -> c[1];",
         // A `while` with a limit, and an `int` that decides afterwards.
@@ -2322,6 +2325,10 @@ fn rewrites_for_devices_keep_the_ideal_result() {
         let got = read(&unrolled);
         let d = spread(&want, &got, shots);
         assert!(d < 0.04, "`{src}` unrolled: distributions differ by {d}: {want:?} vs {got:?}");
+        let ended = defer_all(unrolled.clone()).unwrap_or_else(|e| panic!("`{src}`: {e}"));
+        assert!(!goes_on_after_measuring(&ended.program), "`{src}`: a measurement is left in the middle");
+        let d = spread(&want, &read(&ended), shots);
+        assert!(d < 0.04, "`{src}` measured at the end: distributions differ by {d}");
         let deferred = defer(unrolled).unwrap_or_else(|e| panic!("`{src}`: {e}"));
         assert!(deferred.program.ops.iter().all(|o| o.cond.is_none() && !o.is_classical()), "`{src}`: a decision is left");
         let mut written = vec![false; deferred.program.n_clbits];

@@ -887,8 +887,13 @@ def ionq_says_what_it_rewrites_and_what_it_does_not_run(ide):
     ide.click("[data-device=forte-1]")
     ide.wait("document.getElementById('ionq-prep').textContent.includes('fixed limit')", what="the reason")
     check(ide.js("document.getElementById('ionq-send').disabled && document.getElementById('ionq-local').disabled"), "a refused program cannot be sent")
-    # Measured in the middle: IonQ's noisy simulators fail, `ideal` does not.
+    # Measured in the middle: the measurement moves to the end, with one more qubit…
     ide.js("window.qr2ide.app.docs[0].text = 'qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];'")
+    ide.click("[data-device=forte-1]")
+    ide.wait("document.getElementById('ionq-prep').textContent.includes('moved to the end')", what="the measurement moved")
+    check("+1 qubit" in ide.text("#ionq-prep") and "native gates" in ide.text("#ionq-prep"), ide.text("#ionq-prep"))
+    # … if there is room for it. Without it, the noisy simulators fail and `ideal` does not.
+    ide.js("window.qr2ide.app.docs[0].text = 'qreg q[29]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];'")
     ide.click("[data-device=forte-1]")
     ide.wait("document.getElementById('ionq-prep').textContent.includes('fail with programs that measure in the middle')", what="the warning")
     ide.click("[data-device=ideal]")

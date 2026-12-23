@@ -131,8 +131,13 @@ fn the_whole_cycle_without_a_network() {
     assert_eq!((row("00"), row("01"), row("11")), (json!(490), json!(10), json!(500)));
     assert!(done["fidelity"].as_f64().unwrap() > 0.95 && done["model_vs_device"].as_f64().unwrap() > 0.95, "{done}");
 
-    // Measured in the middle: OpenQASM 3, and its results come from the artifact.
-    let middle = "qreg q[1]; creg c[2]; x q[0]; measure q[0] -> c[1]; h q[0]; measure q[0] -> c[0];";
+    // Measured in the middle: the measurement goes to the end, with one more qubit.
+    let small = "qreg q[1]; creg c[2]; x q[0]; measure q[0] -> c[1]; h q[0]; measure q[0] -> c[0];";
+    let prep = ionq::prepare(small, &[], "aria-1").unwrap();
+    assert_eq!((prep["mid_measurements"].as_bool(), prep["qubits"].as_u64(), prep["extra_qubits"].as_u64()), (Some(false), Some(2), Some(1)), "{prep}");
+    assert!(prep["rewrites"][0].as_str().unwrap().contains("moved to the end"), "{prep}");
+    // Without room for it, OpenQASM 3, and its results come from the artifact.
+    let middle = &small.replace("q[1]", "q[25]");
     ionq::submit(middle, &[], "aria-1", 100, "t", false, "d").unwrap();
     let done = ionq::refresh(MIDDLE).unwrap();
     assert_eq!(done["native"], false);

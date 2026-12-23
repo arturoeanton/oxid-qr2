@@ -621,7 +621,7 @@ IonQ runs no decisions on measured bits, so a program that decides is rewritten 
 
 ![Teleportation rewritten for IonQ, with what it costs](docs/img/42-ionq-rewritten.png)
 
-Programs that measure in the middle and decide nothing are sent as they are; they work on `ideal`, but IonQ's noisy simulator failed with all the ones we sent, so for those use **Simulate here first**, which runs them with noise.
+A program that measures in the middle and decides nothing gets its measurements moved to the end too, with one more qubit for each measured qubit that is used again: IonQ's noisy simulator failed with all the programs we sent that measure in the middle. When there are not enough qubits for that, the program is sent as it is, which works on `ideal`, and the dialog says so. **Simulate here first** runs it with noise either way.
 
 **Which lessons go to each provider**, translated for the practice copies (measured on 22 December 2026):
 

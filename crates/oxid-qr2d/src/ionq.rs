@@ -39,7 +39,7 @@
 use crate::ibm::{agent, bit_string, compile_for_hardware, rewrite_json, config_dir, ideal_counts, is_final, iso_now, job_json as common_json, locked, read_private, tail, too_much_work, write_private, local_id, still_cancelling, trim_jobs, TOO_MANY_BITS, JobRecord};
 use qr2_lang::watch::Stage;
 use crate::work::{self, fits, with_ticket, Errors, Work};
-use qr2_lang::device::{decides, defer, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
+use qr2_lang::device::{decides, defer, defer_all, goes_on_after_measuring, measure_everything, measures_a_bit_twice, unroll, ForDevice, Readout};
 use qr2_lang::ion::{to_ions_watched, Entangler, IonCircuit, Native};
 use qr2_lang::{OpKind, Program};
 use serde::{Deserialize, Serialize};
@@ -322,6 +322,20 @@ impl Translated {
     }
 }
 
+/// Its measurements moved to the end, which IonQ's noisy simulators need (they
+/// fail with one in the middle) and which leaves the circuit in native gates.
+/// Each measured qubit that goes on being used takes one more: without room
+/// for them the program stays as it is, for the simulators that can run it. A
+/// practice copy only runs here, where measuring in the middle is no problem:
+/// there the room is what this computer simulates.
+fn at_the_end(unrolled: ForDevice, machine: &Machine) -> ForDevice {
+    let room = if machine.practice { machine.qubits.min(LOCAL_QUBITS) } else { machine.qubits };
+    match defer_all(unrolled.clone()) {
+        Ok(d) if d.program.n_qubits <= room => d,
+        _ => unrolled,
+    }
+}
+
 /// IonQ decides nothing while the circuit runs and keeps one result per bit:
 /// such a program is rewritten (`qr2_lang::device`) with the same ideal result.
 fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &Work) -> Result<Translated, String> {
@@ -335,7 +349,11 @@ fn translate(source: &str, params: &[(String, f64)], machine: &Machine, work: &W
     }
     let rewrite = if decides(&program) || measures_a_bit_twice(&program) {
         let unrolled = unroll(&program)?;
-        Some(if unrolled.program.ops.iter().any(|o| o.cond.is_some()) { defer(unrolled)? } else { unrolled })
+        let decides = unrolled.program.ops.iter().any(|o| o.cond.is_some());
+        let whole = at_the_end(unrolled.clone(), machine);
+        Some(if decides && whole.program.ops.iter().any(|o| o.cond.is_some()) { defer(unrolled)? } else { whole })
+    } else if goes_on_after_measuring(&program) {
+        Some(at_the_end(unroll(&program)?, machine)).filter(|r| !r.notes.is_empty())
     } else {
         None
     };
@@ -444,10 +462,13 @@ pub fn outcomes(id: &str) -> Result<Value, String> {
     Ok(crate::ibm::outcomes_json(&job.common))
 }
 
+/// The most qubits simulated here with noise.
+const LOCAL_QUBITS: usize = 24;
+
 /// Simulates the native circuit here with those rates.
 fn model_counts(t: &Translated, rates: Rates, shots: u64, stop: &AtomicBool) -> BTreeMap<String, u64> {
     let native = t.ions.native_program(&t.sent);
-    if native.n_qubits > 24 || too_much_work(&native, shots) {
+    if native.n_qubits > LOCAL_QUBITS || too_much_work(&native, shots) {
         return BTreeMap::new();
     }
     let sites: Vec<qr2_engine::SiteNoise> = native.ops.iter().map(|op| {
@@ -698,7 +719,7 @@ mod tests {
         assert!(serde_json::from_str::<Value>(&shown(&forte)).is_ok_and(|v| v == body["input"]));
         let aria = native_input(&translate(BELL, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, usize::MAX);
         assert!(aria["circuit"].as_array().unwrap().iter().any(|g| g["gate"] == "ms" && g["phases"].as_array().is_some_and(|p| p.len() == 2)), "{aria}");
-        let middle = "qreg q[1]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];";
+        let middle = "qreg q[25]; creg c[2]; h q[0]; measure q[0] -> c[0]; h q[0]; measure q[0] -> c[1];"; // no room to measure at the end
         let body = job_body("aria-1", &translate(middle, &[], machine("aria-1").unwrap(), &Work::default()).unwrap().ions, 10);
         assert_eq!(body["type"], "ionq.qasm3.v1");
         assert!(body["input"]["data"].as_str().unwrap().starts_with("OPENQASM 3.0;"));

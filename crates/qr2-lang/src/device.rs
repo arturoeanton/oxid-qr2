@@ -118,6 +118,27 @@ pub fn measures_a_bit_twice(program: &Program) -> bool {
     false
 }
 
+/// Does something happen to a qubit after it was measured? `reset` counts, and
+/// so does a qubit measured twice. Such a program cannot leave its readouts for the end as it is.
+pub fn goes_on_after_measuring(program: &Program) -> bool {
+    let mut measured = vec![false; program.n_qubits];
+    for op in &program.ops {
+        if matches!(op.kind, OpKind::Breakpoint { .. }) {
+            continue;
+        }
+        if op.qubits().iter().any(|q| measured[*q as usize]) {
+            return true;
+        }
+        if let OpKind::Measure { q, reset, .. } = op.kind {
+            if reset {
+                return true;
+            }
+            measured[q as usize] = true;
+        }
+    }
+    false
+}
+
 // ───────────────────────────── Guards ─────────────────────────────
 
 /// Most measured bits a decision may depend on, all paths together.
@@ -616,6 +637,16 @@ fn two_qubit_gates(ops: &[Op]) -> usize {
 
 /// Turns the guards of an unrolled program into controls (see the module's comment).
 pub fn defer(unrolled: ForDevice) -> Result<ForDevice, String> {
+    deferred(unrolled, false)
+}
+
+/// Like [`defer`], and no measurement is left in the middle, not even one that
+/// decides nothing: each measured qubit that goes on being used takes one more.
+pub fn defer_all(unrolled: ForDevice) -> Result<ForDevice, String> {
+    deferred(unrolled, true)
+}
+
+fn deferred(unrolled: ForDevice, all: bool) -> Result<ForDevice, String> {
     let p = &unrolled.program;
     let ops = &p.ops;
     let n = p.n_qubits as u32;
@@ -680,7 +711,7 @@ pub fn defer(unrolled: ForDevice) -> Result<ForDevice, String> {
                     if !reset && untouched {
                         holder.insert(*c, *q);
                         at_end.push((*q, *c));
-                    } else if control.is_none() && !guarded.contains(c) {
+                    } else if !all && control.is_none() && !guarded.contains(c) {
                         out.push(Op { cond: None, ..op.clone() });
                     } else {
                         let a = next;
@@ -728,14 +759,15 @@ pub fn defer(unrolled: ForDevice) -> Result<ForDevice, String> {
     }
     let extra_two_qubit_gates = two_qubit_gates(&program.ops).saturating_sub(before);
     let mut notes = unrolled.notes;
-    if !guarded.is_empty() {
+    if !guarded.is_empty() || extra_qubits > 0 {
         let kept = match extra_qubits {
             0 => "the measured qubits themselves keep their values".to_string(),
             1 => "1 more qubit keeps a measured value".to_string(),
             n => format!("{n} more qubits keep measured values"),
         };
+        let what = if guarded.is_empty() { "The measurements in the middle were moved to the end" } else { "The decisions on measured bits became controlled gates" };
         notes.push(format!(
-            "The decisions on measured bits became controlled gates (deferred measurement): {kept}, and it takes about {extra_two_qubit_gates} more two-qubit gate{} before routing.",
+            "{what} (deferred measurement): {kept}, and it takes about {extra_two_qubit_gates} more two-qubit gate{} before routing.",
             if extra_two_qubit_gates == 1 { "" } else { "s" }
         ));
     }

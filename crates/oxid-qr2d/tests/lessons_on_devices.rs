@@ -85,10 +85,10 @@ fn table_of_what_runs_on_each_device() {
     let cell = |r: Result<serde_json::Value, String>| match r {
         Ok(v) => match v["rewrites"].as_array() {
             Some(a) if !a.is_empty() => {
-                let what = |t: &str| [("measures nothing", "measured at the end"), ("`while`", "loops written out"), ("`int`", "`int` worked out"), ("its own bit", "one bit per measurement"), ("became controlled gates", "decisions as controlled gates")]
+                let what = |t: &str| [("measures nothing", "measured at the end"), ("`while`", "loops written out"), ("`int`", "`int` worked out"), ("its own bit", "one bit per measurement"), ("became controlled gates", "decisions as controlled gates"), ("moved to the end", "measurements moved to the end")]
                     .iter().find(|(piece, _)| t.contains(piece)).map_or_else(|| panic!("a new kind of rewrite: {t}"), |(_, name)| *name);
                 let extra = v["extra_qubits"].as_u64().unwrap_or(0);
-                format!("yes: {}{}", a.iter().filter_map(|t| t.as_str()).map(what).collect::<Vec<_>>().join(", "), if extra > 0 { format!(" (+{extra} qubits)") } else { String::new() })
+                format!("yes: {}{}", a.iter().filter_map(|t| t.as_str()).map(what).collect::<Vec<_>>().join(", "), if extra > 0 { format!(" (+{extra} qubit{})", if extra == 1 { "" } else { "s" }) } else { String::new() })
             }
             _ => "yes".into(),
         },

@@ -130,7 +130,7 @@ function drawRun() {
     : !usable(p) ? translation.notice(p)
     : `<b>${p.qubits}</b> qubit${p.qubits === 1 ? '' : 's'} · <b>${p.two_qubit_gates}</b> <code>${p.two_qubit_name}</code> gate${p.two_qubit_gates === 1 ? '' : 's'} in <b>${p.two_qubit_depth}</b> layer${p.two_qubit_depth === 1 ? '' : 's'} · ${plural(p.one_qubit_gates, 'one-qubit pulse')} · every qubit reaches every other: no swaps` +
       `<div class="ibm-muted ibm-quality">${p.mid_measurements
-        ? 'This program measures and goes on, which IonQ\'s native format cannot say: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.' + (d.kind === 'simulator' && d.name !== 'ideal' ? '</div><div class="ibm-warn">IonQ\'s noisy simulators fail with programs that measure in the middle (seen in December 2026, also with IonQ\'s own example). Use <code>ideal</code>, or simulate it here with noise.' : '')
+        ? 'This program measures and goes on, and there are not enough qubits left to measure at the end instead. IonQ\'s native format cannot say that: it goes as OpenQASM 3 in standard gates, and IonQ\'s compiler chooses the native ones. The local model uses this translator\'s own.' + (d.kind === 'simulator' && d.name !== 'ideal' ? '</div><div class="ibm-warn">IonQ\'s noisy simulators fail with programs that measure in the middle (seen in December 2026, also with IonQ\'s own example). Use <code>ideal</code>, or simulate it here with noise.' : '')
         : 'Sent in native gates, which IonQ runs as they are: what is simulated here and there is the same circuit.'}</div>` +
       noiseLine(p) +
       rewrites(p) +
